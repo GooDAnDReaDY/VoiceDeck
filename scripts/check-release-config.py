@@ -54,7 +54,7 @@ def check_configs() -> None:
 
     public_plugin = updater(public, "tauri.public.conf.json")
     public_text = PUBLIC_CONFIG.read_text(encoding="utf-8")
-    if "192.168." in public_text or "http://" in public_text:
+    if "192." "168." in public_text or "http://" in public_text:
         fail("public config contains a LAN or cleartext endpoint")
     for endpoint in public_plugin.get("endpoints", []):
         if not endpoint.startswith("https://"):
