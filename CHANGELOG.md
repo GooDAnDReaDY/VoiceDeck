@@ -6,6 +6,50 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.1 — 2026-12-11
+
+**English**
+
+Dependency refresh with API migrations; no user-facing behavior changes
+beyond the redesigned README.
+
+### Dependencies
+
+- Major updates with code migrations: zbus 6 (media pause MPRIS on the
+  async API), symphonia 0.6 (file decoding), ureq 3 (all HTTP clients),
+  windows 0.62 (Windows API bindings), sha2 0.11, argon2 0.6, react 19
+  with react-i18next 18, vite 8 with @vitejs/plugin-react 6,
+  TypeScript 7, plus minor and patch bumps across the npm and cargo
+  lockfiles.
+- Updated GitHub Actions pins: checkout 6.0.3 (SHA-256 repositories),
+  setup-node 7, artifact actions, sbom-action.
+
+### Documentation
+
+- Redesigned README: hero banner, linked badges, language switcher,
+  platform support matrix, documentation table, code-signing policy.
+
+**Русский**
+
+Обновление зависимостей с миграциями API; изменений пользовательского
+поведения, кроме нового README, нет.
+
+### Зависимости
+
+- Мажорные обновления с правками кода: zbus 6 (media pause MPRIS на
+  async API), symphonia 0.6 (декодирование файлов), ureq 3 (все
+  HTTP-клиенты), windows 0.62 (Windows API-биндинги), sha2 0.11,
+  argon2 0.6, react 19 с react-i18next 18, vite 8 с
+  @vitejs/plugin-react 6, TypeScript 7, а также минорные и патчевые
+  обновления npm и cargo lockfiles.
+- Обновлены пины GitHub Actions: checkout 6.0.3 (SHA-256 репозитории),
+  setup-node 7, artifact actions, sbom-action.
+
+### Документация
+
+- Новый README: hero-баннер, бейджи со ссылками, переключатель языков,
+  таблица поддержки платформ, таблица документации, политика подписания.
+
 ## 0.2.0 — 2026-12-10
 
 **English**

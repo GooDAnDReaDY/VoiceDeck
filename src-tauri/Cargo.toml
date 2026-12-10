@@ -1,6 +1,6 @@
 [package]
 name = "voicedeck"
-version = "0.2.0"
+version = "0.2.1"
 description = "VoiceDeck - local voice-to-text for desktop"
 edition = "2021"
 license = "MIT"

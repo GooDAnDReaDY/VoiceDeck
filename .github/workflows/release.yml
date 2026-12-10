@@ -374,7 +374,9 @@ jobs:
           args=(
             --version "$VERSION" --tag "$TAG" --output latest.json
             --platform "windows-x86_64-nsis=$(basename "$windows_asset")=$windows_sig"
+            --platform "windows-x86_64=$(basename "$windows_asset")=$windows_sig"
             --platform "linux-x86_64-appimage=$(basename "$linux_appimage")=$linux_appimage_sig"
+            --platform "linux-x86_64=$(basename "$linux_appimage")=$linux_appimage_sig"
             --platform "linux-x86_64-deb=$(basename "$linux_deb")=$linux_deb_sig"
           )
           python3 scripts/make-latest-json.py "${args[@]}"
