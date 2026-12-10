@@ -1,5 +1,5 @@
 <div align="center">
-  <img src=".github/assets/banner.png" alt="VoiceDeck — локальный voice-to-text для Windows и Linux" width="100%" />
+  <img src=".github/assets/banner.jpg" alt="VoiceDeck — локальный voice-to-text для Windows и Linux" width="100%" />
 </div>
 
 <div align="center">
