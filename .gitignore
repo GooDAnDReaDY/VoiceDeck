@@ -26,3 +26,4 @@ openwiki/
 # Built installers
 src-tauri/installer/*.exe
 src-tauri/installer/*.sig
+src-tauri/translate-worker/target/

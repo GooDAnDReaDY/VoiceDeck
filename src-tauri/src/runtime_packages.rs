@@ -575,7 +575,11 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 fn download_file(
@@ -626,25 +630,28 @@ fn download_file(
         start = 0;
     }
     let url = format!("{base_url}/{}", spec.name);
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(30))
-        .timeout_read(Duration::from_secs(60))
-        .build();
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(30)))
+            .timeout_per_read(Some(Duration::from_secs(60)))
+            .build(),
+    );
     let mut req = agent.get(&url);
     if start > 0 {
-        req = req.set("Range", &format!("bytes={start}-"));
+        req = req.header("Range", &format!("bytes={start}-"));
     }
     let resp = req
         .call()
         .map_err(|e| format!("request {}: {e}", spec.name))?;
-    let status = resp.status();
+    let status = resp.status().as_u16();
     if status != 200 && status != 206 {
         return Err(format!("{}: HTTP {status}", spec.name));
     }
     if start > 0 && status == 200 {
         start = 0;
     }
-    let mut reader = resp.into_reader();
+    use std::io::Read as _;
+    let mut reader = resp.into_body().into_reader();
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)

@@ -296,12 +296,17 @@ fn push(s: &Settings, code: &str) -> Result<(), String> {
     let envelope = seal(&code, &plaintext)?;
     let body = serde_json::to_string(&envelope).map_err(|e| e.to_string())?;
     let url = format!("{relay}{}", sync_path(&code));
-    let resp = ureq::put(&url)
-        .timeout(Duration::from_secs(10))
-        .set("Content-Type", "application/json")
-        .send_string(&body)
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(10)))
+            .build(),
+    );
+    let resp = agent
+        .put(&url)
+        .header("Content-Type", "application/json")
+        .send(&body)
         .map_err(|e| format!("relay недоступен: {e}"))?;
-    if resp.status() >= 300 {
+    if resp.status().as_u16() >= 300 {
         return Err(format!("relay ответил {}", resp.status()));
     }
     Ok(())
@@ -314,11 +319,16 @@ fn pull(s: &Settings, code: &str) -> Result<SyncPayload, String> {
         return Err("relay не настроен: укажите адрес sync-сервера".into());
     }
     let url = format!("{relay}{}", sync_path(&code));
-    let resp = ureq::get(&url)
-        .timeout(Duration::from_secs(10))
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(10)))
+            .build(),
+    );
+    let mut resp = agent
+        .get(&url)
         .call()
         .map_err(|e| format!("код не найден или relay недоступен: {e}"))?;
-    let raw = resp.into_string().map_err(|e| e.to_string())?;
+    let raw = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
     let envelope: SyncEnvelope = serde_json::from_str(&raw).map_err(|_| {
         "sync: legacy plaintext payload is not accepted; update both devices".to_string()
     })?;

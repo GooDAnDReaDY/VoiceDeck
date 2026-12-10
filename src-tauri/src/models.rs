@@ -7,6 +7,7 @@
 //! curated WER estimates.
 
 use std::path::PathBuf;
+use ureq::ResponseExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -790,10 +791,10 @@ pub fn download_model(
     Ok(())
 }
 
-fn header_total(resp: &ureq::Response, status: u16) -> Option<u64> {
+fn header_total(resp: &ureq::http::Response<ureq::Body>, status: u16) -> Option<u64> {
     if status == 206 {
         // Content-Range: bytes 100-999/1000
-        if let Some(range) = resp.header("Content-Range") {
+        if let Some(range) = resp.headers().get("Content-Range").and_then(|v| v.to_str().ok()) {
             if let Some(total) = range.rsplit('/').next() {
                 if let Ok(n) = total.trim().parse::<u64>() {
                     return Some(n);
@@ -801,7 +802,9 @@ fn header_total(resp: &ureq::Response, status: u16) -> Option<u64> {
             }
         }
     }
-    resp.header("Content-Length")
+    resp.headers()
+        .get("Content-Length")
+        .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok())
 }
 
@@ -822,19 +825,21 @@ fn run_download(
         std::fs::remove_file(&partial).map_err(|e| format!("reset stale partial: {e}"))?;
         start = 0;
     }
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(30))
-        .timeout_read(Duration::from_secs(60))
-        .build();
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(30)))
+            .timeout_per_read(Some(Duration::from_secs(60)))
+            .build(),
+    );
     let mut req = agent.get(&job.url);
     if start > 0 {
-        req = req.set("Range", &format!("bytes={start}-"));
+        req = req.header("Range", &format!("bytes={start}-"));
     }
     let resp = req.call().map_err(|e| format!("request: {e}"))?;
-    if !resp.get_url().starts_with("https://") {
+    if !resp.get_uri().to_string().starts_with("https://") {
         return Err("model download redirected to a non-HTTPS URL".into());
     }
-    let status = resp.status();
+    let status = resp.status().as_u16();
     if status != 200 && status != 206 {
         return Err(format!("HTTP {status}"));
     }
@@ -842,7 +847,8 @@ fn run_download(
         start = 0; // server ignored Range: start over
     }
     let total = job.size.or_else(|| header_total(&resp, status));
-    let mut reader = resp.into_reader();
+    use std::io::Read as _;
+    let mut reader = resp.into_body().into_reader();
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -927,7 +933,11 @@ fn sha256_file(path: &std::path::Path) -> Result<String, String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 #[tauri::command]
@@ -1031,7 +1041,11 @@ fn custom_filename(url: &str) -> Result<String, String> {
 fn custom_id(url: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(url.as_bytes());
-    let digest = format!("{:x}", hasher.finalize());
+    let digest = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
     format!("custom-{}", &digest[..12])
 }
 
@@ -1047,16 +1061,20 @@ fn normalize_sha256(raw: Option<String>) -> Result<Option<String>, String> {
 }
 
 fn probe_size(url: &str) -> Option<u64> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout_read(Duration::from_secs(10))
-        .build();
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_per_read(Some(Duration::from_secs(10)))
+            .build(),
+    );
     agent
         .head(url)
         .call()
         .ok()
         .and_then(|resp| {
-            resp.header("Content-Length")
+            resp.headers()
+                .get("Content-Length")
+                .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.trim().parse::<u64>().ok())
         })
         .filter(|n| *n > 0)
