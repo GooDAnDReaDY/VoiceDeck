@@ -367,16 +367,30 @@ pub(crate) fn transcribe_samples(
     samples: &[f32],
     force_postprocess: bool,
 ) -> Result<String, String> {
-    // Short lock: read state, reserve id, maybe schedule a transparent reload.
-    let (path, id, need_reload) = {
+    let mut path = {
+        let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+        g.model_path.clone()
+    };
+    if path.is_none() {
+        // The idle-unload (or a fresh start) left no model in the worker.
+        // Transparently reload the persisted active model instead of
+        // failing the dictation.
+        if let Some(p) = crate::settings::load(app).active_model {
+            if std::path::Path::new(&p).is_file() {
+                log::info!("no model loaded: re-activating persisted model");
+                ensure_model(app, mgr, p.clone())?;
+                let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+                path = g.model_path.clone();
+            }
+        }
+    }
+    let path = path.ok_or("no model loaded - load a model first")?;
+    // Short lock: reserve id, maybe schedule a transparent reload.
+    let (id, need_reload) = {
         let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
-        let path = g
-            .model_path
-            .clone()
-            .ok_or("no model loaded - load a model first")?;
         let need_reload = g.model_generation != g.generation;
         g.next_id += 1;
-        (path, g.next_id, need_reload)
+        (g.next_id, need_reload)
     };
     if need_reload {
         log::info!("worker was respawned: reloading model before transcribe");
@@ -1162,9 +1176,27 @@ pub(crate) fn stream_begin(
 ) -> Result<(), String> {
     let path = {
         let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
-        g.model_path
-            .clone()
-            .ok_or_else(|| "no model loaded - load a model first".to_string())?
+        g.model_path.clone()
+    };
+    let path = match path {
+        Some(p) => p,
+        None => {
+            // Idle-unload or fresh start: reload the persisted model
+            // transparently instead of failing the stream.
+            let active = crate::settings::load(app).active_model;
+            match active {
+                Some(p) if std::path::Path::new(&p).is_file() => {
+                    log::info!("no model loaded: re-activating persisted model");
+                    ensure_model(app, mgr, p.clone())?;
+                    p
+                }
+                _ => {
+                    return Err(
+                        "no model loaded - load a model first".to_string(),
+                    )
+                }
+            }
+        }
     };
     ensure_model(app, mgr, path)?;
     let id = next_request_id(mgr)?;

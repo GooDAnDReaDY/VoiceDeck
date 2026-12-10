@@ -6,6 +6,28 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.2 — 2026-12-10
+
+**English**
+
+### Fixed
+
+- Dictation no longer fails with "no model loaded" after the engine's
+  five-minute idle unload, a worker respawn, or an app update: the
+  persisted active model is re-activated transparently on the next
+  dictation or live stream, so the model you enabled keeps being used
+  across idle periods, worker restarts, and updates.
+
+**Русский**
+
+### Исправлено
+
+- Диктовка больше не падает с «no model loaded» после пятиминутной
+  idle-выгрузки модели, респавна воркера или обновления приложения:
+  сохранённая активная модель прозрачново перезагружается при следующей
+  диктовке или живом стриме — включённая модель остаётся рабочей после
+  простоев, рестартов воркера и обновлений.
+
 ## 0.2.1 — 2026-12-11
 
 **English**
