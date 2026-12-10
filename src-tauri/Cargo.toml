@@ -57,7 +57,7 @@ rand = "0.8"
 aes-gcm = "0.10"
 argon2 = "0.5"
 base64 = "0.22"
-symphonia = { version = "0.5", features = ["mp3", "aac", "flac", "wav", "isomp4", "ogg", "vorbis"] }
+symphonia = { version = "0.6", features = ["mp3", "aac", "flac", "wav", "isomp4", "ogg", "vorbis"] }
 tauri-plugin-global-shortcut = "2"
 keyring = "4"
 sys-locale = "0.3"
