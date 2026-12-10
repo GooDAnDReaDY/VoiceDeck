@@ -126,6 +126,9 @@ jobs:
             Copy-Item $src -Destination $dst -Force
           }
           "VD_DLL_DIR=$dst" >> $env:GITHUB_ENV
+      - name: Install NSIS
+        run: choco install nsis -y --no-progress
+        shell: pwsh
       - name: Build NSIS installer
         shell: pwsh
         run: |
@@ -248,6 +251,9 @@ jobs:
             fi
           }
           trap cleanup EXIT
+          # The CLI rejects --private-key-path while the private key env is
+          # still set (same conflict the Windows step avoids).
+          unset TAURI_SIGNING_PRIVATE_KEY
           for file in release-assets/*.AppImage release-assets/*.deb; do
             test -f "$file" || continue
             npx tauri signer sign --private-key-path "$key_path" --app-version "$VERSION" "$file"
