@@ -47,27 +47,27 @@ cpal = "0.15"
 # Pinned to the revision that adds the current model families (GigaAM v4 and
 # the 2026 Cohere/Nemotron variants) while keeping the 0.5.x binding API.
 transcribe-cpp = { git = "https://github.com/handy-computer/transcribe.cpp", rev = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866" }
-ureq = "2"
+ureq = "3"
 url = "2"
-sha2 = "0.10"
+sha2 = "0.11"
 flate2 = "1"
 tar = "0.4"
 zip = "9"
 rand = "0.8"
 aes-gcm = "0.10"
-argon2 = "0.5"
+argon2 = "0.6"
 base64 = "0.22"
-symphonia = { version = "0.5", features = ["mp3", "aac", "flac", "wav", "isomp4", "ogg", "vorbis"] }
+symphonia = { version = "0.6", features = ["mp3", "aac", "flac", "wav", "isomp4", "ogg", "vorbis"] }
 tauri-plugin-global-shortcut = "2"
 keyring = "4"
 sys-locale = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 signal-hook = "0.4"
-zbus = "5"
+zbus = "6"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = [
+windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Graphics_Dwm",

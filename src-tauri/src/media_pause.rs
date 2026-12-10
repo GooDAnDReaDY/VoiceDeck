@@ -110,7 +110,7 @@ fn platform_pause() -> Vec<String> {
     };
 
     let mut paused = Vec::new();
-    let manager = match Manager::RequestAsync().and_then(|op| op.get()) {
+    let manager = match Manager::RequestAsync().and_then(|op| op.join()) {
         Ok(manager) => manager,
         Err(e) => {
             log::debug!("media pause: GSMTC unavailable: {e}");
@@ -141,7 +141,7 @@ fn platform_pause() -> Vec<String> {
             .SourceAppUserModelId()
             .map(|id| id.to_string())
             .unwrap_or_default();
-        match session.TryPauseAsync().and_then(|op| op.get()) {
+        match session.TryPauseAsync().and_then(|op| op.join()) {
             Ok(true) if !id.is_empty() => paused.push(id),
             Ok(true) => {}
             Ok(false) => log::debug!("media pause: player refused pause ({id})"),
@@ -161,7 +161,7 @@ fn platform_resume(ids: &[String]) {
     if ids.is_empty() {
         return;
     }
-    let manager = match Manager::RequestAsync().and_then(|op| op.get()) {
+    let manager = match Manager::RequestAsync().and_then(|op| op.join()) {
         Ok(manager) => manager,
         Err(e) => {
             log::debug!("media resume: GSMTC unavailable: {e}");
@@ -193,7 +193,7 @@ fn platform_resume(ids: &[String]) {
             .map(|status| status == Status::Paused)
             .unwrap_or(false);
         if is_paused {
-            if let Err(e) = session.TryPlayAsync().and_then(|op| op.get()) {
+            if let Err(e) = session.TryPlayAsync().and_then(|op| op.join()) {
                 log::warn!("media resume: play failed ({id}): {e}");
             }
         }
@@ -202,24 +202,26 @@ fn platform_resume(ids: &[String]) {
 
 #[cfg(target_os = "linux")]
 fn platform_pause() -> Vec<String> {
-    use zbus::blocking::{fdo::DBusProxy, Connection, Proxy};
+    use zbus::fdo::DBusProxy;
+    use zbus::{Connection, Proxy};
 
+    zbus::block_on(async {
     let mut paused = Vec::new();
-    let conn = match Connection::session() {
+    let conn = match Connection::session().await {
         Ok(conn) => conn,
         Err(e) => {
             log::debug!("media pause: session bus unavailable: {e}");
             return paused;
         }
     };
-    let dbus = match DBusProxy::new(&conn) {
+    let dbus = match DBusProxy::new(&conn).await {
         Ok(dbus) => dbus,
         Err(e) => {
             log::debug!("media pause: DBus proxy failed: {e}");
             return paused;
         }
     };
-    let names = match dbus.list_names() {
+    let names = match dbus.list_names().await {
         Ok(names) => names,
         Err(e) => {
             log::debug!("media pause: cannot list bus names: {e}");
@@ -236,14 +238,16 @@ fn platform_pause() -> Vec<String> {
             name.as_str(),
             "/org/mpris/MediaPlayer2",
             "org.mpris.MediaPlayer2.Player",
-        ) {
+        )
+        .await
+        {
             Ok(proxy) => proxy,
             Err(e) => {
                 log::debug!("media pause: proxy for {name} failed: {e}");
                 continue;
             }
         };
-        let status: String = match proxy.get_property("PlaybackStatus") {
+        let status: String = match proxy.get_property("PlaybackStatus").await {
             Ok(status) => status,
             Err(e) => {
                 log::debug!("media pause: {name} status failed: {e}");
@@ -253,22 +257,24 @@ fn platform_pause() -> Vec<String> {
         if status != "Playing" {
             continue;
         }
-        match proxy.call::<_, _, ()>("Pause", &()) {
+        match proxy.call::<_, _, ()>("Pause", &()).await {
             Ok(()) => paused.push(name.clone()),
             Err(e) => log::warn!("media pause: {name} pause failed: {e}"),
         }
     }
     paused
+    })
 }
 
 #[cfg(target_os = "linux")]
 fn platform_resume(ids: &[String]) {
-    use zbus::blocking::{Connection, Proxy};
+    use zbus::{Connection, Proxy};
 
     if ids.is_empty() {
         return;
     }
-    let conn = match Connection::session() {
+    zbus::block_on(async {
+    let conn = match Connection::session().await {
         Ok(conn) => conn,
         Err(e) => {
             log::debug!("media resume: session bus unavailable: {e}");
@@ -281,14 +287,16 @@ fn platform_resume(ids: &[String]) {
             name.as_str(),
             "/org/mpris/MediaPlayer2",
             "org.mpris.MediaPlayer2.Player",
-        ) {
+        )
+        .await
+        {
             Ok(proxy) => proxy,
             Err(e) => {
                 log::debug!("media resume: proxy for {name} failed: {e}");
                 continue;
             }
         };
-        let status: String = match proxy.get_property("PlaybackStatus") {
+        let status: String = match proxy.get_property("PlaybackStatus").await {
             Ok(status) => status,
             Err(e) => {
                 log::debug!("media resume: {name} status failed: {e}");
@@ -298,10 +306,11 @@ fn platform_resume(ids: &[String]) {
         if status != "Paused" {
             continue;
         }
-        if let Err(e) = proxy.call::<_, _, ()>("Play", &()) {
+        if let Err(e) = proxy.call::<_, _, ()>("Play", &()).await {
             log::warn!("media resume: {name} play failed: {e}");
         }
     }
+    })
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
