@@ -6,12 +6,11 @@
 use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::DecoderOptions;
+use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
+use symphonia::core::formats::probe::Hint;
 use tauri::{Emitter, Manager};
 
 const SR: usize = 16_000;
@@ -188,21 +187,27 @@ fn transcribe_stream(
     if let Some(ext) = ext {
         hint.with_extension(ext);
     }
-    let probed = symphonia::default::get_probe()
-        .format(
+    let mut format = symphonia::default::get_probe()
+        .probe(
             &hint,
             mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
+            FormatOptions::default(),
+            MetadataOptions::default(),
         )
         .map_err(|e| e.to_string())?;
-    let mut format = probed.format;
-    let track = format.default_track().ok_or("no audio track")?;
+    let track = format
+        .default_track(symphonia::core::formats::TrackType::Audio)
+        .ok_or("no audio track")?;
     let track_id = track.id;
+    let codec_params = track
+        .codec_params
+        .as_ref()
+        .and_then(|p| p.audio())
+        .ok_or("no codec parameters for the audio track")?;
     let mut decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
+        .make_audio_decoder(&codec_params, &AudioDecoderOptions::default())
         .map_err(|e| e.to_string())?;
-    let initial_rate = track.codec_params.sample_rate.unwrap_or(16_000);
+    let initial_rate = codec_params.sample_rate.unwrap_or(16_000);
     if !(4_000..=192_000).contains(&initial_rate) {
         return Err(format!(
             "unsupported sample rate {initial_rate} Hz (expected 4000..192000)"
@@ -224,7 +229,10 @@ fn transcribe_stream(
     let mut decode_errors = 0u32;
     loop {
         let packet = match format.next_packet() {
-            Ok(p) => p,
+            Ok(Some(p)) => p,
+            Ok(None) => {
+                break;
+            }
             Err(symphonia::core::errors::Error::IoError(e))
                 if e.kind() == std::io::ErrorKind::UnexpectedEof =>
             {
@@ -235,7 +243,7 @@ fn transcribe_stream(
             }
             Err(e) => return Err(format!("format read: {e}")),
         };
-        if packet.track_id() != track_id {
+        if packet.track_id != track_id {
             continue;
         }
         let decoded = match decoder.decode(&packet) {
@@ -249,12 +257,12 @@ fn transcribe_stream(
             }
             Err(e) => return Err(format!("decode: {e}")),
         };
-        let spec = *decoded.spec();
-        let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
-        buf.copy_interleaved_ref(decoded);
-        let channels = spec.channels.count().max(1);
-        let mut mono: Vec<f32> = Vec::with_capacity(buf.samples().len() / channels);
-        for frame in buf.samples().chunks(channels) {
+        let spec = decoded.spec();
+        let mut interleaved: Vec<f32> = Vec::new();
+        decoded.copy_to_vec_interleaved(&mut interleaved);
+        let channels = spec.channels().count().max(1);
+        let mut mono: Vec<f32> = Vec::with_capacity(interleaved.len() / channels);
+        for frame in interleaved.chunks(channels) {
             mono.push(frame.iter().sum::<f32>() / channels as f32);
         }
         let mut resampled = Vec::new();
@@ -287,7 +295,7 @@ fn transcribe_stream(
     )
 }
 
-fn media_source(path: &Path) -> Result<MediaSourceStream, String> {
+fn media_source(path: &Path) -> Result<MediaSourceStream<'_>, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     Ok(MediaSourceStream::new(Box::new(file), Default::default()))
 }

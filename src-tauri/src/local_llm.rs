@@ -344,7 +344,11 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 fn set_progress(app: &tauri::AppHandle, id: &str, done: u64, total: u64) {
@@ -386,15 +390,18 @@ fn download(
     }
     let partial = dest.with_extension("partial");
     let mut file = File::create(&partial).map_err(|e| format!("create partial: {e}"))?;
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(30))
-        .timeout_read(Duration::from_secs(120))
-        .build();
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(30)))
+            .timeout_per_read(Some(Duration::from_secs(120)))
+            .build(),
+    );
     let resp = agent
         .get(url)
         .call()
         .map_err(|e| format!("download {id}: {e}"))?;
-    let mut reader = resp.into_reader();
+    use std::io::Read as _;
+    let mut reader = resp.into_body().into_reader();
     let mut buf = [0u8; 128 * 1024];
     let mut written = 0u64;
     let mut next = 2_000_000u64;
@@ -818,12 +825,17 @@ pub fn stop_local_llm(app: tauri::AppHandle, window: tauri::Window) -> Result<()
 
 fn server_model_id(port: u16, api_key: &str) -> Option<String> {
     let url = format!("http://127.0.0.1:{port}/v1/models");
-    let resp = ureq::get(&url)
-        .set("Authorization", &format!("Bearer {api_key}"))
-        .timeout(Duration::from_secs(3))
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(3)))
+            .build(),
+    );
+    let mut resp = agent
+        .get(&url)
+        .header("Authorization", &format!("Bearer {api_key}"))
         .call()
         .ok()?;
-    let raw = resp.into_string().ok()?;
+    let raw = resp.body_mut().read_to_string().ok()?;
     let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
     value["data"][0]["id"].as_str().map(str::to_string)
 }
@@ -954,9 +966,14 @@ fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
             }
             return Err(format!("llama-server exited with {status}"));
         }
-        let health = ureq::get(&format!("http://127.0.0.1:{port}/health"))
-            .set("Authorization", &format!("Bearer {api_key}"))
-            .timeout(Duration::from_secs(2))
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(2)))
+                .build(),
+        );
+        let health = agent
+            .get(&format!("http://127.0.0.1:{port}/health"))
+            .header("Authorization", &format!("Bearer {api_key}"))
             .call();
         if health.is_ok() {
             break;

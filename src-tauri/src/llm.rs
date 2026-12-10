@@ -137,48 +137,27 @@ fn request(
         })
     };
 
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout(timeout)
-        .build();
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .max_redirects(0)
+            .timeout_per_call(Some(timeout))
+            .http_status_as_error(false)
+            .build(),
+    );
     let mut req = agent.post(&target.url);
-    req = req.set("Content-Type", "application/json");
+    req = req.header("Content-Type", "application/json");
     if is_anthropic {
-        req = req.set("anthropic-version", "2023-06-01");
+        req = req.header("anthropic-version", "2023-06-01");
         if let Some(key) = target.key.as_deref() {
-            req = req.set("x-api-key", key);
+            req = req.header("x-api-key", key);
         }
     } else if let Some(key) = target.key.as_deref() {
-        req = req.set("Authorization", &format!("Bearer {key}"));
+        req = req.header("Authorization", &format!("Bearer {key}"));
     }
 
-    let resp = match req.send_string(&body.to_string()) {
-        Ok(resp) if (300..400).contains(&resp.status()) => {
-            return Err(LlmError::Transient(
-                "LLM endpoint redirects are not allowed".into(),
-            ));
-        }
+    let mut resp = match req.send(&body.to_string()) {
         Ok(resp) => resp,
-        Err(ureq::Error::Status(code, resp)) => {
-            let detail = resp.into_string().unwrap_or_default();
-            let detail = detail.trim();
-            let detail = detail.chars().take(300).collect::<String>();
-            let msg = format!(
-                "{} ответил HTTP {code}{}",
-                target.provider,
-                if detail.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {detail}")
-                }
-            );
-            return if code == 429 || code >= 500 {
-                Err(LlmError::Transient(msg))
-            } else {
-                Err(LlmError::Rejected(msg))
-            };
-        }
-        Err(ureq::Error::Transport(e)) => {
+        Err(e) => {
             return Err(LlmError::Transient(format!(
                 "{} недоступен: {e}",
                 target.provider
@@ -186,9 +165,35 @@ fn request(
         }
     };
 
+    let status = resp.status().as_u16();
+    if (300..400).contains(&status) {
+        return Err(LlmError::Transient(
+            "LLM endpoint redirects are not allowed".into(),
+        ));
+    }
+
     let raw = resp
-        .into_string()
+        .body_mut()
+        .read_to_string()
         .map_err(|e| LlmError::Transient(format!("{}: ответ: {e}", target.provider)))?;
+    if !(200..300).contains(&status) {
+        let detail = raw.trim();
+        let detail = detail.chars().take(300).collect::<String>();
+        let msg = format!(
+            "{} ответил HTTP {status}{}",
+            target.provider,
+            if detail.is_empty() {
+                String::new()
+            } else {
+                format!(": {detail}")
+            }
+        );
+        return if status == 429 || status >= 500 {
+            Err(LlmError::Transient(msg))
+        } else {
+            Err(LlmError::Rejected(msg))
+        };
+    }
     let v: serde_json::Value = serde_json::from_str(&raw)
         .map_err(|e| LlmError::Transient(format!("{}: некорректный JSON: {e}", target.provider)))?;
 
