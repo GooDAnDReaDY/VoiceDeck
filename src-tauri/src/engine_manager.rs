@@ -1190,11 +1190,7 @@ pub(crate) fn stream_begin(
                     ensure_model(app, mgr, p.clone())?;
                     p
                 }
-                _ => {
-                    return Err(
-                        "no model loaded - load a model first".to_string(),
-                    )
-                }
+                _ => return Err("no model loaded - load a model first".to_string()),
             }
         }
     };

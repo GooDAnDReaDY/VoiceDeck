@@ -2,6 +2,7 @@
 name = "translate-worker"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 
 # This is a standalone helper binary, not a member of the main Tauri crate.
 [workspace]

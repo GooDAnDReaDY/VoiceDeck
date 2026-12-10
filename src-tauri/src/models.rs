@@ -7,10 +7,10 @@
 //! curated WER estimates.
 
 use std::path::PathBuf;
-use ureq::ResponseExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use ureq::ResponseExt;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -490,6 +490,8 @@ fn local_models(app: &tauri::AppHandle) -> Vec<PathBuf> {
 }
 
 /// Hardware-aware catalog recommendations for the user's language.
+type RankedEntry<'a> = ((i32, i64, i32, i64), f64, &'a CatalogModel);
+
 #[derive(serde::Serialize)]
 pub struct RecommendedModel {
     pub id: String,
@@ -503,7 +505,7 @@ pub struct RecommendedModel {
 #[tauri::command]
 pub fn recommend_models(app: tauri::AppHandle) -> Result<Vec<RecommendedModel>, String> {
     crate::init_backends_safe();
-    let mi = crate::app_commands::machine_info(app.clone());
+    let mi = crate::app_commands::machine_info();
     let s = crate::settings::load(&app);
     let lang = s
         .model_language
@@ -519,7 +521,7 @@ pub fn recommend_models(app: tauri::AppHandle) -> Result<Vec<RecommendedModel>, 
         .unwrap_or(0);
     let disk = mi.disk_free_bytes.unwrap_or(u64::MAX);
     let ram = mi.total_ram_bytes.unwrap_or(u64::MAX);
-    let mut ranked: Vec<((i32, i64, i32, i64), f64, &CatalogModel)> = catalog()
+    let mut ranked: Vec<RankedEntry> = catalog()
         .models
         .iter()
         .filter(|m| m.file.size > 0)
@@ -528,7 +530,11 @@ pub fn recommend_models(app: tauri::AppHandle) -> Result<Vec<RecommendedModel>, 
             let size_gb = m.file.size as f64 / 1_073_741_824.0;
             let vram_gb = vram as f64 / 1_073_741_824.0;
             let vram_fit = if vram_gb > 0.0 {
-                if size_gb <= vram_gb { 1.0 } else { 0.0 }
+                if size_gb <= vram_gb {
+                    1.0
+                } else {
+                    0.0
+                }
             } else {
                 1.0
             };
@@ -536,8 +542,7 @@ pub fn recommend_models(app: tauri::AppHandle) -> Result<Vec<RecommendedModel>, 
         })
         .collect();
     ranked.sort_by(|a, b| {
-        b.0
-            .cmp(&a.0)
+        b.0.cmp(&a.0)
             .then(b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
     });
     let mut out = Vec::new();
@@ -890,7 +895,11 @@ pub fn download_model(
 fn header_total(resp: &ureq::http::Response<ureq::Body>, status: u16) -> Option<u64> {
     if status == 206 {
         // Content-Range: bytes 100-999/1000
-        if let Some(range) = resp.headers().get("Content-Range").and_then(|v| v.to_str().ok()) {
+        if let Some(range) = resp
+            .headers()
+            .get("Content-Range")
+            .and_then(|v| v.to_str().ok())
+        {
             if let Some(total) = range.rsplit('/').next() {
                 if let Ok(n) = total.trim().parse::<u64>() {
                     return Some(n);

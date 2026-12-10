@@ -206,63 +206,63 @@ fn platform_pause() -> Vec<String> {
     use zbus::{Connection, Proxy};
 
     zbus::block_on(async {
-    let mut paused = Vec::new();
-    let conn = match Connection::session().await {
-        Ok(conn) => conn,
-        Err(e) => {
-            log::debug!("media pause: session bus unavailable: {e}");
-            return paused;
-        }
-    };
-    let dbus = match DBusProxy::new(&conn).await {
-        Ok(dbus) => dbus,
-        Err(e) => {
-            log::debug!("media pause: DBus proxy failed: {e}");
-            return paused;
-        }
-    };
-    let names = match dbus.list_names().await {
-        Ok(names) => names,
-        Err(e) => {
-            log::debug!("media pause: cannot list bus names: {e}");
-            return paused;
-        }
-    };
-    for owner in names {
-        let name = owner.to_string();
-        if !name.starts_with("org.mpris.MediaPlayer2.") {
-            continue;
-        }
-        let proxy = match Proxy::new(
-            &conn,
-            name.as_str(),
-            "/org/mpris/MediaPlayer2",
-            "org.mpris.MediaPlayer2.Player",
-        )
-        .await
-        {
-            Ok(proxy) => proxy,
+        let mut paused = Vec::new();
+        let conn = match Connection::session().await {
+            Ok(conn) => conn,
             Err(e) => {
-                log::debug!("media pause: proxy for {name} failed: {e}");
-                continue;
+                log::debug!("media pause: session bus unavailable: {e}");
+                return paused;
             }
         };
-        let status: String = match proxy.get_property("PlaybackStatus").await {
-            Ok(status) => status,
+        let dbus = match DBusProxy::new(&conn).await {
+            Ok(dbus) => dbus,
             Err(e) => {
-                log::debug!("media pause: {name} status failed: {e}");
-                continue;
+                log::debug!("media pause: DBus proxy failed: {e}");
+                return paused;
             }
         };
-        if status != "Playing" {
-            continue;
+        let names = match dbus.list_names().await {
+            Ok(names) => names,
+            Err(e) => {
+                log::debug!("media pause: cannot list bus names: {e}");
+                return paused;
+            }
+        };
+        for owner in names {
+            let name = owner.to_string();
+            if !name.starts_with("org.mpris.MediaPlayer2.") {
+                continue;
+            }
+            let proxy = match Proxy::new(
+                &conn,
+                name.as_str(),
+                "/org/mpris/MediaPlayer2",
+                "org.mpris.MediaPlayer2.Player",
+            )
+            .await
+            {
+                Ok(proxy) => proxy,
+                Err(e) => {
+                    log::debug!("media pause: proxy for {name} failed: {e}");
+                    continue;
+                }
+            };
+            let status: String = match proxy.get_property("PlaybackStatus").await {
+                Ok(status) => status,
+                Err(e) => {
+                    log::debug!("media pause: {name} status failed: {e}");
+                    continue;
+                }
+            };
+            if status != "Playing" {
+                continue;
+            }
+            match proxy.call::<_, _, ()>("Pause", &()).await {
+                Ok(()) => paused.push(name.clone()),
+                Err(e) => log::warn!("media pause: {name} pause failed: {e}"),
+            }
         }
-        match proxy.call::<_, _, ()>("Pause", &()).await {
-            Ok(()) => paused.push(name.clone()),
-            Err(e) => log::warn!("media pause: {name} pause failed: {e}"),
-        }
-    }
-    paused
+        paused
     })
 }
 
@@ -274,42 +274,42 @@ fn platform_resume(ids: &[String]) {
         return;
     }
     zbus::block_on(async {
-    let conn = match Connection::session().await {
-        Ok(conn) => conn,
-        Err(e) => {
-            log::debug!("media resume: session bus unavailable: {e}");
-            return;
-        }
-    };
-    for name in ids {
-        let proxy = match Proxy::new(
-            &conn,
-            name.as_str(),
-            "/org/mpris/MediaPlayer2",
-            "org.mpris.MediaPlayer2.Player",
-        )
-        .await
-        {
-            Ok(proxy) => proxy,
+        let conn = match Connection::session().await {
+            Ok(conn) => conn,
             Err(e) => {
-                log::debug!("media resume: proxy for {name} failed: {e}");
-                continue;
+                log::debug!("media resume: session bus unavailable: {e}");
+                return;
             }
         };
-        let status: String = match proxy.get_property("PlaybackStatus").await {
-            Ok(status) => status,
-            Err(e) => {
-                log::debug!("media resume: {name} status failed: {e}");
+        for name in ids {
+            let proxy = match Proxy::new(
+                &conn,
+                name.as_str(),
+                "/org/mpris/MediaPlayer2",
+                "org.mpris.MediaPlayer2.Player",
+            )
+            .await
+            {
+                Ok(proxy) => proxy,
+                Err(e) => {
+                    log::debug!("media resume: proxy for {name} failed: {e}");
+                    continue;
+                }
+            };
+            let status: String = match proxy.get_property("PlaybackStatus").await {
+                Ok(status) => status,
+                Err(e) => {
+                    log::debug!("media resume: {name} status failed: {e}");
+                    continue;
+                }
+            };
+            if status != "Paused" {
                 continue;
             }
-        };
-        if status != "Paused" {
-            continue;
+            if let Err(e) = proxy.call::<_, _, ()>("Play", &()).await {
+                log::warn!("media resume: {name} play failed: {e}");
+            }
         }
-        if let Err(e) = proxy.call::<_, _, ()>("Play", &()).await {
-            log::warn!("media resume: {name} play failed: {e}");
-        }
-    }
     })
 }
 

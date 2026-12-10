@@ -1,0 +1,51 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [rust, javascript-typescript]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@61cd654b0ac758aa1152c5dc14394473d3a4dce9 # v3
+        with:
+          languages: ${{ matrix.language }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.language == 'rust'
+        with:
+          node-version: 22
+          cache: npm
+      - name: Tauri Linux dependencies
+        if: matrix.language == 'rust'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang build-essential \
+            libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libasound2-dev
+      - name: Prepare frontend for autobuild
+        if: matrix.language == 'rust'
+        run: |
+          npm ci
+          npm run build
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@61cd654b0ac758aa1152c5dc14394473d3a4dce9 # v3
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@61cd654b0ac758aa1152c5dc14394473d3a4dce9 # v3
+        with:
+          category: "/language:${{ matrix.language }}"
