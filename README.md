@@ -1,82 +1,25 @@
 # VoiceDeck
 
-[![CI](https://github.com/goodandready/voicedeck/actions/workflows/ci.yml/badge.svg)](https://github.com/goodandready/voicedeck/actions/workflows/ci.yml)
+[![CI](https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml/badge.svg)](https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml)
 
-Local-first voice-to-text for Windows and Linux. Press a hotkey, speak, and
-VoiceDeck transcribes on your machine and inserts the text at the cursor in
-whatever application has focus.
+![VoiceDeck Studio — Command Deck (EN)](.github/assets/voicedeck-ui-showcase-en.png)
 
-Speech recognition and optional local translation run offline. Text leaves the
-machine only when you explicitly configure a remote LLM provider or a sync
-relay. There are no accounts, telemetry or cloud dependencies.
+VoiceDeck is a local-first voice-to-text desktop application for Windows and Linux. Press or hold a global shortcut, dictate from your microphone or capture system audio, and VoiceDeck transcribes speech on your machine and inserts text at the cursor in the active application. By default, audio and transcripts stay local, with no user accounts and no telemetry.
 
-> **Status:** early development (`0.1.x`). Windows is the primary platform;
-> Linux X11 is a working preview and Wayland support depends on the compositor.
-> macOS is planned but not released. Builds are currently unsigned, so
-> SmartScreen may warn on Windows.
+Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml), release 0.2.0 ships after five security-hardening updates covering IPC permissions, runtime checksum verification, and signed update manifests. Windows is the primary platform, Linux X11 is a working preview, Wayland depends on compositor key bindings (`voicedeck --toggle`, `--record-start/--record-stop`), and macOS builds are not currently released. Windows installers are unsigned, so SmartScreen may display a warning.
 
-## Download
-
-Grab the latest build from [Releases](https://github.com/goodandready/voicedeck/releases/latest).
-
-- **Windows:** `VoiceDeck_<version>_x64-setup.exe` — per-user install, no
-  administrator rights required.
-- **Linux:** `.deb` for Debian/Ubuntu, or the portable `.AppImage`.
-
-The first launch downloads the selected speech model. Models are large; the app
-shows progress and verifies model files before use.
-
-## What it does
-
-- **Dictation at the cursor.** Push-to-talk, toggle and hold-or-toggle global
-  hotkeys; reliable paste with clipboard restore/leave modes and a typing
-  fallback for non-text clipboards.
-- **Microphone and system audio.** Select input/output devices, prioritize
-  fallback microphones with hot-plug recovery, pause playing media during
-  dictation, capture loopback audio, mute the default output during dictation,
-  and use optional start/stop cues.
-- **Local models with guidance.** A catalog of 79 entries (78 ASR models plus a language detector) with size,
-  language scores and capability badges. Models can be filtered by language and
-  by live-streaming support; custom GGUF models can be added by URL.
-- **Live streaming where supported.** Parakeet, Moonshine Streaming, Nemotron
-  and Voxtral Realtime models stream committed and tentative text into the
-  recording island. Batch-only models use fast phrase segmentation.
-- **Long-form transcription.** VAD-aware chunking with configurable overlap,
-  duplicate-word stitching and streaming file decode.
-- **Translation.** Whisper-to-English, optional local OPUS-MT / M2M100 / NLLB
-  components, or any target language through a local/remote LLM.
-- **Post-processing and assistant.** Provider presets for OpenAI-compatible
-  APIs and Anthropic Messages, per-provider keys and models, a prompt library,
-  and a second hotkey to force cleanup. A managed local LLM runtime with five
-  curated models is available in Components; an opt-in online fallback handles
-  transient local failures.
-- **External hook.** Pipe the final text through your own command as JSON on
-  stdin and read replacement JSON on stdout.
-- **History and privacy.** Searchable transcript history with recordings and
-  retention controls; credentials live in the OS credential store.
-- **Seven UI languages.** EN, RU, DE, ES, FR, ZH and JA, following the system
-  locale by default.
-
-## Privacy
-
-- Audio and transcripts stay on the machine by default.
-- Remote post-processing and remote translation are disabled until you
-  configure a provider and opt in.
-- API keys are stored in Windows Credential Manager or the Linux Secret Service,
-  not in `settings.json`.
-- LAN sync is opt-in and has no public relay configured by default. The relay
-  receives an opaque lookup id and an AES-256-GCM container, not the pairing
-  code or plaintext settings.
-- No analytics, crash reporting or background telemetry.
+- 79 catalog entries (78 ASR models plus VoxLingua107 language detection) with language quality ratings, Live / translate / language ID badges, and custom GGUF URL import with optional SHA-256 verification
+- Native live streaming for supported models (Parakeet streaming variants, Moonshine Streaming, Nemotron, Voxtral Realtime) with phrase segmentation fallback for all other models
+- Microphone and system audio capture (WASAPI loopback / PipeWire monitor) with auto-restored mute, automatic media pause during dictation, start/stop cues, and Silero VAD long-form chunking
+- Built-in translation and assistant: local OPUS-MT, M2M100, and NLLB workers, five curated local llama.cpp models on a bearer-authenticated loopback server (`--no-webui`), plus opt-in Anthropic/OpenAI-compatible post-processing and a second cleanup shortcut
+- Searchable history (2000 entries by default, configurable or unlimited, WAV audio, favorites, Markdown/JSON/TXT export), external JSON stdin/stdout hook, CLI control, and PowerToys Run (`vd`) plugin
+- Opt-in AES-256-GCM LAN settings sync by pairing code, signed background auto-updates with downgrade protection, OS credential-store secrets, and seven UI languages (EN, RU, DE, ES, FR, ZH, JA)
 
 ## Install
 
 ### Windows
 
-Run the per-user installer and launch VoiceDeck from the Start menu. The app
-lives in `%LOCALAPPDATA%\VoiceDeck`; settings and history live in the Tauri
-app-data directory. WebView2 is required and is present on current Windows
-10/11 systems.
+Run the per-user installer and launch VoiceDeck from the Start menu. The app lives in `%LOCALAPPDATA%\VoiceDeck`; settings and history live in the Tauri app-data directory. WebView2 is required and is present on current Windows 10/11 systems.
 
 ### Linux
 
@@ -102,68 +45,44 @@ sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 \
   libayatana-appindicator3-1 libasound2
 ```
 
-For X11 cursor paste install `xdotool` and `xclip` or `xsel`. For Wayland
-install `wtype` and `wl-clipboard`; compositors usually reserve global
-shortcuts, so bind `voicedeck --record-start` to the key press and
-`voicedeck --record-stop` to the release (or use `voicedeck --toggle`). The
-optional state file for Waybar/Polybar defaults to
-`$XDG_RUNTIME_DIR/voicedeck/status.json`. System audio uses `parec` from
-`pulseaudio-utils` (PipeWire/PulseAudio).
+For X11 cursor paste install `xdotool` and `xclip` or `xsel`. For Wayland install `wtype` and `wl-clipboard`; compositors usually reserve global shortcuts, so bind `voicedeck --toggle` to the key press and `voicedeck --record-stop` to the release (or use `voicedeck --toggle`). System audio uses `parec` from `pulseaudio-utils` (PipeWire/PulseAudio).
 
-## Build from source
+## Privacy
 
-Prerequisites: Node.js 22+, Rust stable, and the Tauri 2 system dependencies.
+- Audio and transcripts stay on the machine by default.
+- Remote post-processing and remote translation are disabled until you configure a provider and opt in.
+- API keys are stored in Windows Credential Manager or the Linux Secret Service, not in `settings.json`.
+- LAN sync is opt-in and has no public relay configured by default. The relay receives an opaque lookup id and an AES-256-GCM container, not the pairing code or plaintext settings.
+- No analytics, crash reporting or background telemetry.
 
-```bash
-npm ci
-npm run build
-npm run tauri dev      # development
-npm run tauri build    # release bundle for the current platform
-```
+## Function → benefit
 
-Linux additionally needs:
-
-```bash
-sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev \
-  libayatana-appindicator3-dev librsvg2-dev libasound2-dev
-```
-
-GPU builds are optional and platform-specific: enable the `vulkan` or `cuda`
-Cargo features and provide the corresponding SDK/toolkit. CPU builds remain the
-default and work everywhere. Release packaging, updater signatures and the
-sanitized public tree are described in
-[`.github/workflows/release.yml`](.github/workflows/release.yml).
-
-## Architecture
-
-- `src-tauri/` — Rust core: audio capture, VAD, model manager, worker process,
-  paste/clipboard, history, settings, translation and sync.
-- `src/` — React 18 + TypeScript + Tailwind UI: tray flyout, Studio window,
-  recording island and translation window.
-- The ASR engine runs in a separate worker process (`voicedeck --worker`) over
-  a local JSON/binary pipe; the UI never loads model code.
-- Data lives in `history.jsonl` and `recordings/`; settings use atomic writes.
+| Function | What it gives you |
+|---|---|
+| Local recognition on transcribe.cpp (ggml) | Speech and text stay on your computer by default, no mandatory cloud accounts |
+| Catalog of 79 entries + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
+| Native live streaming (7 models) + phrase segmentation | Tentative text appears during dictation where the model supports it, other models return finished phrases |
+| Microphone and system audio capture + media pause and mute | Dictate notes or transcribe audio from a window without interrupting background music or video |
+| Silero VAD and long-form chunking with overlap | Long recordings and audio files are split at pauses without losing words at fragment boundaries |
+| History (2000 entries / unlimited) and MD/JSON/TXT export | Search past dictations, replay WAV audio, mark favourites, export your archive in the format you need |
+| Local OPUS-MT / M2M100 / NLLB and llama.cpp assistant | Local translation and editing run on a loopback server with a bearer token and no web interface |
+| LLM post-processing (opt-in) + second hotkey + JSON hook | Run text through an LLM preset with a second hotkey, or plug in your own post-processing script |
+| PowerToys Run (`vd`), CLI commands, LAN sync (AES-256-GCM) | Fast keyboard control, plus encrypted settings transfer between your own machines by pairing code |
 
 ## Model licenses
 
-VoiceDeck does not bundle speech-model weights. Models are downloaded from the
-URLs in the catalog and may carry their own licenses — check the upstream
-repository before use. See [THIRD_PARTY.md](THIRD_PARTY.md) for the inventory,
-including GigaAM, NVIDIA Parakeet, OPUS-MT, M2M100 and NLLB terms.
-
-## PowerToys Run
-
-Windows users can control VoiceDeck from PowerToys Run with the `vd` plugin:
-status, start/stop/cancel, history, models, language and custom words. See
-[`integrations/powertoys`](integrations/powertoys/README.md).
+VoiceDeck does not bundle speech-model weights. Models are downloaded from the URLs in the catalog and may carry their own licenses — check the upstream repository before use. See [THIRD_PARTY.md](THIRD_PARTY.md) for the full inventory.
 
 ## Contributing
 
-Bug reports and focused pull requests are welcome. Read
-[CONTRIBUTING.md](CONTRIBUTING.md) first. For security issues use the private
-advisory flow in [SECURITY.md](SECURITY.md), not a public issue.
+⭐ If VoiceDeck saves you time, please star the repository — stars directly motivate the author to keep developing the project.
+
+Found a bug or missing a feature? Open an issue. Pull requests with new features are very welcome — they make the project grow faster.
+
+Contributions of any size are welcome: code, documentation, translations, testing, ideas. Feedback shapes the roadmap. Share VoiceDeck with someone who works by voice.
+
+For security issues use the private advisory flow in [SECURITY.md](SECURITY.md), not a public issue.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Third-party components are listed in
-[THIRD_PARTY.md](THIRD_PARTY.md).
+MIT — see [LICENSE](LICENSE). Third-party components are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
