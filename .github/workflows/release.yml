@@ -138,7 +138,14 @@ jobs:
           Push-Location "src-tauri\installer"
           try {
             $exe = (Resolve-Path "..\target\release\voicedeck.exe").Path
-            & $makensis -V2 -DVERSION=$env:VERSION -DBINARY=$exe -DDLL_DIR=$env:VD_DLL_DIR voicedeck.nsi
+            # Quoted tokens: pwsh expands variables reliably inside double
+            # quotes; bare -DNAME=$var tokens reach makensis unexpanded.
+            $defines = @(
+              "-DVERSION=$env:VERSION",
+              "-DBINARY=$exe",
+              "-DDLL_DIR=$env:VD_DLL_DIR"
+            )
+            & $makensis -V2 @defines voicedeck.nsi
           } finally {
             Pop-Location
           }
@@ -226,7 +233,7 @@ jobs:
           set -euo pipefail
           mkdir -p release-assets
           find src-tauri/target/release/bundle -type f \
-            \( -name '*.deb' -o -name '*.AppImage' \) \
+            \( -name 'VoiceDeck_*.deb' -o -name 'VoiceDeck_*.AppImage' \) \
             -exec cp {} release-assets/ \;
           test -n "$(find release-assets -name '*.AppImage' -print -quit)"
           test -n "$(find release-assets -name '*.deb' -print -quit)"
