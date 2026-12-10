@@ -311,6 +311,8 @@
     "allLanguages": "All languages",
     "languageHint": "Sorted by accuracy for this language; top models are marked.",
     "recommendedFor": "Recommended for {{lang}}",
+    "heavyRam": "Heavy for this RAM",
+    "recommendedTitle": "Recommended for your machine",
     "notRatedFor": "Not rated for {{lang}}",
     "customRisk": "Only download GGUF files from sources you trust. Without a SHA-256, the file is not verified before the native engine loads it."
   },

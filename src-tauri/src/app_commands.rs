@@ -719,6 +719,110 @@ fn read_log_tail(path: &std::path::Path, max_bytes: u64) -> Result<String, Strin
     Ok(tail.into_iter().rev().collect::<Vec<_>>().join("\n"))
 }
 
+/// Total physical RAM, when the OS reports it. Used by the model
+/// recommendation heuristics in the Studio model list.
+#[cfg(windows)]
+fn total_ram_bytes() -> Option<u64> {
+    use windows::Win32::System::SystemInformation::{
+        GlobalMemoryStatusEx, MEMORYSTATUSEX,
+    };
+    unsafe {
+        let mut ms = MEMORYSTATUSEX::default();
+        ms.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if GlobalMemoryStatusEx(&mut ms).is_ok() {
+            return Some(ms.ullTotalPhys);
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn total_ram_bytes() -> Option<u64> {
+    let s = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = s.lines().find(|l| l.starts_with("MemTotal:"))?;
+    let kb: u64 = line["MemTotal:".len()..]
+        .trim()
+        .trim_end_matches(" kB")
+        .replace(' ', "")
+        .parse()
+        .ok()?;
+    Some(kb * 1024)
+}
+
+#[derive(serde::Serialize)]
+pub struct GpuInfo {
+    pub name: String,
+    pub kind: String,
+    pub vram_total_bytes: u64,
+    pub vram_free_bytes: u64,
+}
+
+#[derive(serde::Serialize)]
+pub struct MachineInfo {
+    pub total_ram_bytes: Option<u64>,
+    pub cpu_cores: Option<usize>,
+    pub disk_free_bytes: Option<u64>,
+    pub gpus: Vec<GpuInfo>,
+}
+
+fn disk_free_bytes(path: &std::path::Path) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut free_to_caller = 0u64;
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                PCWSTR::from_raw(wide.as_ptr()),
+                None,
+                None,
+                Some(&mut free_to_caller),
+            )
+        };
+        ok.ok().map(|_| free_to_caller)
+    }
+    #[cfg(not(windows))]
+    {
+        use std::ffi::CString;
+        let c = CString::new(path.to_string_lossy().as_bytes()).ok()?;
+        let mut vfs: libc::statvfs = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::statvfs(c.as_ptr(), &mut vfs) };
+        if rc == 0 {
+            Some(vfs.f_bavail as u64 * vfs.f_frsize as u64)
+        } else {
+            None
+        }
+    }
+}
+
+#[tauri::command]
+pub fn machine_info(app: tauri::AppHandle) -> MachineInfo {
+    crate::init_backends_safe();
+    let gpus: Vec<GpuInfo> = transcribe_cpp::devices()
+        .into_iter()
+        .filter(|d| matches!(d.kind.as_str(), "cuda" | "vulkan" | "metal" | "rocm"))
+        .map(|d| GpuInfo {
+            name: d.description.clone(),
+            kind: d.kind.clone(),
+            vram_total_bytes: d.memory_total,
+            vram_free_bytes: d.memory_free,
+        })
+        .collect();
+    let disk_free = crate::paths::voicedeck_dir().and_then(|dir| disk_free_bytes(&dir));
+    MachineInfo {
+        total_ram_bytes: total_ram_bytes(),
+        cpu_cores: std::thread::available_parallelism().ok().map(|n| n.get()),
+        disk_free_bytes: disk_free,
+        gpus,
+    }
+}
+
 #[tauri::command]
 pub fn get_diagnostics(
     app: tauri::AppHandle,

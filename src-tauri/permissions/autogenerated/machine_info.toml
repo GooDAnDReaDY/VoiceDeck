@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-machine-info"
+description = "Enables the machine_info command without any pre-configured scope."
+commands.allow = ["machine_info"]
+
+[[permission]]
+identifier = "deny-machine-info"
+description = "Denies the machine_info command without any pre-configured scope."
+commands.deny = ["machine_info"]

@@ -10,6 +10,23 @@ maintained in English and Russian; the public history starts at 0.2.0.
 
 **English**
 
+### Added
+
+- Per-app post-processing styles surfaced end-to-end: the Studio App
+  modes editor assigns inherit/off/built-in/custom prompts per
+  application (the engine already applied them; the docs and this
+  changelog now highlight the feature).
+- New built-in post-processing provider "VoiceDeck (built-in
+  llama.cpp)": cleanup, summaries and assistant actions run through
+  the llama.cpp server installed from Components — local one-click
+  cleanup without API keys. The server auto-starts with the app when
+  this provider is selected.
+- Model recommendations account for total system RAM: models too
+  large for the machine are demoted and flagged "heavy for this RAM"
+  in the Studio model list.
+- The default cleanup prompt formats numbers as digits, uses long
+  dashes in ranges, and renders enumerations as lists.
+
 ### Fixed
 
 - Dictation no longer fails with "no model loaded" after the engine's
@@ -19,6 +36,23 @@ maintained in English and Russian; the public history starts at 0.2.0.
   across idle periods, worker restarts, and updates.
 
 **Русский**
+
+### Добавлено
+
+- Стили постобработки по приложениям доведены до конца: редактор
+  App modes в Studio назначает inherit/off/встроенный/свой промпт
+  для каждого приложения (движок применял их и раньше; теперь это
+  подсвечено в документации и ченджлоге).
+- Новый встроенный провайдер постобработки «VoiceDeck (built-in
+  llama.cpp)»: очистка, конспекты и ассистент идут через llama.cpp
+  сервер из «Компонентов» — локальная очистка в один клик без
+  API-ключей. Сервер автостартует вместе с приложением при выборе
+  этого провайдера.
+- Рекомендации моделей учитывают общий объём ОЗУ: слишком крупные
+  модели понижаются и помечаются «Требует много ОЗУ» в списке
+  моделей Studio.
+- Базовый промпт очистки: числа — цифрами, длинное тире в
+  диапазонах, перечисления — списком.
 
 ### Исправлено
 

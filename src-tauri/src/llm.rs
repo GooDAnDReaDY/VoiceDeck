@@ -64,6 +64,18 @@ fn primary(s: &Settings) -> Target {
         .postprocess_provider
         .clone()
         .unwrap_or_else(|| "custom".into());
+    if provider == "voicedeck-local" {
+        // The built-in llama.cpp server binds an ephemeral port with an
+        // in-memory bearer key; resolve both from the live manager.
+        if let Some((endpoint, key)) = crate::local_llm::live_server() {
+            let model = s
+                .postprocess_model
+                .clone()
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or_else(|| "auto".into());
+            return target(provider, endpoint, model, Some(key));
+        }
+    }
     let p = crate::postprocess::preset(&provider);
     let url = s
         .postprocess_url
@@ -87,6 +99,17 @@ fn fallback(s: &Settings, primary: &Target) -> Option<Target> {
         .llm_fallback_provider
         .clone()
         .filter(|p| !p.trim().is_empty())?;
+    if provider == "voicedeck-local" {
+        if let Some((endpoint, key)) = crate::local_llm::live_server() {
+            let model = s
+                .llm_fallback_model
+                .clone()
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or_else(|| "auto".into());
+            return Some(target(provider, endpoint, model, Some(key)));
+        }
+        return None;
+    }
     let p = crate::postprocess::preset(&provider);
     let url = s
         .llm_fallback_url

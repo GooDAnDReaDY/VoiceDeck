@@ -114,6 +114,50 @@ const MODELS: &[ModelDef] = &[
         filename: "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
     },
     ModelDef {
+        id: "qwen3-1.7b",
+        name: "Qwen3 1.7B Instruct",
+        description: "Fast Apache-2.0 assistant with solid multilingual cleanup quality.",
+        license: "Apache-2.0",
+        params: "1.7B",
+        size: 1_282_439_584,
+        sha256: "72c5c3cb38fa32d5256e2fe30d03e7a64c6c79e668ad84057e3bd66e250b24fb",
+        url: "https://huggingface.co/bartowski/Qwen_Qwen3-1.7B-GGUF/resolve/dcb19155b962dbb6389f4691a982043a8e651022/Qwen_Qwen3-1.7B-Q4_K_M.gguf",
+        filename: "Qwen_Qwen3-1.7B-Q4_K_M.gguf",
+    },
+    ModelDef {
+        id: "gemma-3-1b",
+        name: "Gemma 3 1B Instruct",
+        description: "Smallest curated model; quick fixes and summaries on modest machines.",
+        license: "Gemma Terms of Use",
+        params: "1B",
+        size: 806_058_240,
+        sha256: "8ccc5cd1f1b3602548715ae25a66ed73fd5dc68a210412eea643eb20eb75a135",
+        url: "https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/f9c28bcd85737ffc5aef028638d3341d49869c27/gemma-3-1b-it-Q4_K_M.gguf",
+        filename: "gemma-3-1b-it-Q4_K_M.gguf",
+    },
+    ModelDef {
+        id: "llama-3.2-1b",
+        name: "Llama 3.2 1B Instruct",
+        description: "Compact English-first assistant for light rewrites.",
+        license: "Llama 3.2",
+        params: "1B",
+        size: 807_694_464,
+        sha256: "6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83",
+        url: "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/067b946cf014b7c697f3654f621d577a3e3afd1c/Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+        filename: "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+    },
+    ModelDef {
+        id: "qwen3-4b",
+        name: "Qwen3 4B Instruct",
+        description: "Strongest Apache-2.0 cleanup quality below the 7B tier; needs more RAM.",
+        license: "Apache-2.0",
+        params: "4B",
+        size: 2_497_280_960,
+        sha256: "fbe1d5edd4ce802ae3ae7c7e4ab7d09789d697fdac1fc7929f8df4ca3c41bae3",
+        url: "https://huggingface.co/bartowski/Qwen_Qwen3-4B-GGUF/resolve/cb76885dc66d50759b207c5a48c4e78dfa00c638/Qwen_Qwen3-4B-Q4_K_M.gguf",
+        filename: "Qwen_Qwen3-4B-Q4_K_M.gguf",
+    },
+    ModelDef {
         id: "qwen2.5-7b",
         name: "Qwen2.5 7B Instruct",
         description: "Best local quality for long rewrites and nuanced summaries; needs more RAM.",
@@ -133,6 +177,21 @@ fn model(id: &str) -> Option<&'static ModelDef> {
 struct LlmChild {
     attempt: u64,
     child: Child,
+}
+
+/// Live endpoint + bearer key of the built-in llama.cpp server. Read by
+/// the built-in post-processing provider (llm.rs); cleared by clear_state.
+pub(crate) static LIVE_SERVER: std::sync::Mutex<Option<(String, String)>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn set_live_server(v: Option<(String, String)>) {
+    if let Ok(mut g) = LIVE_SERVER.lock() {
+        *g = v;
+    }
+}
+
+pub(crate) fn live_server() -> Option<(String, String)> {
+    LIVE_SERVER.lock().ok().and_then(|g| g.clone())
 }
 
 #[derive(Default)]
@@ -589,8 +648,11 @@ pub fn autostart(app: tauri::AppHandle) {
     };
     let url = s.postprocess_url.clone().unwrap_or_default();
     // Shared policy instead of a raw prefix match: it parses the URL and only
-    // accepts real loopback hosts (audit 0.1.113).
-    if !url.starts_with("http://") || !crate::postprocess::endpoint_allows_key(&url) {
+    // accepts real loopback hosts (audit 0.1.113). The built-in provider is
+    // always loopback, so it autostarts without a configured URL.
+    if s.postprocess_provider.as_deref() != Some("voicedeck-local")
+        && (!url.starts_with("http://") || !crate::postprocess::endpoint_allows_key(&url))
+    {
         return;
     }
     std::thread::spawn(move || {
@@ -758,6 +820,7 @@ fn take_child(app: &tauri::AppHandle) -> Option<LlmChild> {
 }
 
 fn clear_state(app: &tauri::AppHandle) {
+    set_live_server(None);
     let mgr = app.state::<LocalLlmManager>();
     if let Ok(mut e) = mgr.endpoint.lock() {
         e.clear();
@@ -991,6 +1054,7 @@ fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
     }
     let model_id = server_model_id(port, &api_key).unwrap_or_else(|| "local".into());
     let endpoint = format!("http://127.0.0.1:{port}/v1/chat/completions");
+    set_live_server(Some((endpoint.clone(), api_key.clone())));
     if let Err(e) = crate::secrets::set_llm_key_for("custom", Some(&api_key)) {
         stop_attempt(app, attempt);
         return Err(format!("could not store the local LLM key: {e}"));

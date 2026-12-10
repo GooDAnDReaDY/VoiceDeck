@@ -489,6 +489,102 @@ fn local_models(app: &tauri::AppHandle) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Hardware-aware catalog recommendations for the user's language.
+#[derive(serde::Serialize)]
+pub struct RecommendedModel {
+    pub id: String,
+    pub name: String,
+    pub family: String,
+    pub size_bytes: u64,
+    pub reason: String,
+    pub installed: bool,
+}
+
+#[tauri::command]
+pub fn recommend_models(app: tauri::AppHandle) -> Result<Vec<RecommendedModel>, String> {
+    crate::init_backends_safe();
+    let mi = crate::app_commands::machine_info(app.clone());
+    let s = crate::settings::load(&app);
+    let lang = s
+        .model_language
+        .clone()
+        .or_else(|| s.dictation_language.clone())
+        .unwrap_or_else(|| "en".into());
+    let dir = models_dir(&app)?;
+    let vram = mi
+        .gpus
+        .iter()
+        .map(|g| g.vram_total_bytes)
+        .max()
+        .unwrap_or(0);
+    let disk = mi.disk_free_bytes.unwrap_or(u64::MAX);
+    let ram = mi.total_ram_bytes.unwrap_or(u64::MAX);
+    let mut ranked: Vec<((i32, i64, i32, i64), f64, &CatalogModel)> = catalog()
+        .models
+        .iter()
+        .filter(|m| m.file.size > 0)
+        .filter_map(|m| {
+            let key = rank(m, Some(&lang), false)?;
+            let size_gb = m.file.size as f64 / 1_073_741_824.0;
+            let vram_gb = vram as f64 / 1_073_741_824.0;
+            let vram_fit = if vram_gb > 0.0 {
+                if size_gb <= vram_gb { 1.0 } else { 0.0 }
+            } else {
+                1.0
+            };
+            Some((key, vram_fit, m))
+        })
+        .collect();
+    ranked.sort_by(|a, b| {
+        b.0
+            .cmp(&a.0)
+            .then(b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    let mut out = Vec::new();
+    for (_, _, m) in ranked {
+        if out.len() >= 6 {
+            break;
+        }
+        let path = dir.join(&m.file.filename);
+        let installed = path.exists();
+        let size_gb = m.file.size as f64 / 1_073_741_824.0;
+        // Hard blocker: the download itself cannot be stored.
+        if !installed && m.file.size > disk {
+            continue;
+        }
+        let ram_gb = ram as f64 / 1_073_741_824.0;
+        let mut notes: Vec<String> = Vec::new();
+        if vram > 0 {
+            let v_gb = vram as f64 / 1_073_741_824.0;
+            if size_gb <= v_gb {
+                notes.push("fits in VRAM".to_string());
+            } else {
+                notes.push("partial CPU offload".to_string());
+            }
+        }
+        if size_gb > ram_gb / 4.0 {
+            notes.push("needs more RAM".to_string());
+        }
+        if !installed && notes.iter().any(|n| n == "needs more RAM") {
+            continue;
+        }
+        let mut reason = model_reason(m, Some(&lang));
+        if !notes.is_empty() {
+            reason.push_str(" · ");
+            reason.push_str(&notes.join(", "));
+        }
+        out.push(RecommendedModel {
+            id: m.id.clone(),
+            name: m.name.clone(),
+            family: m.family.clone(),
+            size_bytes: m.file.size,
+            reason,
+            installed,
+        });
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 pub fn list_models(
     app: tauri::AppHandle,

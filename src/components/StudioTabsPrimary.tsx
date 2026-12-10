@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { Segmented, Switch, WaveMeter } from "./UiControls";
 import { BilingualText } from "./BilingualText";
-import type { HistoryEntry, HistoryStats, StudioTab } from "../types";
+import type { HistoryEntry, HistoryStats, MachineInfo, StudioTab } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
@@ -1039,14 +1039,24 @@ export function ModelsTab({ deck }: { deck: DeckState }) {
     return [...priority, ...[...codes].filter((lang) => !priority.includes(lang)).sort()];
   }, [models, modelLanguage]);
 
+  const [machineInfo, setMachineInfo] = useState<MachineInfo | null>(null);
+  useEffect(() => {
+    invoke<MachineInfo>("machine_info").then(setMachineInfo).catch(() => {});
+  }, []);
+
   const recommendedIds = useMemo(() => {
     if (!modelLanguage) return new Set<string>();
+    const ramBytes = machineInfo?.total_ram_bytes ?? null;
+    const heavy = (size: number) => !!ramBytes && size > ramBytes / 4;
     const scored = models
       .filter((m) => !translateWanted || m.capabilities.translate)
       .filter((m) => !streamingWanted || m.capabilities.streaming)
       .map((m) => ({
         id: m.id,
-        score: m.quality_score?.[modelLanguage],
+        score:
+          typeof m.quality_score?.[modelLanguage] === "number"
+            ? (m.quality_score[modelLanguage] as number) - (heavy(m.size) ? 3 : 0)
+            : undefined,
         size: m.size,
       }))
       .filter((x): x is { id: string; score: number; size: number } => typeof x.score === "number")
@@ -1059,7 +1069,13 @@ export function ModelsTab({ deck }: { deck: DeckState }) {
         .slice(0, 3)
         .map((x) => x.id),
     );
-  }, [models, modelLanguage, translateWanted, streamingWanted]);
+  }, [models, modelLanguage, translateWanted, streamingWanted, machineInfo]);
+
+  const heavyIds = useMemo(() => {
+    const ramBytes = machineInfo?.total_ram_bytes ?? null;
+    if (!ramBytes) return new Set<string>();
+    return new Set(models.filter((m) => m.size > ramBytes / 4).map((m) => m.id));
+  }, [models, machineInfo]);
 
   const needle = query.trim().toLowerCase();
   const visible = useMemo(() => {
@@ -1321,6 +1337,14 @@ export function ModelsTab({ deck }: { deck: DeckState }) {
                     ★ {t("models.recommendedFor", { lang: (modelLanguage || "").toUpperCase() })}
                     {langScore != null ? ` · ${langScore}/10` : ""}
                     {translateWanted ? ` · ${t("models.cap_translate")}` : ""}
+                  </span>
+                )}
+                {heavyIds.has(m.id) && (
+                  <span
+                    className="inline-block px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                    style={{ background: "var(--vd-accent-soft)", color: "var(--vd-accent-text)" }}
+                  >
+                    {t("models.heavyRam")}
                   </span>
                 )}
                 {!modelLanguage && m.recommended_for.includes("ru") && m.family === "gigaam" && (
