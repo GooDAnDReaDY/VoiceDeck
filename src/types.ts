@@ -30,6 +30,10 @@ export interface Capabilities {
   streaming: boolean;
 }
 
+export interface MachineInfo {
+  total_ram_bytes: number | null;
+}
+
 export interface ModelStatus {
   id: string;
   name: string;

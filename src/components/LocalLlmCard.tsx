@@ -3,10 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { Download, Play, Square, Trash2 } from "lucide-react";
-import type { LocalLlmStatus } from "../types";
+import type { LocalLlmStatus, MachineInfo } from "../types";
 
 export function LocalLlmCard() {
   const { t } = useTranslation();
+  const [machine, setMachine] = useState<MachineInfo | null>(null);
   const [status, setStatus] = useState<LocalLlmStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState("");
@@ -16,6 +17,18 @@ export function LocalLlmCard() {
     invoke<LocalLlmStatus>("list_local_llm")
       .then(setStatus)
       .catch(() => {});
+
+  // The built-in llama.cpp server runs on the CPU (-ngl 0), so a model
+  // needs roughly its own size plus working memory to be usable.
+  const ramFits = (sizeBytes: number) => {
+    const ram = machine?.total_ram_bytes ?? null;
+    if (!ram) return null;
+    return ram * 0.7 > sizeBytes * 1.4 + 536870912;
+  };
+
+  useEffect(() => {
+    invoke<MachineInfo>("machine_info").then(setMachine).catch(() => {});
+  }, []);
 
   useEffect(() => {
     refresh();
@@ -117,6 +130,11 @@ export function LocalLlmCard() {
                   <div className="font-semibold flex items-center gap-2">
                     {model.name}
                     {active && <span className="vd-subcard px-2 py-0.5 rounded-full text-[10px]">{t("local_llm.active")}</span>}
+                    {ramFits(model.size_bytes) === false && (
+                      <span className="vd-subcard px-2 py-0.5 rounded-full text-[10px]" style={{ color: "var(--vd-accent-text)" }}>
+                        {t("local_llm.heavyRam")}
+                      </span>
+                    )}
                   </div>
                   <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
                     {model.params} · {model.license} · {(model.size_bytes / 1073741824).toFixed(1)} GB

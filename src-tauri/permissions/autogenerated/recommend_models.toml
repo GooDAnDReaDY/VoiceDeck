@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recommend-models"
+description = "Enables the recommend_models command without any pre-configured scope."
+commands.allow = ["recommend_models"]
+
+[[permission]]
+identifier = "deny-recommend-models"
+description = "Denies the recommend_models command without any pre-configured scope."
+commands.deny = ["recommend_models"]

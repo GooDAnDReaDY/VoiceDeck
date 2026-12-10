@@ -22,6 +22,8 @@
     "allow-get-hotkey-config",
     "allow-set-hotkey-config",
     "allow-list-models",
+    "allow-machine-info",
+    "allow-recommend-models",
     "allow-download-model",
     "allow-cancel-download",
     "allow-delete-model",
