@@ -1,7 +1,7 @@
 {
   "name": "voicedeck",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Local-first voice-to-text for Windows and Linux",
   "license": "MIT",
   "author": "goodandready",
