@@ -7,10 +7,10 @@ use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::formats::probe::Hint;
 use tauri::{Emitter, Manager};
 
 const SR: usize = 16_000;
@@ -205,7 +205,7 @@ fn transcribe_stream(
         .and_then(|p| p.audio())
         .ok_or("no codec parameters for the audio track")?;
     let mut decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(&codec_params, &AudioDecoderOptions::default())
+        .make_audio_decoder(codec_params, &AudioDecoderOptions::default())
         .map_err(|e| e.to_string())?;
     let initial_rate = codec_params.sample_rate.unwrap_or(16_000);
     if !(4_000..=192_000).contains(&initial_rate) {

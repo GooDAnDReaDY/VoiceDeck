@@ -6,6 +6,8 @@ edition = "2021"
 # This is a standalone helper binary, not a member of the main Tauri crate.
 [workspace]
 
+license = "MIT"
+
 [dependencies]
 ct2rs = { version = "0.11.5", default-features = false, features = ["sentencepiece"] }
 ct2rs-sys = { version = "0.11.5", default-features = false, features = ["ruy"] }

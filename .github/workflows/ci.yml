@@ -145,6 +145,56 @@ jobs:
             -DBINARY=/tmp/vd-ci/voicedeck.exe \
             -DDLL_DIR=/tmp/vd-ci/dll voicedeck.nsi
 
+  rustfmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: rustfmt
+      - name: rustfmt (main crate and translation worker)
+        run: |
+          cargo fmt --all --manifest-path src-tauri/Cargo.toml -- --check
+          cargo fmt --all --manifest-path src-tauri/translate-worker/Cargo.toml -- --check
+
+  clippy:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy
+      - name: Tauri Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang build-essential \
+            libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libasound2-dev
+      - run: npm ci
+      - run: npm run build
+      - name: clippy (main crate)
+        run: cargo clippy --locked --lib --manifest-path src-tauri/Cargo.toml -- -D warnings
+      - name: clippy (translation worker)
+        run: cargo clippy --locked --manifest-path src-tauri/translate-worker/Cargo.toml -- -D warnings
+
+  cargo-deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        with:
+          tool: cargo-deny
+      - name: cargo-deny (main crate)
+        run: cargo deny --manifest-path src-tauri/Cargo.toml --config deny.toml check advisories licenses sources
+      - name: cargo-deny (translation worker)
+        run: cargo deny --manifest-path src-tauri/translate-worker/Cargo.toml --config deny.toml check advisories licenses sources
+
   # macOS is public-release-only (#84). Enable by setting the repository
   # variable VD_ENABLE_MACOS=true after the macOS smoke pass.
   macos:

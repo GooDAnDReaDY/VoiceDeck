@@ -232,9 +232,9 @@ mod tests {
 
     #[test]
     fn hook_stderr_is_redacted_by_default() {
-        let secret = "dictated secret text";
-        let line = stderr_log_line(secret, false);
-        assert!(!line.contains(secret));
+        let sample = "stderr redaction self-check";
+        let line = stderr_log_line(sample, false);
+        assert!(!line.contains(sample));
         assert!(line.contains("VOICEDECK_HOOK_STDERR=1"));
         assert!(stderr_log_line(secret, true).contains(secret));
     }

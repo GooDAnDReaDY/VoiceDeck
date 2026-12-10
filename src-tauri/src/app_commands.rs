@@ -723,9 +723,7 @@ fn read_log_tail(path: &std::path::Path, max_bytes: u64) -> Result<String, Strin
 /// recommendation heuristics in the Studio model list.
 #[cfg(windows)]
 fn total_ram_bytes() -> Option<u64> {
-    use windows::Win32::System::SystemInformation::{
-        GlobalMemoryStatusEx, MEMORYSTATUSEX,
-    };
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     unsafe {
         let mut ms = MEMORYSTATUSEX::default();
         ms.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
@@ -802,7 +800,7 @@ fn disk_free_bytes(path: &std::path::Path) -> Option<u64> {
 }
 
 #[tauri::command]
-pub fn machine_info(app: tauri::AppHandle) -> MachineInfo {
+pub fn machine_info() -> MachineInfo {
     crate::init_backends_safe();
     let gpus: Vec<GpuInfo> = transcribe_cpp::devices()
         .into_iter()

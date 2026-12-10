@@ -52,8 +52,10 @@ fn translate<T: Tokenizer>(
             )
             .map_err(|e| e.to_string())?,
         "nllb" => {
-            let src = nllb_code(source).ok_or_else(|| format!("unsupported NLLB source: {source}"))?;
-            let tgt = nllb_code(target).ok_or_else(|| format!("unsupported NLLB target: {target}"))?;
+            let src =
+                nllb_code(source).ok_or_else(|| format!("unsupported NLLB source: {source}"))?;
+            let tgt =
+                nllb_code(target).ok_or_else(|| format!("unsupported NLLB target: {target}"))?;
             translator
                 .translate_batch_with_source_and_target_prefix(
                     &[text],
@@ -108,7 +110,10 @@ fn main() -> ExitCode {
         let req: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
             Err(e) => {
-                println!("{}", json!({"ok": false, "error": format!("bad json: {e}")}));
+                println!(
+                    "{}",
+                    json!({"ok": false, "error": format!("bad json: {e}")})
+                );
                 let _ = std::io::stdout().flush();
                 continue;
             }
