@@ -143,12 +143,13 @@ jobs:
               throw "transcribe.dll missing in VD_DLL_DIR ($env:VD_DLL_DIR)"
             }
             # Quoted tokens: pwsh expands variables reliably inside double
-            # quotes. NSIS on Windows cannot resolve mixed-separator paths,
-            # so pass every path with forward slashes only.
+            # quotes. Windows makensis resolves File arguments only through
+            # backslash separators; the script's ${DLL_DIR} lines append the
+            # separator itself, so pass plain backslash paths here.
             $defines = @(
               "-DVERSION=$env:VERSION",
-              "-DBINARY=$($exe -replace '\\', '/')",
-              "-DDLL_DIR=$($env:VD_DLL_DIR -replace '\\', '/')"
+              "-DBINARY=$exe",
+              "-DDLL_DIR=$env:VD_DLL_DIR"
             )
             & $makensis -V2 @defines voicedeck.nsi
           } finally {

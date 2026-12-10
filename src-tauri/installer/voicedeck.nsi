@@ -27,19 +27,19 @@ Section "Install"
 !ifdef DLL_DIR
   ; Dynamic-backend base: transcribe/ggml + CPU modules only. CUDA and
   ; Vulkan backend modules are installed on demand from Runtime components.
-  File "${DLL_DIR}/transcribe.dll"
-  File "${DLL_DIR}/ggml.dll"
-  File "${DLL_DIR}/ggml-base.dll"
-  File "${DLL_DIR}/ggml-cpu*.dll"
-  File "${DLL_DIR}/msvcp140.dll"
-  File "${DLL_DIR}/vcruntime140.dll"
-  File "${DLL_DIR}/vcruntime140_1.dll"
+  File "${DLL_DIR}\transcribe.dll"
+  File "${DLL_DIR}\ggml.dll"
+  File "${DLL_DIR}\ggml-base.dll"
+  File "${DLL_DIR}\ggml-cpu*.dll"
+  File "${DLL_DIR}\msvcp140.dll"
+  File "${DLL_DIR}\vcruntime140.dll"
+  File "${DLL_DIR}\vcruntime140_1.dll"
 !endif
 !ifdef CUDA_DLL_DIR
   ; CUDA runtime required by the cuda-enabled build (NVIDIA only).
-  File "${CUDA_DLL_DIR}/cudart64_13.dll"
-  File "${CUDA_DLL_DIR}/cublas64_13.dll"
-  File "${CUDA_DLL_DIR}/cublasLt64_13.dll"
+  File "${CUDA_DLL_DIR}\cudart64_13.dll"
+  File "${CUDA_DLL_DIR}\cublas64_13.dll"
+  File "${CUDA_DLL_DIR}\cublasLt64_13.dll"
 !endif
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\voicedeck.exe"
