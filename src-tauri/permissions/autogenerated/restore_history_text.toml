@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-restore-history-text"
+description = "Enables the restore_history_text command without any pre-configured scope."
+commands.allow = ["restore_history_text"]
+
+[[permission]]
+identifier = "deny-restore-history-text"
+description = "Denies the restore_history_text command without any pre-configured scope."
+commands.deny = ["restore_history_text"]

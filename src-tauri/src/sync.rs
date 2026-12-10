@@ -1,0 +1,522 @@
+//! LAN sync (#51): a high-entropy pairing code maps an encrypted settings
+//! payload on the relay. The relay sees a one-way lookup id and the AEAD
+//! container, not the code. Only user preferences travel; API keys, model
+//! paths, post-processing endpoints and audio stay local.
+
+use std::time::Duration;
+
+use aes_gcm::aead::Aead;
+use aes_gcm::{Aes256Gcm, KeyInit};
+use argon2::Argon2;
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use rand::{Rng, RngCore};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::Emitter;
+
+use crate::app_modes::AppMode;
+use crate::settings::{self, Settings};
+use crate::snippets::Snippet;
+
+const DEFAULT_RELAY: &str = "";
+const SYNC_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const SYNC_CODE_LEN: usize = 12;
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct SyncPayload {
+    pub custom_words: Vec<String>,
+    pub snippets: Vec<Snippet>,
+    pub app_modes: Vec<AppMode>,
+    pub remove_fillers: bool,
+    #[serde(default)]
+    pub custom_filler_words: Vec<String>,
+    #[serde(default)]
+    pub word_correction_threshold: Option<f32>,
+    pub trailing_space: bool,
+    pub voice_commands: bool,
+    pub assistant_voice_commands: bool,
+    pub auto_route: bool,
+    pub island_position: String,
+    pub translate_to_english: bool,
+    pub translate_to: String,
+    pub translate_from: String,
+    pub translate_style: String,
+    pub postprocess_model: String,
+    pub postprocess_style: String,
+    pub theme: String,
+}
+
+fn relay(s: &Settings) -> String {
+    s.sync_relay_url
+        .clone()
+        .unwrap_or_else(|| DEFAULT_RELAY.into())
+        .trim()
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn normalize_code(raw: &str) -> Option<String> {
+    let normalized: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if normalized.len() == SYNC_CODE_LEN && normalized.bytes().all(|b| SYNC_ALPHABET.contains(&b)) {
+        return Some(normalized);
+    }
+    // Legacy releases used a 9-digit numeric code. Keep pull compatibility so
+    // an existing pairing keeps working after the update.
+    if normalized.len() == 9 && normalized.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(normalized);
+    }
+    None
+}
+
+fn format_code(code: &str) -> String {
+    if code.len() == SYNC_CODE_LEN {
+        format!("{}-{}-{}", &code[0..4], &code[4..8], &code[8..12])
+    } else {
+        code.to_string()
+    }
+}
+
+fn generate_code() -> String {
+    let mut rng = rand::thread_rng();
+    (0..SYNC_CODE_LEN)
+        .map(|_| {
+            let idx = rng.gen_range(0..SYNC_ALPHABET.len());
+            SYNC_ALPHABET[idx] as char
+        })
+        .collect()
+}
+
+fn lookup_id(code: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"voicedeck-sync-id-v1:");
+    hasher.update(code.as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn sync_path(code: &str) -> String {
+    // Even legacy 9-digit codes use the hashed lookup id: the raw pairing
+    // code must never appear in a relay URL (audit 0.1.113).
+    format!("/sync/{}", lookup_id(code))
+}
+
+const SYNC_MAX_WORDS: usize = 2000;
+const SYNC_MAX_WORD_LEN: usize = 64;
+const SYNC_MAX_SNIPPETS: usize = 200;
+const SYNC_MAX_FILLERS: usize = 500;
+const SYNC_MAX_MODES: usize = 200;
+const SYNC_MAX_TEXT: usize = 4096;
+
+fn cap_text(mut value: String, max: usize) -> String {
+    if value.chars().count() > max {
+        value = value.chars().take(max).collect();
+    }
+    value
+}
+
+fn payload_from(s: &Settings) -> SyncPayload {
+    SyncPayload {
+        custom_words: s.custom_words.clone().unwrap_or_default(),
+        snippets: s.snippets.clone().unwrap_or_default(),
+        app_modes: s.app_modes.clone().unwrap_or_default(),
+        remove_fillers: s.remove_fillers.unwrap_or(true),
+        custom_filler_words: s.custom_filler_words.clone().unwrap_or_default(),
+        word_correction_threshold: Some(
+            s.word_correction_threshold
+                .unwrap_or(crate::engine_manager::DEFAULT_WORD_CORRECTION_THRESHOLD),
+        ),
+        trailing_space: s.trailing_space.unwrap_or(false),
+        voice_commands: s.voice_commands.unwrap_or(true),
+        assistant_voice_commands: s.assistant_voice_commands.unwrap_or(true),
+        auto_route: s.auto_route.unwrap_or(false),
+        island_position: s.island_position.clone().unwrap_or_else(|| "bottom".into()),
+        translate_to_english: s.translate_to_english.unwrap_or(false),
+        translate_to: s.translate_to.clone().unwrap_or_else(|| "en".into()),
+        translate_from: s.translate_from.clone().unwrap_or_else(|| "auto".into()),
+        translate_style: s
+            .translate_style
+            .clone()
+            .unwrap_or_else(|| "neutral".into()),
+        postprocess_model: s.postprocess_model.clone().unwrap_or_default(),
+        postprocess_style: s
+            .postprocess_style
+            .clone()
+            .unwrap_or_else(|| "clean".into()),
+        theme: s.theme.clone().unwrap_or_else(|| "dark".into()),
+    }
+}
+
+fn merge(s: &mut Settings, p: SyncPayload) {
+    // A pulled payload is untrusted input: cap counts and string lengths so a
+    // crafted envelope cannot balloon settings or the per-dictation scans
+    // (audit 0.1.113).
+    let mut words = s.custom_words.clone().unwrap_or_default();
+    for w in p.custom_words {
+        if words.len() >= SYNC_MAX_WORDS {
+            break;
+        }
+        let w = cap_text(w, SYNC_MAX_WORD_LEN);
+        if !w.is_empty() && !words.iter().any(|x| x.eq_ignore_ascii_case(&w)) {
+            words.push(w);
+        }
+    }
+    s.custom_words = Some(words);
+
+    let mut snippets = s.snippets.clone().unwrap_or_default();
+    for mut inc in p.snippets.into_iter().take(SYNC_MAX_SNIPPETS) {
+        inc.trigger = cap_text(inc.trigger, SYNC_MAX_WORD_LEN);
+        inc.replacement = cap_text(inc.replacement, SYNC_MAX_TEXT);
+        if inc.trigger.is_empty() {
+            continue;
+        }
+        if let Some(existing) = snippets
+            .iter_mut()
+            .find(|x| x.trigger.eq_ignore_ascii_case(&inc.trigger))
+        {
+            *existing = inc;
+        } else {
+            snippets.push(inc);
+        }
+    }
+    s.snippets = Some(snippets);
+
+    s.app_modes = Some(
+        p.app_modes
+            .into_iter()
+            .take(SYNC_MAX_MODES)
+            .map(|mut mode| {
+                // Synced rules may change formatting text, but must never
+                // enable LLM egress, direct paste or automatic Enter.
+                mode.formatting_enabled = Some(false);
+                mode.paste_method = None;
+                mode.auto_submit = None;
+                mode.auto_submit_key = None;
+                mode
+            })
+            .collect(),
+    );
+    s.remove_fillers = Some(p.remove_fillers);
+    s.custom_filler_words = Some(
+        p.custom_filler_words
+            .into_iter()
+            .take(SYNC_MAX_FILLERS)
+            .map(|w| cap_text(w, SYNC_MAX_WORD_LEN))
+            .filter(|w| !w.is_empty())
+            .collect(),
+    );
+    if let Some(threshold) = p.word_correction_threshold {
+        s.word_correction_threshold = Some(threshold.clamp(0.05, 0.5));
+    }
+    s.trailing_space = Some(p.trailing_space);
+    s.voice_commands = Some(p.voice_commands);
+    s.assistant_voice_commands = Some(p.assistant_voice_commands);
+    s.auto_route = Some(p.auto_route);
+    s.island_position = Some(p.island_position);
+    s.translate_to_english = Some(p.translate_to_english);
+    s.translate_to = Some(cap_text(p.translate_to, SYNC_MAX_WORD_LEN));
+    s.translate_from = Some(cap_text(p.translate_from, SYNC_MAX_WORD_LEN));
+    s.translate_style = Some(cap_text(p.translate_style, SYNC_MAX_TEXT));
+    s.postprocess_model = Some(cap_text(p.postprocess_model, SYNC_MAX_WORD_LEN));
+    s.postprocess_style = Some(cap_text(p.postprocess_style, SYNC_MAX_TEXT));
+    s.theme = Some(cap_text(p.theme, 16));
+}
+
+#[derive(Serialize, Deserialize)]
+struct SyncEnvelope {
+    v: u8,
+    salt: String,
+    nonce: String,
+    data: String,
+}
+
+fn derive_key(code: &str, salt: &[u8]) -> Result<[u8; 32], String> {
+    let mut key = [0u8; 32];
+    Argon2::default()
+        .hash_password_into(code.as_bytes(), salt, &mut key)
+        .map_err(|e| format!("derive key: {e}"))?;
+    Ok(key)
+}
+
+fn seal(code: &str, plaintext: &[u8]) -> Result<SyncEnvelope, String> {
+    let mut salt = [0u8; 16];
+    let mut nonce = [0u8; 12];
+    rand::thread_rng().fill_bytes(&mut salt);
+    rand::thread_rng().fill_bytes(&mut nonce);
+    let key = derive_key(code, &salt)?;
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
+    let ciphertext = cipher
+        .encrypt(aes_gcm::Nonce::from_slice(&nonce), plaintext)
+        .map_err(|e| format!("encrypt: {e}"))?;
+    Ok(SyncEnvelope {
+        v: 1,
+        salt: B64.encode(salt),
+        nonce: B64.encode(nonce),
+        data: B64.encode(ciphertext),
+    })
+}
+
+fn open(code: &str, envelope: &SyncEnvelope) -> Result<Vec<u8>, String> {
+    if envelope.v != 1 {
+        return Err("sync: unsupported envelope version".into());
+    }
+    let salt = B64
+        .decode(&envelope.salt)
+        .map_err(|e| format!("salt: {e}"))?;
+    let nonce = B64
+        .decode(&envelope.nonce)
+        .map_err(|e| format!("nonce: {e}"))?;
+    let data = B64
+        .decode(&envelope.data)
+        .map_err(|e| format!("data: {e}"))?;
+    if nonce.len() != 12 {
+        return Err("sync: bad nonce".into());
+    }
+    let key = derive_key(code, &salt)?;
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
+    cipher
+        .decrypt(aes_gcm::Nonce::from_slice(&nonce), data.as_ref())
+        .map_err(|_| "sync: authentication failed (wrong code or corrupted payload)".to_string())
+}
+
+fn push(s: &Settings, code: &str) -> Result<(), String> {
+    let code = normalize_code(code).ok_or("sync: invalid pairing code")?;
+    let relay = relay(s);
+    if relay.is_empty() {
+        return Err("relay не настроен: укажите адрес sync-сервера".into());
+    }
+    let plaintext = serde_json::to_vec(&payload_from(s)).map_err(|e| e.to_string())?;
+    let envelope = seal(&code, &plaintext)?;
+    let body = serde_json::to_string(&envelope).map_err(|e| e.to_string())?;
+    let url = format!("{relay}{}", sync_path(&code));
+    let resp = ureq::put(&url)
+        .timeout(Duration::from_secs(10))
+        .set("Content-Type", "application/json")
+        .send_string(&body)
+        .map_err(|e| format!("relay недоступен: {e}"))?;
+    if resp.status() >= 300 {
+        return Err(format!("relay ответил {}", resp.status()));
+    }
+    Ok(())
+}
+
+fn pull(s: &Settings, code: &str) -> Result<SyncPayload, String> {
+    let code = normalize_code(code).ok_or("sync: invalid pairing code")?;
+    let relay = relay(s);
+    if relay.is_empty() {
+        return Err("relay не настроен: укажите адрес sync-сервера".into());
+    }
+    let url = format!("{relay}{}", sync_path(&code));
+    let resp = ureq::get(&url)
+        .timeout(Duration::from_secs(10))
+        .call()
+        .map_err(|e| format!("код не найден или relay недоступен: {e}"))?;
+    let raw = resp.into_string().map_err(|e| e.to_string())?;
+    let envelope: SyncEnvelope = serde_json::from_str(&raw).map_err(|_| {
+        "sync: legacy plaintext payload is not accepted; update both devices".to_string()
+    })?;
+    let plaintext = open(&code, &envelope)?;
+    serde_json::from_slice(&plaintext).map_err(|e| format!("некорректные данные: {e}"))
+}
+
+fn now_stamp() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs().to_string())
+        .unwrap_or_default()
+}
+
+#[derive(Serialize, Clone)]
+pub struct SyncState {
+    pub relay: String,
+    pub code: String,
+    pub last_sync: String,
+}
+
+#[tauri::command]
+pub fn get_sync_state(app: tauri::AppHandle) -> SyncState {
+    let s = settings::load(&app);
+    SyncState {
+        relay: relay(&s),
+        code: format_code(&s.sync_code.unwrap_or_default()),
+        last_sync: s.sync_last_at.unwrap_or_default(),
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_sync_relay(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    url: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let url = url.trim().trim_end_matches('/').to_string();
+    if !url.is_empty() && !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("relay URL must start with http:// or https://".into());
+    }
+    if url.starts_with("http://")
+        && !url.contains("127.0.0.1")
+        && !url.contains("localhost")
+        && !url.contains("[::1]")
+    {
+        log::warn!("sync relay uses plain HTTP; the payload is sealed, but the relay sees traffic metadata");
+    }
+    settings::update(&app, |st| st.sync_relay_url = Some(url))
+}
+
+#[tauri::command]
+pub fn sync_generate(app: tauri::AppHandle, window: tauri::Window) -> Result<String, String> {
+    crate::require_studio(&window)?;
+    let code = generate_code();
+    settings::update(&app, |s| s.sync_code = Some(code.clone()))?;
+    let s = settings::load(&app);
+    push(&s, &code)?;
+    settings::update(&app, |st| st.sync_last_at = Some(now_stamp()))?;
+    Ok(format_code(&code))
+}
+
+#[tauri::command]
+pub fn sync_push(app: tauri::AppHandle, window: tauri::Window) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let s = settings::load(&app);
+    let code = s
+        .sync_code
+        .clone()
+        .filter(|c| !c.is_empty())
+        .ok_or("сначала сгенерируйте код")?;
+    let code = normalize_code(&code).ok_or("сохранённый код повреждён; создайте новый")?;
+    if code.len() == 9 {
+        return Err("старый 9-значный код только для чтения: создайте новый код".into());
+    }
+    push(&s, &code)?;
+    settings::update(&app, |st| st.sync_last_at = Some(now_stamp()))?;
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn sync_pull(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    code: Option<String>,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let s = settings::load(&app);
+    let raw = code
+        .filter(|c| !c.is_empty())
+        .or_else(|| s.sync_code.clone())
+        .ok_or("введите код")?;
+    let code =
+        normalize_code(&raw).ok_or("код должен состоять из 12 символов вида ABCD-EFGH-JKLM")?;
+    let payload = pull(&s, &code)?;
+    settings::update(&app, |st| {
+        merge(st, payload);
+        st.sync_code = Some(code.clone());
+        st.sync_last_at = Some(now_stamp());
+    })?;
+    let _ = app.emit("settings-changed", ());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_grouped_code() {
+        assert_eq!(
+            normalize_code("abcd-efgh-jklm").as_deref(),
+            Some("ABCDEFGHJKLM")
+        );
+        assert_eq!(
+            normalize_code("  ABCD EFGH JKLM  ").as_deref(),
+            Some("ABCDEFGHJKLM")
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_codes() {
+        assert!(normalize_code("").is_none());
+        assert!(normalize_code("12345678").is_none());
+        assert!(normalize_code("ABCD-EFGH-JKL0").is_none()); // 0 is not in the alphabet
+        assert!(normalize_code("ABCD-EFGH-JK").is_none());
+    }
+
+    #[test]
+    fn keeps_legacy_numeric_pull_compatibility() {
+        assert_eq!(normalize_code("123456789").as_deref(), Some("123456789"));
+        // Legacy codes still resolve, but only through the hashed lookup id:
+        // the raw code must never appear in a relay URL (audit 0.1.113).
+        assert_eq!(
+            sync_path("123456789"),
+            format!("/sync/{}", lookup_id("123456789"))
+        );
+    }
+
+    #[test]
+    fn merge_caps_untrusted_payloads() {
+        let mut s = Settings::default();
+        let mut p = payload_from(&Settings::default());
+        p.custom_words = vec!["x".repeat(500); 5000];
+        p.custom_filler_words = vec!["y".repeat(500); 3000];
+        p.snippets = (0..300)
+            .map(|i| crate::snippets::Snippet {
+                trigger: format!("t{i}"),
+                replacement: "r".repeat(100_000),
+            })
+            .collect();
+        merge(&mut s, p);
+        let words = s.custom_words.unwrap_or_default();
+        assert!(words.len() <= 2000);
+        assert!(words.iter().all(|w| w.chars().count() <= 64));
+        let fillers = s.custom_filler_words.unwrap_or_default();
+        assert!(fillers.len() <= 500);
+        let snippets = s.snippets.unwrap_or_default();
+        assert!(snippets.len() <= 200);
+        assert!(snippets
+            .iter()
+            .all(|x| x.replacement.chars().count() <= 4096));
+    }
+
+    #[test]
+    fn lookup_id_is_opaque_and_stable() {
+        let id = lookup_id("ABCDEFGHJKLM");
+        assert_eq!(id.len(), 64);
+        assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(id, lookup_id("ABCDEFGHJKLM"));
+        assert_ne!(id, lookup_id("ABCDEFGHJKLN"));
+        assert_eq!(
+            sync_path("ABCDEFGHJKLM"),
+            format!("/sync/{}", lookup_id("ABCDEFGHJKLM"))
+        );
+    }
+
+    #[test]
+    fn synced_app_modes_cannot_enable_llm_or_auto_submit() {
+        let mut settings = Settings::default();
+        let payload = SyncPayload {
+            app_modes: vec![AppMode {
+                match_: "code.exe".into(),
+                formatting_enabled: Some(true),
+                paste_method: Some("direct".into()),
+                auto_submit: Some(true),
+                auto_submit_key: Some("ctrl_enter".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        merge(&mut settings, payload);
+        let modes = settings.app_modes.unwrap_or_default();
+        assert_eq!(modes.len(), 1);
+        assert_eq!(modes[0].formatting_enabled, Some(false));
+        assert!(modes[0].paste_method.is_none());
+        assert!(modes[0].auto_submit.is_none());
+        assert!(modes[0].auto_submit_key.is_none());
+    }
+}

@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Fail-closed checks for the release configuration and workflow.
+
+Run from the repository root:
+    python3 scripts/check-release-config.py
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+BASE_CONFIG = ROOT / "src-tauri" / "tauri.conf.json"
+PUBLIC_CONFIG = ROOT / "src-tauri" / "tauri.public.conf.json"
+RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
+PINNED_ACTION = re.compile(r"uses:\s+[^@\s]+@[0-9a-f]{40}(?:\s|$)")
+
+
+def fail(message: str) -> None:
+    print(f"release-config: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def load(path: pathlib.Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        fail(f"cannot read {path.relative_to(ROOT)}: {exc}")
+
+
+def updater(config: dict, label: str) -> dict:
+    try:
+        return config["plugins"]["updater"]
+    except KeyError:
+        fail(f"{label}: plugins.updater is missing")
+
+
+def check_configs() -> None:
+    base = load(BASE_CONFIG)
+    public = load(PUBLIC_CONFIG)
+
+    for label, config in (("tauri.conf.json", base), ("tauri.public.conf.json", public)):
+        plugin = updater(config, label)
+        if plugin.get("requireSignedVersion") is not True:
+            fail(f"{label}: requireSignedVersion must be true")
+        if plugin.get("allowDowngrades") is not False:
+            fail(f"{label}: allowDowngrades must be false")
+        endpoints = plugin.get("endpoints") or []
+        if not endpoints:
+            fail(f"{label}: updater endpoints must not be empty")
+
+    public_plugin = updater(public, "tauri.public.conf.json")
+    public_text = PUBLIC_CONFIG.read_text(encoding="utf-8")
+    if "192.168." in public_text or "http://" in public_text:
+        fail("public config contains a LAN or cleartext endpoint")
+    for endpoint in public_plugin.get("endpoints", []):
+        if not endpoint.startswith("https://"):
+            fail(f"public updater endpoint is not HTTPS: {endpoint}")
+    if public_plugin.get("dangerousInsecureTransportProtocol") is True:
+        fail("public config still enables dangerousInsecureTransportProtocol")
+    if public.get("bundle", {}).get("createUpdaterArtifacts") is not False:
+        fail("public config must build unsigned; release signing is a separate step")
+
+
+def check_workflow() -> None:
+    text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    if 'tag="${{' in text:
+        fail("release tag is interpolated directly into a shell script")
+    if "cp {} dist/" in text or "ls -lh dist" in text:
+        fail("release assets are still copied to dist/")
+    if "release-assets" not in text:
+        fail("release workflow does not use release-assets/")
+    if "tauri.public.conf.json" not in text:
+        fail("release workflow does not use the public config")
+    if "persist-credentials: false" not in text:
+        fail("checkout credentials are persisted")
+    if "windows-x86_64-nsis" not in text:
+        fail("Windows updater manifest entry is missing")
+    if "linux-x86_64-appimage" not in text or "linux-x86_64-deb" not in text:
+        fail("Linux updater manifest entries are missing")
+    if ".deb.sig" not in text:
+        fail("release workflow does not collect the Debian signature")
+    for match in re.finditer(r"uses:\s+([^\s#]+)", text):
+        ref = match.group(1)
+        if ref.startswith("./"):
+            continue
+        if not re.search(r"@[0-9a-f]{40}$", ref):
+            fail(f"action is not pinned to a commit SHA: {ref}")
+    if len(PINNED_ACTION.findall(text)) == 0:
+        fail("no pinned actions found")
+
+
+def main() -> int:
+    check_configs()
+    check_workflow()
+    print("release-config: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

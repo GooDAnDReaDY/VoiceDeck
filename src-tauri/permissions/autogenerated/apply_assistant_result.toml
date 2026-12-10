@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-apply-assistant-result"
+description = "Enables the apply_assistant_result command without any pre-configured scope."
+commands.allow = ["apply_assistant_result"]
+
+[[permission]]
+identifier = "deny-apply-assistant-result"
+description = "Denies the apply_assistant_result command without any pre-configured scope."
+commands.deny = ["apply_assistant_result"]

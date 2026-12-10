@@ -1,0 +1,9 @@
+[Desktop Entry]
+Categories=Utility;AudioVideo;
+Comment={{comment}}
+Exec={{exec}}{{exec_arg}}
+StartupWMClass=voicedeck
+Icon={{icon}}
+Name={{name}}
+Terminal=false
+Type=Application

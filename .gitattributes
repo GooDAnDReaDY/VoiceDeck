@@ -1,0 +1,22 @@
+# Keep source text LF on every platform.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary assets
+*.png binary
+*.ico binary
+*.icns binary
+*.gguf binary
+*.onnx binary
+
+# Internal material is never exported by `git archive` / GitHub source zips.
+AGENTS.md export-ignore
+index.md export-ignore
+docs/ export-ignore
+openwiki/ export-ignore
+.gitea/ export-ignore
+.worktrees/ export-ignore
+.planning/ export-ignore
+scripts/export-public.sh export-ignore

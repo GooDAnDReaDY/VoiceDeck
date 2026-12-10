@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-history-tags"
+description = "Enables the set_history_tags command without any pre-configured scope."
+commands.allow = ["set_history_tags"]
+
+[[permission]]
+identifier = "deny-set-history-tags"
+description = "Denies the set_history_tags command without any pre-configured scope."
+commands.deny = ["set_history_tags"]

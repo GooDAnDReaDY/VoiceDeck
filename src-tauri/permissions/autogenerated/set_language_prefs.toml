@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-language-prefs"
+description = "Enables the set_language_prefs command without any pre-configured scope."
+commands.allow = ["set_language_prefs"]
+
+[[permission]]
+identifier = "deny-set-language-prefs"
+description = "Denies the set_language_prefs command without any pre-configured scope."
+commands.deny = ["set_language_prefs"]

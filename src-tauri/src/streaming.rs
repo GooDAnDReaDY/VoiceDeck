@@ -1,0 +1,834 @@
+//! Phrase-level streaming dictation: finalized VAD segments are transcribed,
+//! optionally translated, and typed into the focused field immediately.
+//! Never sends Enter; auto-submit is intentionally disabled in this mode.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tauri::{AppHandle, Emitter, Manager};
+
+const SAMPLE_RATE: usize = 16_000;
+const MIN_SEGMENT_SAMPLES: usize = SAMPLE_RATE / 3; // 0.33 s
+const MAX_SEGMENT_SAMPLES: usize = SAMPLE_RATE * 3;
+const SILENCE_SAMPLES: usize = SAMPLE_RATE * 35 / 100; // 350 ms
+/// History WAV is capped at 10 minutes so a forgotten streaming session
+/// cannot grow RAM without bound.
+const MAX_SESSION_SAMPLES: usize = SAMPLE_RATE * 600;
+
+struct Session {
+    stop: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+    join: std::thread::JoinHandle<()>,
+}
+
+#[derive(Default)]
+pub struct StreamingManager {
+    session: Mutex<Option<Session>>,
+}
+
+pub fn start(app: &AppHandle, target_window: isize) -> Result<(), String> {
+    log::info!("streaming: start requested");
+    let mgr = app.state::<StreamingManager>();
+    {
+        let mut guard = mgr.session.lock().map_err(|_| "streaming state poisoned")?;
+        if let Some(old) = guard.take() {
+            if old.join.is_finished() {
+                let _ = old.join.join();
+            } else {
+                *guard = Some(old);
+                return Err("streaming session already active".into());
+            }
+        }
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let app2 = app.clone();
+    let stop2 = Arc::clone(&stop);
+    let cancel2 = Arc::clone(&cancel);
+    let join = std::thread::spawn(move || run(app2, stop2, cancel2, target_window));
+    let mut guard = mgr.session.lock().map_err(|_| "streaming state poisoned")?;
+    *guard = Some(Session { stop, cancel, join });
+    Ok(())
+}
+
+fn take_session(app: &AppHandle) -> Option<Session> {
+    app.state::<StreamingManager>()
+        .session
+        .lock()
+        .ok()
+        .and_then(|mut s| s.take())
+}
+
+fn join_with_deadline(app: &AppHandle, session: Session, timeout: Duration) {
+    let started = Instant::now();
+    while !session.join.is_finished() && started.elapsed() < timeout {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !session.join.is_finished() {
+        log::warn!("streaming: stop timed out; killing the inference worker");
+        let em = app.state::<crate::engine_manager::EngineManager>();
+        crate::engine_manager::kill_worker(&em);
+    }
+    let _ = session.join.join();
+}
+
+pub fn stop(app: &AppHandle) {
+    if let Some(session) = take_session(app) {
+        session.stop.store(true, Ordering::Relaxed);
+        join_with_deadline(app, session, Duration::from_secs(5));
+    }
+}
+
+pub fn cancel(app: &AppHandle) {
+    if let Some(session) = take_session(app) {
+        session.cancel.store(true, Ordering::Relaxed);
+        session.stop.store(true, Ordering::Relaxed);
+        // A cancel must break an in-flight stream/translate request, not
+        // wait for its 30–120 s timeout.
+        if !session.join.is_finished() {
+            let em = app.state::<crate::engine_manager::EngineManager>();
+            crate::engine_manager::kill_worker(&em);
+        }
+        join_with_deadline(app, session, Duration::from_secs(2));
+    }
+}
+
+fn normalize_segment(samples: &mut [f32]) {
+    let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    if peak > 0.0005 && peak < 0.7 {
+        let gain = (0.7 / peak).min(10.0);
+        for s in samples.iter_mut() {
+            *s = (*s * gain).clamp(-1.0, 1.0);
+        }
+    }
+}
+
+fn one_line(text: &str) -> String {
+    text.replace(['\r', '\n'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Short silence/noise tails make small ASR models emit fillers such as
+/// "Ohh." or "Mm-hmm". Drop those segments instead of inserting them.
+pub(crate) fn is_short_hallucination(text: &str, samples: usize) -> bool {
+    if samples > SAMPLE_RATE * 3 / 5 {
+        return false;
+    }
+    let word = text
+        .trim()
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    matches!(
+        word.as_str(),
+        "ohh"
+            | "oh"
+            | "ooh"
+            | "hmm"
+            | "mm-hmm"
+            | "mm"
+            | "mmm"
+            | "uh"
+            | "um"
+            | "ah"
+            | "eh"
+            | "er"
+            | "erm"
+            | "э"
+            | "эм"
+            | "мм"
+            | "ну"
+            | "ага"
+            | "угу"
+    )
+}
+
+fn strip_trailing_hallucination(text: &str) -> String {
+    let trimmed = text.trim_end();
+    let Some(cut) = trimmed.rfind(char::is_whitespace) else {
+        return if is_short_hallucination(trimmed, 0) {
+            String::new()
+        } else {
+            text.to_string()
+        };
+    };
+    let last = trimmed[cut..].trim();
+    if is_short_hallucination(last, 0) {
+        trimmed[..cut].trim_end().to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_segment(
+    app: &AppHandle,
+    pending: &mut Vec<f32>,
+    has_speech: bool,
+    target_window: isize,
+    cancelled: &AtomicBool,
+    all_samples: &mut Vec<f32>,
+    total_samples: &mut u64,
+    truncated: &mut bool,
+    source_all: &mut String,
+    translation_all: &mut String,
+    settings: &crate::settings::Settings,
+    target: &str,
+) -> bool {
+    if pending.len() < MIN_SEGMENT_SAMPLES {
+        pending.clear();
+        return true;
+    }
+    let mut samples = std::mem::take(pending);
+    // A short silent tail (for example after the last word) must not be sent
+    // to the ASR: Whisper-family models hallucinate phrases like "Mm-hmm".
+    let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    if !has_speech && peak < 0.01 {
+        return true;
+    }
+    normalize_segment(&mut samples);
+    let segment_len = samples.len();
+    if extend_history_audio(all_samples, &samples, total_samples, truncated) {
+        log::warn!("streaming: history audio capped at 10 minutes");
+        let _ = app.emit("streaming-audio-truncated", *total_samples / 16_000);
+    }
+
+    let em = app.state::<crate::engine_manager::EngineManager>();
+    // The idle timer may have unloaded the worker; reload transparently so a
+    // streaming phrase is not lost after a long pause.
+    let model_path = {
+        let g = match em.inner.lock() {
+            Ok(g) => g,
+            Err(_) => {
+                log::warn!("streaming: engine state poisoned");
+                return false;
+            }
+        };
+        g.model_path.clone()
+    };
+    if let Some(path) = model_path {
+        if let Err(e) = crate::engine_manager::ensure_model(app, &em, path) {
+            log::warn!("streaming: model reload failed: {e}");
+            return false;
+        }
+    }
+    // Pure worker transcription: no paste, no history entry, no overlay.
+    // The streaming session owns insertion and records one history entry
+    // for the whole dictation.
+    let text = match crate::engine_manager::transcribe_clip_only(&em, &samples) {
+        Ok(t) if !t.trim().is_empty() => t.trim().to_string(),
+        Ok(_) => return true,
+        Err(e) => {
+            log::warn!("streaming: segment transcription failed: {e}");
+            return false;
+        }
+    };
+    let words = settings.custom_words.clone().unwrap_or_default();
+    let fillers = settings.custom_filler_words.clone().unwrap_or_default();
+    let cleaned = crate::engine_manager::postprocess(
+        &text,
+        &crate::engine_manager::CleanupOptions {
+            custom_words: &words,
+            custom_filler_words: &fillers,
+            word_correction_threshold: settings
+                .word_correction_threshold
+                .unwrap_or(crate::engine_manager::DEFAULT_WORD_CORRECTION_THRESHOLD),
+            remove_fillers: settings.remove_fillers.unwrap_or(true),
+            trailing_space: false,
+            voice_commands: settings.voice_commands.unwrap_or(true),
+            snippets: &settings.snippets.clone().unwrap_or_default(),
+        },
+    );
+    if is_short_hallucination(&cleaned, segment_len) {
+        log::info!(
+            "streaming: dropped short hallucination ({} chars, {} samples)",
+            cleaned.chars().count(),
+            segment_len
+        );
+        return true;
+    }
+
+    let mut translated: Option<String> = None;
+    if settings.translate_to_english.unwrap_or(false) {
+        let source_lang = settings
+            .translate_from
+            .clone()
+            .filter(|v| v != "auto" && !v.is_empty());
+        let mt_source = source_lang
+            .clone()
+            .or_else(|| {
+                settings
+                    .dictation_language
+                    .clone()
+                    .filter(|v| !v.is_empty() && v != "auto")
+            })
+            .or_else(|| settings.model_language.clone())
+            .unwrap_or_else(|| "auto".into());
+        translated = crate::translation_mt::translate(&cleaned, &mt_source, target);
+        if translated.is_none() && target == "en" {
+            if let Ok(t) = crate::engine_manager::translate_samples(
+                app,
+                &em,
+                &samples,
+                &cleaned,
+                source_lang.as_deref(),
+            ) {
+                if !t.trim().is_empty() {
+                    translated = Some(t.trim().to_string());
+                }
+            }
+        }
+        if translated.is_none() && settings.allow_remote_translate_fallback.unwrap_or(false) {
+            translated = crate::postprocess::translate(&cleaned, target, settings);
+        }
+        if translated.is_none() {
+            log::warn!(
+                "streaming: translation to {target} unavailable; keeping source (remote fallback disabled)"
+            );
+        }
+    }
+
+    let out = one_line(translated.as_deref().unwrap_or(&cleaned));
+    if out.is_empty() {
+        return true;
+    }
+    log::info!(
+        "streaming: segment {} samples -> {} chars, translated={}",
+        segment_len,
+        out.chars().count(),
+        translated.is_some()
+    );
+    // Type the phrase immediately; never press Enter. A trailing space keeps
+    // consecutive finalized phrases separated in the focused field.
+    if cancelled.load(Ordering::Relaxed) {
+        log::info!("streaming: phrase dropped after cancel");
+        return true;
+    }
+    if target_window != 0 && crate::paste::foreground_window() != target_window {
+        log::warn!("streaming: foreground changed; phrase not inserted");
+        return false;
+    }
+    let (outcome, typed) = type_phrase_reliable(&format!("{out} "));
+    match outcome {
+        crate::paste::TypeOutcome::Full => {}
+        crate::paste::TypeOutcome::Partial => {
+            log::warn!("streaming: SendInput accepted only {typed} chars of the phrase");
+        }
+        crate::paste::TypeOutcome::Failed => {
+            log::warn!("streaming: SendInput failed; phrase not inserted (elevated window?)");
+            return false;
+        }
+    }
+    let full = matches!(outcome, crate::paste::TypeOutcome::Full);
+    let inserted: String = if full {
+        cleaned.clone()
+    } else {
+        cleaned.chars().take(typed).collect()
+    };
+    if !inserted.trim().is_empty() {
+        if !source_all.is_empty() {
+            source_all.push(' ');
+        }
+        source_all.push_str(inserted.trim());
+        if let Some(t) = translated {
+            if !translation_all.is_empty() {
+                translation_all.push(' ');
+            }
+            translation_all.push_str(t.trim());
+        }
+    }
+    full
+}
+
+fn insert_committed(
+    text: &str,
+    typed_chars: &mut usize,
+    target_window: isize,
+    cancel: &AtomicBool,
+) -> Result<bool, String> {
+    if target_window != 0 && crate::paste::foreground_window() != target_window {
+        return Err("foreground changed".into());
+    }
+    let total = text.chars().count();
+    if total <= *typed_chars {
+        return Ok(true);
+    }
+    let suffix: Vec<char> = text.chars().skip(*typed_chars).collect();
+    if suffix.is_empty() {
+        return Ok(true);
+    }
+    // Type in small pieces so Escape can stop a long committed jump instead of
+    // finishing the whole suffix after the user cancelled.
+    const CHUNK_CHARS: usize = 16;
+    let mut offset = 0usize;
+    while offset < suffix.len() {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let end = (offset + CHUNK_CHARS).min(suffix.len());
+        let part: String = suffix[offset..end].iter().collect();
+        let part_len = end - offset;
+        match crate::paste::type_stream_text(&part) {
+            (crate::paste::TypeOutcome::Full, _) => {
+                *typed_chars += part_len;
+            }
+            (crate::paste::TypeOutcome::Partial, typed) => {
+                // Advance only over what the target accepted; the next feed (or
+                // the final insert) retries the rest instead of silently
+                // dropping it.
+                *typed_chars += typed;
+                log::warn!(
+                    "streaming: partial SendInput ({typed}/{part_len} chars); retrying the rest"
+                );
+                return Ok(false);
+            }
+            (crate::paste::TypeOutcome::Failed, _) => return Err("SendInput failed".into()),
+        }
+        offset = end;
+    }
+    Ok(true)
+}
+
+/// Retry a phrase suffix after a partial SendInput. Returns the outcome and
+/// the number of characters actually accepted by the target.
+fn type_phrase_reliable(text: &str) -> (crate::paste::TypeOutcome, usize) {
+    let total = text.chars().count();
+    let mut typed_total = 0usize;
+    let mut remaining = text.to_string();
+    for attempt in 0..3 {
+        match crate::paste::type_stream_text(&remaining) {
+            (crate::paste::TypeOutcome::Full, _) => {
+                return (crate::paste::TypeOutcome::Full, total);
+            }
+            (crate::paste::TypeOutcome::Partial, typed) => {
+                typed_total += typed;
+                remaining = remaining.chars().skip(typed).collect();
+                if attempt == 2 {
+                    return (crate::paste::TypeOutcome::Partial, typed_total);
+                }
+            }
+            (crate::paste::TypeOutcome::Failed, _) => {
+                return (crate::paste::TypeOutcome::Failed, typed_total);
+            }
+        }
+    }
+    (crate::paste::TypeOutcome::Partial, typed_total)
+}
+
+fn append_history_audio(
+    all_samples: &mut Vec<f32>,
+    samples: &[f32],
+    total_samples: &mut u64,
+    truncated: &mut bool,
+    cap: usize,
+) -> bool {
+    *total_samples += samples.len() as u64;
+    if all_samples.len() >= cap {
+        return false;
+    }
+    let take = (cap - all_samples.len()).min(samples.len());
+    all_samples.extend_from_slice(&samples[..take]);
+    if take < samples.len() && !*truncated {
+        *truncated = true;
+        return true;
+    }
+    false
+}
+
+fn extend_history_audio(
+    all_samples: &mut Vec<f32>,
+    samples: &[f32],
+    total_samples: &mut u64,
+    truncated: &mut bool,
+) -> bool {
+    append_history_audio(
+        all_samples,
+        samples,
+        total_samples,
+        truncated,
+        MAX_SESSION_SAMPLES,
+    )
+}
+
+fn run_stream(
+    app: &AppHandle,
+    stop: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+    target_window: isize,
+) -> Result<(), String> {
+    let am = app.state::<crate::audio_manager::AudioManager>();
+    let settings = crate::settings::load(app);
+    let em = app.state::<crate::engine_manager::EngineManager>();
+    let vocabulary = settings.custom_words.clone().unwrap_or_default();
+    let language = settings
+        .dictation_language
+        .clone()
+        .filter(|v| !v.is_empty() && v != "auto");
+    crate::engine_manager::stream_begin(app, &em, &vocabulary, language.as_deref())?;
+
+    let mut all_samples: Vec<f32> = Vec::new();
+    let mut total_samples = 0u64;
+    let mut truncated = false;
+    let mut typed_chars = 0usize;
+    let mut committed = String::new();
+    let mut failure: Option<String> = None;
+    let session_started = Instant::now();
+    while !stop.load(Ordering::Relaxed) {
+        if session_started.elapsed() > Duration::from_secs(30 * 60) {
+            log::warn!("streaming: session reached the 30-minute limit");
+            stop.store(true, Ordering::Relaxed);
+            break;
+        }
+        match crate::audio_manager::drain_stream(&am) {
+            Ok((samples, _)) => {
+                if !samples.is_empty() {
+                    if extend_history_audio(
+                        &mut all_samples,
+                        &samples,
+                        &mut total_samples,
+                        &mut truncated,
+                    ) {
+                        log::warn!("streaming: history audio capped at 10 minutes");
+                        let _ = app.emit("streaming-audio-truncated", total_samples / 16_000);
+                    }
+                    match crate::engine_manager::stream_feed(&em, &samples) {
+                        Ok((text, tentative)) => {
+                            // Live mode shows tentative words in the island.
+                            let _ = app.emit("stream-preview", &tentative);
+                            committed = text;
+                            if cancel.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            if let Err(e) = insert_committed(
+                                &committed,
+                                &mut typed_chars,
+                                target_window,
+                                &cancel,
+                            ) {
+                                failure = Some(e);
+                                break;
+                            }
+                            if cancel.load(Ordering::Relaxed) {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            failure = Some(e);
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+
+    if cancel.load(Ordering::Relaxed) {
+        crate::engine_manager::stream_cancel(&em);
+        let _ = crate::audio_manager::cancel_capture(app, &am);
+        crate::overlay::set_state(app, "hidden", None, None);
+        log::info!("streaming: stream cancelled");
+        return Ok(());
+    }
+
+    if let Ok((samples, _)) = crate::audio_manager::drain_stream(&am) {
+        if !samples.is_empty() {
+            if extend_history_audio(
+                &mut all_samples,
+                &samples,
+                &mut total_samples,
+                &mut truncated,
+            ) {
+                log::warn!("streaming: history audio capped at 10 minutes");
+                let _ = app.emit("streaming-audio-truncated", total_samples / 16_000);
+            }
+            if failure.is_none() {
+                if let Ok((text, _)) = crate::engine_manager::stream_feed(&em, &samples) {
+                    committed = text;
+                }
+            }
+        }
+    }
+    let _ = crate::audio_manager::stop_capture(app, &am);
+    if let Ok(tail) = crate::engine_manager::take_last_clip(&am) {
+        if !tail.is_empty() {
+            if extend_history_audio(&mut all_samples, &tail, &mut total_samples, &mut truncated) {
+                log::warn!("streaming: history audio capped at 10 minutes");
+                let _ = app.emit("streaming-audio-truncated", total_samples / 16_000);
+            }
+            if failure.is_none() {
+                if let Ok((text, _)) = crate::engine_manager::stream_feed(&em, &tail) {
+                    committed = text;
+                }
+            }
+        }
+    }
+    if failure.is_none() {
+        match crate::engine_manager::stream_end(&em) {
+            Ok(final_text) if !final_text.trim().is_empty() => committed = final_text,
+            Ok(_) => {}
+            Err(e) => failure = Some(e),
+        }
+    }
+    if failure.is_none() && !cancel.load(Ordering::Relaxed) {
+        match insert_committed(&committed, &mut typed_chars, target_window, &cancel) {
+            Ok(true) => {}
+            Ok(false) => failure = Some("only part of the text was inserted".into()),
+            Err(e) => failure = Some(e),
+        }
+    }
+
+    let text = strip_trailing_hallucination(committed.trim());
+    if !text.is_empty() && !all_samples.is_empty() {
+        let source = settings.source.clone().unwrap_or_else(|| "mic".into());
+        let duration_ms = total_samples * 1000 / 16_000;
+        let tags: Vec<String> = if truncated {
+            vec!["audio-truncated".to_string()]
+        } else {
+            Vec::new()
+        };
+        if let Err(e) = crate::history::record_with_duration(
+            app,
+            &all_samples,
+            duration_ms,
+            &text,
+            None,
+            &source,
+            "streaming",
+            &tags,
+        ) {
+            log::warn!("streaming: history record failed: {e}");
+        } else {
+            let _ = app.emit("history-updated", ());
+        }
+    }
+    if let Some(e) = failure {
+        log::warn!("streaming: {e}");
+        crate::overlay::set_state(app, "error", None, Some(&e));
+    } else {
+        crate::overlay::set_state(app, "done", Some(text.chars().count() as u64), None);
+    }
+    log::info!("streaming: stream stopped, {} chars", text.chars().count());
+    Ok(())
+}
+
+fn run(app: AppHandle, stop: Arc<AtomicBool>, cancel: Arc<AtomicBool>, target_window: isize) {
+    log::info!("streaming: run enter");
+    let active = crate::settings::load(&app).active_model.unwrap_or_default();
+    if !active.is_empty() && crate::engine_manager::model_supports_streaming(&active) {
+        log::info!("streaming: native stream path for {active}");
+        match run_stream(&app, Arc::clone(&stop), Arc::clone(&cancel), target_window) {
+            Ok(()) => return,
+            Err(e) => {
+                log::warn!("streaming: native stream failed ({e})");
+                // `run_stream` only returns Err before it owns the audio
+                // session (stream_begin/load failure). Falling back keeps
+                // the user's speech instead of cancelling the capture.
+                log::info!("streaming: falling back to phrase path");
+            }
+        }
+    }
+    log::info!("streaming: phrase fallback path");
+    run_phrases(app, stop, cancel, target_window);
+}
+
+fn run_phrases(
+    app: AppHandle,
+    stop: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+    target_window: isize,
+) {
+    log::info!("streaming: session started");
+    let am = app.state::<crate::audio_manager::AudioManager>();
+    let settings = crate::settings::load(&app);
+    let target = settings.translate_to.clone().unwrap_or_else(|| "en".into());
+    let mut pending: Vec<f32> = Vec::new();
+    let mut all_samples: Vec<f32> = Vec::new();
+    let mut total_samples = 0u64;
+    let mut truncated = false;
+    let mut source_all = String::new();
+    let mut translation_all = String::new();
+    let mut speech_seen = false;
+    let mut silence = 0usize;
+    let mut insertion_failed = false;
+
+    while !stop.load(Ordering::Relaxed) {
+        match crate::audio_manager::drain_stream(&am) {
+            Ok((samples, speech)) => {
+                if !samples.is_empty() {
+                    pending.extend_from_slice(&samples);
+                    if speech {
+                        speech_seen = true;
+                        silence = 0;
+                    } else if speech_seen {
+                        silence += samples.len();
+                    }
+                }
+            }
+            Err(_) => break,
+        }
+        if pending.len() >= MAX_SEGMENT_SAMPLES || (speech_seen && silence >= SILENCE_SAMPLES) {
+            insertion_failed |= !finalize_segment(
+                &app,
+                &mut pending,
+                speech_seen,
+                target_window,
+                &cancel,
+                &mut all_samples,
+                &mut total_samples,
+                &mut truncated,
+                &mut source_all,
+                &mut translation_all,
+                &settings,
+                &target,
+            );
+            speech_seen = false;
+            silence = 0;
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+
+    // Capture the last samples before closing the stream, then pick up the
+    // post-stop tail that finish_capture stores.
+    if let Ok((samples, _)) = crate::audio_manager::drain_stream(&am) {
+        pending.extend_from_slice(&samples);
+    }
+    let cancelled = cancel.load(Ordering::Relaxed);
+    if cancelled {
+        let _ = crate::audio_manager::cancel_capture(&app, &am);
+        crate::overlay::set_state(&app, "hidden", None, None);
+        log::info!("streaming: session cancelled");
+        return;
+    }
+    let _ = crate::audio_manager::stop_capture(&app, &am);
+    if let Ok(tail) = crate::engine_manager::take_last_clip(&am) {
+        pending.extend_from_slice(&tail);
+    }
+    insertion_failed |= !finalize_segment(
+        &app,
+        &mut pending,
+        speech_seen,
+        target_window,
+        &cancel,
+        &mut all_samples,
+        &mut total_samples,
+        &mut truncated,
+        &mut source_all,
+        &mut translation_all,
+        &settings,
+        &target,
+    );
+
+    if !source_all.trim().is_empty() && !all_samples.is_empty() {
+        let source = settings.source.clone().unwrap_or_else(|| "mic".into());
+        let translation = if translation_all.trim().is_empty() {
+            None
+        } else {
+            Some(translation_all.as_str())
+        };
+        let duration_ms = total_samples * 1000 / 16_000;
+        let tags: Vec<String> = if truncated {
+            vec!["audio-truncated".to_string()]
+        } else {
+            Vec::new()
+        };
+        if let Err(e) = crate::history::record_with_duration(
+            &app,
+            &all_samples,
+            duration_ms,
+            &source_all,
+            translation,
+            &source,
+            "streaming",
+            &tags,
+        ) {
+            log::warn!("streaming: history record failed: {e}");
+        } else {
+            let _ = app.emit("history-updated", ());
+        }
+        if let Some(translation) = translation {
+            crate::translation::show(&app, &source_all, translation);
+        }
+    }
+    if insertion_failed {
+        crate::overlay::set_state(
+            &app,
+            "error",
+            None,
+            Some("only part of the text was inserted"),
+        );
+    } else {
+        crate::overlay::set_state(&app, "done", Some(source_all.chars().count() as u64), None);
+    }
+    log::info!(
+        "streaming: session stopped, {} chars, {} samples",
+        source_all.chars().count(),
+        all_samples.len()
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_filler_is_dropped() {
+        assert!(is_short_hallucination("Ohh.", 7_040));
+        assert!(is_short_hallucination(" Mm-hmm ", 5_000));
+        assert!(!is_short_hallucination("Привет, как дела?", 7_040));
+        assert!(!is_short_hallucination("Ohh.", SAMPLE_RATE));
+    }
+
+    #[test]
+    fn trailing_filler_is_stripped_from_native_text() {
+        assert_eq!(
+            strip_trailing_hallucination("Проверка живого ввода. Ohh."),
+            "Проверка живого ввода."
+        );
+        assert_eq!(strip_trailing_hallucination("Ohh."), "");
+        assert_eq!(
+            strip_trailing_hallucination("Обычный текст"),
+            "Обычный текст"
+        );
+    }
+
+    #[test]
+    fn history_audio_cap_keeps_total_duration_and_warns_once() {
+        let mut all = Vec::new();
+        let mut total = 0u64;
+        let mut truncated = false;
+        assert!(!append_history_audio(
+            &mut all,
+            &[1.0, 2.0, 3.0],
+            &mut total,
+            &mut truncated,
+            4
+        ));
+        assert_eq!(all.len(), 3);
+        assert!(!truncated);
+        assert!(append_history_audio(
+            &mut all,
+            &[4.0, 5.0, 6.0],
+            &mut total,
+            &mut truncated,
+            4
+        ));
+        assert_eq!(all.len(), 4);
+        assert_eq!(total, 6);
+        assert!(truncated);
+        assert!(!append_history_audio(
+            &mut all,
+            &[7.0, 8.0],
+            &mut total,
+            &mut truncated,
+            4
+        ));
+        assert_eq!(total, 8);
+    }
+}

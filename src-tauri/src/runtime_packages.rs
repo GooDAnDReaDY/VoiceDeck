@@ -1,0 +1,829 @@
+//! Optional runtime packages (Filee-style): the installer stays small and the
+//! user downloads large vendor runtimes only when needed.
+
+use std::collections::HashMap;
+use std::io::{Read, Seek, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use tauri::{Emitter, Manager};
+
+struct FileSpec {
+    name: &'static str,
+    size: u64,
+    sha256: &'static str,
+    /// Install next to the exe (loadable backend module) instead of the
+    /// per-package runtime directory.
+    in_exe: bool,
+}
+
+struct PackageDef {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    version: &'static str,
+    dir: &'static str,
+    base_url: &'static str,
+    files: &'static [FileSpec],
+    system: fn() -> bool,
+    installed: fn() -> bool,
+}
+
+const CUDA_BACKEND_FILES: &[FileSpec] = &[FileSpec {
+    name: "ggml-cuda.dll",
+    size: 66_122_752,
+    sha256: "41889f7cd50fd42cfd3c973faecb3e4ca35b0461837de7f1d9c3a7f85f40bd1b",
+    in_exe: true,
+}];
+
+const CUDA_RUNTIME_FILES: &[FileSpec] = &[
+    FileSpec {
+        name: "cudart64_13.dll",
+        size: 551_024,
+        sha256: "16ab35d8150b6105b7e49da264d360db4ece090157ad48d226c1dc7254136008",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "cublas64_13.dll",
+        size: 55_212_656,
+        sha256: "db5a1d5a0ed0ef126e005fc7449d3584353aaeb8739a18d716fe74be1254a3da",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "cublasLt64_13.dll",
+        size: 499_102_832,
+        sha256: "ca478e1ea932f883ef4fc284f8f33d910079df4e77f9a2ec38d9b4387795f96f",
+        in_exe: false,
+    },
+];
+
+const VULKAN_BACKEND_FILES: &[FileSpec] = &[FileSpec {
+    name: "ggml-vulkan.dll",
+    size: 45_412_864,
+    sha256: "6974b9a22a82d99c933247288072a82c0d72f2a1a1dcf5fcbf86734f314ae33c",
+    in_exe: true,
+}];
+
+const VULKAN_LOADER_FILES: &[FileSpec] = &[FileSpec {
+    name: "vulkan-1.dll",
+    size: 1_729_464,
+    sha256: "f4740173f8706ee968cbf5611246877b55ce9ec1027bccd6aa3a632154378a5b",
+    in_exe: false,
+}];
+
+const OPUS_MT_FILES: &[FileSpec] = &[
+    FileSpec {
+        name: "model.bin",
+        size: 78_276_475,
+        sha256: "0efde44155f1d73b07d81bae640d9cca79657c6ade8e338d0862e34c30ffeee9",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "config.json",
+        size: 223,
+        sha256: "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "source.spm",
+        size: 1_080_169,
+        sha256: "745998e51ba5b058e38b7ac7765c25c43ed5c1c39cc92b27163b9b2e323c9d7c",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "target.spm",
+        size: 802_781,
+        sha256: "16bebef1389a0b8ab452772c4e35b9e605e5713f8ac7baa71ca701394eaa086d",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "shared_vocabulary.json",
+        size: 2_300_269,
+        sha256: "bf1812383ed402163a2ed1b553e175e7db96a54ed68b6c15566018fdf945ed99",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "pair.json",
+        size: 30,
+        sha256: "ab4330ad08c0296df6fb5c1c70e15e77fbeee8c10f7e09ce910530878122eb74",
+        in_exe: false,
+    },
+];
+
+const M2M100_FILES: &[FileSpec] = &[
+    FileSpec {
+        name: "model.bin",
+        size: 490_667_638,
+        sha256: "6c8ef4e814a02d5947ab80710f93f3d4e776bf4b668ab3bb7996ff050b69d111",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "config.json",
+        size: 158,
+        sha256: "531f7f8d8bf8b73a1580b73c04b58bf134ac490284f4f7af6c20ad238499ae37",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "shared_vocabulary.txt",
+        size: 1_159_930,
+        sha256: "bd440aa21b8ca3453fc792a0018a1f3fe68b3464aadddd4d16a4b72f73c86d8c",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "spm.128k.model",
+        size: 2_423_393,
+        sha256: "d8f7c76ed2a5e0822be39f0a4f95a55eb19c78f4593ce609e2edbc2aea4d380a",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "source.spm",
+        size: 2_423_393,
+        sha256: "d8f7c76ed2a5e0822be39f0a4f95a55eb19c78f4593ce609e2edbc2aea4d380a",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "target.spm",
+        size: 2_423_393,
+        sha256: "d8f7c76ed2a5e0822be39f0a4f95a55eb19c78f4593ce609e2edbc2aea4d380a",
+        in_exe: false,
+    },
+];
+
+const MT_WORKER_FILES: &[FileSpec] = &[FileSpec {
+    name: "translate-worker.exe",
+    size: 5_828_608,
+    sha256: "1bded4c1f260bc11df691241b5fcaa8fd68c23e3db8e8e9a7971fdbf201586dd",
+    in_exe: false,
+}];
+
+const VAD_FILES: &[FileSpec] = &[FileSpec {
+    name: "silero-vad-v6.2-F32.gguf",
+    size: 1_241_056,
+    sha256: "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6",
+    in_exe: false,
+}];
+
+const NLLB_FILES: &[FileSpec] = &[
+    FileSpec {
+        name: "model.bin",
+        size: 622_595_991,
+        sha256: "ed1beaf75134de7505315a5223162f56acff397eff6b50638a500d3936fe707b",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "config.json",
+        size: 159,
+        sha256: "0c2f6fa2057c7264d052fb4a62ba3476eeae70487acddfa8e779a53a00cbf44c",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "sentencepiece.bpe.model",
+        size: 4_852_054,
+        sha256: "14bb8dfb35c0ffdea7bc01e56cea38b9e3d5efcdcb9c251d6b40538e1aab555a",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "shared_vocabulary.txt",
+        size: 2_568_098,
+        sha256: "a132a83330f45514c2476eb81d1d69b3c41762264d16ce0a7ea982e5d6c728e5",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "source.spm",
+        size: 4_852_054,
+        sha256: "14bb8dfb35c0ffdea7bc01e56cea38b9e3d5efcdcb9c251d6b40538e1aab555a",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "target.spm",
+        size: 4_852_054,
+        sha256: "14bb8dfb35c0ffdea7bc01e56cea38b9e3d5efcdcb9c251d6b40538e1aab555a",
+        in_exe: false,
+    },
+];
+
+fn no_system() -> bool {
+    false
+}
+
+fn cuda_backend_installed_status() -> bool {
+    package_installed(&CUDA_BACKEND_PACKAGE)
+}
+
+fn cuda_runtime_installed_status() -> bool {
+    package_installed(&CUDA_RUNTIME_PACKAGE)
+}
+
+fn vulkan_backend_installed_status() -> bool {
+    package_installed(&VULKAN_BACKEND_PACKAGE)
+}
+
+fn vulkan_loader_installed_status() -> bool {
+    package_installed(&VULKAN_LOADER_PACKAGE)
+}
+
+fn opus_mt_installed_status() -> bool {
+    package_installed(&OPUS_MT_PACKAGE)
+}
+
+fn m2m100_installed_status() -> bool {
+    package_installed(&M2M100_PACKAGE)
+}
+
+fn mt_worker_installed_status() -> bool {
+    package_installed(&MT_WORKER_PACKAGE)
+}
+
+fn vad_installed_status() -> bool {
+    package_installed(&VAD_PACKAGE)
+}
+
+fn nllb_installed_status() -> bool {
+    package_installed(&NLLB_PACKAGE)
+}
+
+static CUDA_BACKEND_PACKAGE: PackageDef = PackageDef {
+    id: "cuda-backend",
+    name: "NVIDIA CUDA backend",
+    description:
+        "Loadable ggml CUDA backend (sm_89). Requires CUDA runtime or NVIDIA CUDA Toolkit.",
+    version: "0.1.54",
+    dir: "cuda-backend",
+    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/cuda",
+    files: CUDA_BACKEND_FILES,
+    system: no_system,
+    installed: cuda_backend_installed_status,
+};
+
+static CUDA_RUNTIME_PACKAGE: PackageDef = PackageDef {
+    id: "cuda-runtime",
+    name: "NVIDIA CUDA runtime",
+    description:
+        "CUDA runtime libraries (cudart/cublas). Not needed if the CUDA Toolkit is installed.",
+    version: "13.5",
+    dir: "cuda",
+    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/cuda",
+    files: CUDA_RUNTIME_FILES,
+    system: crate::cuda_system_present,
+    installed: cuda_runtime_installed_status,
+};
+
+static VULKAN_BACKEND_PACKAGE: PackageDef = PackageDef {
+    id: "vulkan-backend",
+    name: "Vulkan backend",
+    description: "Loadable ggml Vulkan backend. Requires a Vulkan loader/driver.",
+    version: "0.1.54",
+    dir: "vulkan-backend",
+    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/vulkan",
+    files: VULKAN_BACKEND_FILES,
+    system: no_system,
+    installed: vulkan_backend_installed_status,
+};
+
+static VULKAN_LOADER_PACKAGE: PackageDef = PackageDef {
+    id: "vulkan-loader",
+    name: "Vulkan loader",
+    description: "Khronos Vulkan loader. Usually installed with the GPU driver.",
+    version: "1.4",
+    dir: "vulkan",
+    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/vulkan",
+    files: VULKAN_LOADER_FILES,
+    system: crate::vulkan_system_present,
+    installed: vulkan_loader_installed_status,
+};
+
+static OPUS_MT_PACKAGE: PackageDef = PackageDef {
+    id: "mt-opus-ru-en",
+    name: "OPUS-MT Russian → English",
+    description: "Local CTranslate2 OPUS-MT model (Helsinki-NLP, CC-BY-4.0) for one language pair (~80 MB). Requires the translation worker.",
+    version: "1.0",
+    dir: "mt/opus-mt-ru-en",
+    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/mt/opus-mt-ru-en",
+    files: OPUS_MT_FILES,
+    system: no_system,
+    installed: opus_mt_installed_status,
+};
+
+static M2M100_PACKAGE: PackageDef = PackageDef {
+    id: "mt-m2m100",
+    name: "M2M100 418M (all languages)",
+    description: "Local CTranslate2 M2M100 int8 model for any-to-any translation (~491 MB, MIT). Requires the translation worker.",
+    version: "1.0",
+    dir: "mt/m2m100",
+    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/mt/m2m100",
+    files: M2M100_FILES,
+    system: no_system,
+    installed: m2m100_installed_status,
+};
+
+static MT_WORKER_PACKAGE: PackageDef = PackageDef {
+    id: "mt-worker",
+    name: "Local translation engine",
+    description:
+        "CTranslate2 translation worker (~6 MB). Install a model package below after this.",
+    version: "1.0",
+    dir: "mt/worker",
+    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/mt/worker",
+    files: MT_WORKER_FILES,
+    system: no_system,
+    installed: mt_worker_installed_status,
+};
+
+static NLLB_PACKAGE: PackageDef = PackageDef {
+    id: "mt-nllb",
+    name: "NLLB-200 600M (200 languages, non-commercial)",
+    description: "Optional NLLB-200 distilled 600M int8 model (~623 MB). CC-BY-NC-4.0: non-commercial use only.",
+    version: "1.0",
+    dir: "mt/nllb",
+    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/mt/nllb",
+    files: NLLB_FILES,
+    system: no_system,
+    installed: nllb_installed_status,
+};
+
+static VAD_PACKAGE: PackageDef = PackageDef {
+    id: "silero-vad",
+    name: "Silero VAD",
+    description: "Neural voice activity detection (~1.2 MB). Improves phrase boundaries and reduces false speech.",
+    version: "6.2",
+    dir: "vad",
+    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/models",
+    files: VAD_FILES,
+    system: no_system,
+    installed: vad_installed_status,
+};
+
+static PACKAGES: &[&PackageDef] = &[
+    &CUDA_BACKEND_PACKAGE,
+    &CUDA_RUNTIME_PACKAGE,
+    &VULKAN_BACKEND_PACKAGE,
+    &VULKAN_LOADER_PACKAGE,
+    &MT_WORKER_PACKAGE,
+    &OPUS_MT_PACKAGE,
+    &M2M100_PACKAGE,
+    &NLLB_PACKAGE,
+    &VAD_PACKAGE,
+];
+
+#[derive(Default)]
+pub struct RuntimePackagesManager {
+    cancels: Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>,
+    progress: Mutex<std::collections::HashMap<String, u64>>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct RuntimePackageStatus {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub version: String,
+    pub size: u64,
+    pub installed: bool,
+    pub system: bool,
+    pub downloading: bool,
+    pub downloaded_bytes: u64,
+}
+
+fn package_dir(def: &PackageDef) -> Option<PathBuf> {
+    crate::paths::runtime_dir().map(|p| p.join(def.dir))
+}
+
+fn exe_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))
+}
+
+fn file_dest(def: &PackageDef, spec: &FileSpec) -> Option<PathBuf> {
+    let dir = if spec.in_exe {
+        exe_dir()?
+    } else {
+        package_dir(def)?
+    };
+    Some(dir.join(spec.name))
+}
+
+/// Files whose SHA-256 matched in this process, keyed by path and stamped
+/// with (size, mtime). Status calls stay cheap; the first use of an installed
+/// package pays for one verification pass.
+static VERIFIED_FILES: Mutex<Option<HashMap<PathBuf, (u64, u128)>>> = Mutex::new(None);
+
+fn file_verified(path: &Path, size: u64, sha256: &str) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != size {
+        return false;
+    }
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    if let Ok(mut cache) = VERIFIED_FILES.lock() {
+        let map = cache.get_or_insert_with(HashMap::new);
+        if map.get(path) == Some(&(size, mtime)) {
+            return true;
+        }
+        if let Ok(hash) = sha256_file(path) {
+            if hash == sha256 {
+                map.insert(path.to_path_buf(), (size, mtime));
+                return true;
+            }
+            log::warn!(
+                "runtime package {}: hash mismatch ({hash}); treating as damaged",
+                path.display()
+            );
+        }
+    }
+    false
+}
+
+/// Status check uses the same SHA-256 verification as runtime use. The hash
+/// result is cached, so the first Components open pays for one pass and later
+/// calls are cheap; a same-size corrupted file is no longer reported installed.
+fn package_installed(def: &PackageDef) -> bool {
+    package_verified(def)
+}
+
+/// Full SHA-256 verification used before loading a runtime DLL or model.
+fn package_verified(def: &PackageDef) -> bool {
+    def.files.iter().all(|f| {
+        file_dest(def, f)
+            .map(|p| file_verified(&p, f.size, f.sha256))
+            .unwrap_or(false)
+    })
+}
+
+/// Verify a dynamic ggml backend module against the component manifest before
+/// letting the loader register it. A module without a manifest entry is not
+/// trusted.
+pub(crate) fn backend_module_verified(name: &str, path: &Path) -> bool {
+    for def in [&CUDA_BACKEND_PACKAGE, &VULKAN_BACKEND_PACKAGE] {
+        for f in def.files {
+            if f.name.eq_ignore_ascii_case(name) {
+                return file_verified(path, f.size, f.sha256);
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn cuda_dir() -> Option<PathBuf> {
+    package_dir(&CUDA_RUNTIME_PACKAGE)
+}
+
+pub(crate) fn vulkan_dir() -> Option<PathBuf> {
+    package_dir(&VULKAN_LOADER_PACKAGE)
+}
+
+pub(crate) fn cuda_installed() -> bool {
+    package_verified(&CUDA_RUNTIME_PACKAGE)
+}
+
+pub(crate) fn vulkan_installed() -> bool {
+    package_verified(&VULKAN_LOADER_PACKAGE)
+}
+
+fn total_size(def: &PackageDef) -> u64 {
+    def.files.iter().map(|f| f.size).sum()
+}
+
+fn status(def: &PackageDef, mgr: &RuntimePackagesManager) -> RuntimePackageStatus {
+    let downloading = mgr
+        .cancels
+        .lock()
+        .map(|c| c.contains_key(def.id))
+        .unwrap_or(false);
+    let downloaded_bytes = mgr
+        .progress
+        .lock()
+        .ok()
+        .and_then(|p| p.get(def.id).copied())
+        .unwrap_or(0);
+    RuntimePackageStatus {
+        id: def.id.into(),
+        name: def.name.into(),
+        description: def.description.into(),
+        version: def.version.into(),
+        size: total_size(def),
+        installed: (def.installed)(),
+        system: (def.system)(),
+        downloading,
+        downloaded_bytes,
+    }
+}
+
+/// Packages that can actually run on this target. Windows-specific DLL
+/// bundles and the Windows MT worker are hidden elsewhere until their
+/// platform builds exist (#85, #86).
+fn platform_packages() -> Vec<&'static PackageDef> {
+    PACKAGES
+        .iter()
+        .copied()
+        .filter(|_p| {
+            #[cfg(windows)]
+            {
+                true
+            }
+            #[cfg(not(windows))]
+            {
+                _p.id == "silero-vad"
+            }
+        })
+        .collect()
+}
+
+fn find_package(id: &str) -> Option<&'static PackageDef> {
+    platform_packages().into_iter().find(|p| p.id == id)
+}
+
+#[tauri::command]
+pub fn list_runtime_packages(
+    mgr: tauri::State<'_, RuntimePackagesManager>,
+) -> Vec<RuntimePackageStatus> {
+    platform_packages()
+        .into_iter()
+        .map(|p| status(p, &mgr))
+        .collect()
+}
+
+fn progress(app: &tauri::AppHandle, id: &str, done: u64, total: u64) {
+    let mgr = app.state::<RuntimePackagesManager>();
+    if let Ok(mut p) = mgr.progress.lock() {
+        p.insert(id.to_string(), done);
+    }
+    let _ = app.emit(
+        "runtime-package-progress",
+        serde_json::json!({"id": id, "downloaded": done, "total": total}),
+    );
+}
+
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut f = std::fs::File::open(path).map_err(|e| format!("open: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 1024 * 1024];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| format!("read: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn download_file(
+    app: &tauri::AppHandle,
+    id: &str,
+    dir: &Path,
+    base_url: &str,
+    spec: &FileSpec,
+    base_done: u64,
+    total: u64,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let final_path = dir.join(spec.name);
+    if final_path.is_file()
+        && std::fs::metadata(&final_path)
+            .map(|m| m.len() == spec.size)
+            .unwrap_or(false)
+    {
+        match sha256_file(&final_path) {
+            Ok(hash) if hash == spec.sha256 => {
+                progress(app, id, base_done + spec.size, total);
+                return Ok(());
+            }
+            Ok(hash) => {
+                log::warn!(
+                    "runtime package {}: hash mismatch ({hash}); reinstalling",
+                    spec.name
+                );
+                let _ = std::fs::remove_file(&final_path);
+            }
+            Err(e) => {
+                log::warn!(
+                    "runtime package {}: hash failed ({e}); reinstalling",
+                    spec.name
+                );
+                let _ = std::fs::remove_file(&final_path);
+            }
+        }
+    }
+    let partial = dir.join(format!("{}.partial", spec.name));
+    let mut start = if partial.exists() {
+        std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0)
+    } else {
+        0
+    };
+    if start >= spec.size {
+        std::fs::remove_file(&partial).ok();
+        start = 0;
+    }
+    let url = format!("{base_url}/{}", spec.name);
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(30))
+        .timeout_read(Duration::from_secs(60))
+        .build();
+    let mut req = agent.get(&url);
+    if start > 0 {
+        req = req.set("Range", &format!("bytes={start}-"));
+    }
+    let resp = req
+        .call()
+        .map_err(|e| format!("request {}: {e}", spec.name))?;
+    let status = resp.status();
+    if status != 200 && status != 206 {
+        return Err(format!("{}: HTTP {status}", spec.name));
+    }
+    if start > 0 && status == 200 {
+        start = 0;
+    }
+    let mut reader = resp.into_reader();
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(start == 0)
+        .open(&partial)
+        .map_err(|e| format!("open partial: {e}"))?;
+    if start > 0 {
+        file.seek(std::io::SeekFrom::Start(start))
+            .map_err(|e| format!("seek: {e}"))?;
+    }
+    let mut buf = [0u8; 64 * 1024];
+    let mut written = start;
+    let mut next_emit = written.saturating_add(2_000_000);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
+        let n = reader.read(&mut buf).map_err(|e| format!("read: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n])
+            .map_err(|e| format!("write: {e}"))?;
+        written += n as u64;
+        if written >= next_emit {
+            next_emit = written.saturating_add(2_000_000);
+            progress(app, id, base_done + written, total);
+        }
+    }
+    drop(file);
+    let actual = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+    if actual != spec.size {
+        return Err(format!(
+            "{}: size mismatch got {actual}, expected {}",
+            spec.name, spec.size
+        ));
+    }
+    progress(app, id, base_done + spec.size, total);
+    let hash = sha256_file(&partial)?;
+    if hash != spec.sha256 {
+        std::fs::remove_file(&partial).ok();
+        return Err(format!("{}: sha256 mismatch", spec.name));
+    }
+    std::fs::rename(&partial, &final_path).map_err(|e| format!("finalize: {e}"))?;
+    Ok(())
+}
+
+fn install_package(
+    app: &tauri::AppHandle,
+    def: &PackageDef,
+    cancel: Arc<AtomicBool>,
+) -> Result<(), String> {
+    let runtime_dir =
+        package_dir(def).ok_or_else(|| "platform data directory is not available".to_string())?;
+    std::fs::create_dir_all(&runtime_dir).map_err(|e| format!("create runtime dir: {e}"))?;
+    let exe_dir = exe_dir().ok_or_else(|| "current exe dir is not available".to_string())?;
+    let total = total_size(def);
+    let mut done = 0u64;
+    for spec in def.files {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
+        let dest = if spec.in_exe { &exe_dir } else { &runtime_dir };
+        download_file(app, def.id, dest, def.base_url, spec, done, total, &cancel)?;
+        done += spec.size;
+    }
+    let marker = runtime_dir.join("installed.json");
+    let files: serde_json::Map<String, serde_json::Value> = def
+        .files
+        .iter()
+        .map(|f| {
+            (
+                f.name.to_string(),
+                serde_json::json!({"size": f.size, "sha256": f.sha256}),
+            )
+        })
+        .collect();
+    let _ = std::fs::write(
+        marker,
+        serde_json::json!({
+            "version": def.version,
+            "files": files,
+            "installed_at": SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        })
+        .to_string(),
+    );
+    progress(app, def.id, total, total);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn install_runtime_package(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    mgr: tauri::State<'_, RuntimePackagesManager>,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let def = find_package(&id).ok_or_else(|| format!("unknown runtime package: {id}"))?;
+    let cancel = {
+        let mut cancels = mgr.cancels.lock().map_err(|_| "cancels poisoned")?;
+        if cancels.contains_key(def.id) {
+            return Err("already downloading".into());
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        cancels.insert(def.id.into(), Arc::clone(&flag));
+        flag
+    };
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        let res = install_package(&app2, def, Arc::clone(&cancel));
+        let mgr = app2.state::<RuntimePackagesManager>();
+        if let Ok(mut c) = mgr.cancels.lock() {
+            c.remove(def.id);
+        }
+        if let Ok(mut p) = mgr.progress.lock() {
+            p.remove(def.id);
+        }
+        let _ = app2.emit("runtime-packages-refresh", ());
+        match res {
+            Ok(()) => {
+                let _ = app2.emit("runtime-package-done", serde_json::json!({"id": def.id}));
+            }
+            Err(e) => {
+                log::error!("runtime package {} failed: {e}", def.id);
+                let _ = app2.emit(
+                    "runtime-package-error",
+                    serde_json::json!({"id": def.id, "msg": e}),
+                );
+            }
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_runtime_package(
+    window: tauri::Window,
+    mgr: tauri::State<'_, RuntimePackagesManager>,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let cancels = mgr.cancels.lock().map_err(|_| "cancels poisoned")?;
+    match cancels.get(&id) {
+        Some(flag) => {
+            flag.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        None => Err("not downloading".into()),
+    }
+}
+
+#[tauri::command]
+pub fn remove_runtime_package(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let def = find_package(&id).ok_or_else(|| format!("unknown runtime package: {id}"))?;
+    for spec in def.files {
+        if let Some(path) = file_dest(def, spec) {
+            if path.exists() {
+                std::fs::remove_file(&path)
+                    .map_err(|e| format!("remove runtime (restart VoiceDeck and retry): {e}"))?;
+            }
+            let partial = path.with_extension(format!(
+                "{}.partial",
+                path.extension().and_then(|e| e.to_str()).unwrap_or("dll")
+            ));
+            let _ = std::fs::remove_file(partial);
+        }
+    }
+    if let Some(dir) = package_dir(def) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    let _ = app.emit("runtime-packages-refresh", ());
+    Ok(())
+}

@@ -1,0 +1,11 @@
+{
+  "identifier": "overlay",
+  "windows": [
+    "overlay"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-get-theme",
+    "allow-overlay-hide"
+  ]
+}

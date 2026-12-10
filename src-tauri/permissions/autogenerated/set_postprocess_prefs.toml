@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-postprocess-prefs"
+description = "Enables the set_postprocess_prefs command without any pre-configured scope."
+commands.allow = ["set_postprocess_prefs"]
+
+[[permission]]
+identifier = "deny-set-postprocess-prefs"
+description = "Denies the set_postprocess_prefs command without any pre-configured scope."
+commands.deny = ["set_postprocess_prefs"]

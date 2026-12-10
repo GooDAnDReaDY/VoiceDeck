@@ -1,0 +1,305 @@
+//! App settings (app data dir, atomic single-file JSON).
+
+use serde::{Deserialize, Serialize};
+use tauri::Manager;
+
+/// Per-provider LLM endpoint/model (#135).
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct PostprocessProfile {
+    pub id: String,
+    pub url: String,
+    pub model: String,
+}
+
+/// User-defined prompt library entry (#135).
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct PostprocessPrompt {
+    pub id: String,
+    pub name: String,
+    pub prompt: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Settings {
+    /// Model file path to auto-load at startup.
+    pub active_model: Option<String>,
+    /// Preferred dictation language for model recommendations ("ru", "en", ...).
+    pub model_language: Option<String>,
+    /// Language passed to the ASR ("auto" = let the model/detector decide).
+    pub dictation_language: Option<String>,
+    /// Language detection policy: "off" | "when_needed" | "always" (#134).
+    pub language_detection_policy: Option<String>,
+    /// Seconds of audio used for language detection (2..30, default 5).
+    pub language_detection_window_secs: Option<u32>,
+    /// Preferred spoken languages, ordered; empty means unrestricted (#134).
+    pub spoken_languages: Option<Vec<String>>,
+    /// Chinese script for zh dictation: "simplified" | "traditional" (#134).
+    pub chinese_script: Option<String>,
+    /// External post-transcription command; stdin JSON, stdout replacement (#88).
+    pub post_transcript_hook: Option<String>,
+    /// Hook timeout in milliseconds (500..30000, default 5000).
+    pub post_transcript_hook_timeout_ms: Option<u32>,
+    /// Preferred capture device (None = system default).
+    pub mic_device: Option<String>,
+    /// Ordered fallback microphones when the preferred device is unavailable.
+    pub mic_priority: Option<Vec<String>>,
+    /// Channel selection for capture: Mix | Left | Right | Index(u16).
+    pub channel: Option<String>,
+    /// Keep the microphone stream open between sessions (#136).
+    pub always_on_microphone: Option<bool>,
+    /// Mute the default output while recording from the microphone (#136).
+    pub mute_while_recording: Option<bool>,
+    /// Pause playing media while recording from the microphone.
+    pub pause_media_while_recording: Option<bool>,
+    /// Render device for the start/stop cue (None = system default) (#136).
+    pub output_device: Option<String>,
+    /// Extra audio captured after stop, ms (#136).
+    pub extra_recording_buffer_ms: Option<u32>,
+    /// Enable VAD segmentation/level detection (#136).
+    pub vad_enabled: Option<bool>,
+    /// VAD backend: "auto" | "silero" | "energy" (#136).
+    pub vad_backend: Option<String>,
+    /// Worker model unload timeout, seconds (#136).
+    pub model_unload_timeout_secs: Option<u64>,
+    /// Split long audio on VAD pauses instead of only energy (#142).
+    pub long_form_chunking: Option<bool>,
+    /// Audio overlap between long-form chunks, seconds 0..5 (#142).
+    pub chunk_overlap_secs: Option<u32>,
+    /// Show the recording island; false hides it (#136).
+    pub overlay_enabled: Option<bool>,
+    /// Show the tray icon; false keeps the app in window-only mode (#141).
+    pub show_tray_icon: Option<bool>,
+    /// Start with all windows hidden; false opens the flyout (#141).
+    pub start_hidden: Option<bool>,
+    /// Log level: "info" (default) or "debug" (#141).
+    pub log_level: Option<String>,
+    /// Recording state file for status bars: "auto", "disabled" or a path.
+    pub status_file: Option<String>,
+    /// Master switch for the Experimental section (#141).
+    pub experimental_enabled: Option<bool>,
+    /// Keep the audio stream open briefly after a session (#141).
+    pub lazy_stream_close: Option<bool>,
+    /// Show tentative streaming text in the recording island (#141).
+    pub stream_preview: Option<bool>,
+    /// Check for updates automatically at startup (#141).
+    pub update_checks_enabled: Option<bool>,
+    /// Show the What's New card after an update (#141).
+    pub show_whats_new_on_update: Option<bool>,
+    /// Launch app at login (autostart).
+    pub autostart: Option<bool>,
+    /// How transcripts are inserted: "clipboard" (Ctrl+V) or "direct" (typing).
+    pub paste_method: Option<String>,
+    /// Capture source: "mic" or "system" (WASAPI loopback).
+    pub source: Option<String>,
+    /// Press the submit key after pasting (Handy's auto_submit, default off).
+    pub auto_submit: Option<bool>,
+    /// Insert finalized phrases while recording (streaming dictation);
+    /// never presses the submit key.
+    pub streaming_dictation: Option<bool>,
+    /// Submit chord: "enter" or "ctrl_enter" (Handy's auto_submit_key).
+    pub auto_submit_key: Option<String>,
+    /// Translate dictation into English (Whisper translate task).
+    pub translate_to_english: Option<bool>,
+    /// Model used as the independent translator (whisper-family gguf).
+    pub translate_model: Option<String>,
+    /// Max history entries kept on disk (None = DEFAULT_HISTORY_LIMIT,
+    /// 0 = unlimited).
+    pub history_limit: Option<u32>,
+    /// Delete recordings older than this many days (None = keep forever).
+    pub retention_days: Option<u32>,
+    /// Custom vocabulary passed to the ASR model.
+    pub custom_words: Option<Vec<String>>,
+    /// Strip filler words ("э", "um"...) from transcripts.
+    pub remove_fillers: Option<bool>,
+    /// Extra filler words/phrases removed with the built-in list (#138).
+    pub custom_filler_words: Option<Vec<String>>,
+    /// Normalized edit-distance threshold for vocabulary correction (#138).
+    pub word_correction_threshold: Option<f32>,
+    /// Append a trailing space after each pasted transcript.
+    pub trailing_space: Option<bool>,
+    /// Route dictation to the matching model by detected language.
+    pub auto_route: Option<bool>,
+    /// Island placement: "bottom" (default) or "top".
+    pub island_position: Option<String>,
+    /// Distance from the screen edge to the island, pixels (default 52).
+    pub island_margin_px: Option<u32>,
+    /// Replace spoken punctuation commands ("запятая", "new line").
+    pub voice_commands: Option<bool>,
+    /// Download updates in the background and install them on the next launch.
+    pub update_silent: Option<bool>,
+    /// Delay before sending the paste chord, ms (#43).
+    pub paste_delay_ms: Option<u32>,
+    /// Delay after the paste chord before restoring/submitting, ms (#143).
+    pub paste_delay_after_ms: Option<u32>,
+    /// Clipboard handling: "restore" previous content or "leave" transcript (#143).
+    pub clipboard_handling: Option<String>,
+    /// Type terminal targets instead of pasting (#43).
+    pub terminal_direct: Option<bool>,
+    /// Linear input gain (#44).
+    pub input_gain: Option<f32>,
+    /// VAD sensitivity: "low" | "normal" | "high" (#44).
+    pub vad_sensitivity: Option<String>,
+    /// Play a system beep on capture start/stop (#44).
+    pub audio_feedback: Option<bool>,
+    /// Cue volume in percent (0..100) (#136).
+    pub audio_feedback_volume: Option<u8>,
+    /// Cue sound: "soft" (generated chime) or "system" (OS beep) (#136).
+    pub audio_feedback_theme: Option<String>,
+    /// Rejected vocabulary suggestions (#39).
+    pub dismissed_words: Option<Vec<String>>,
+    /// Voice-triggered assistant commands (#45 phase 3).
+    pub assistant_voice_commands: Option<bool>,
+    /// Translation source language ("auto" by default) (#48).
+    pub translate_from: Option<String>,
+    /// Translation style: "neutral" | "formal" | "informal" (#48).
+    pub translate_style: Option<String>,
+    /// Explicit consent to send dictation to a remote LLM when local MT is
+    /// unavailable (#119). Off by default.
+    pub allow_remote_translate_fallback: Option<bool>,
+    /// Sync relay base URL (#51).
+    pub sync_relay_url: Option<String>,
+    /// Pairing code for LAN sync (#51).
+    pub sync_code: Option<String>,
+    /// Last successful sync timestamp (epoch seconds).
+    pub sync_last_at: Option<String>,
+    /// Compute backend: "auto" | "cpu" | "vulkan" | "cuda" | "metal" (#57).
+    pub compute_backend: Option<String>,
+    /// Exact compute device: "<kind>|<pci-id|uuid|name>" (#139).
+    pub compute_device: Option<String>,
+    /// Spoken snippets (#28).
+    pub snippets: Option<Vec<crate::snippets::Snippet>>,
+    /// First-run onboarding completed.
+    pub onboarded: Option<bool>,
+    /// Last app version whose What's New was dismissed.
+    pub last_seen_version: Option<String>,
+    /// Target language for translation (default "en").
+    pub translate_to: Option<String>,
+    /// LLM post-processing (#33).
+    pub postprocess_enabled: Option<bool>,
+    pub postprocess_url: Option<String>,
+    pub postprocess_model: Option<String>,
+    pub postprocess_style: Option<String>,
+    pub postprocess_api_key: Option<String>,
+    /// Active provider preset and per-provider URL/model overrides (#135).
+    pub postprocess_provider: Option<String>,
+    pub postprocess_profiles: Option<Vec<PostprocessProfile>>,
+    /// User prompt library; built-in styles remain available (#135).
+    pub postprocess_prompts: Option<Vec<PostprocessPrompt>>,
+    /// Optional remote fallback after a transient local LLM failure (#60).
+    pub llm_fallback_enabled: Option<bool>,
+    pub llm_fallback_provider: Option<String>,
+    pub llm_fallback_url: Option<String>,
+    pub llm_fallback_model: Option<String>,
+    /// Last local llama.cpp model selected in Components; used for autostart.
+    pub local_llm_model: Option<String>,
+    /// Per-app overrides (#26).
+    pub app_modes: Option<Vec<crate::app_modes::AppMode>>,
+    /// User-supplied GGUF models (custom download URLs).
+    #[serde(default)]
+    pub custom_models: Option<Vec<crate::models::CustomModel>>,
+    /// UI theme: "dark" (Command Deck) or "light" (Alabaster Studio).
+    pub theme: Option<String>,
+    /// Interface language code (en, ru, de, es, fr, zh, ja); None = system.
+    pub ui_language: Option<String>,
+}
+
+pub(crate) fn path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join("settings.json"))
+}
+
+static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn read_unlocked(app: &tauri::AppHandle) -> Result<Settings, String> {
+    let Some(p) = path(app) else {
+        return Ok(Settings::default());
+    };
+    let raw = match std::fs::read_to_string(&p) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Settings::default()),
+        Err(e) => return Err(format!("read settings: {e}")),
+    };
+    match serde_json::from_str(&raw) {
+        Ok(s) => Ok(s),
+        Err(e) => {
+            log::error!("settings: parse failed: {e}; preserving corrupt file");
+            let backup = p.with_extension(format!(
+                "json.corrupt-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::rename(&p, backup);
+            Ok(Settings::default())
+        }
+    }
+}
+
+fn load_unlocked(app: &tauri::AppHandle) -> Settings {
+    match read_unlocked(app) {
+        Ok(s) => s,
+        Err(e) => {
+            log::error!("settings: {e}; keeping in-memory defaults for this read");
+            Settings::default()
+        }
+    }
+}
+
+pub fn load(app: &tauri::AppHandle) -> Settings {
+    let _guard = SETTINGS_LOCK.lock().ok();
+    load_unlocked(app)
+}
+
+fn write_unlocked(app: &tauri::AppHandle, s: &Settings) -> Result<(), String> {
+    let p = path(app).ok_or_else(|| "app data dir unavailable".to_string())?;
+    let json = serde_json::to_string_pretty(s).map_err(|e| format!("serialize settings: {e}"))?;
+    crate::atomic_file::write_atomic(&p, json.as_bytes()).map_err(|e| format!("save settings: {e}"))
+}
+
+pub fn try_save(app: &tauri::AppHandle, s: &Settings) -> Result<(), String> {
+    let _guard = SETTINGS_LOCK.lock().map_err(|_| "settings lock poisoned")?;
+    write_unlocked(app, s)
+}
+
+/// Serialized read-modify-write used by commands that patch settings.
+pub fn update<F>(app: &tauri::AppHandle, patch: F) -> Result<(), String>
+where
+    F: FnOnce(&mut Settings),
+{
+    let _guard = SETTINGS_LOCK.lock().map_err(|_| "settings lock poisoned")?;
+    let mut s = read_unlocked(app)?;
+    patch(&mut s);
+    write_unlocked(app, &s)
+}
+
+/// Trim, drop empties and duplicates from the ordered microphone fallback
+/// list while preserving the user's order.
+pub fn normalize_mic_priority(list: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in list {
+        let name = name.trim();
+        if !name.is_empty() && !out.iter().any(|existing| existing == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_mic_priority;
+
+    #[test]
+    fn priority_is_trimmed_deduped_and_ordered() {
+        let got = normalize_mic_priority(vec![
+            "  USB Mic ".into(),
+            "".into(),
+            "Headset".into(),
+            "USB Mic".into(),
+        ]);
+        assert_eq!(got, vec!["USB Mic".to_string(), "Headset".to_string()]);
+    }
+}

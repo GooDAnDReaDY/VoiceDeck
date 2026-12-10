@@ -1,0 +1,700 @@
+//! Global hotkeys: push-to-talk / toggle / hold-or-toggle state machine
+//! over tauri-plugin-global-shortcut. The cancel key is registered only
+//! while a recording session is active (Handy pattern). Config persists
+//! to a JSON file in the app data dir; the capture UI builds on these
+//! commands in milestone #12.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::Mutex;
+use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
+use tauri::Emitter;
+use tauri::Manager;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
+use vd_core::audio::CaptureConfig;
+
+use crate::audio_manager::{cancel_capture, start_capture, stop_capture, AudioManager};
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HotkeyMode {
+    PushToTalk,
+    Toggle,
+    #[default]
+    HoldOrToggle,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct HotkeyConfig {
+    pub transcribe: String,
+    pub cancel: String,
+    pub mode: HotkeyMode,
+    pub hold_threshold_ms: u64,
+    #[serde(default = "default_mouse_button")]
+    pub mouse_button: String,
+    /// Optional second shortcut: transcribe and force LLM post-processing (#135).
+    #[serde(default = "default_postprocess")]
+    pub postprocess: String,
+}
+
+fn default_mouse_button() -> String {
+    "none".into()
+}
+
+fn default_postprocess() -> String {
+    "ctrl+alt+space".into()
+}
+
+impl Default for HotkeyConfig {
+    fn default() -> Self {
+        Self {
+            transcribe: "ctrl+space".into(),
+            cancel: "escape".into(),
+            mode: HotkeyMode::default(),
+            hold_threshold_ms: 300,
+            mouse_button: default_mouse_button(),
+            postprocess: default_postprocess(),
+        }
+    }
+}
+
+pub struct HotkeyManager {
+    pub(crate) inner: Mutex<HotkeyInner>,
+    events: Mutex<Option<Sender<HotkeyEvent>>>,
+    pub(crate) mouse_button: AtomicU8,
+}
+
+pub(crate) fn mouse_button_code(value: &str) -> u8 {
+    match value {
+        "x1" => 1,
+        "x2" => 2,
+        "middle" => 3,
+        _ => 0,
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn mouse_button_name(code: u8) -> Option<&'static str> {
+    match code {
+        1 => Some("x1"),
+        2 => Some("x2"),
+        3 => Some("middle"),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum HotkeyEvent {
+    Key { pressed: bool, force: bool },
+    Button { pressed: bool },
+    Cancel,
+    Toggle,
+    Start,
+    Stop,
+}
+
+pub(crate) struct HotkeyInner {
+    pub cfg: HotkeyConfig,
+    pub press_at: Option<Instant>,
+    pub recording: bool,
+    pub streaming: bool,
+    pub cancel_active: bool,
+    pub force_postprocess: bool,
+}
+
+impl Default for HotkeyManager {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(HotkeyInner {
+                cfg: HotkeyConfig::default(),
+                press_at: None,
+                recording: false,
+                streaming: false,
+                cancel_active: false,
+                force_postprocess: false,
+            }),
+            events: Mutex::new(None),
+            mouse_button: AtomicU8::new(0),
+        }
+    }
+}
+
+fn settings_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|p| p.join("hotkey.json"))
+}
+
+fn load_cfg(app: &tauri::AppHandle) -> HotkeyConfig {
+    match settings_path(app).and_then(|p| std::fs::read_to_string(p).ok()) {
+        Some(text) => serde_json::from_str(&text).unwrap_or_default(),
+        None => HotkeyConfig::default(),
+    }
+}
+
+fn save_cfg(app: &tauri::AppHandle, cfg: &HotkeyConfig) {
+    if let Some(path) = settings_path(app) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(cfg) {
+            let _ = std::fs::write(path, json);
+        }
+    }
+}
+
+/// Register the main shortcut with the state-machine handler. The
+/// closure-based `on_shortcut` keeps the binding alive for the app lifetime.
+pub fn init(app: &tauri::AppHandle) -> Result<(), String> {
+    let cfg = load_cfg(app);
+    let hm = app.state::<HotkeyManager>();
+    let (tx, rx) = mpsc::channel();
+    *hm.events
+        .lock()
+        .map_err(|_| "hotkey event state poisoned")? = Some(tx);
+    let dispatcher_app = app.clone();
+    std::thread::Builder::new()
+        .name("voicedeck-hotkeys".into())
+        .spawn(move || {
+            while let Ok(event) = rx.recv() {
+                // A panic in one event must not kill hotkey/mouse/CLI control
+                // for the rest of the session.
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    dispatch_event(&dispatcher_app, event);
+                }));
+                if result.is_err() {
+                    log::error!("hotkey dispatcher panicked; recovering");
+                }
+            }
+        })
+        .map_err(|e| format!("spawn hotkey dispatcher: {e}"))?;
+    {
+        let mut inner = hm.inner.lock().map_err(|_| "hotkey state poisoned")?;
+        inner.cfg = cfg.clone();
+    }
+    hm.mouse_button
+        .store(mouse_button_code(&cfg.mouse_button), Ordering::Relaxed);
+    register_main(app, &cfg)
+}
+
+fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), String> {
+    let shortcut: Shortcut = cfg
+        .transcribe
+        .parse()
+        .map_err(|e| format!("invalid hotkey '{}': {e}", cfg.transcribe))?;
+    app.global_shortcut()
+        .on_shortcut(shortcut, |app, _shortcut, event| {
+            handle_main(app, event, false);
+        })
+        .map_err(|e| e.to_string())?;
+
+    let post = cfg.postprocess.trim();
+    if !post.is_empty() && post != cfg.transcribe {
+        let post_shortcut: Shortcut = post
+            .parse()
+            .map_err(|e| format!("invalid post-process hotkey '{post}': {e}"))?;
+        app.global_shortcut()
+            .on_shortcut(post_shortcut, |app, _shortcut, event| {
+                handle_main(app, event, true);
+            })
+            .map_err(|e| e.to_string())?;
+    }
+
+    // Fixed diagnostics shortcut: open Studio on System & Logs. Skip it when
+    // the user has bound the same combination to dictation.
+    let debug_combo = "ctrl+shift+q";
+    if debug_combo != cfg.transcribe && debug_combo != post {
+        let debug_shortcut: Shortcut = debug_combo
+            .parse()
+            .map_err(|e| format!("invalid debug hotkey '{debug_combo}': {e}"))?;
+        if let Err(e) =
+            app.global_shortcut()
+                .on_shortcut(debug_shortcut, |app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        crate::tray::show_studio(app, Some("system".into()));
+                    }
+                })
+        {
+            log::warn!("debug shortcut {debug_combo} unavailable: {e}");
+        }
+    }
+    Ok(())
+}
+
+fn enqueue(app: &tauri::AppHandle, event: HotkeyEvent) {
+    let hm = app.state::<HotkeyManager>();
+    let sender = hm
+        .events
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().cloned());
+    match sender {
+        Some(tx) => {
+            if tx.send(event).is_err() {
+                log::warn!("hotkey dispatcher stopped; event dropped");
+            }
+        }
+        None => log::warn!("hotkey dispatcher not initialized; event dropped"),
+    }
+}
+
+fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
+    match event {
+        HotkeyEvent::Key { pressed, force } => handle_main_worker(app, pressed, force),
+        HotkeyEvent::Button { pressed } => handle_main_worker(app, pressed, false),
+        HotkeyEvent::Cancel => {
+            let hm = app.state::<HotkeyManager>();
+            if let Ok(mut inner) = hm.inner.lock() {
+                end(app, &mut inner, EndMode::Cancel);
+            };
+        }
+        HotkeyEvent::Toggle => {
+            let hm = app.state::<HotkeyManager>();
+            if let Ok(mut inner) = hm.inner.lock() {
+                if inner.recording {
+                    end(app, &mut inner, EndMode::Finish);
+                } else {
+                    begin(app, &mut inner, false);
+                }
+            };
+        }
+        HotkeyEvent::Start => {
+            let hm = app.state::<HotkeyManager>();
+            if let Ok(mut inner) = hm.inner.lock() {
+                if !inner.recording && !inner.streaming {
+                    begin(app, &mut inner, false);
+                }
+            };
+        }
+        HotkeyEvent::Stop => {
+            let hm = app.state::<HotkeyManager>();
+            if let Ok(mut inner) = hm.inner.lock() {
+                if inner.recording || inner.streaming {
+                    end(app, &mut inner, EndMode::Finish);
+                }
+            };
+        }
+    }
+}
+
+fn handle_main(app: &tauri::AppHandle, event: ShortcutEvent, force_postprocess: bool) {
+    // The shortcut handler fires on the MAIN thread. Queue the event so
+    // press and release are processed in order on one dispatcher thread.
+    enqueue(
+        app,
+        HotkeyEvent::Key {
+            pressed: event.state() == ShortcutState::Pressed,
+            force: force_postprocess,
+        },
+    );
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn handle_button(app: &tauri::AppHandle, pressed: bool) {
+    enqueue(app, HotkeyEvent::Button { pressed });
+}
+
+/// The audio watchdog lost the stream. Cancel the hotkey session so Escape,
+/// mute and the recording state are cleaned up even though no key-up arrives.
+pub(crate) fn abort_session(app: &tauri::AppHandle) -> bool {
+    let hm = app.state::<HotkeyManager>();
+    let had_session = hm
+        .inner
+        .lock()
+        .map(|inner| inner.recording || inner.streaming || inner.cancel_active)
+        .unwrap_or(false);
+    if had_session {
+        log::warn!("hotkey: aborting session after capture failure");
+    }
+    enqueue(app, HotkeyEvent::Cancel);
+    had_session
+}
+
+/// Toggle recording from the command line (`voicedeck --toggle`). Wayland
+/// compositors generally reserve global shortcuts, so users can bind this
+/// command as a compositor-level shortcut instead.
+pub(crate) fn toggle_from_cli(app: &tauri::AppHandle) {
+    enqueue(app, HotkeyEvent::Toggle);
+}
+
+/// Start dictation from a compositor shortcut (Wayland key press). Unlike
+/// `--toggle`, a repeated press while already recording is a no-op.
+pub(crate) fn start_from_cli(app: &tauri::AppHandle) {
+    enqueue(app, HotkeyEvent::Start);
+}
+
+/// Stop the active dictation session (hotkey or compositor shortcut).
+pub(crate) fn finish_from_limit(app: &tauri::AppHandle) -> bool {
+    let hm = app.state::<HotkeyManager>();
+    let active = hm
+        .inner
+        .lock()
+        .map(|inner| inner.recording || inner.streaming)
+        .unwrap_or(false);
+    if active {
+        enqueue(app, HotkeyEvent::Stop);
+    }
+    active
+}
+
+/// Stop dictation from a compositor shortcut (Wayland key release).
+pub(crate) fn stop_from_cli(app: &tauri::AppHandle) {
+    let _ = finish_from_limit(app);
+}
+
+/// Cancel the active session from a launcher (`voicedeck --cancel`).
+pub(crate) fn cancel_from_cli(app: &tauri::AppHandle) {
+    enqueue(app, HotkeyEvent::Cancel);
+}
+
+fn handle_main_worker(app: &tauri::AppHandle, pressed: bool, force_postprocess: bool) {
+    let hm = app.state::<HotkeyManager>();
+    let mut inner = match hm.inner.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    match inner.cfg.mode {
+        HotkeyMode::PushToTalk => {
+            if pressed {
+                begin(app, &mut inner, force_postprocess);
+            } else {
+                end(app, &mut inner, EndMode::Finish);
+            }
+        }
+        // (pressed carries the state; branches below unchanged)
+        HotkeyMode::Toggle => {
+            if pressed {
+                if inner.recording {
+                    if force_postprocess {
+                        inner.force_postprocess = true;
+                    }
+                    end(app, &mut inner, EndMode::Finish);
+                } else {
+                    begin(app, &mut inner, force_postprocess);
+                }
+            }
+        }
+        HotkeyMode::HoldOrToggle => {
+            if pressed {
+                if inner.recording {
+                    // Second quick tap while recording: toggle off.
+                    if force_postprocess {
+                        inner.force_postprocess = true;
+                    }
+                    end(app, &mut inner, EndMode::Finish);
+                    inner.press_at = None;
+                } else {
+                    inner.press_at = Some(Instant::now());
+                    begin(app, &mut inner, force_postprocess);
+                }
+            } else if inner.recording {
+                // Release after a hold: that was push-to-talk, stop.
+                // Release after a quick tap: keep recording (toggle stays on).
+                let held = inner
+                    .press_at
+                    .map(|t| t.elapsed().as_millis() as u64)
+                    .unwrap_or(u64::MAX);
+                if held >= inner.cfg.hold_threshold_ms {
+                    end(app, &mut inner, EndMode::Finish);
+                }
+                inner.press_at = None;
+            }
+        }
+    }
+}
+
+fn begin(app: &tauri::AppHandle, inner: &mut HotkeyInner, force_postprocess: bool) {
+    if inner.recording {
+        return;
+    }
+    inner.force_postprocess = force_postprocess;
+    // Honor persisted audio preferences (device/channel) from settings.
+    let settings = crate::settings::load(app);
+    let mut cfg = CaptureConfig::default();
+    cfg.source = match settings.source.as_deref() {
+        Some("system") => vd_core::audio::Source::System,
+        _ => vd_core::audio::Source::Mic,
+    };
+    cfg.device = settings.mic_device.clone();
+    cfg.input_gain = settings.input_gain.unwrap_or(1.0);
+    cfg.always_on = settings.always_on_microphone.unwrap_or(false);
+    cfg.lazy_close_secs = if settings.lazy_stream_close.unwrap_or(true) {
+        30
+    } else {
+        0
+    };
+    cfg.tail_ms = 200 + settings.extra_recording_buffer_ms.unwrap_or(0).min(2_000);
+    cfg.vad_margin_db = match settings.vad_sensitivity.as_deref() {
+        Some("low") => 12.0,
+        Some("high") => 5.0,
+        _ => 8.0,
+    };
+    if let Some(ch) = settings.channel.as_deref() {
+        cfg.channel = match ch {
+            "Left" => vd_core::audio::ChannelSelection::Left,
+            "Right" => vd_core::audio::ChannelSelection::Right,
+            "Mix" => vd_core::audio::ChannelSelection::Mix,
+            other => vd_core::audio::ChannelSelection::Index(other.parse().unwrap_or(0)),
+        };
+    }
+    log::info!(
+        "session start: mode={:?} source={:?} device={:?}",
+        inner.cfg.mode,
+        cfg.source,
+        cfg.device
+    );
+    // Capture the insertion target before the island is shown; showing the
+    // overlay may briefly change the foreground window on Windows.
+    let target_window = crate::paste::foreground_window();
+    inner.streaming = false;
+    let is_mic = cfg.source == vd_core::audio::Source::Mic;
+    let am = app.state::<AudioManager>();
+    match start_capture(app, &am, cfg) {
+        Ok(_) => {
+            inner.recording = true;
+            // Cue before muting so the start sound stays audible (#136).
+            if settings.audio_feedback.unwrap_or(false) {
+                crate::audio_cue::play(app, true);
+            }
+            if is_mic && settings.mute_while_recording.unwrap_or(false) {
+                if let Ok(mut audio) = am.inner.lock() {
+                    audio.muted = crate::audio_mute::set_mute(true);
+                    if let Some(previous) = audio.muted {
+                        crate::audio_mute::persist_previous(previous);
+                        log::info!("audio output muted for recording");
+                    }
+                }
+            }
+            log::info!(
+                "streaming setting: {}",
+                settings.streaming_dictation.unwrap_or(false)
+            );
+            if settings.streaming_dictation.unwrap_or(false) {
+                match crate::streaming::start(app, target_window) {
+                    Ok(()) => inner.streaming = true,
+                    Err(e) => log::warn!("streaming dictation unavailable: {e}"),
+                }
+            }
+            // Session-scoped cancel key: registered only while recording
+            // so Escape keeps working system-wide outside sessions.
+            if !inner.cancel_active {
+                let cancel: Shortcut = inner
+                    .cfg
+                    .cancel
+                    .parse()
+                    .unwrap_or_else(|_| "escape".parse().unwrap());
+                let started = app.global_shortcut().on_shortcut(cancel, |app, _s, ev| {
+                    if ev.state() == ShortcutState::Pressed {
+                        // The UI labels Escape as cancel: discard the clip and
+                        // do not transcribe/paste it. Queue it so the main
+                        // thread never waits on the hotkey state lock.
+                        enqueue(app, HotkeyEvent::Cancel);
+                    }
+                });
+                if started.is_ok() {
+                    inner.cancel_active = true;
+                }
+            }
+        }
+        Err(e) => {
+            log::error!("hotkey capture start failed: {e}");
+            let _ = app.emit("capture-error", e);
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum EndMode {
+    Finish,
+    Cancel,
+}
+
+fn release_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
+    if inner.cancel_active {
+        let cancel: Shortcut = inner
+            .cfg
+            .cancel
+            .parse()
+            .unwrap_or_else(|_| "escape".parse().unwrap());
+        let _ = app.global_shortcut().unregister(cancel);
+        inner.cancel_active = false;
+    }
+}
+
+fn end(app: &tauri::AppHandle, inner: &mut HotkeyInner, mode: EndMode) {
+    if !inner.recording {
+        release_cancel(app, inner);
+        if mode == EndMode::Cancel {
+            crate::overlay::set_state(app, "hidden", None, None);
+        }
+        return;
+    }
+    let am = app.state::<AudioManager>();
+    let held = inner
+        .press_at
+        .map(|t| t.elapsed().as_millis() as u64)
+        .unwrap_or(0);
+    if inner.streaming {
+        inner.recording = false;
+        inner.streaming = false;
+        inner.force_postprocess = false;
+        log::info!("streaming session end: {:?} held={}ms", mode, held);
+        if mode == EndMode::Cancel {
+            crate::streaming::cancel(app);
+        } else {
+            crate::streaming::stop(app);
+        }
+        // The stream thread may have aborted before closing capture. Always
+        // close the audio session and dismiss a stuck island in that case.
+        let stored = if mode == EndMode::Cancel {
+            crate::audio_manager::cancel_capture(app, &am).unwrap_or(0)
+        } else {
+            crate::audio_manager::stop_capture(app, &am).unwrap_or(0)
+        };
+        if mode == EndMode::Cancel || stored > 0 {
+            crate::overlay::set_state(app, "hidden", None, None);
+        }
+        crate::audio_mute::restore(app);
+        if crate::settings::load(app).audio_feedback.unwrap_or(false) {
+            crate::audio_cue::play(app, false);
+        }
+        release_cancel(app, inner);
+        return;
+    }
+    let res = match mode {
+        EndMode::Finish => stop_capture(app, &am),
+        EndMode::Cancel => cancel_capture(app, &am),
+    };
+    match &res {
+        Ok(stored) => log::info!(
+            "session end: {:?} mode={:?} held={}ms clip={} samples ({:.2}s)",
+            mode,
+            format!("{:?}", inner.cfg.mode),
+            held,
+            stored,
+            *stored as f32 / 16_000.0
+        ),
+        Err(e) => log::error!("hotkey capture stop failed: {e}"),
+    }
+    // Unmute before the stop cue so it is audible (#136).
+    crate::audio_mute::restore(app);
+    if res.is_ok() && crate::settings::load(app).audio_feedback.unwrap_or(false) {
+        crate::audio_cue::play(app, false);
+    }
+    let force_postprocess = inner.force_postprocess;
+    inner.recording = false;
+    inner.force_postprocess = false;
+    release_cancel(app, inner);
+    if mode != EndMode::Finish {
+        return;
+    }
+    crate::overlay::set_state(app, "transcribing", None, None);
+    let _ = app.emit("capture-state", "transcribing");
+    // Fire-and-forget: transcribe the finished clip if a model is loaded.
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = crate::engine_manager::transcribe_last_core(&app2, force_postprocess) {
+            log::info!("auto-transcribe skipped: {e}");
+            crate::overlay::set_state(&app2, "error", None, Some(&e));
+        }
+    });
+    if inner.cancel_active {
+        let cancel: Shortcut = inner
+            .cfg
+            .cancel
+            .parse()
+            .unwrap_or_else(|_| "escape".parse().unwrap());
+        let _ = app.global_shortcut().unregister(cancel);
+        inner.cancel_active = false;
+    }
+}
+
+#[tauri::command]
+pub fn get_hotkey_config(app: tauri::AppHandle) -> HotkeyConfig {
+    app.state::<HotkeyManager>()
+        .inner
+        .lock()
+        .map(|g| g.cfg.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn set_hotkey_config(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    config: HotkeyConfig,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    // Validate both shortcuts before touching the live registration.
+    let _: Shortcut = config
+        .transcribe
+        .parse()
+        .map_err(|e| format!("invalid transcribe hotkey '{}': {e}", config.transcribe))?;
+    let _: Shortcut = config
+        .cancel
+        .parse()
+        .map_err(|e| format!("invalid cancel hotkey '{}': {e}", config.cancel))?;
+    let post = config.postprocess.trim();
+    if !post.is_empty() {
+        let _: Shortcut = post
+            .parse()
+            .map_err(|e| format!("invalid post-process hotkey '{post}': {e}"))?;
+    }
+
+    let old = get_hotkey_config(app.clone());
+    // Mode/threshold changes do not touch the registered shortcuts. Re-
+    // registering unconditionally made a transient "already registered" error
+    // (or a second instance) reject a simple mode switch.
+    let shortcuts_changed =
+        old.transcribe != config.transcribe || old.postprocess != config.postprocess;
+    if shortcuts_changed {
+        let old_main: Shortcut = old
+            .transcribe
+            .parse()
+            .map_err(|_| "previous hotkey unparseable")?;
+        let old_post: Option<Shortcut> = old.postprocess.trim().parse().ok();
+        let _ = app.global_shortcut().unregister(old_main);
+        if let Some(sc) = old_post {
+            let _ = app.global_shortcut().unregister(sc);
+        }
+        if let Err(e) = register_main(&app, &config) {
+            // Registering may have succeeded for the first shortcut before the
+            // second failed; remove the partial set before restoring old.
+            if let Ok(shortcut) = config.transcribe.parse::<Shortcut>() {
+                let _ = app.global_shortcut().unregister(shortcut);
+            }
+            if let Ok(shortcut) = config.postprocess.trim().parse::<Shortcut>() {
+                let _ = app.global_shortcut().unregister(shortcut);
+            }
+            let _ = register_main(&app, &old);
+            return Err(e);
+        }
+    }
+    save_cfg(&app, &config);
+    let mouse_code = mouse_button_code(&config.mouse_button);
+    if let Ok(mut inner) = app.state::<HotkeyManager>().inner.lock() {
+        inner.cfg = config;
+    }
+    app.state::<HotkeyManager>()
+        .mouse_button
+        .store(mouse_code, Ordering::Relaxed);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mouse_button_code, mouse_button_name};
+
+    #[test]
+    fn mouse_button_codes_roundtrip() {
+        for name in ["x1", "x2", "middle"] {
+            assert_eq!(mouse_button_name(mouse_button_code(name)), Some(name));
+        }
+        assert_eq!(mouse_button_code("none"), 0);
+        assert_eq!(mouse_button_name(0), None);
+    }
+}

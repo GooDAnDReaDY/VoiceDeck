@@ -1,0 +1,287 @@
+export type Surface = "flyout" | "studio";
+export type ThemeMode = "dark" | "light";
+export type StudioTab = "overview" | "history" | "io" | "rules" | "models" | "system" | "components";
+
+export interface MicLevel {
+  rms: number;
+  peak: number;
+  speech: boolean;
+}
+
+export interface DeviceInfo {
+  name: string;
+  is_default: boolean;
+  max_channels: number;
+  default_rate: number;
+}
+
+export interface HotkeyConfig {
+  transcribe: string;
+  cancel: string;
+  mode: "push_to_talk" | "toggle" | "hold_or_toggle";
+  hold_threshold_ms: number;
+  mouse_button?: string;
+  postprocess?: string;
+}
+
+export interface Capabilities {
+  translate: boolean;
+  languageDetection: boolean;
+  streaming: boolean;
+}
+
+export interface ModelStatus {
+  id: string;
+  name: string;
+  description: string;
+  family: string;
+  license: string;
+  parameters: string;
+  languages: string[];
+  capabilities: Capabilities;
+  quality_wer_pct: Record<string, number | null>;
+  quality_score: Record<string, number | null>;
+  recommended_for: string[];
+  filename: string;
+  size: number;
+  installed: boolean;
+  active: boolean;
+  downloading: boolean;
+  downloaded_bytes: number;
+  custom: boolean;
+  url: string | null;
+}
+
+export interface AudioPrefs {
+  mic_device: string | null;
+  mic_priority: string[];
+  channel: string | null;
+  source: string | null;
+  input_gain: number;
+  vad_sensitivity: string;
+  audio_feedback: boolean;
+  audio_feedback_volume: number;
+  audio_feedback_theme: string;
+  always_on_microphone: boolean;
+  mute_while_recording: boolean;
+  pause_media_while_recording: boolean;
+  output_device: string | null;
+  extra_recording_buffer_ms: number;
+  vad_enabled: boolean;
+  vad_backend: string;
+  model_unload_timeout_secs: number;
+  overlay_enabled: boolean;
+}
+
+export interface LanguagePrefs {
+  dictation_language: string;
+  policy: "off" | "when_needed" | "always";
+  window_secs: number;
+  spoken_languages: string[];
+  chinese_script: "simplified" | "traditional";
+  detector_installed: boolean;
+}
+
+export interface OutputPrefs {
+  paste_method: string;
+  auto_submit: boolean;
+  auto_submit_key: string;
+  translate_to_english: boolean;
+  translate_to: string;
+  translate_from: string;
+  translate_style: string;
+  dictation_language: string;
+  allow_remote_translate_fallback: boolean;
+  paste_delay_ms: number;
+  paste_delay_after_ms: number;
+  clipboard_handling: string;
+  terminal_direct: boolean;
+  streaming_dictation: boolean;
+}
+
+export interface WritingPrefs {
+  custom_words: string[];
+  remove_fillers: boolean;
+  custom_filler_words: string[];
+  word_correction_threshold: number;
+  long_form_chunking: boolean;
+  chunk_overlap_secs: number;
+  trailing_space: boolean;
+  auto_route: boolean;
+  island_position: string;
+  island_margin_px: number;
+  voice_commands: boolean;
+  assistant_voice_commands: boolean;
+  post_transcript_hook: string;
+  post_transcript_hook_timeout_ms: number;
+}
+
+export interface HistoryPrefs {
+  history_limit: number | null;
+  retention_days: number | null;
+}
+
+export interface HistoryEntry {
+  id: string;
+  created_at: string;
+  duration_ms: number;
+  source: string;
+  model: string;
+  text: string;
+  translation?: string | null;
+  audio_file: string;
+  favorite?: boolean;
+  tags?: string[];
+  original_text?: string | null;
+  assistant_action?: string | null;
+}
+
+export interface AppMode {
+  match: string;
+  translate_to_english?: boolean | null;
+  paste_method?: string | null;
+  auto_submit?: boolean | null;
+  auto_submit_key?: string | null;
+  formatting_enabled?: boolean | null;
+  style?: string | null;
+  prompt_id?: string | null;
+}
+
+export interface Snippet {
+  trigger: string;
+  replacement: string;
+}
+
+export interface PostprocessProfile {
+  id: string;
+  url: string;
+  model: string;
+}
+
+export interface PostprocessPrompt {
+  id: string;
+  name: string;
+  prompt: string;
+}
+
+export interface ProviderPreset {
+  id: string;
+  name: string;
+  url: string;
+  model: string;
+  format: string;
+}
+
+export interface PostprocessPrefs {
+  enabled: boolean;
+  provider: string;
+  url: string;
+  model: string;
+  style: string;
+  profiles: PostprocessProfile[];
+  prompts: PostprocessPrompt[];
+  api_key: string;
+  has_api_key: boolean;
+  fallback_api_key?: string;
+  fallback_enabled: boolean;
+  fallback_provider: string;
+  fallback_url: string;
+  fallback_model: string;
+  fallback_has_api_key: boolean;
+}
+
+export interface Diagnostics {
+  version: string;
+  logs_dir: string;
+  log_tail: string;
+  model: string | null;
+  worker_alive: boolean;
+}
+
+export interface OnboardingState {
+  onboarded: boolean;
+  last_seen_version: string;
+  version: string;
+  show_whats_new: boolean;
+}
+
+export interface AppBehaviorPrefs {
+  show_tray_icon: boolean;
+  start_hidden: boolean;
+  log_level: string;
+  status_file: string;
+  experimental_enabled: boolean;
+  lazy_stream_close: boolean;
+  stream_preview: boolean;
+  update_checks_enabled: boolean;
+  show_whats_new_on_update: boolean;
+}
+
+export interface HistoryStats {
+  entries: number;
+  recordings_bytes: number;
+  words: number;
+  duration_secs: number;
+  favorites: number;
+  models: Record<string, number>;
+  daily: { date: string; count: number }[];
+}
+
+export interface SyncState {
+  relay: string;
+  code: string;
+  last_sync: string;
+}
+
+export interface ComputeDevice {
+  key: string;
+  name: string;
+  kind: string;
+  description: string;
+  device_type: string;
+  memory_total: number;
+  memory_free: number;
+  selectable: boolean;
+}
+
+export interface ComputeInfo {
+  backend: string;
+  device: string | null;
+  device_available: boolean;
+  devices: ComputeDevice[];
+  available: Record<string, boolean>;
+}
+
+export interface RuntimePackageStatus {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  size: number;
+  installed: boolean;
+  system: boolean;
+  downloading: boolean;
+  downloaded_bytes: number;
+}
+
+export interface LocalLlmModelStatus {
+  id: string;
+  name: string;
+  description: string;
+  license: string;
+  params: string;
+  size_bytes: number;
+  installed: boolean;
+  downloading: boolean;
+  downloaded_bytes: number;
+}
+
+export interface LocalLlmStatus {
+  supported: boolean;
+  runtime_version: string;
+  runtime_installed: boolean;
+  running: boolean;
+  endpoint: string;
+  active_model: string | null;
+  models: LocalLlmModelStatus[];
+}

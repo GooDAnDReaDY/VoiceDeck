@@ -1,0 +1,62 @@
+name: Bug report
+description: Report a reproducible defect
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste API keys, transcripts, recordings or other private data.
+        Security issues belong in the private advisory flow, not here.
+  - type: input
+    id: version
+    attributes:
+      label: VoiceDeck version
+      placeholder: "0.1.76"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux X11
+        - Linux Wayland
+        - macOS
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Actual behavior, expected behavior, and whether it is reproducible.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      placeholder: |
+        1. Select model ...
+        2. Press hotkey ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Studio → System → Open logs. Redact private text before pasting.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I am running an installed local copy, not an exe from a network share.
+          required: true
+        - label: I removed private text, keys and recordings from this report.
+          required: true

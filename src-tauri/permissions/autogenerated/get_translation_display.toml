@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-translation-display"
+description = "Enables the get_translation_display command without any pre-configured scope."
+commands.allow = ["get_translation_display"]
+
+[[permission]]
+identifier = "deny-get-translation-display"
+description = "Denies the get_translation_display command without any pre-configured scope."
+commands.deny = ["get_translation_display"]

@@ -1,0 +1,1488 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import {
+  Check,
+  Copy,
+  Download,
+  History as HistoryIcon,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Star,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import { Segmented, Switch, WaveMeter } from "./UiControls";
+import { BilingualText } from "./BilingualText";
+import type { HistoryEntry, HistoryStats, StudioTab } from "../types";
+import type { useVoiceDeck } from "../hooks/useVoiceDeck";
+
+type DeckState = ReturnType<typeof useVoiceDeck>;
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value >= 10 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+}
+
+function formatTimeSec(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export function OverviewTab({
+  deck,
+  onNavigate,
+}: {
+  deck: DeckState;
+  onNavigate: (tab: StudioTab) => void;
+}) {
+  const {
+    t,
+    notice,
+    dismissNotice,
+    activeModel,
+    audio,
+    saveAudio,
+    output,
+    saveOutput,
+    writing,
+    saveWriting,
+    appModes,
+    transcript,
+    recording,
+    level,
+    hotkey,
+    fileBusy,
+    pickAudioFile,
+    availableUpdate,
+    updateInstalling,
+    updateError,
+    installAvailableUpdate,
+  } = deck;
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    // Opening Overview refreshes availability; the shared deck state updates
+    // the Studio badge and the Flyout banner.
+    invoke("check_updates_now").catch(() => {});
+  }, []);
+
+  const copyLast = () => {
+    if (!transcript) return;
+    navigator.clipboard?.writeText(transcript).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1200);
+  };
+
+  const micLabel =
+    audio?.mic_device && audio.mic_device.length > 0
+      ? audio.mic_device
+      : t("general.default_mic");
+
+  return (
+    <div className="space-y-4">
+      {notice && (
+        <div
+          className="vd-card p-4 space-y-2"
+          style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-accent)" }}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-bold text-sm">
+              {t(notice.kind === "welcome" ? "onboarding.title" : "whatsnew.title")}
+            </span>
+            <div className="flex gap-2">
+              <button type="button" className="vd-btn" onClick={() => onNavigate("models")}>
+                {t("nav.models")}
+              </button>
+              <button type="button" className="vd-btn-cta" onClick={dismissNotice}>
+                {t("onboarding.done")}
+              </button>
+            </div>
+          </div>
+          <p className="text-xs whitespace-pre-line m-0" style={{ color: "var(--vd-muted)" }}>
+            {t(notice.kind === "welcome" ? "onboarding.body" : "whatsnew.body")}
+          </p>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-bold tracking-tight m-0">{t("overview.title")}</h1>
+          <p className="text-xs m-0 mt-0.5" style={{ color: "var(--vd-muted)" }}>
+            {t("status.hint", { hotkey: hotkey?.transcribe ?? "Ctrl+Space" })}
+          </p>
+        </div>
+        <div className="flex flex-col items-end gap-1 shrink-0">
+          {availableUpdate && (
+            <button
+              type="button"
+              className="vd-btn-cta flex items-center gap-1.5 shrink-0"
+              disabled={updateInstalling}
+              onClick={installAvailableUpdate}
+            >
+              <Download size={14} />
+              {updateInstalling
+                ? t("overview.update_installing")
+                : t("overview.update_available", { version: availableUpdate })}
+            </button>
+          )}
+          {updateError && (
+            <span className="text-[10px] max-w-[240px] text-right" style={{ color: "var(--vd-danger, #f87171)" }}>
+              {t("overview.update_error", { error: updateError })}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <button
+          type="button"
+          onClick={() => onNavigate("models")}
+          className="vd-card-hero p-3.5 text-left cursor-pointer space-y-1 transition hover:opacity-95"
+        >
+          <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+            {t("overview.kpi_model")}
+          </div>
+          <div className="text-sm font-bold truncate">
+            {activeModel ? activeModel.name : t("flyout.no_model")}
+          </div>
+          <div className="text-[11px]" style={{ color: "var(--vd-success)" }}>
+            ● {writing?.auto_route ? t("overview.kpi_auto_route") : t("overview.kpi_manual")}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate("io")}
+          className="vd-card p-3.5 text-left cursor-pointer space-y-1 transition hover:opacity-95"
+        >
+          <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+            {t("overview.kpi_source")}
+          </div>
+          <div className="text-sm font-bold">
+            {(audio?.source ?? "mic") === "system" ? t("overview.system") : t("overview.mic")} ·{" "}
+            {audio?.channel === "Left" ? "Left" : audio?.channel === "Right" ? "Right" : "Mono"}
+          </div>
+          <div className="text-[11px] truncate" style={{ color: "var(--vd-muted)" }}>
+            {micLabel}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate("rules")}
+          className="vd-card p-3.5 text-left cursor-pointer space-y-1 transition hover:opacity-95"
+        >
+          <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+            {t("overview.kpi_paste")}
+          </div>
+          <div className="text-sm font-bold">
+            {output?.paste_method === "direct"
+              ? t("general.paste_direct")
+              : t("general.paste_clipboard")}
+          </div>
+          <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+            {t("overview.kpi_rules_count", { count: appModes.length })}
+          </div>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+        <div
+          className="lg:col-span-7 vd-card p-4 space-y-2.5"
+          style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-accent)" }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="text-[11px] font-bold uppercase tracking-wider"
+              style={{ color: "var(--vd-muted)" }}
+            >
+              {t("overview.last_transcript")}
+            </span>
+            <div className="flex gap-1.5">
+              <button type="button" className="vd-btn" disabled={!transcript} onClick={copyLast}>
+                {copied ? <Check size={12} /> : <Copy size={12} />}
+                <span>{copied ? t("history.copied") : t("history.copy")}</span>
+              </button>
+              <button type="button" className="vd-btn" onClick={() => onNavigate("history")}>
+                {t("nav.history")}
+              </button>
+            </div>
+          </div>
+          <p className="text-[13.5px] leading-relaxed m-0 whitespace-pre-wrap min-h-[48px]">
+            {transcript || (
+              <span style={{ color: "var(--vd-muted)" }}>
+                {t("history.emptyHint", { hotkey: hotkey?.transcribe ?? "Ctrl+Space" })}
+              </span>
+            )}
+          </p>
+        </div>
+
+        <div className="lg:col-span-5 vd-subcard p-4 border-2 border-dashed flex flex-col items-center justify-center text-center gap-2">
+          <Upload size={18} style={{ color: "var(--vd-accent)" }} />
+          <div className="text-xs font-semibold">{t("overview.file_drop_title")}</div>
+          <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+            {t("overview.file_drop_hint")}
+          </div>
+          <button
+            type="button"
+            disabled={fileBusy}
+            onClick={() => void pickAudioFile()}
+            className="vd-btn mt-1"
+          >
+            {fileBusy ? t("status.files") : t("overview.file_pick")}
+          </button>
+        </div>
+      </div>
+
+      <div className="vd-card p-3.5 space-y-3">
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b"
+          style={{ borderColor: "var(--vd-border)" }}
+        >
+          <div className="flex items-center gap-2.5">
+            <span className="text-xs font-semibold">{t("overview.signal")}</span>
+            <Segmented
+              value={(audio?.source ?? "mic") as "mic" | "system"}
+              options={[
+                { value: "mic", label: t("overview.mic") },
+                { value: "system", label: t("overview.system") },
+              ]}
+              onChange={(source) => saveAudio({ source })}
+            />
+          </div>
+          <WaveMeter recording={recording} level={level} bars={12} />
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span>{t("general.translate_en")}</span>
+            <Switch
+              checked={!!output?.translate_to_english}
+              onToggle={() => saveOutput({ translate_to_english: !output?.translate_to_english })}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span>{t("flyout.no_fillers")}</span>
+            <Switch
+              checked={!!writing?.remove_fillers}
+              onToggle={() => saveWriting({ remove_fillers: !writing?.remove_fillers })}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span>{t("general.voice_commands").split(" (")[0]}</span>
+            <Switch
+              checked={writing?.voice_commands ?? true}
+              onToggle={() => saveWriting({ voice_commands: !(writing?.voice_commands ?? true) })}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span>{t("overview.auto_model")}</span>
+            <Switch
+              checked={writing?.auto_route ?? true}
+              onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? true) })}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function HistoryTab({ deck }: { deck: DeckState }) {
+  const { t, history, refreshHistory, historyPrefs, saveHistoryPrefs, hotkey, output } = deck;
+  const [historyStats, setHistoryStats] = useState<HistoryStats | null>(null);
+  useEffect(() => {
+    invoke<HistoryStats>("get_history_stats")
+      .then(setHistoryStats)
+      .catch(() => {});
+  }, [historyPrefs?.history_limit]);
+  const limitValue = historyPrefs?.history_limit ?? 2000;
+  const averageEntryBytes =
+    historyStats && historyStats.entries > 0
+      ? historyStats.recordings_bytes / historyStats.entries
+      : 0;
+  const estimatedBytes =
+    limitValue === 0
+      ? historyStats?.recordings_bytes ?? 0
+      : averageEntryBytes * limitValue;
+  const [search, setSearch] = useState("");
+  const [remote, setRemote] = useState<HistoryEntry[] | null>(null);
+  const [tagInput, setTagInput] = useState("");
+  const [exportFormat, setExportFormat] = useState("md");
+  const [exportStatus, setExportStatus] = useState("");
+  const [assistantBusy, setAssistantBusy] = useState<string | null>(null);
+  const [assistantResults, setAssistantResults] = useState<string[]>([]);
+  const [assistantIndex, setAssistantIndex] = useState(0);
+  const [assistantAction, setAssistantAction] = useState("");
+  const [assistantError, setAssistantError] = useState("");
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [onlyFav, setOnlyFav] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [audioError, setAudioError] = useState("");
+  const [playing, setPlaying] = useState(false);
+  const [curTime, setCurTime] = useState(0);
+  const [durTime, setDurTime] = useState(0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const urlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const q = search.trim();
+    if (!q) {
+      setRemote(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      invoke<HistoryEntry[]>("search_history", { query: q, limit: 500 })
+        .then(setRemote)
+        .catch(() => setRemote(null));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const base = remote ?? history;
+    return base.filter((e) => {
+      if (onlyFav && !e.favorite) return false;
+      if (!q) return true;
+      return (
+        e.text.toLowerCase().includes(q) ||
+        (e.translation ?? "").toLowerCase().includes(q) ||
+        e.model.toLowerCase().includes(q)
+      );
+    });
+  }, [remote, history, onlyFav, search]);
+
+  const activeEntry: HistoryEntry | null = useMemo(() => {
+    if (filtered.length === 0) return null;
+    return filtered.find((e) => e.id === selectedId) ?? filtered[0];
+  }, [filtered, selectedId]);
+
+  const stopAudio = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (urlRef.current) {
+      URL.revokeObjectURL(urlRef.current);
+      urlRef.current = null;
+    }
+    setPlaying(false);
+    setCurTime(0);
+    setDurTime(0);
+  };
+
+  useEffect(() => {
+    stopAudio();
+    setAudioError("");
+    setAssistantResults([]);
+    setAssistantAction("");
+    setAssistantError("");
+    setConfirmReplace(false);
+  }, [activeEntry?.id]);
+
+  useEffect(() => () => stopAudio(), []);
+
+  const togglePlay = async (entry: HistoryEntry) => {
+    if (audioRef.current) {
+      if (playing) {
+        audioRef.current.pause();
+        setPlaying(false);
+      } else {
+        await audioRef.current.play().catch(() => {});
+        setPlaying(true);
+      }
+      return;
+    }
+    setAudioError("");
+    try {
+      const raw = await invoke<ArrayBuffer>("get_history_audio", { id: entry.id });
+      const blob = new Blob([raw], { type: "audio/wav" });
+      const url = URL.createObjectURL(blob);
+      urlRef.current = url;
+      const el = new Audio(url);
+      audioRef.current = el;
+      el.onloadedmetadata = () => setDurTime(el.duration || entry.duration_ms / 1000);
+      el.ontimeupdate = () => setCurTime(el.currentTime);
+      el.onended = () => {
+        setPlaying(false);
+        setCurTime(0);
+      };
+      await el.play();
+      setPlaying(true);
+    } catch {
+      setAudioError(t("history.audio_missing"));
+    }
+  };
+
+  const seekAudio = (pct: number) => {
+    if (!audioRef.current || !durTime) return;
+    audioRef.current.currentTime = Math.max(0, Math.min(durTime, pct * durTime));
+    setCurTime(audioRef.current.currentTime);
+  };
+
+  const toggleFav = (entry: HistoryEntry) => {
+    invoke("set_history_favorite", { id: entry.id, favorite: !entry.favorite })
+      .then(refreshHistory)
+      .catch(() => {});
+  };
+
+  const runAssistant = (action: string, variant = 0) => {
+    if (!activeEntry || assistantBusy) return;
+    setAssistantBusy(action);
+    setAssistantError("");
+    setConfirmReplace(false);
+    if (variant === 0) {
+      setAssistantResults([]);
+      setAssistantIndex(0);
+      setAssistantAction(action);
+    }
+    const target = action === "translate" ? output?.translate_to ?? "en" : null;
+    invoke<string>("assistant_transform", {
+      text: activeEntry.text,
+      action,
+      target_language: target,
+      variant,
+    })
+      .then((res) => {
+        if (variant === 0) {
+          setAssistantResults([res]);
+          setAssistantIndex(0);
+        } else {
+          setAssistantResults((prev) => [...prev, res]);
+          setAssistantIndex(assistantResults.length);
+        }
+      })
+      .catch((e) => setAssistantError(String(e)))
+      .finally(() => setAssistantBusy(null));
+  };
+
+  const replaceWithAssistant = () => {
+    if (!activeEntry || !assistantResults[assistantIndex]) return;
+    invoke("apply_assistant_result", {
+      id: activeEntry.id,
+      text: assistantResults[assistantIndex],
+      action: assistantAction,
+    })
+      .then(() => {
+        setConfirmReplace(false);
+        refreshHistory();
+      })
+      .catch((e) => setAssistantError(String(e)));
+  };
+
+  const restoreOriginal = () => {
+    if (!activeEntry) return;
+    invoke("restore_history_text", { id: activeEntry.id })
+      .then(refreshHistory)
+      .catch((e) => setAssistantError(String(e)));
+  };
+
+  const retryEntry = (entry: HistoryEntry) => {
+    setRetryingId(entry.id);
+    invoke<HistoryEntry>("retranscribe_history", { id: entry.id })
+      .then(refreshHistory)
+      .catch(() => {})
+      .finally(() => setRetryingId(null));
+  };
+
+  const addTag = () => {
+    if (!activeEntry) return;
+    const tag = tagInput.trim();
+    if (!tag) return;
+    const next = Array.from(new Set([...(activeEntry.tags ?? []), tag]));
+    invoke("set_history_tags", { id: activeEntry.id, tags: next })
+      .then(() => {
+        setTagInput("");
+        refreshHistory();
+      })
+      .catch(() => {});
+  };
+
+  const removeTag = (tag: string) => {
+    if (!activeEntry) return;
+    const next = (activeEntry.tags ?? []).filter((x) => x !== tag);
+    invoke("set_history_tags", { id: activeEntry.id, tags: next })
+      .then(refreshHistory)
+      .catch(() => {});
+  };
+
+  const exportHistory = async () => {
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const path = await save({
+        defaultPath: `voicedeck-history.${exportFormat}`,
+        filters: [{ name: exportFormat.toUpperCase(), extensions: [exportFormat] }],
+      });
+      if (typeof path !== "string") return;
+      const count = await invoke<number>("export_history", { format: exportFormat, path });
+      setExportStatus(t("history.export_done", { count }));
+    } catch {
+      setExportStatus(t("history.export_failed"));
+    }
+  };
+
+  const deleteEntry = (entry: HistoryEntry) => {
+    invoke("delete_history", { id: entry.id })
+      .then(refreshHistory)
+      .catch(() => {});
+  };
+
+  return (
+    <div className="space-y-3 h-full flex flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-lg font-bold tracking-tight m-0">{t("history.title")}</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            className="vd-input w-44"
+            placeholder={t("history.search")}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <button
+            type="button"
+            onClick={() => setOnlyFav((v) => !v)}
+            className="vd-btn"
+            style={onlyFav ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" } : undefined}
+          >
+            <Star size={12} fill={onlyFav ? "currentColor" : "none"} />
+            <span>{t("history.only_favorites")}</span>
+          </button>
+          <select
+            className="vd-input"
+            aria-label={t("history.export")}
+            value={exportFormat}
+            onChange={(e) => setExportFormat(e.target.value)}
+          >
+            <option value="md">Markdown</option>
+            <option value="json">JSON</option>
+            <option value="txt">TXT</option>
+          </select>
+          <button type="button" className="vd-btn" onClick={() => void exportHistory()}>
+            {t("history.export")}
+          </button>
+          {exportStatus && (
+            <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+              {exportStatus}
+            </span>
+          )}
+          <select
+            className="vd-input"
+            aria-label={t("history.limit")}
+            value={limitValue}
+            onChange={(e) => saveHistoryPrefs({ history_limit: Number(e.target.value) })}
+          >
+            {[500, 1000, 2000, 5000, 10000].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+            <option value={0}>{t("history.unlimited")}</option>
+          </select>
+          <select
+            className="vd-input"
+            aria-label={t("history.retention")}
+            value={historyPrefs?.retention_days ?? ""}
+            onChange={(e) =>
+              saveHistoryPrefs({ retention_days: e.target.value ? Number(e.target.value) : null })
+            }
+          >
+            <option value="">{t("history.retention")}: {t("history.unlimited")}</option>
+            {[7, 30, 90, 180].map((n) => (
+              <option key={n} value={n}>
+                {n} {t("history.days")}
+              </option>
+            ))}
+          </select>
+          <span className="text-[11px] basis-full" style={{ color: "var(--vd-muted)" }}>
+            {t("history.limit_hint", { size: formatBytes(estimatedBytes) })}
+          </span>
+        </div>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="vd-card p-10 text-center flex-1 flex flex-col items-center justify-center gap-2">
+          <HistoryIcon size={36} strokeWidth={1.5} style={{ color: "var(--vd-muted)", opacity: 0.5 }} />
+          <div className="text-sm font-semibold">{t("history.empty")}</div>
+          <div className="text-xs" style={{ color: "var(--vd-muted)" }}>
+            {t("history.emptyHint", { hotkey: hotkey?.transcribe ?? "Ctrl+Space" })}
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-12 gap-3 flex-1 min-h-[420px]">
+          <div
+            className="col-span-5 vd-card overflow-y-auto divide-y"
+            style={{ borderColor: "var(--vd-border)" }}
+          >
+            {filtered.map((entry) => {
+              const active = activeEntry?.id === entry.id;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => setSelectedId(entry.id)}
+                  className="w-full text-left p-3 cursor-pointer bg-transparent border-0 border-l-2 transition"
+                  style={{
+                    borderLeftColor: active ? "var(--vd-accent)" : "transparent",
+                    background: active ? "var(--vd-accent-soft)" : "transparent",
+                    borderBottom: "1px solid var(--vd-border)",
+                  }}
+                >
+                  <div
+                    className="flex items-center justify-between text-[11px]"
+                    style={{ color: "var(--vd-muted)" }}
+                  >
+                    <span className="mono">
+                      {new Date(Number(entry.created_at) * 1000).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}{" "}
+                      · {(entry.duration_ms / 1000).toFixed(1)}s
+                    </span>
+                    <span style={{ color: entry.favorite ? "var(--vd-transcribing)" : "var(--vd-muted)" }}>
+                      {entry.favorite ? "★" : "☆"}
+                    </span>
+                  </div>
+                  <div className="text-xs font-medium mt-1 line-clamp-2" style={{ color: "var(--vd-text)" }}>
+                    {entry.text || "—"}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="col-span-7 vd-card p-4 flex flex-col justify-between gap-3">
+            {activeEntry ? (
+              <>
+                <div className="space-y-3 overflow-y-auto">
+                  <div
+                    className="flex items-center justify-between gap-2 pb-2.5 border-b"
+                    style={{ borderColor: "var(--vd-border)" }}
+                  >
+                    <div className="text-xs" style={{ color: "var(--vd-muted)" }}>
+                      {new Date(Number(activeEntry.created_at) * 1000).toLocaleString()} ·{" "}
+                      {activeEntry.source === "system"
+                        ? t("overview.system")
+                        : activeEntry.source === "file"
+                          ? "File"
+                          : t("overview.mic")}{" "}
+                      · <span className="mono">{activeEntry.model}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleFav(activeEntry)}
+                      className="vd-btn px-2 py-1"
+                      style={activeEntry.favorite ? { color: "var(--vd-transcribing)" } : undefined}
+                      title={t("history.favorite")}
+                    >
+                      <Star size={13} fill={activeEntry.favorite ? "currentColor" : "none"} />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(activeEntry.tags ?? []).map((tag) => (
+                      <span
+                        key={tag}
+                        className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full"
+                        style={{ background: "var(--vd-pill-bg)", color: "var(--vd-text)" }}
+                      >
+                        {tag}
+                        <button
+                          type="button"
+                          onClick={() => removeTag(tag)}
+                          className="bg-transparent border-0 p-0 cursor-pointer"
+                          style={{ color: "var(--vd-muted)" }}
+                          aria-label={t("history.tag_remove")}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                    <input
+                      className="vd-input w-28"
+                      placeholder={t("history.tag_add")}
+                      value={tagInput}
+                      onChange={(e) => setTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") addTag();
+                      }}
+                    />
+                    <button type="button" className="vd-btn" onClick={addTag}>
+                      +
+                    </button>
+                  </div>
+
+                  <div className="vd-subcard p-2.5 flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void togglePlay(activeEntry)}
+                      className="vd-btn-cta w-7 h-7 p-0 rounded-full shrink-0"
+                      aria-label={playing ? t("history.pause") : t("history.play")}
+                    >
+                      {playing ? <Pause size={12} /> : <Play size={12} />}
+                    </button>
+                    <div
+                      role="slider"
+                      tabIndex={0}
+                      aria-valuenow={Math.round(curTime)}
+                      aria-valuemin={0}
+                      aria-valuemax={Math.round(durTime || activeEntry.duration_ms / 1000)}
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        seekAudio((e.clientX - r.left) / r.width);
+                      }}
+                      className="flex-1 h-2 rounded-full overflow-hidden cursor-pointer"
+                      style={{ background: "var(--vd-border-strong)" }}
+                    >
+                      <div
+                        className="h-full transition-all"
+                        style={{
+                          width: `${
+                            durTime > 0 ? Math.min(100, (curTime / durTime) * 100) : 0
+                          }%`,
+                          background: "var(--vd-accent)",
+                        }}
+                      />
+                    </div>
+                    <span className="mono text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                      {formatTimeSec(curTime)} / {formatTimeSec(durTime || activeEntry.duration_ms / 1000)}
+                    </span>
+                  </div>
+
+                  {audioError && (
+                    <div className="text-[11px]" style={{ color: "var(--vd-danger)" }}>
+                      {audioError}
+                    </div>
+                  )}
+
+                  {activeEntry.translation ? (
+                    <BilingualText
+                      source={activeEntry.text || "—"}
+                      translation={activeEntry.translation}
+                    />
+                  ) : (
+                    <div className="text-[13.5px] leading-relaxed whitespace-pre-wrap">
+                      {activeEntry.text || "—"}
+                    </div>
+                  )}
+
+                  <div className="pt-3 border-t space-y-2" style={{ borderColor: "var(--vd-border)" }}>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        ["letter", t("assistant.letter")],
+                        ["short", t("assistant.short")],
+                        ["summary", t("assistant.summary")],
+                        ["fix", t("assistant.fix")],
+                        ["translate", t("assistant.translate", { lang: (output?.translate_to ?? "en").toUpperCase() })],
+                      ].map(([action, label]) => (
+                        <button
+                          key={action}
+                          type="button"
+                          className="vd-btn"
+                          disabled={assistantBusy !== null}
+                          onClick={() => runAssistant(action)}
+                        >
+                          {assistantBusy === action ? "…" : label}
+                        </button>
+                      ))}
+                    </div>
+                    {assistantError && (
+                      <div className="text-[11px]" style={{ color: "var(--vd-danger)" }}>
+                        {assistantError}
+                      </div>
+                    )}
+                    {assistantResults.length > 0 && (
+                      <div className="vd-subcard p-3 space-y-2">
+                        <div className="text-xs whitespace-pre-wrap">{assistantResults[assistantIndex]}</div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {assistantResults.length > 1 && (
+                            <>
+                              <button
+                                type="button"
+                                className="vd-btn"
+                                onClick={() => setAssistantIndex((i) => Math.max(0, i - 1))}
+                                disabled={assistantIndex === 0}
+                              >
+                                ‹
+                              </button>
+                              <span className="mono text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                                {assistantIndex + 1}/{assistantResults.length}
+                              </span>
+                              <button
+                                type="button"
+                                className="vd-btn"
+                                onClick={() => setAssistantIndex((i) => Math.min(assistantResults.length - 1, i + 1))}
+                                disabled={assistantIndex === assistantResults.length - 1}
+                              >
+                                ›
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            className="vd-btn"
+                            disabled={assistantBusy !== null}
+                            onClick={() => runAssistant(assistantAction, assistantResults.length)}
+                          >
+                            {t("assistant.more")}
+                          </button>
+                          <button
+                            type="button"
+                            className="vd-btn"
+                            onClick={() => navigator.clipboard?.writeText(assistantResults[assistantIndex]).catch(() => {})}
+                          >
+                            {t("assistant.copy")}
+                          </button>
+                          {!confirmReplace ? (
+                            <button type="button" className="vd-btn" onClick={() => setConfirmReplace(true)}>
+                              {t("assistant.replace")}
+                            </button>
+                          ) : (
+                            <>
+                              <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                                {t("assistant.confirm")}
+                              </span>
+                              <button type="button" className="vd-btn-cta" onClick={replaceWithAssistant}>
+                                {t("assistant.yes")}
+                              </button>
+                              <button type="button" className="vd-btn" onClick={() => setConfirmReplace(false)}>
+                                {t("assistant.no")}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {activeEntry.original_text && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                            {t("assistant.original")}
+                          </span>
+                          <button type="button" className="vd-btn" onClick={restoreOriginal}>
+                            {t("assistant.restore")}
+                          </button>
+                        </div>
+                        <div className="vd-subcard p-3 text-xs whitespace-pre-wrap" style={{ color: "var(--vd-muted)" }}>
+                          {activeEntry.original_text}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  className="flex items-center justify-between gap-2 pt-3 border-t"
+                  style={{ borderColor: "var(--vd-border)" }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => deleteEntry(activeEntry)}
+                    className="vd-btn-danger inline-flex items-center gap-1.5"
+                  >
+                    <Trash2 size={12} />
+                    <span>{t("history.delete")}</span>
+                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={retryingId === activeEntry.id}
+                      onClick={() => retryEntry(activeEntry)}
+                      className="vd-btn"
+                    >
+                      <RotateCcw size={12} />
+                      <span>
+                        {retryingId === activeEntry.id ? t("history.retrying") : t("history.retry")}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(activeEntry.text).catch(() => {});
+                        setCopiedId(activeEntry.id);
+                        setTimeout(() => setCopiedId(null), 1200);
+                      }}
+                      className="vd-btn-cta"
+                    >
+                      {copiedId === activeEntry.id ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{copiedId === activeEntry.id ? t("history.copied") : t("history.copy")}</span>
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="text-xs m-auto" style={{ color: "var(--vd-muted)" }}>
+                {t("history.select_hint")}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ModelsTab({ deck }: { deck: DeckState }) {
+  const { t, models, refreshModels, output } = deck;
+  const translateWanted = !!output?.translate_to_english;
+  const streamingWanted = !!output?.streaming_dictation;
+  const activeModel = models.find((m) => m.active);
+  const activeModelStreaming = !!activeModel?.capabilities.streaming;
+  const [busy, setBusy] = useState<string | null>(null);
+  const [modelError, setModelError] = useState("");
+  const [showAdd, setShowAdd] = useState(false);
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [languages, setLanguages] = useState("ru");
+  const [sha, setSha] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState("");
+  const [query, setQuery] = useState("");
+  const [modelLanguage, setModelLanguage] = useState(() => {
+    const saved = localStorage.getItem("voicedeck.modelLanguage");
+    if (saved != null) return saved;
+    const nav = (navigator.language || "").toLowerCase();
+    return nav.startsWith("ru") ? "ru" : nav.startsWith("en") ? "en" : "";
+  });
+
+  useEffect(() => {
+    invoke<string | null>("get_model_language")
+      .then((saved) => {
+        if (saved != null) {
+          setModelLanguage(saved);
+          localStorage.setItem("voicedeck.modelLanguage", saved);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const changeModelLanguage = (next: string) => {
+    setModelLanguage(next);
+    localStorage.setItem("voicedeck.modelLanguage", next);
+    invoke("set_model_language", { language: next }).catch(() => {});
+  };
+
+  const act = (id: string, cmd: string) => {
+    setBusy(id);
+    setModelError("");
+    invoke(cmd, { id })
+      .then(refreshModels)
+      .catch((e) => setModelError(String(e)))
+      .finally(() => setBusy(null));
+  };
+
+  useEffect(() => {
+    const un = listen<{ id: string; msg?: string }>("model-download-error", (e) => {
+      setModelError(e.payload.msg || t("models.loadFailed"));
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [t]);
+
+  const addModel = () => {
+    setAdding(true);
+    setAddError("");
+    invoke("add_custom_model", {
+      name: name.trim(),
+      url: url.trim(),
+      languages: languages
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+      sha256: sha.trim() || null,
+    })
+      .then(() => {
+        setShowAdd(false);
+        setName("");
+        setUrl("");
+        setLanguages("ru");
+        setSha("");
+        refreshModels();
+      })
+      .catch((e) => setAddError(String(e)))
+      .finally(() => setAdding(false));
+  };
+
+  const removeCustom = (id: string) => {
+    if (!window.confirm(t("models.removeConfirm"))) return;
+    act(id, "remove_custom_model");
+  };
+
+  const languageOptions = useMemo(() => {
+    const codes = new Set<string>();
+    for (const m of models) {
+      for (const lang of Object.keys(m.quality_score ?? {})) {
+        if (lang) codes.add(lang);
+      }
+      for (const lang of m.languages) {
+        if (lang && lang !== "multilingual" && lang.length <= 8) codes.add(lang);
+      }
+    }
+    if (modelLanguage) codes.add(modelLanguage);
+    const priority = ["ru", "en"].filter((lang) => codes.has(lang));
+    return [...priority, ...[...codes].filter((lang) => !priority.includes(lang)).sort()];
+  }, [models, modelLanguage]);
+
+  const recommendedIds = useMemo(() => {
+    if (!modelLanguage) return new Set<string>();
+    const scored = models
+      .filter((m) => !translateWanted || m.capabilities.translate)
+      .filter((m) => !streamingWanted || m.capabilities.streaming)
+      .map((m) => ({
+        id: m.id,
+        score: m.quality_score?.[modelLanguage],
+        size: m.size,
+      }))
+      .filter((x): x is { id: string; score: number; size: number } => typeof x.score === "number")
+      .sort((a, b) => b.score - a.score || a.size - b.size);
+    if (scored.length === 0 || scored[0].score < 8) return new Set<string>();
+    const best = scored[0].score;
+    return new Set(
+      scored
+        .filter((x) => x.score === best)
+        .slice(0, 3)
+        .map((x) => x.id),
+    );
+  }, [models, modelLanguage, translateWanted, streamingWanted]);
+
+  const needle = query.trim().toLowerCase();
+  const visible = useMemo(() => {
+    const capable = streamingWanted
+      ? models.filter((m) => m.capabilities.streaming)
+      : models;
+    const filtered = needle
+      ? capable.filter((m) =>
+          `${m.name} ${m.family} ${m.languages.join(" ")} ${Object.keys(m.quality_score ?? {}).join(" ")}`
+            .toLowerCase()
+            .includes(needle),
+        )
+      : capable;
+    if (!modelLanguage) return filtered;
+    return [...filtered].sort((a, b) => {
+      const as = typeof a.quality_score?.[modelLanguage] === "number" ? (a.quality_score[modelLanguage] as number) : -1;
+      const bs = typeof b.quality_score?.[modelLanguage] === "number" ? (b.quality_score[modelLanguage] as number) : -1;
+      if (as !== bs) return bs - as;
+      if (a.custom !== b.custom) return a.custom ? 1 : -1;
+      return a.size - b.size;
+    });
+  }, [models, needle, modelLanguage, streamingWanted]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-bold tracking-tight m-0">{t("models.title")}</h1>
+          <p className="text-xs m-0 mt-0.5" style={{ color: "var(--vd-muted)" }}>
+            {t("models.sub")}
+          </p>
+          {translateWanted && (
+            <p className="text-[11px] m-0 mt-1" style={{ color: "var(--vd-muted)" }}>
+              {t("models.translate_hint")}
+            </p>
+          )}
+          {streamingWanted && (
+            <p className="text-[11px] m-0 mt-1" style={{ color: "var(--vd-muted)" }}>
+              {t("models.live_hint")}
+            </p>
+          )}
+          {streamingWanted && activeModel && !activeModelStreaming && (
+            <p className="text-[11px] m-0 mt-1" style={{ color: "var(--vd-danger)" }}>
+              {t("models.live_active_missing")}
+            </p>
+          )}
+        </div>
+        <button
+          type="button"
+          className="vd-btn-cta flex items-center gap-1.5 shrink-0"
+          onClick={() => setShowAdd((v) => !v)}
+        >
+          {showAdd ? <X size={14} /> : <Plus size={14} />}
+          {showAdd ? t("models.cancelAdd") : t("models.add")}
+        </button>
+      </div>
+
+      {modelError && (
+        <div
+          className="text-xs px-3 py-2 rounded-lg"
+          style={{ background: "var(--vd-danger-soft)", color: "var(--vd-danger)" }}
+        >
+          {modelError}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-semibold" style={{ color: "var(--vd-muted)" }}>
+          {t("models.myLanguage")}
+        </span>
+        <select
+          className="vd-input"
+          value={modelLanguage}
+          onChange={(e) => changeModelLanguage(e.target.value)}
+          aria-label={t("models.myLanguage")}
+        >
+          <option value="">{t("models.allLanguages")}</option>
+          {languageOptions.map((lang) => (
+            <option key={lang} value={lang}>
+              {lang.toUpperCase()}
+            </option>
+          ))}
+        </select>
+        {modelLanguage && (
+          <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+            {t("models.languageHint")}
+          </span>
+        )}
+      </div>
+
+      {showAdd && (
+        <div className="vd-card p-4 space-y-3">
+          <div>
+            <div className="font-bold text-sm">{t("models.addTitle")}</div>
+            <p className="text-[11.5px] m-0 mt-0.5" style={{ color: "var(--vd-muted)" }}>
+              {t("models.addSub")}
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <span className="text-[11px] font-semibold" style={{ color: "var(--vd-muted)" }}>
+                {t("models.name")}
+              </span>
+              <input
+                className="vd-input w-full"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t("models.namePlaceholder")}
+                maxLength={80}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[11px] font-semibold" style={{ color: "var(--vd-muted)" }}>
+                {t("models.languages")}
+              </span>
+              <input
+                className="vd-input w-full"
+                value={languages}
+                onChange={(e) => setLanguages(e.target.value)}
+                placeholder="ru, en"
+              />
+            </label>
+            <label className="space-y-1 md:col-span-2">
+              <span className="text-[11px] font-semibold" style={{ color: "var(--vd-muted)" }}>
+                {t("models.url")}
+              </span>
+              <input
+                className="vd-input w-full"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://huggingface.co/org/repo/resolve/main/model.gguf"
+                spellCheck={false}
+              />
+            </label>
+            <label className="space-y-1 md:col-span-2">
+              <span className="text-[11px] font-semibold" style={{ color: "var(--vd-muted)" }}>
+                {t("models.sha")}
+              </span>
+              <input
+                className="vd-input w-full mono"
+                value={sha}
+                onChange={(e) => setSha(e.target.value)}
+                placeholder={t("models.shaPlaceholder")}
+                spellCheck={false}
+              />
+            </label>
+          </div>
+          <p className="text-[11px] m-0" style={{ color: "var(--vd-muted)" }}>
+            {t("models.addHint")}
+          </p>
+          <p className="text-[11px] m-0" style={{ color: "var(--vd-danger)" }}>
+            {t("models.customRisk")}
+          </p>
+          {addError && (
+            <p className="text-[11.5px] m-0" style={{ color: "var(--vd-danger)" }}>
+              {addError}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <button type="button" className="vd-btn" onClick={() => setShowAdd(false)}>
+              {t("models.cancelAdd")}
+            </button>
+            <button
+              type="button"
+              className="vd-btn-cta"
+              disabled={adding || !name.trim() || !url.trim()}
+              onClick={addModel}
+            >
+              {adding ? t("models.adding") : t("models.addAction")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex items-center gap-2">
+        <input
+          className="vd-input flex-1"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t("models.search")}
+        />
+        <span className="mono text-[11px]" style={{ color: "var(--vd-muted)" }}>
+          {visible.length}/{models.length}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        {visible.map((m) => {
+          const pct = m.downloading && m.size > 0 ? Math.min(100, Math.round((m.downloaded_bytes / m.size) * 100)) : 0;
+          const werEntries = Object.entries(m.quality_wer_pct).filter(([, v]) => v != null) as [
+            string,
+            number,
+          ][];
+          const bestWer = werEntries.length > 0 ? Math.min(...werEntries.map(([, v]) => v)) : 10;
+          const scoreEntries = Object.entries(m.quality_score ?? {}).filter(([, v]) => v != null) as [
+            string,
+            number,
+          ][];
+          const bestScore = scoreEntries.length > 0 ? Math.max(...scoreEntries.map(([, v]) => v)) : null;
+          const topScores = [...scoreEntries].sort((a, b) => b[1] - a[1]).slice(0, 3);
+          const langScoreRaw = modelLanguage ? m.quality_score?.[modelLanguage] : null;
+          const langScore = typeof langScoreRaw === "number" ? langScoreRaw : null;
+          const langWerRaw = modelLanguage ? m.quality_wer_pct?.[modelLanguage] : null;
+          const langWer = typeof langWerRaw === "number" ? langWerRaw : null;
+          const recommended = recommendedIds.has(m.id);
+          const qualityPct = bestScore != null ? bestScore * 10 : Math.max(20, Math.min(99, 100 - bestWer));
+          const displayPct = modelLanguage ? (langScore != null ? langScore * 10 : 0) : qualityPct;
+          const langLabel = m.languages.map((l) => l.toUpperCase()).join(" · ");
+
+          return (
+            <div
+              key={m.id}
+              className={m.active ? "vd-card-hero p-4 flex flex-col gap-3 h-full" : "vd-card p-4 flex flex-col gap-3 h-full"}
+              style={m.active ? { borderColor: "var(--vd-accent)", borderWidth: 1.5 } : undefined}
+            >
+              <div className="space-y-2 flex flex-1 flex-col">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-bold text-sm leading-snug min-h-[2.4em]">
+                    {m.name}
+                    {m.custom && (
+                      <span
+                        className="ml-2 align-middle px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                        style={{ background: "var(--vd-accent-soft)", color: "var(--vd-accent-text)" }}
+                      >
+                        {t("models.custom")}
+                      </span>
+                    )}
+                  </div>
+                  {m.active ? (
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0"
+                      style={{ background: "var(--vd-success-soft)", color: "var(--vd-success)" }}
+                    >
+                      ● {t("models.active")}
+                    </span>
+                  ) : m.installed ? (
+                    <span
+                      className="vd-subcard px-2 py-0.5 rounded-full text-[11px] shrink-0"
+                      style={{ color: "var(--vd-muted)" }}
+                    >
+                      {t("models.installed")}
+                    </span>
+                  ) : (
+                    <span
+                      className="vd-subcard px-2 py-0.5 rounded-full text-[11px] shrink-0"
+                      style={{ color: "var(--vd-muted)" }}
+                    >
+                      {t("models.notInstalled")}
+                    </span>
+                  )}
+                </div>
+
+                <div className="min-h-[22px] flex flex-wrap gap-1">
+                {recommended && (
+                  <span
+                    className="inline-block px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                    style={{ background: "var(--vd-success-soft)", color: "var(--vd-success)" }}
+                  >
+                    ★ {t("models.recommendedFor", { lang: (modelLanguage || "").toUpperCase() })}
+                    {langScore != null ? ` · ${langScore}/10` : ""}
+                    {translateWanted ? ` · ${t("models.cap_translate")}` : ""}
+                  </span>
+                )}
+                {!modelLanguage && m.recommended_for.includes("ru") && m.family === "gigaam" && (
+                  <span
+                    className="inline-block px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                    style={{ background: "var(--vd-accent-soft)", color: "var(--vd-accent-text)" }}
+                  >
+                    {t("models.recommended_ru")}
+                  </span>
+                )}
+                </div>
+
+                <p className="text-[11.5px] m-0 leading-relaxed min-h-[3.4rem] line-clamp-3" style={{ color: "var(--vd-muted)" }}>
+                  {m.custom ? t("models.customDescription") : m.description}
+                </p>
+
+                {(m.capabilities.translate ||
+                  m.capabilities.languageDetection ||
+                  m.capabilities.streaming) && (
+                  <div className="flex flex-wrap gap-1">
+                    {m.capabilities.streaming && (
+                      <span className="vd-subcard px-1.5 py-0.5 text-[10px]">
+                        {t("models.cap_streaming")}
+                      </span>
+                    )}
+                    {m.capabilities.translate && (
+                      <span className="vd-subcard px-1.5 py-0.5 text-[10px]">
+                        {t("models.cap_translate")}
+                      </span>
+                    )}
+                    {m.capabilities.languageDetection && (
+                      <span className="vd-subcard px-1.5 py-0.5 text-[10px]">
+                        {t("models.cap_lid")}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="space-y-1 pt-1 mt-auto">
+                  <div className="flex justify-between text-[11px]">
+                    <span style={{ color: "var(--vd-muted)" }}>
+                      {m.custom
+                        ? `${langLabel} · ${t("models.customQuality")}`
+                        : modelLanguage
+                          ? langScore != null
+                            ? `${modelLanguage.toUpperCase()} ${langScore}/10${langWer != null ? ` · ~${langWer}% WER` : ""}`
+                            : t("models.notRatedFor", { lang: modelLanguage.toUpperCase() })
+                          : topScores.map(([lang, score]) => `${lang.toUpperCase()} ${score}/10`).join(" · ") ||
+                            werEntries.slice(0, 3).map(([lang, wer]) => `${lang.toUpperCase()} ~${wer}%`).join(" · ") ||
+                            t("models.quality")}
+                    </span>
+                    <span className="mono font-semibold">
+                      {m.custom
+                        ? t("models.custom")
+                        : modelLanguage
+                          ? langScore != null
+                            ? `${langScore}/10`
+                            : "—"
+                          : bestScore != null
+                            ? `${bestScore}/10`
+                            : `${qualityPct}%`}
+                    </span>
+                  </div>
+                  {!m.custom && (
+                    <div
+                      className="h-1.5 rounded-full overflow-hidden"
+                      style={{ background: "var(--vd-border-strong)" }}
+                    >
+                      <div
+                        className="h-full transition-all"
+                        style={{
+                          width: `${m.downloading ? pct : displayPct}%`,
+                          background: m.downloading
+                            ? "var(--vd-transcribing)"
+                            : m.active || recommended
+                              ? "var(--vd-success)"
+                              : "var(--vd-accent)",
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t"
+                style={{ borderColor: "var(--vd-border)" }}
+              >
+                <span
+                  className="mono text-[11px] whitespace-nowrap min-w-0 truncate"
+                  style={{ color: "var(--vd-muted)" }}
+                >
+                  {m.custom ? t("models.custom") : m.parameters} ·{" "}
+                  {m.size > 0 ? `${Math.round(m.size / 1048576)} MB` : t("models.sizeUnknown")}
+                </span>
+                <div className="flex flex-wrap justify-end gap-1.5 shrink-0 ml-auto">
+                  {m.downloading ? (
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => act(m.id, "cancel_download")}
+                      className="vd-btn"
+                    >
+                      {m.size > 0
+                        ? `${pct}% · ${t("models.cancel")}`
+                        : `${(m.downloaded_bytes / 1048576).toFixed(1)} MB · ${t("models.cancel")}`}
+                    </button>
+                  ) : m.installed ? (
+                    <>
+                      {!m.active && m.family !== "voxlingua" && (
+                        <button
+                          type="button"
+                          disabled={busy !== null}
+                          onClick={() => act(m.id, "use_model")}
+                          className="vd-btn-cta"
+                        >
+                          {busy === m.id ? t("models.loading") : t("models.load")}
+                        </button>
+                      )}
+                      {busy !== m.id && (
+                        <button
+                          type="button"
+                          disabled={busy !== null}
+                          onClick={() => act(m.id, "delete_model")}
+                          className="vd-btn-danger"
+                        >
+                          {t("models.delete")}
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => act(m.id, "download_model")}
+                      className="vd-btn-cta"
+                    >
+                      {t("models.download")}
+                    </button>
+                  )}
+                  {m.custom && (
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => removeCustom(m.id)}
+                      className="vd-btn"
+                      title={t("models.remove")}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {visible.length === 0 && (
+        <p className="text-xs m-0 text-center py-8" style={{ color: "var(--vd-muted)" }}>
+          {t("models.empty")}
+        </p>
+      )}
+    </div>
+  );
+}

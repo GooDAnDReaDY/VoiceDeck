@@ -1,0 +1,17 @@
+{
+  "bundle": {
+    "targets": [
+      "deb",
+      "appimage"
+    ],
+    "linux": {
+      "deb": {
+        "depends": [
+          "libasound2"
+        ],
+        "section": "utils",
+        "desktopTemplate": "linux/VoiceDeck.desktop"
+      }
+    }
+  }
+}

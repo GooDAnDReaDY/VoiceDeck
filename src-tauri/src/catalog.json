@@ -1,0 +1,3520 @@
+{
+  "schema": 1,
+  "attribution": "File names, sizes, SHA-256 hashes and revisions derived from the MIT-licensed Handy model catalog (github.com/cjpais/Handy).",
+  "models": [
+    {
+      "id": "gigaam-v4-e2e-rnnt",
+      "name": "GigaAM v4 (Russian + English)",
+      "description": "Next-gen Russian and English dictation on the Zapformer encoder; cased and punctuated.",
+      "family": "gigaam",
+      "license": "MIT",
+      "parameters": "~220M",
+      "languages": [
+        "ru",
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ru": 4.4,
+        "en": 4.9
+      },
+      "quality_score": {
+        "ru": 9,
+        "en": 9
+      },
+      "recommended_for": [
+        "ru",
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/gigaam-v4-e2e-rnnt-gguf",
+        "revision": "442d9ac7b0e71f6db48ad8021600a51bf48509c8",
+        "filename": "gigaam-v4-e2e-rnnt-Q5_K_M.gguf",
+        "size": 171524096,
+        "sha256": "2b9cbe16df68637047b7037ba705c6a7ddec44c04a258f97b9e09454f0dfa9f9"
+      }
+    },
+    {
+      "id": "gigaam-v3-e2e-rnnt",
+      "name": "GigaAM v3 (Russian)",
+      "description": "Best-in-class Russian dictation; punctuation and capitalization built into the model.",
+      "family": "gigaam",
+      "license": "MIT",
+      "parameters": "223M",
+      "languages": [
+        "ru"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ru": 4,
+        "en": null
+      },
+      "recommended_for": [
+        "ru"
+      ],
+      "file": {
+        "repository": "handy-computer/gigaam-v3-e2e-rnnt-gguf",
+        "revision": "f719d70812344f4d0fb8c11c0887b190501a7465",
+        "filename": "gigaam-v3-e2e-rnnt-Q5_K_M.gguf",
+        "size": 206392736,
+        "sha256": "0f5969b05f7e196e8922e243c64963132025a5ae7ec2f83d028ae120d201594f"
+      },
+      "quality_score": {
+        "ru": 9
+      }
+    },
+    {
+      "id": "whisper-large-v3",
+      "name": "Whisper Large v3",
+      "description": "Best multilingual accuracy; needs more RAM/CPU.",
+      "family": "whisper",
+      "license": "Apache-2.0",
+      "parameters": "1.55B",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 2.5,
+        "ru": 6
+      },
+      "quality_score": {
+        "en": 10,
+        "ru": 8
+      },
+      "recommended_for": [
+        "en",
+        "ru"
+      ],
+      "file": {
+        "repository": "handy-computer/whisper-large-v3-gguf",
+        "revision": "274ad1d1cf680b7ee53cc70f78461394cd3a344b",
+        "filename": "whisper-large-v3-Q5_K_M.gguf",
+        "size": 1161143008,
+        "sha256": "6053d0fd69a0fd48b8fea5ea7a52b9e0cde389343566fa30e453a1b2b258dc38"
+      }
+    },
+    {
+      "id": "whisper-large-v3-turbo",
+      "name": "Whisper Large v3 Turbo",
+      "description": "Highest accuracy for EN and multilingual dictation; needs ~700 MB RAM.",
+      "family": "whisper",
+      "license": "Apache-2.0",
+      "parameters": "809M",
+      "languages": [
+        "ru",
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ru": 6,
+        "en": 3
+      },
+      "recommended_for": [
+        "en",
+        "ru"
+      ],
+      "file": {
+        "repository": "handy-computer/whisper-large-v3-turbo-gguf",
+        "revision": "5eaf945c7978e564bae5b28a5b1639dd93c2bfb1",
+        "filename": "whisper-large-v3-turbo-Q5_K_M.gguf",
+        "size": 619628128,
+        "sha256": "977b5db4e004349dffd1ab9caa10ba5aaba3fc3edd3ba72cadb84328a3203e36"
+      },
+      "quality_score": {
+        "en": 9,
+        "ru": 8
+      }
+    },
+    {
+      "id": "whisper-medium",
+      "name": "Whisper Medium",
+      "description": "Strong multilingual accuracy at moderate speed.",
+      "family": "whisper",
+      "license": "Apache-2.0",
+      "parameters": "769M",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 3.5,
+        "ru": 8
+      },
+      "quality_score": {
+        "en": 9,
+        "ru": 7
+      },
+      "recommended_for": [
+        "en",
+        "ru"
+      ],
+      "file": {
+        "repository": "handy-computer/whisper-medium-gguf",
+        "revision": "60cfb00405a9a5bb85ee347ef93b68df7a311dc5",
+        "filename": "whisper-medium-Q5_K_M.gguf",
+        "size": 582746048,
+        "sha256": "4e2a8904a866b3aa7ef70d7640ec6abc5f0a05524cd950ea4b66ace12122bf53"
+      }
+    },
+    {
+      "id": "whisper-small",
+      "name": "Whisper Small",
+      "description": "Wide language support in a compact model; supports translate-to-English.",
+      "family": "whisper",
+      "license": "Apache-2.0",
+      "parameters": "242M",
+      "languages": [
+        "ru",
+        "en"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ru": 13,
+        "en": 8
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/whisper-small-gguf",
+        "revision": "c0214bd34be9296695486f838e0142f900803159",
+        "filename": "whisper-small-Q5_K_M.gguf",
+        "size": 193749056,
+        "sha256": "326cd00c3e7217c751667c7c1600eaf7e0de174e186ca2c16b4bf590251c3c3b"
+      },
+      "quality_score": {
+        "en": 7,
+        "ru": 5
+      }
+    },
+    {
+      "id": "whisper-base",
+      "name": "Whisper Base",
+      "description": "Small multilingual model; a step up from Tiny.",
+      "family": "whisper",
+      "license": "Apache-2.0",
+      "parameters": "74M",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 5.5,
+        "ru": 12
+      },
+      "quality_score": {
+        "en": 7,
+        "ru": 4
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/whisper-base-gguf",
+        "revision": "42fcd2077de47c36d779309e0e91b76ec620f56d",
+        "filename": "whisper-base-Q5_K_M.gguf",
+        "size": 63786048,
+        "sha256": "8e0feb7bc35780353cf31821018e601bb7b7cff6c9a0e17ada5a5db23f4db867"
+      }
+    },
+    {
+      "id": "whisper-tiny",
+      "name": "Whisper Tiny",
+      "description": "Fastest multilingual model; low accuracy, useful on weak CPUs.",
+      "family": "whisper",
+      "license": "Apache-2.0",
+      "parameters": "39M",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 7.5,
+        "ru": 15
+      },
+      "quality_score": {
+        "en": 6,
+        "ru": 3
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/whisper-tiny-gguf",
+        "revision": "1bd61cda36bbd22c88fc5a33842498a6e1d30f45",
+        "filename": "whisper-tiny-Q5_K_M.gguf",
+        "size": 44211616,
+        "sha256": "72cfa8ee436a635a5b6fb373cc056a828b9efe96d32d6eb8769ed3cc5b429719"
+      }
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v3",
+      "name": "Parakeet TDT 0.6B v3",
+      "description": "NVIDIA Parakeet v3; 25 European languages, auto LID.",
+      "family": "parakeet",
+      "license": "CC-BY-4.0",
+      "parameters": "0.6B",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 2.5,
+        "ru": 7
+      },
+      "quality_score": {
+        "en": 10,
+        "ru": 7
+      },
+      "recommended_for": [
+        "en",
+        "ru"
+      ],
+      "file": {
+        "repository": "handy-computer/parakeet-tdt-0.6b-v3-gguf",
+        "revision": "d8d8c32cb2017c57e5307767343e97870f8a7f53",
+        "filename": "parakeet-tdt-0.6b-v3-Q5_K_M.gguf",
+        "size": 548946272,
+        "sha256": "cc722e76adc1a629fc0b2535de879d99b8160d07ad4c0215e2ca7d7ea0ae4b8f"
+      }
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v2",
+      "name": "Parakeet TDT 0.6B v2 (English)",
+      "description": "NVIDIA Parakeet v2; top English accuracy on CPU.",
+      "family": "parakeet",
+      "license": "CC-BY-4.0",
+      "parameters": "0.6B",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 2.0,
+        "ru": null
+      },
+      "quality_score": {
+        "en": 10
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/parakeet-tdt-0.6b-v2-gguf",
+        "revision": "58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb",
+        "filename": "parakeet-tdt-0.6b-v2-Q5_K_M.gguf",
+        "size": 539012608,
+        "sha256": "dfa904520b95451599683613fea47766c378c5fdf5d8cddf48151226b6eaec85"
+      }
+    },
+    {
+      "id": "qwen3-asr-0.6b",
+      "name": "Qwen3-ASR 0.6B",
+      "description": "Alibaba Qwen3 ASR; strong multilingual accuracy.",
+      "family": "qwen",
+      "license": "Apache-2.0",
+      "parameters": "0.6B",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 3.0,
+        "ru": 6
+      },
+      "quality_score": {
+        "en": 9,
+        "ru": 8
+      },
+      "recommended_for": [
+        "en",
+        "ru"
+      ],
+      "file": {
+        "repository": "handy-computer/Qwen3-ASR-0.6B-gguf",
+        "revision": "7e7c69a577fa2725dfedbe34b5e999336e30a19b",
+        "filename": "Qwen3-ASR-0.6B-Q5_K_M.gguf",
+        "size": 645356192,
+        "sha256": "062a7bcb18675c2fe5ffd0e8b354eac6a1ceada9b2af9ef7168746ae16b54358"
+      }
+    },
+    {
+      "id": "moonshine-base",
+      "name": "Moonshine Base (English)",
+      "description": "Compact English model with low latency.",
+      "family": "moonshine",
+      "license": "MIT",
+      "parameters": "61M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 7.0,
+        "ru": null
+      },
+      "quality_score": {
+        "en": 7
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/moonshine-base-gguf",
+        "revision": "124f8cf8d3c1c56ad0f6ebc44aaafc0622e62d97",
+        "filename": "moonshine-base-Q8_0.gguf",
+        "size": 77476480,
+        "sha256": "7f0027dfd857d310b63a85ef57cadf183da712cc374f85a648f8bc18aaa2efc8"
+      }
+    },
+    {
+      "id": "lang-id-voxlingua107",
+      "name": "Language ID (VoxLingua107)",
+      "description": "Detects the spoken language so the right model is picked automatically.",
+      "family": "voxlingua",
+      "license": "Apache-2.0",
+      "parameters": "ECAPA-TDNN",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {},
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/lang-id-voxlingua107-ecapa-gguf",
+        "revision": "e59f0f3847e77723b7d58447ef9456fa0c7e9436",
+        "filename": "lang-id-voxlingua107-ecapa-Q8_0.gguf",
+        "size": 26693632,
+        "sha256": "063e6cb0af3d53085fc7d68356dfde5ecee2ffa7bc79855f7e4ff930081bfe3a"
+      },
+      "quality_score": {}
+    },
+    {
+      "id": "parakeet-unified-en-0.6b",
+      "name": "Parakeet Unified English 0.6B",
+      "description": "Best all-around choice for English dictation",
+      "family": "parakeet",
+      "license": "cc-by-4.0",
+      "parameters": "618M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 4.0
+      },
+      "quality_score": {
+        "en": 10
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/parakeet-unified-en-0.6b-gguf",
+        "revision": "7e948f21b7bdbac698d3318db9d350f1096f3b6c",
+        "filename": "parakeet-unified-en-0.6b-Q5_K_M.gguf",
+        "size": 540795264,
+        "sha256": "f9def6f9b4e83ab7d006df3e1b676dfa1f973a3b6da232a9c99fcaa66bcd2836"
+      }
+    },
+    {
+      "id": "parakeet-primeline",
+      "name": "Parakeet Primeline",
+      "description": "",
+      "family": "parakeet",
+      "license": "cc-by-4.0",
+      "parameters": "627M",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "bg": 16.3,
+        "cs": 15.1,
+        "da": 20.5,
+        "de": 6.0,
+        "el": 34.8,
+        "en": 4.8,
+        "es": 3.9,
+        "et": 17.2,
+        "fi": 13.4,
+        "fr": 6.3,
+        "hr": 13.7,
+        "hu": 17.5,
+        "it": 3.2,
+        "lt": 23.1,
+        "lv": 28.8,
+        "mt": 24.7,
+        "nl": 8.5,
+        "pl": 8.2,
+        "pt": 5.2,
+        "ro": 13.8,
+        "ru": 7.8,
+        "sk": 12.4,
+        "sl": 51.1,
+        "sv": 16.4,
+        "uk": 8.1
+      },
+      "quality_score": {
+        "bg": 4,
+        "cs": 4,
+        "da": 3,
+        "de": 8,
+        "el": 2,
+        "en": 9,
+        "es": 10,
+        "et": 4,
+        "fi": 5,
+        "fr": 8,
+        "hr": 5,
+        "hu": 4,
+        "it": 10,
+        "lt": 3,
+        "lv": 2,
+        "mt": 3,
+        "nl": 6,
+        "pl": 6,
+        "pt": 8,
+        "ro": 5,
+        "ru": 7,
+        "sk": 5,
+        "sl": 1,
+        "sv": 4,
+        "uk": 6
+      },
+      "recommended_for": [
+        "es",
+        "it"
+      ],
+      "file": {
+        "repository": "handy-computer/parakeet-primeline-gguf",
+        "revision": "90880dc372f8cc0025ae7a08d2c887278124a538",
+        "filename": "parakeet-primeline-Q5_K_M.gguf",
+        "size": 548946336,
+        "sha256": "a1dd12b7f374c33d5e33a61c8a852035d27064cefe53f8cdfc3410cddf3b31c8"
+      }
+    },
+    {
+      "id": "orukeet",
+      "name": "Orukeet",
+      "description": "",
+      "family": "parakeet",
+      "license": "cc-by-sa-4.0",
+      "parameters": "627M",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "bg": 11.1,
+        "cs": 10.2,
+        "da": 16.6,
+        "de": 5.6,
+        "el": 33.1,
+        "en": 4.4,
+        "es": 3.8,
+        "et": 15.2,
+        "fi": 11.9,
+        "fr": 6.2,
+        "hr": 11.3,
+        "hu": 13.5,
+        "it": 3.1,
+        "lt": 17.7,
+        "lv": 19.5,
+        "mt": 17.2,
+        "nl": 6.9,
+        "pl": 7.3,
+        "pt": 4.6,
+        "ro": 10.9,
+        "ru": 6.7,
+        "sk": 9.0,
+        "sl": 24.0,
+        "sv": 13.3,
+        "uk": 6.5
+      },
+      "quality_score": {
+        "bg": 5,
+        "cs": 6,
+        "da": 4,
+        "de": 8,
+        "el": 2,
+        "en": 9,
+        "es": 10,
+        "et": 4,
+        "fi": 5,
+        "fr": 8,
+        "hr": 5,
+        "hu": 5,
+        "it": 10,
+        "lt": 4,
+        "lv": 4,
+        "mt": 4,
+        "nl": 7,
+        "pl": 7,
+        "pt": 9,
+        "ro": 6,
+        "ru": 7,
+        "sk": 6,
+        "sl": 3,
+        "sv": 5,
+        "uk": 8
+      },
+      "recommended_for": [
+        "es",
+        "it"
+      ],
+      "file": {
+        "repository": "handy-computer/orukeet-gguf",
+        "revision": "ab8536716c3aa03d49c4c36c0dae6a3da71210b8",
+        "filename": "orukeet-Q5_K_M.gguf",
+        "size": 548946400,
+        "sha256": "9c05613300c17ed293c6a7ec7058883dc3ffa22c7e13250fba0e94d76522b486"
+      }
+    },
+    {
+      "id": "parakeet-ultra",
+      "name": "Parakeet Ultra",
+      "description": "Best accuracy across 25 European languages",
+      "family": "parakeet",
+      "license": "cc-by-4.0",
+      "parameters": "627M",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "bg": 11.0,
+        "cs": 11.0,
+        "da": 16.0,
+        "de": 4.6,
+        "el": 32.2,
+        "en": 4.3,
+        "es": 3.1,
+        "et": 14.4,
+        "fi": 11.1,
+        "fr": 4.7,
+        "hr": 11.3,
+        "hu": 13.1,
+        "it": 2.3,
+        "lt": 17.1,
+        "lv": 18.0,
+        "mt": 17.0,
+        "nl": 6.7,
+        "pl": 6.2,
+        "pt": 4.2,
+        "ro": 10.1,
+        "ru": 5.6,
+        "sk": 7.8,
+        "sl": 19.0,
+        "sv": 12.8,
+        "uk": 5.7
+      },
+      "quality_score": {
+        "bg": 6,
+        "cs": 6,
+        "da": 4,
+        "de": 9,
+        "el": 2,
+        "en": 9,
+        "es": 10,
+        "et": 5,
+        "fi": 5,
+        "fr": 9,
+        "hr": 5,
+        "hu": 5,
+        "it": 10,
+        "lt": 4,
+        "lv": 4,
+        "mt": 4,
+        "nl": 7,
+        "pl": 8,
+        "pt": 9,
+        "ro": 6,
+        "ru": 8,
+        "sk": 7,
+        "sl": 4,
+        "sv": 5,
+        "uk": 8
+      },
+      "recommended_for": [
+        "es",
+        "it"
+      ],
+      "file": {
+        "repository": "handy-computer/parakeet-ultra-gguf",
+        "revision": "39eeb55181f0d354fd934f06e92fd8d5037fed8e",
+        "filename": "parakeet-ultra-Q5_K_M.gguf",
+        "size": 549800864,
+        "sha256": "f6e3d8172547a3bb468e92ff395696e6d2e0371a9e52690a27741b4e8561c997"
+      }
+    },
+    {
+      "id": "fun-asr-mlt-nano-2512",
+      "name": "Fun-ASR Nano Multilingual",
+      "description": "Best for Japanese, good at Thai, Indonesian, Malay",
+      "family": "funasr_nano",
+      "license": "other",
+      "parameters": "830M",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ar": 25.8,
+        "bg": 85.0,
+        "cs": 53.6,
+        "da": 69.9,
+        "el": 103.5,
+        "en": 4.9,
+        "et": 64.2,
+        "fi": 68.2,
+        "fil": 15.6,
+        "ga": 100.1,
+        "hi": 44.0,
+        "hr": 61.1,
+        "hu": 113.2,
+        "id": 7.5,
+        "ja": 2.3,
+        "ko": 5.2,
+        "lt": 78.4,
+        "lv": 56.7,
+        "ms": 9.9,
+        "mt": 91.7,
+        "nl": 43.0,
+        "pl": 59.3,
+        "pt": 28.2,
+        "ro": 74.4,
+        "sk": 64.0,
+        "sl": 75.2,
+        "sv": 75.4,
+        "th": 8.0,
+        "vi": 8.3,
+        "yue": 12.7,
+        "zh": 8.6
+      },
+      "quality_score": {
+        "ar": 3,
+        "bg": 1,
+        "cs": 1,
+        "da": 1,
+        "el": 1,
+        "en": 9,
+        "et": 1,
+        "fi": 1,
+        "fil": 4,
+        "ga": 1,
+        "hi": 1,
+        "hr": 1,
+        "hu": 1,
+        "id": 7,
+        "ja": 10,
+        "ko": 8,
+        "lt": 1,
+        "lv": 1,
+        "ms": 6,
+        "mt": 1,
+        "nl": 1,
+        "pl": 1,
+        "pt": 2,
+        "ro": 1,
+        "sk": 1,
+        "sl": 1,
+        "sv": 1,
+        "th": 7,
+        "vi": 6,
+        "yue": 5,
+        "zh": 6
+      },
+      "recommended_for": [
+        "ja"
+      ],
+      "file": {
+        "repository": "handy-computer/Fun-ASR-MLT-Nano-2512-gguf",
+        "revision": "0b8f9c7bc545a219658aeb1dd4eeaa55d1cf89f3",
+        "filename": "Fun-ASR-MLT-Nano-2512-Q5_K_M.gguf",
+        "size": 631129152,
+        "sha256": "5906267c6067d254a2681f40d9eac70c4291ae14fb58ffea4c4cd22a307517ec"
+      }
+    },
+    {
+      "id": "canary-1b-v2",
+      "name": "Canary 1B v2",
+      "description": "Most accurate small model for European languages",
+      "family": "canary",
+      "license": "cc-by-4.0",
+      "parameters": "980M",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "bg": 9.2,
+        "cs": 8.6,
+        "da": 11.3,
+        "de": 4.5,
+        "el": 26.0,
+        "en": 4.5,
+        "es": 3.1,
+        "et": 12.7,
+        "fi": 8.9,
+        "fr": 5.1,
+        "hr": 8.4,
+        "hu": 13.1,
+        "it": 3.1,
+        "lt": 13.4,
+        "lv": 10.4,
+        "mt": 19.8,
+        "nl": 6.3,
+        "pl": 6.9,
+        "pt": 4.5,
+        "ro": 6.9,
+        "ru": 7.8,
+        "sk": 6.8,
+        "sl": 12.8,
+        "sv": 9.7,
+        "uk": 10.6
+      },
+      "quality_score": {
+        "bg": 6,
+        "cs": 6,
+        "da": 5,
+        "de": 9,
+        "el": 3,
+        "en": 9,
+        "es": 10,
+        "et": 5,
+        "fi": 6,
+        "fr": 8,
+        "hr": 6,
+        "hu": 5,
+        "it": 10,
+        "lt": 5,
+        "lv": 6,
+        "mt": 4,
+        "nl": 8,
+        "pl": 7,
+        "pt": 9,
+        "ro": 7,
+        "ru": 7,
+        "sk": 7,
+        "sl": 5,
+        "sv": 6,
+        "uk": 6
+      },
+      "recommended_for": [
+        "es",
+        "it"
+      ],
+      "file": {
+        "repository": "handy-computer/canary-1b-v2-gguf",
+        "revision": "58d13c2c0102229aad45f7e19a77ddc42b41dd9a",
+        "filename": "canary-1b-v2-Q5_K_M.gguf",
+        "size": 836664032,
+        "sha256": "9c3a893c93795438baf9b4b1c853c39b60316c3a0d259a3ba6e284712f5ddb71"
+      }
+    },
+    {
+      "id": "whisper-large",
+      "name": "Whisper Large v1",
+      "description": "",
+      "family": "whisper",
+      "license": "apache-2.0",
+      "parameters": "1.5B",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "af": 44.9,
+        "am": 133.9,
+        "ar": 19.5,
+        "as": 105.1,
+        "az": 30.4,
+        "be": 58.3,
+        "bg": 19.9,
+        "bn": 105.1,
+        "bs": 22.2,
+        "ca": 7.0,
+        "cs": 18.8,
+        "cy": 36.3,
+        "da": 17.8,
+        "de": 5.0,
+        "el": 18.8,
+        "en": 4.5,
+        "es": 3.5,
+        "et": 27.3,
+        "fa": 37.9,
+        "fi": 12.7,
+        "fil": 15.4,
+        "fr": 7.0,
+        "gl": 20.1,
+        "gu": 104.3,
+        "ha": 90.1,
+        "he": 30.2,
+        "hi": 29.1,
+        "hr": 18.3,
+        "hu": 22.0,
+        "hy": 54.7,
+        "id": 8.9,
+        "is": 49.8,
+        "it": 3.7,
+        "ja": 7.0,
+        "jv": 86.3,
+        "ka": 119.7,
+        "kk": 47.3,
+        "km": 118.2,
+        "kn": 74.2,
+        "ko": 5.2,
+        "lb": 91.2,
+        "ln": 81.1,
+        "lo": 102.3,
+        "lt": 37.6,
+        "lv": 30.2,
+        "mi": 54.4,
+        "mk": 22.8,
+        "ml": 101.2,
+        "mn": 115.9,
+        "mr": 48.2,
+        "ms": 11.3,
+        "mt": 84.1,
+        "my": 128.0,
+        "nb": 12.0,
+        "ne": 55.7,
+        "nl": 8.5,
+        "oc": 76.7,
+        "pa": 103.0,
+        "pl": 7.4,
+        "ps": 98.5,
+        "pt": 4.5,
+        "ro": 17.5,
+        "ru": 6.5,
+        "sd": 176.2,
+        "sk": 17.2,
+        "sl": 29.9,
+        "sn": 142.5,
+        "so": 105.5,
+        "sr": 35.6,
+        "sv": 11.5,
+        "sw": 52.4,
+        "ta": 21.7,
+        "te": 99.3,
+        "tg": 79.5,
+        "th": 13.9,
+        "tr": 8.7,
+        "uk": 9.9,
+        "ur": 26.3,
+        "uz": 96.6,
+        "vi": 11.5,
+        "yo": 113.7,
+        "zh": 19.3
+      },
+      "quality_score": {
+        "af": 1,
+        "am": 1,
+        "ar": 4,
+        "as": 1,
+        "az": 2,
+        "be": 1,
+        "bg": 4,
+        "bn": 1,
+        "bs": 3,
+        "ca": 7,
+        "cs": 4,
+        "cy": 2,
+        "da": 4,
+        "de": 9,
+        "el": 4,
+        "en": 9,
+        "es": 10,
+        "et": 3,
+        "fa": 2,
+        "fi": 5,
+        "fil": 4,
+        "fr": 7,
+        "gl": 3,
+        "gu": 1,
+        "ha": 1,
+        "he": 2,
+        "hi": 2,
+        "hr": 4,
+        "hu": 3,
+        "hy": 1,
+        "id": 6,
+        "is": 1,
+        "it": 10,
+        "ja": 7,
+        "jv": 1,
+        "ka": 1,
+        "kk": 1,
+        "km": 1,
+        "kn": 1,
+        "ko": 8,
+        "lb": 1,
+        "ln": 1,
+        "lo": 1,
+        "lt": 2,
+        "lv": 2,
+        "mi": 1,
+        "mk": 3,
+        "ml": 1,
+        "mn": 1,
+        "mr": 1,
+        "ms": 5,
+        "mt": 1,
+        "my": 1,
+        "nb": 5,
+        "ne": 1,
+        "nl": 6,
+        "oc": 1,
+        "pa": 1,
+        "pl": 7,
+        "ps": 1,
+        "pt": 9,
+        "ro": 4,
+        "ru": 8,
+        "sd": 1,
+        "sk": 4,
+        "sl": 2,
+        "sn": 1,
+        "so": 1,
+        "sr": 2,
+        "sv": 5,
+        "sw": 1,
+        "ta": 3,
+        "te": 1,
+        "tg": 1,
+        "th": 5,
+        "tr": 6,
+        "uk": 6,
+        "ur": 3,
+        "uz": 1,
+        "vi": 5,
+        "yo": 1,
+        "zh": 4
+      },
+      "recommended_for": [
+        "es",
+        "it"
+      ],
+      "file": {
+        "repository": "handy-computer/whisper-large-gguf",
+        "revision": "1b99acc257d1a605153c9e4d818a065569a3fdcd",
+        "filename": "whisper-large-Q5_K_M.gguf",
+        "size": 1160366048,
+        "sha256": "b1dfb9fa0e9b0574d8c822f51662b8e59915831e1a3ca0d191f18ff8ba742639"
+      }
+    },
+    {
+      "id": "whisper-large-v2",
+      "name": "Whisper Large v2",
+      "description": "",
+      "family": "whisper",
+      "license": "apache-2.0",
+      "parameters": "1.5B",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "af": 38.5,
+        "am": 140.8,
+        "ar": 17.1,
+        "as": 104.6,
+        "az": 24.1,
+        "be": 47.0,
+        "bg": 15.8,
+        "bn": 103.4,
+        "bs": 17.0,
+        "ca": 5.6,
+        "cs": 14.4,
+        "cy": 30.6,
+        "da": 14.9,
+        "de": 4.5,
+        "el": 13.5,
+        "en": 4.2,
+        "es": 3.3,
+        "et": 23.2,
+        "fa": 34.2,
+        "fi": 9.6,
+        "fil": 13.2,
+        "fr": 5.8,
+        "gl": 16.6,
+        "gu": 103.4,
+        "ha": 92.2,
+        "he": 27.8,
+        "hi": 23.3,
+        "hr": 14.2,
+        "hu": 17.8,
+        "hy": 46.9,
+        "id": 7.4,
+        "is": 39.6,
+        "it": 3.6,
+        "ja": 5.6,
+        "jv": 69.7,
+        "ka": 115.2,
+        "kk": 40.1,
+        "km": 150.8,
+        "kn": 47.6,
+        "ko": 5.0,
+        "lb": 92.8,
+        "ln": 79.4,
+        "lo": 101.7,
+        "lt": 30.4,
+        "lv": 24.5,
+        "mi": 39.7,
+        "mk": 18.8,
+        "ml": 101.8,
+        "mn": 115.7,
+        "mr": 39.8,
+        "ms": 9.4,
+        "mt": 73.8,
+        "my": 149.1,
+        "nb": 9.7,
+        "ne": 47.7,
+        "nl": 6.8,
+        "oc": 75.4,
+        "pa": 102.1,
+        "pl": 5.9,
+        "ps": 95.0,
+        "pt": 4.4,
+        "ro": 17.1,
+        "ru": 5.6,
+        "sd": 148.3,
+        "sk": 12.5,
+        "sl": 24.7,
+        "sn": 127.8,
+        "so": 106.8,
+        "sr": 38.1,
+        "sv": 9.2,
+        "sw": 41.9,
+        "ta": 20.1,
+        "te": 100.8,
+        "tg": 89.4,
+        "th": 12.4,
+        "tr": 7.6,
+        "uk": 8.2,
+        "ur": 24.0,
+        "uz": 92.0,
+        "vi": 11.2,
+        "yo": 96.0,
+        "zh": 15.4
+      },
+      "quality_score": {
+        "af": 2,
+        "am": 1,
+        "ar": 4,
+        "as": 1,
+        "az": 3,
+        "be": 1,
+        "bg": 4,
+        "bn": 1,
+        "bs": 4,
+        "ca": 8,
+        "cs": 5,
+        "cy": 2,
+        "da": 5,
+        "de": 9,
+        "el": 5,
+        "en": 9,
+        "es": 10,
+        "et": 3,
+        "fa": 2,
+        "fi": 6,
+        "fil": 5,
+        "fr": 8,
+        "gl": 4,
+        "gu": 1,
+        "ha": 1,
+        "he": 3,
+        "hi": 3,
+        "hr": 5,
+        "hu": 4,
+        "hy": 1,
+        "id": 7,
+        "is": 2,
+        "it": 10,
+        "ja": 8,
+        "jv": 1,
+        "ka": 1,
+        "kk": 1,
+        "km": 1,
+        "kn": 1,
+        "ko": 9,
+        "lb": 1,
+        "ln": 1,
+        "lo": 1,
+        "lt": 2,
+        "lv": 3,
+        "mi": 2,
+        "mk": 4,
+        "ml": 1,
+        "mn": 1,
+        "mr": 2,
+        "ms": 6,
+        "mt": 1,
+        "my": 1,
+        "nb": 6,
+        "ne": 1,
+        "nl": 7,
+        "oc": 1,
+        "pa": 1,
+        "pl": 8,
+        "ps": 1,
+        "pt": 9,
+        "ro": 4,
+        "ru": 8,
+        "sd": 1,
+        "sk": 5,
+        "sl": 3,
+        "sn": 1,
+        "so": 1,
+        "sr": 2,
+        "sv": 6,
+        "sw": 1,
+        "ta": 3,
+        "te": 1,
+        "tg": 1,
+        "th": 5,
+        "tr": 7,
+        "uk": 6,
+        "ur": 3,
+        "uz": 1,
+        "vi": 5,
+        "yo": 1,
+        "zh": 4
+      },
+      "recommended_for": [
+        "es",
+        "it"
+      ],
+      "file": {
+        "repository": "handy-computer/whisper-large-v2-gguf",
+        "revision": "b64d145562182428ef04ca992b182aec8c61e578",
+        "filename": "whisper-large-v2-Q5_K_M.gguf",
+        "size": 1160366080,
+        "sha256": "94fab1289a98d26bf375174a8daa00f44c7b16a9944726dde05361e5a8bd07ff"
+      }
+    },
+    {
+      "id": "qwen3-asr-1.7b",
+      "name": "Qwen3-ASR 1.7B",
+      "description": "Top accuracy across languages. Best on Apple Silicon or a GPU",
+      "family": "qwen3_asr",
+      "license": "apache-2.0",
+      "parameters": "2.0B",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ar": 14.9,
+        "cs": 23.0,
+        "da": 21.2,
+        "de": 4.2,
+        "el": 29.2,
+        "en": 3.2,
+        "es": 3.3,
+        "fa": 28.3,
+        "fi": 25.5,
+        "fil": 24.3,
+        "fr": 4.5,
+        "hi": 7.8,
+        "hu": 32.8,
+        "id": 5.4,
+        "it": 2.7,
+        "ja": 5.3,
+        "ko": 4.6,
+        "mk": 18.2,
+        "ms": 10.4,
+        "nl": 7.4,
+        "pl": 12.5,
+        "pt": 4.4,
+        "ro": 20.5,
+        "ru": 6.2,
+        "sv": 19.7,
+        "th": 6.9,
+        "tr": 9.5,
+        "vi": 6.2,
+        "yue": 6.1,
+        "zh": 7.1
+      },
+      "quality_score": {
+        "ar": 5,
+        "cs": 3,
+        "da": 3,
+        "de": 9,
+        "el": 2,
+        "en": 10,
+        "es": 10,
+        "fa": 2,
+        "fi": 3,
+        "fil": 3,
+        "fr": 9,
+        "hi": 7,
+        "hu": 2,
+        "id": 8,
+        "it": 10,
+        "ja": 8,
+        "ko": 9,
+        "mk": 4,
+        "ms": 6,
+        "nl": 7,
+        "pl": 5,
+        "pt": 9,
+        "ro": 3,
+        "ru": 8,
+        "sv": 4,
+        "th": 7,
+        "tr": 6,
+        "vi": 8,
+        "yue": 8,
+        "zh": 7
+      },
+      "recommended_for": [
+        "en",
+        "es"
+      ],
+      "file": {
+        "repository": "handy-computer/Qwen3-ASR-1.7B-gguf",
+        "revision": "92282af1610a2db19d66f2bef1e260f5deca782d",
+        "filename": "Qwen3-ASR-1.7B-Q5_K_M.gguf",
+        "size": 1517290464,
+        "sha256": "034c557fe92ff8fcd9a9c041cbdaad347be0a86a58d3a348f63cf3f0180879d0"
+      }
+    },
+    {
+      "id": "cohere-transcribe-03-2026",
+      "name": "Cohere Transcribe",
+      "description": "Consistently strong in many languages, best for Greek and Polish",
+      "family": "cohere_asr",
+      "license": "apache-2.0",
+      "parameters": "2.0B",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ar": 13.6,
+        "de": 5.1,
+        "el": 9.0,
+        "en": 5.1,
+        "es": 4.0,
+        "fr": 5.2,
+        "it": 3.2,
+        "ja": 5.1,
+        "ko": 6.6,
+        "nl": 7.2,
+        "pl": 6.2,
+        "pt": 5.2,
+        "vi": 7.4,
+        "zh": 11.2
+      },
+      "quality_score": {
+        "ar": 5,
+        "de": 8,
+        "el": 6,
+        "en": 8,
+        "es": 10,
+        "fr": 8,
+        "it": 10,
+        "ja": 8,
+        "ko": 7,
+        "nl": 7,
+        "pl": 8,
+        "pt": 8,
+        "vi": 7,
+        "zh": 5
+      },
+      "recommended_for": [
+        "es",
+        "it"
+      ],
+      "file": {
+        "repository": "handy-computer/cohere-transcribe-03-2026-gguf",
+        "revision": "dfa4adebb64f3076b7b6b90b721275cc069cb421",
+        "filename": "cohere-transcribe-03-2026-Q5_K_M.gguf",
+        "size": 1770270208,
+        "sha256": "14d02f1ad6dd77b3a60f82639879012c3adb4fe25c50a5a47a2c4c661daf1558"
+      }
+    },
+    {
+      "id": "canary-qwen-2.5b",
+      "name": "Canary-Qwen 2.5B",
+      "description": "Very accurate English. Slow without a GPU.",
+      "family": "canary_qwen",
+      "license": "cc-by-4.0",
+      "parameters": "2.5B",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 3.6
+      },
+      "quality_score": {
+        "en": 10
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/canary-qwen-2.5b-gguf",
+        "revision": "3370d4e2f28cc70eea79dfc9f2f43fb91eef3163",
+        "filename": "canary-qwen-2.5b-Q5_K_M.gguf",
+        "size": 1983729024,
+        "sha256": "d71b1d9ae442dc538665ed4df63a69520eb9be769ec0bc78c7d2f40040928306"
+      }
+    },
+    {
+      "id": "voxtral-mini-4b-realtime-2602",
+      "name": "Voxtral Mini 4B Realtime",
+      "description": "Multilingual, very accurate in Italian and Spanish. Best on Apple Silicon or discrete GPUs",
+      "family": "voxtral_realtime",
+      "license": "apache-2.0",
+      "parameters": "4.4B",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": true
+      },
+      "quality_wer_pct": {
+        "ar": 14.5,
+        "de": 4.2,
+        "en": 6.3,
+        "es": 2.7,
+        "fr": 6.3,
+        "hi": 14.4,
+        "it": 2.2,
+        "ja": 5.4,
+        "ko": 5.3,
+        "nl": 6.1,
+        "pt": 3.9,
+        "ru": 5.4,
+        "zh": 10.4
+      },
+      "quality_score": {
+        "ar": 5,
+        "de": 9,
+        "en": 8,
+        "es": 10,
+        "fr": 8,
+        "hi": 5,
+        "it": 10,
+        "ja": 8,
+        "ko": 8,
+        "nl": 8,
+        "pt": 10,
+        "ru": 8,
+        "zh": 6
+      },
+      "recommended_for": [
+        "es",
+        "it"
+      ],
+      "file": {
+        "repository": "handy-computer/Voxtral-Mini-4B-Realtime-2602-gguf",
+        "revision": "b3e1c979e3775cbd0a49a65878a0ec7f06789ed7",
+        "filename": "Voxtral-Mini-4B-Realtime-2602-Q5_K_M.gguf",
+        "size": 3281439008,
+        "sha256": "e20a7582c5cf8159454c909b7f57b184b287cb3d7c3ec85744727a2cec51b08f"
+      }
+    },
+    {
+      "id": "voxtral-mini-3b-2507",
+      "name": "Voxtral Mini 3B",
+      "description": "Accurate with translation support. Best on Apple Silicon or a GPU.",
+      "family": "voxtral",
+      "license": "apache-2.0",
+      "parameters": "4.7B",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "de": 4.7,
+        "en": 3.9,
+        "es": 3.5,
+        "fr": 4.5,
+        "hi": 8.9,
+        "it": 2.6,
+        "nl": 6.6,
+        "pt": 3.8
+      },
+      "quality_score": {
+        "de": 9,
+        "en": 10,
+        "es": 10,
+        "fr": 9,
+        "hi": 6,
+        "it": 10,
+        "nl": 7,
+        "pt": 10
+      },
+      "recommended_for": [
+        "en",
+        "es"
+      ],
+      "file": {
+        "repository": "handy-computer/Voxtral-Mini-3B-2507-gguf",
+        "revision": "5690205813042c07cbaa86d2a9dcc585fcd31304",
+        "filename": "Voxtral-Mini-3B-2507-Q5_K_M.gguf",
+        "size": 3464182432,
+        "sha256": "9ea2eb85359f7771270715849dc2b0e80381a59dab09d9c5d85352ab9c53f675"
+      }
+    },
+    {
+      "id": "voxtral-small-24b-2507",
+      "name": "Voxtral Small 24B",
+      "description": "",
+      "family": "voxtral",
+      "license": "apache-2.0",
+      "parameters": "24.3B",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "de": 3.3,
+        "en": 3.5,
+        "es": 2.9,
+        "fr": 3.9,
+        "hi": 7.4,
+        "it": 2.7,
+        "nl": 5.1,
+        "pt": 3.7
+      },
+      "quality_score": {
+        "de": 10,
+        "en": 10,
+        "es": 10,
+        "fr": 10,
+        "hi": 7,
+        "it": 10,
+        "nl": 8,
+        "pt": 10
+      },
+      "recommended_for": [
+        "de",
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/Voxtral-Small-24B-2507-gguf",
+        "revision": "3b85044238d7d73b0063c54ee6d0754b5f061795",
+        "filename": "Voxtral-Small-24B-2507-Q5_K_M.gguf",
+        "size": 17138659808,
+        "sha256": "a53f73a5f63b7663fe155977616a636acac567dac898f6ef82ca519017e8b6e7"
+      }
+    },
+    {
+      "id": "granite-speech-5.0-470m-turboctc",
+      "name": "Granite Speech 5.0 470M TurboCTC",
+      "description": "Extremely fast English transcription, best on GPU",
+      "family": "granite5_ctc",
+      "license": "apache-2.0",
+      "parameters": "473M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 4.6
+      },
+      "quality_score": {
+        "en": 9
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/granite-speech-5.0-470m-turboctc-gguf",
+        "revision": "2b0b44d0d6c8b94a2e4f04a2cf3ec6a5c054463b",
+        "filename": "granite-speech-5.0-470m-turboctc-Q5_K_M.gguf",
+        "size": 335737184,
+        "sha256": "a18c6882ff9dbcefbe674ccb8f8653578ed7dbc3fa9a955f036f3617b9627cce"
+      }
+    },
+    {
+      "id": "granite-speech-5.0-470m-turboctc-nc",
+      "name": "Granite Speech 5.0 470M TurboCTC (Non-Commercial)",
+      "description": "",
+      "family": "granite5_ctc",
+      "license": "cc-by-nc-sa-4.0",
+      "parameters": "473M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 4.3
+      },
+      "quality_score": {
+        "en": 9
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/granite-speech-5.0-470m-turboctc-nc-gguf",
+        "revision": "fb8091e2c1e50ef67d3e795ee9f84d703343d7c5",
+        "filename": "granite-speech-5.0-470m-turboctc-nc-Q5_K_M.gguf",
+        "size": 336016544,
+        "sha256": "0ad269ed1cacab002b4cc26fa4c12d134e7a90b395e6ddcb4ca0cba3bb710973"
+      }
+    },
+    {
+      "id": "parakeet-rnnt-0.6b",
+      "name": "Parakeet RNN-T 0.6B",
+      "description": "",
+      "family": "parakeet",
+      "license": "cc-by-4.0",
+      "parameters": "617M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 4.6
+      },
+      "quality_score": {
+        "en": 9
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/parakeet-rnnt-0.6b-gguf",
+        "revision": "6001ebcc1c64dd821cf70b7b4ffdd4d18097760a",
+        "filename": "parakeet-rnnt-0.6b-Q5_K_M.gguf",
+        "size": 539714976,
+        "sha256": "b2910e4f81f35cc99ce830847040ac469c07aa27d289e9e517d6b73b47a4d7d5"
+      }
+    },
+    {
+      "id": "whisper-medium.en",
+      "name": "Whisper Medium English",
+      "description": "",
+      "family": "whisper",
+      "license": "apache-2.0",
+      "parameters": "764M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 4.9
+      },
+      "quality_score": {
+        "en": 9
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/whisper-medium.en-gguf",
+        "revision": "f25c70d9095dcfdad187ebb3b113d157b414aee8",
+        "filename": "whisper-medium.en-Q5_K_M.gguf",
+        "size": 582669056,
+        "sha256": "8c90b55725036f1362fc5a583432a4e63370304dbf0f96b6245685f8a588174f"
+      }
+    },
+    {
+      "id": "canary-1b-flash",
+      "name": "Canary 1B Flash",
+      "description": "",
+      "family": "canary",
+      "license": "cc-by-4.0",
+      "parameters": "890M",
+      "languages": [
+        "en",
+        "de",
+        "es",
+        "fr"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "de": 6.1,
+        "en": 4.8,
+        "es": 6.7,
+        "fr": 7.2
+      },
+      "quality_score": {
+        "de": 8,
+        "en": 9,
+        "es": 7,
+        "fr": 7
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/canary-1b-flash-gguf",
+        "revision": "bd27c7ef67ca6347ae2f729a130658466beecc85",
+        "filename": "canary-1b-flash-Q5_K_M.gguf",
+        "size": 769563488,
+        "sha256": "17f438ba2708841d526c1c26bf8b493ee98a01c4405d9a8afeeb47cd713680a9"
+      }
+    },
+    {
+      "id": "canary-1b",
+      "name": "Canary 1B",
+      "description": "",
+      "family": "canary",
+      "license": "cc-by-nc-4.0",
+      "parameters": "1.0B",
+      "languages": [
+        "en",
+        "de",
+        "es",
+        "fr"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "de": 6.5,
+        "en": 4.4,
+        "es": 6.1,
+        "fr": 7.4
+      },
+      "quality_score": {
+        "de": 8,
+        "en": 9,
+        "es": 8,
+        "fr": 7
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/canary-1b-gguf",
+        "revision": "9661a6a5a46f2f2cb6ff7062fef7b0fbbdb31498",
+        "filename": "canary-1b-Q5_K_M.gguf",
+        "size": 837694336,
+        "sha256": "3851e643f3ce996ab4f8b06233c95ad48499c16d48386b8187170465ce69a5c0"
+      }
+    },
+    {
+      "id": "parakeet-rnnt-1.1b",
+      "name": "Parakeet RNN-T 1.1B",
+      "description": "",
+      "family": "parakeet",
+      "license": "cc-by-4.0",
+      "parameters": "1.1B",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 4.5
+      },
+      "quality_score": {
+        "en": 9
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/parakeet-rnnt-1.1b-gguf",
+        "revision": "58c3f5108699a6aba6d6dbb21f8fa153fe7d3f62",
+        "filename": "parakeet-rnnt-1.1b-Q5_K_M.gguf",
+        "size": 935755008,
+        "sha256": "8ee2ead0c30773440743591cd8a9f8ac180c27f450c9b053805b2bab6bf352cb"
+      }
+    },
+    {
+      "id": "parakeet-tdt_ctc-1.1b",
+      "name": "Parakeet TDT-CTC 1.1B",
+      "description": "",
+      "family": "parakeet",
+      "license": "cc-by-4.0",
+      "parameters": "1.1B",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 4.7
+      },
+      "quality_score": {
+        "en": 9
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/parakeet-tdt_ctc-1.1b-gguf",
+        "revision": "f1ea20171bfb7a1741e8b695d02e0a9bb2855996",
+        "filename": "parakeet-tdt_ctc-1.1b-Q5_K_M.gguf",
+        "size": 935758080,
+        "sha256": "da23eb8c78fe3813b88f616db85e8191cfbfffdbc2b8bb8bd74a94eb8987caee"
+      }
+    },
+    {
+      "id": "parakeet-tdt-1.1b",
+      "name": "Parakeet TDT 1.1B",
+      "description": "",
+      "family": "parakeet",
+      "license": "cc-by-4.0",
+      "parameters": "1.1B",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 4.2
+      },
+      "quality_score": {
+        "en": 9
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/parakeet-tdt-1.1b-gguf",
+        "revision": "8c21810615694c53a4f4745996190fcca880f8e5",
+        "filename": "parakeet-tdt-1.1b-Q5_K_M.gguf",
+        "size": 935758496,
+        "sha256": "18c22888fed10676fde72fdd5b833fab9175a6abf4e0cb390eb0a59b0b107cd3"
+      }
+    },
+    {
+      "id": "breeze-asr-25",
+      "name": "Breeze-ASR-25",
+      "description": "Taiwan Mandarin with English mixed in. Traditional script, no punctuation",
+      "family": "whisper",
+      "license": "apache-2.0",
+      "parameters": "1.5B",
+      "languages": [
+        "zh",
+        "en"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 4.1,
+        "zh": 8.1
+      },
+      "quality_score": {
+        "en": 9,
+        "zh": 6
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/Breeze-ASR-25-gguf",
+        "revision": "1e5e8d7295110e1e14e305e9cf7411d82711beaa",
+        "filename": "Breeze-ASR-25-Q5_K_M.gguf",
+        "size": 1160366080,
+        "sha256": "c871fc811b33a16a5607c4d4166cfa2c0a1d359f7796e3da255e3e922f59139b"
+      }
+    },
+    {
+      "id": "granite-speech-4.1-2b-plus",
+      "name": "Granite Speech 4.1 2B Plus",
+      "description": "",
+      "family": "granite_speech",
+      "license": "apache-2.0",
+      "parameters": "2.1B",
+      "languages": [
+        "en",
+        "fr",
+        "de",
+        "es",
+        "pt"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "de": 8.1,
+        "en": 4.5,
+        "es": 6.5,
+        "fr": 8.8,
+        "pt": 10.6
+      },
+      "quality_score": {
+        "de": 6,
+        "en": 9,
+        "es": 8,
+        "fr": 6,
+        "pt": 6
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/granite-speech-4.1-2b-plus-gguf",
+        "revision": "f73a59df77fef89ac0a34bc539d09d756793b065",
+        "filename": "granite-speech-4.1-2b-plus-Q5_K_M.gguf",
+        "size": 1691297088,
+        "sha256": "3415f2c2d5979ded038dc012e5a875d77602fa5a0699cc75ee7fa47991f42530"
+      }
+    },
+    {
+      "id": "cohere-transcribe-arabic-07-2026",
+      "name": "Cohere Transcribe Arabic",
+      "description": "Best for Arabic and Arabic/English speakers",
+      "family": "cohere_asr",
+      "license": "apache-2.0",
+      "parameters": "2.0B",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ar": 11.1,
+        "en": 4.9
+      },
+      "quality_score": {
+        "ar": 5,
+        "en": 9
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/cohere-transcribe-arabic-07-2026-gguf",
+        "revision": "715cbe09ca9b60fc1e497db1e4478fa9fcf4ac21",
+        "filename": "cohere-transcribe-arabic-07-2026-Q5_K_M.gguf",
+        "size": 1770270112,
+        "sha256": "55e61c9b047e36f0e084d367f6b0bfecc71a6a0527da6eea4f0c687f3584775f"
+      }
+    },
+    {
+      "id": "granite-speech-4.1-2b-nar",
+      "name": "Granite Speech 4.1 2B NAR",
+      "description": "",
+      "family": "granite_speech_nar",
+      "license": "apache-2.0",
+      "parameters": "2.3B",
+      "languages": [
+        "en",
+        "fr",
+        "de",
+        "es",
+        "pt"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "de": 6.1,
+        "en": 5.3,
+        "es": 4.1,
+        "fr": 6.8,
+        "pt": 5.6
+      },
+      "quality_score": {
+        "de": 8,
+        "en": 8,
+        "es": 9,
+        "fr": 7,
+        "pt": 8
+      },
+      "recommended_for": [
+        "es"
+      ],
+      "file": {
+        "repository": "handy-computer/granite-speech-4.1-2b-nar-gguf",
+        "revision": "ca53e8273416eb7e888f19bcebbcb9b6ab3edc17",
+        "filename": "granite-speech-4.1-2b-nar-Q5_K_M.gguf",
+        "size": 1782089344,
+        "sha256": "88d7c7b5b8b59c95bb6580a1e7d5d81cae63943cef71405ff477527b0bb69fca"
+      }
+    },
+    {
+      "id": "granite-speech-4.1-2b",
+      "name": "Granite Speech 4.1 2B",
+      "description": "Accurate with translation support. Best with GPU",
+      "family": "granite_speech",
+      "license": "apache-2.0",
+      "parameters": "2.3B",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "de": 6.2,
+        "en": 4.1,
+        "es": 5.5,
+        "fr": 7.6,
+        "ja": 6.3,
+        "pt": 9.8
+      },
+      "quality_score": {
+        "de": 8,
+        "en": 9,
+        "es": 8,
+        "fr": 7,
+        "ja": 8,
+        "pt": 6
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/granite-speech-4.1-2b-gguf",
+        "revision": "58e7710fd7039ded5a185668eef5f71ca5d9d919",
+        "filename": "granite-speech-4.1-2b-Q5_K_M.gguf",
+        "size": 1829704544,
+        "sha256": "63e0d3a82fa6f0f4688af0b7d7ee784864d271b7be820f4ea43c8298c59b0ac5"
+      }
+    },
+    {
+      "id": "granite-4.0-1b-speech",
+      "name": "Granite Speech 4.0 1B",
+      "description": "",
+      "family": "granite_speech",
+      "license": "apache-2.0",
+      "parameters": "2.3B",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "de": 7.3,
+        "en": 4.7,
+        "es": 5.9,
+        "fr": 8.4,
+        "ja": 6.4,
+        "pt": 9.6
+      },
+      "quality_score": {
+        "de": 7,
+        "en": 9,
+        "es": 8,
+        "fr": 6,
+        "ja": 8,
+        "pt": 6
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "handy-computer/granite-4.0-1b-speech-gguf",
+        "revision": "5899f364fb5bc4bae48c54dec8489aff40b70253",
+        "filename": "granite-4.0-1b-speech-Q5_K_M.gguf",
+        "size": 1829704544,
+        "sha256": "f5e371d2a894e5b30dce793d573df2a965d7705488750b4ef5a6cad1069e2572"
+      }
+    },
+    {
+      "id": "parakeet-tdt_ctc-110m",
+      "name": "Parakeet TDT-CTC 110M",
+      "description": "Tiny English model, virtually instant even on CPU",
+      "family": "parakeet",
+      "license": "cc-by-4.0",
+      "parameters": "114M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 6.1
+      },
+      "quality_score": {
+        "en": 8
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/parakeet-tdt_ctc-110m-gguf",
+        "revision": "9d66d34f9e1594075c5dd72c90c0f4c321b29f21",
+        "filename": "parakeet-tdt_ctc-110m-Q5_K_M.gguf",
+        "size": 101335520,
+        "sha256": "1552e707fddb59e3741b66ea917fc91a9381e336a4730739b1d2d448cb013a2e"
+      }
+    },
+    {
+      "id": "canary-180m-flash",
+      "name": "Canary 180M Flash",
+      "description": "Tiny, fast, and runs well on any hardware",
+      "family": "canary",
+      "license": "cc-by-4.0",
+      "parameters": "189M",
+      "languages": [
+        "en",
+        "de",
+        "es",
+        "fr"
+      ],
+      "capabilities": {
+        "translate": true,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "de": 7.3,
+        "en": 6.0,
+        "es": 6.5,
+        "fr": 8.5
+      },
+      "quality_score": {
+        "de": 7,
+        "en": 8,
+        "es": 8,
+        "fr": 6
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/canary-180m-flash-gguf",
+        "revision": "46b86384d1db59108d6e060a0fc00924cb58499f",
+        "filename": "canary-180m-flash-Q5_K_M.gguf",
+        "size": 158704416,
+        "sha256": "73c4861a43fe848cc7a64c179c08da04e985efac03f3e4684a3f5e94a1bb33fe"
+      }
+    },
+    {
+      "id": "whisper-small.en",
+      "name": "Whisper Small English",
+      "description": "",
+      "family": "whisper",
+      "license": "apache-2.0",
+      "parameters": "242M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 6.1
+      },
+      "quality_score": {
+        "en": 8
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/whisper-small.en-gguf",
+        "revision": "41b0f75fd44415ba127a5356c5ba9ed450c1debd",
+        "filename": "whisper-small.en-Q5_K_M.gguf",
+        "size": 193672256,
+        "sha256": "e96a679e57d36f80bb26512f3893185d219ddd8880cdac4c433e5af13a001b47"
+      }
+    },
+    {
+      "id": "gigaam-v3-e2e-ctc",
+      "name": "GigaAM v3 E2E-CTC",
+      "description": "Russian only.",
+      "family": "gigaam",
+      "license": "mit",
+      "parameters": "221M",
+      "languages": [
+        "ru"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ru": 5.5
+      },
+      "quality_score": {
+        "ru": 8
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/gigaam-v3-e2e-ctc-gguf",
+        "revision": "075dff81f843cf23d22b4ce943ffdc4dd8650cd7",
+        "filename": "gigaam-v3-e2e-ctc-Q5_K_M.gguf",
+        "size": 204911200,
+        "sha256": "d7c6a729f9bae8714d05cb7e66149e662c5098fe10b66206b70f4917f4f84004"
+      }
+    },
+    {
+      "id": "parakeet-ctc-0.6b",
+      "name": "Parakeet CTC 0.6B",
+      "description": "",
+      "family": "parakeet",
+      "license": "cc-by-4.0",
+      "parameters": "609M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 5.5
+      },
+      "quality_score": {
+        "en": 8
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/parakeet-ctc-0.6b-gguf",
+        "revision": "cdc56f0467ec675a9509a46ef2e83f4c9e49af94",
+        "filename": "parakeet-ctc-0.6b-Q5_K_M.gguf",
+        "size": 532544704,
+        "sha256": "8837b9489682f870dae15e126940956d4c0a03fbe884d82edcd8b8c8b1dc0f22"
+      }
+    },
+    {
+      "id": "nemotron-speech-streaming-en-0.6b",
+      "name": "Nemotron Speech Streaming English 0.6B",
+      "description": "",
+      "family": "parakeet",
+      "license": "other",
+      "parameters": "618M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": true
+      },
+      "quality_wer_pct": {
+        "en": 6.4
+      },
+      "quality_score": {
+        "en": 8
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/nemotron-speech-streaming-en-0.6b-gguf",
+        "revision": "7d9b719206789e4068d87c6398262ab4dfd4e45d",
+        "filename": "nemotron-speech-streaming-en-0.6b-Q5_K_M.gguf",
+        "size": 538989568,
+        "sha256": "d6b8b36f9aca6a751779d064a29f6583f3e82c0c15646904383c8436a25c1489"
+      }
+    },
+    {
+      "id": "nemotron-3.5-asr-streaming-0.6b",
+      "name": "Nemotron Streaming 3.5",
+      "description": "Fast and accurate transcription in many European languages",
+      "family": "parakeet",
+      "license": "other",
+      "parameters": "638M",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": true
+      },
+      "quality_wer_pct": {
+        "ar": 15.9,
+        "bg": 22.0,
+        "cs": 23.0,
+        "da": 28.5,
+        "de": 10.3,
+        "en": 7.9,
+        "es": 6.3,
+        "et": 31.8,
+        "fi": 21.9,
+        "fr": 10.8,
+        "hi": 8.6,
+        "hr": 26.2,
+        "hu": 32.1,
+        "it": 5.8,
+        "ja": 13.5,
+        "ko": 8.9,
+        "nb": 19.2,
+        "nl": 13.6,
+        "pl": 17.5,
+        "pt": 8.5,
+        "ro": 28.3,
+        "ru": 12.6,
+        "sk": 23.2,
+        "sv": 24.3,
+        "tr": 15.4,
+        "uk": 14.9,
+        "vi": 14.0,
+        "zh": 18.9
+      },
+      "quality_score": {
+        "ar": 4,
+        "bg": 3,
+        "cs": 3,
+        "da": 2,
+        "de": 6,
+        "en": 7,
+        "es": 8,
+        "et": 2,
+        "fi": 3,
+        "fr": 6,
+        "hi": 6,
+        "hr": 3,
+        "hu": 2,
+        "it": 8,
+        "ja": 5,
+        "ko": 6,
+        "nb": 4,
+        "nl": 5,
+        "pl": 4,
+        "pt": 6,
+        "ro": 2,
+        "ru": 5,
+        "sk": 3,
+        "sv": 3,
+        "tr": 4,
+        "uk": 5,
+        "vi": 5,
+        "zh": 4
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf",
+        "revision": "6d44e540bc31b0de1dbe174a3cea87f53a7f22fb",
+        "filename": "nemotron-3.5-asr-streaming-0.6b-Q5_K_M.gguf",
+        "size": 559647200,
+        "sha256": "86429e8c4f7fdcf9b3312269ad1ca6669478ba7805331c4aea7a2e33e9910d65"
+      }
+    },
+    {
+      "id": "fun-asr-nano-2512",
+      "name": "Fun-ASR Nano",
+      "description": "Good for Mandarin, English, Japanese",
+      "family": "funasr_nano",
+      "license": "other",
+      "parameters": "830M",
+      "languages": [
+        "zh",
+        "en",
+        "ja"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 5.5,
+        "ja": 8.5,
+        "zh": 8.6
+      },
+      "quality_score": {
+        "en": 8,
+        "ja": 6,
+        "zh": 6
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/Fun-ASR-Nano-2512-gguf",
+        "revision": "30360f003f99929c1e25c3f6222d02eccb04663c",
+        "filename": "Fun-ASR-Nano-2512-Q5_K_M.gguf",
+        "size": 631128832,
+        "sha256": "68de7b48ba46b739254fb57486edf7023943cb0af63767ab795d58d6e482096c"
+      }
+    },
+    {
+      "id": "multitalker-parakeet-streaming-0.6b-v1",
+      "name": "Parakeet Multitalker English",
+      "description": "For overlapping speakers in meetings, not for solo dictation",
+      "family": "parakeet",
+      "license": "other",
+      "parameters": "740M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": true
+      },
+      "quality_wer_pct": {
+        "en": 6.5
+      },
+      "quality_score": {
+        "en": 8
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/multitalker-parakeet-streaming-0.6b-v1-gguf",
+        "revision": "d9ed2931bc10058f79809bd88139a27c2ef09a53",
+        "filename": "multitalker-parakeet-streaming-0.6b-v1-Q5_K_M.gguf",
+        "size": 681209984,
+        "sha256": "38c98bc0715ee95b4271952630661050a8c3c37f64b8b178c62b8b699668cbdb"
+      }
+    },
+    {
+      "id": "moss-transcribe-diarize",
+      "name": "MOSS Transcribe Diarize",
+      "description": "",
+      "family": "moss",
+      "license": "apache-2.0",
+      "parameters": "909M",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 5.1,
+        "zh": 9.2
+      },
+      "quality_score": {
+        "en": 8,
+        "zh": 6
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moss-transcribe-diarize-gguf",
+        "revision": "6fdfa33aed776bbb0ac11a1a9835634fe6d75dd7",
+        "filename": "MOSS-Transcribe-Diarize-Q5_K_M.gguf",
+        "size": 700313760,
+        "sha256": "52deaeff931272f3d49eb437f0f4916e42fce9f42e68db250047408241cf473c"
+      }
+    },
+    {
+      "id": "parakeet-ctc-1.1b",
+      "name": "Parakeet CTC 1.1B",
+      "description": "",
+      "family": "parakeet",
+      "license": "cc-by-4.0",
+      "parameters": "1.1B",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 5.6
+      },
+      "quality_score": {
+        "en": 8
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/parakeet-ctc-1.1b-gguf",
+        "revision": "a9607fbeb480b4a66a3e8bd77efc490e8410cdd4",
+        "filename": "parakeet-ctc-1.1b-Q5_K_M.gguf",
+        "size": 928584736,
+        "sha256": "8b38f60bb1c56b518953a39703068adc09991993b5aab52782e038a86a6c04cc"
+      }
+    },
+    {
+      "id": "whisper-base.en",
+      "name": "Whisper Base English",
+      "description": "",
+      "family": "whisper",
+      "license": "apache-2.0",
+      "parameters": "73M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 7.6
+      },
+      "quality_score": {
+        "en": 7
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/whisper-base.en-gguf",
+        "revision": "cf0804db15fb341d00c9274b90da9cbb4fe2e5c6",
+        "filename": "whisper-base.en-Q5_K_M.gguf",
+        "size": 63709472,
+        "sha256": "549e6e991588cd748dc6bf53b8fe47629dc08ed9038b8955270ee98fbc5e4c54"
+      }
+    },
+    {
+      "id": "sensevoicesmall",
+      "name": "SenseVoice Small",
+      "description": "Instant Mandarin, Japanese, Korean on any machine. Weak Cantonese",
+      "family": "sensevoice",
+      "license": "other",
+      "parameters": "234M",
+      "languages": [
+        "zh",
+        "yue",
+        "en",
+        "ja",
+        "ko"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 7.1,
+        "ja": 7.6,
+        "ko": 8.3,
+        "yue": 37.4,
+        "zh": 10.1
+      },
+      "quality_score": {
+        "en": 7,
+        "ja": 7,
+        "ko": 6,
+        "yue": 2,
+        "zh": 6
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/SenseVoiceSmall-gguf",
+        "revision": "4a08b8e900b38a977e32eb08d5d0697d6e72ba04",
+        "filename": "SenseVoiceSmall-Q5_K_M.gguf",
+        "size": 172474880,
+        "sha256": "622a819ef9b37dc5506f0079ddedca6ec22e272bb9b4fe950d8f13422d1ccd0b"
+      }
+    },
+    {
+      "id": "moonshine-streaming-medium",
+      "name": "Moonshine Streaming Medium",
+      "description": "",
+      "family": "moonshine_streaming",
+      "license": "mit",
+      "parameters": "266M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": true
+      },
+      "quality_wer_pct": {
+        "en": 7.9
+      },
+      "quality_score": {
+        "en": 7
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-streaming-medium-gguf",
+        "revision": "c722a9455a40a1844c3d25267dc84eff61d8dd84",
+        "filename": "moonshine-streaming-medium-Q8_0.gguf",
+        "size": 295793568,
+        "sha256": "f7c9564249b508f6012927ec4f9e536087da53a7047f858ca9975bea5f75299e"
+      }
+    },
+    {
+      "id": "moonshine-tiny-ko",
+      "name": "Moonshine Tiny Korean",
+      "description": "",
+      "family": "moonshine",
+      "license": "mit",
+      "parameters": "27M",
+      "languages": [
+        "ko"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ko": 9.0
+      },
+      "quality_score": {
+        "ko": 6
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-tiny-ko-gguf",
+        "revision": "b858a303948b69c8b2442f700e936a07ba5f64da",
+        "filename": "moonshine-tiny-ko-Q8_0.gguf",
+        "size": 35466944,
+        "sha256": "3ffe3340ceed10843789e2f7bf580097213c97a3537cae7031dbfe2a409b36b7"
+      }
+    },
+    {
+      "id": "whisper-tiny.en",
+      "name": "Whisper Tiny English",
+      "description": "",
+      "family": "whisper",
+      "license": "apache-2.0",
+      "parameters": "38M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 10.7
+      },
+      "quality_score": {
+        "en": 6
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/whisper-tiny.en-gguf",
+        "revision": "becb8bcb804405dc97b380a523d9975888820986",
+        "filename": "whisper-tiny.en-Q5_K_M.gguf",
+        "size": 44135072,
+        "sha256": "610a75700023ffd74df1ab538353525d0a82a3e35702b923e955e69422519740"
+      }
+    },
+    {
+      "id": "moonshine-base-ko",
+      "name": "Moonshine Base Korean",
+      "description": "",
+      "family": "moonshine",
+      "license": "mit",
+      "parameters": "62M",
+      "languages": [
+        "ko"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ko": 8.1
+      },
+      "quality_score": {
+        "ko": 6
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-base-ko-gguf",
+        "revision": "03813c71abe85b40cd0671d3cfa420e831d7e333",
+        "filename": "moonshine-base-ko-Q8_0.gguf",
+        "size": 77476480,
+        "sha256": "b430672cfdde98b894bd98adf1a8b3470308fea39ad1e6bb0f54d8fc9e114471"
+      }
+    },
+    {
+      "id": "moonshine-base-vi",
+      "name": "Moonshine Base Vietnamese",
+      "description": "",
+      "family": "moonshine",
+      "license": "mit",
+      "parameters": "62M",
+      "languages": [
+        "vi"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "vi": 10.0
+      },
+      "quality_score": {
+        "vi": 6
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-base-vi-gguf",
+        "revision": "76ccec93f5854ae16d2dab72d5b762fe10c0df81",
+        "filename": "moonshine-base-vi-Q8_0.gguf",
+        "size": 77476512,
+        "sha256": "d382ec7ac6aa821d25b921ab982bf1bf29da591cad73372b65209c6a74decb36"
+      }
+    },
+    {
+      "id": "moonshine-streaming-small",
+      "name": "Moonshine Streaming Small",
+      "description": "",
+      "family": "moonshine_streaming",
+      "license": "mit",
+      "parameters": "140M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": true
+      },
+      "quality_wer_pct": {
+        "en": 8.6
+      },
+      "quality_score": {
+        "en": 6
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-streaming-small-gguf",
+        "revision": "41444173ed8210852a883e046fadcfba3e7bfbae",
+        "filename": "moonshine-streaming-small-Q8_0.gguf",
+        "size": 198506848,
+        "sha256": "d03670f69629b649085d0f44a63d97668b4119117cc9611a4e4ad94341713dfc"
+      }
+    },
+    {
+      "id": "gigaam-v3-ctc",
+      "name": "GigaAM v3 CTC",
+      "description": "",
+      "family": "gigaam",
+      "license": "mit",
+      "parameters": "221M",
+      "languages": [
+        "ru"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ru": 8.4
+      },
+      "quality_score": {
+        "ru": 6
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/gigaam-v3-ctc-gguf",
+        "revision": "c3c611444004820c21c3b68312a41c83c1e4813b",
+        "filename": "gigaam-v3-ctc-Q5_K_M.gguf",
+        "size": 204563392,
+        "sha256": "2002cd7603b99c318b52a88047d6676e69218083014f19b11c84da0223fb2023"
+      }
+    },
+    {
+      "id": "gigaam-v3-rnnt",
+      "name": "GigaAM v3 RNN-T",
+      "description": "",
+      "family": "gigaam",
+      "license": "mit",
+      "parameters": "222M",
+      "languages": [
+        "ru"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ru": 8.1
+      },
+      "quality_score": {
+        "ru": 6
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/gigaam-v3-rnnt-gguf",
+        "revision": "8f30356b4607ae2d79353ab7dc9e5eea6dc46b48",
+        "filename": "gigaam-v3-rnnt-Q5_K_M.gguf",
+        "size": 205690784,
+        "sha256": "3541b4e6b2c3909e99254bcb7c61565137038f24db5651a779885d0c08257348"
+      }
+    },
+    {
+      "id": "moonshine-tiny",
+      "name": "Moonshine Tiny",
+      "description": "",
+      "family": "moonshine",
+      "license": "mit",
+      "parameters": "27M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 14.1
+      },
+      "quality_score": {
+        "en": 5
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-tiny-gguf",
+        "revision": "f5c11906eba3f44cf305eed30feb9cbfb0b4b9d0",
+        "filename": "moonshine-tiny-Q8_0.gguf",
+        "size": 35466912,
+        "sha256": "2fd348d7b38f97d309cc3ec6848f3f57f537b80244950f07d2637e463f95a3a1"
+      }
+    },
+    {
+      "id": "moonshine-tiny-ja",
+      "name": "Moonshine Tiny Japanese",
+      "description": "",
+      "family": "moonshine",
+      "license": "mit",
+      "parameters": "27M",
+      "languages": [
+        "ja"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ja": 13.4
+      },
+      "quality_score": {
+        "ja": 5
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-tiny-ja-gguf",
+        "revision": "627aae63193d6c47cbdf316346119dcdc65d9b0d",
+        "filename": "moonshine-tiny-ja-Q8_0.gguf",
+        "size": 35466944,
+        "sha256": "b47da12b2238cd176d9deebf31d49803c9eb4e99de5fd3abf672b4c0e2773c26"
+      }
+    },
+    {
+      "id": "moonshine-tiny-vi",
+      "name": "Moonshine Tiny Vietnamese",
+      "description": "",
+      "family": "moonshine",
+      "license": "mit",
+      "parameters": "27M",
+      "languages": [
+        "vi"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "vi": 13.4
+      },
+      "quality_score": {
+        "vi": 5
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-tiny-vi-gguf",
+        "revision": "d97be0111a74a9058689beacc05b38969d2b68aa",
+        "filename": "moonshine-tiny-vi-Q8_0.gguf",
+        "size": 35466944,
+        "sha256": "a42a80ef2e3636104aa2aff87cdde3e251e319e7d0d1acb3fb594cc601d8b95f"
+      }
+    },
+    {
+      "id": "moonshine-tiny-zh",
+      "name": "Moonshine Tiny Chinese",
+      "description": "",
+      "family": "moonshine",
+      "license": "mit",
+      "parameters": "27M",
+      "languages": [
+        "zh"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "zh": 13.9
+      },
+      "quality_score": {
+        "zh": 5
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-tiny-zh-gguf",
+        "revision": "2aca379ba0dc978d878b84b76231d5ba5550e738",
+        "filename": "moonshine-tiny-zh-Q8_0.gguf",
+        "size": 35466944,
+        "sha256": "95387abe90625410f8e2bcec43faaaadc0d92ef1e721117eb8a69cd31a7ef692"
+      }
+    },
+    {
+      "id": "moonshine-base-ja",
+      "name": "Moonshine Base Japanese",
+      "description": "",
+      "family": "moonshine",
+      "license": "mit",
+      "parameters": "62M",
+      "languages": [
+        "ja"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ja": 11.1
+      },
+      "quality_score": {
+        "ja": 5
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-base-ja-gguf",
+        "revision": "aac5cfff17ae28b6f17ae790a3e309ae0ca5911c",
+        "filename": "moonshine-base-ja-Q8_0.gguf",
+        "size": 77476480,
+        "sha256": "8ee6e9d7c9df69a3ea654af77659f1c0c08bf90998c2e2a269826096ffafc4f0"
+      }
+    },
+    {
+      "id": "moonshine-base-uk",
+      "name": "Moonshine Base Ukrainian",
+      "description": "",
+      "family": "moonshine",
+      "license": "mit",
+      "parameters": "62M",
+      "languages": [
+        "uk"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "uk": 14.4
+      },
+      "quality_score": {
+        "uk": 5
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-base-uk-gguf",
+        "revision": "d6ec586909c5209c0c17243dc4f5e55164f85dfb",
+        "filename": "moonshine-base-uk-Q8_0.gguf",
+        "size": 77476512,
+        "sha256": "6dcac8c3905706e8c8416f531a479eccaa38cdaf1eae439f776fda4d4faa88d3"
+      }
+    },
+    {
+      "id": "moonshine-tiny-uk",
+      "name": "Moonshine Tiny Ukrainian",
+      "description": "",
+      "family": "moonshine",
+      "license": "mit",
+      "parameters": "27M",
+      "languages": [
+        "uk"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "uk": 18.8
+      },
+      "quality_score": {
+        "uk": 4
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-tiny-uk-gguf",
+        "revision": "b4c991eb4223caa4de770843185476b0c86056b4",
+        "filename": "moonshine-tiny-uk-Q8_0.gguf",
+        "size": 35466944,
+        "sha256": "61c372f6d99cce6c7b7c45626a51a6c935217368e715d9c4e036ce85f4496338"
+      }
+    },
+    {
+      "id": "moonshine-streaming-tiny",
+      "name": "Moonshine Streaming Tiny",
+      "description": "",
+      "family": "moonshine_streaming",
+      "license": "mit",
+      "parameters": "44M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": true
+      },
+      "quality_wer_pct": {
+        "en": 18.2
+      },
+      "quality_score": {
+        "en": 4
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-streaming-tiny-gguf",
+        "revision": "85ddff612fa3a2cf40b2f745abcfa90ef82f293b",
+        "filename": "moonshine-streaming-tiny-Q8_0.gguf",
+        "size": 50462816,
+        "sha256": "930e4622ad3a24158b91406c30c977fa6a26b34cb32d6ac3e57cfb23383a869e"
+      }
+    },
+    {
+      "id": "moonshine-base-zh",
+      "name": "Moonshine Base Chinese",
+      "description": "",
+      "family": "moonshine",
+      "license": "mit",
+      "parameters": "62M",
+      "languages": [
+        "zh"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "zh": 17.8
+      },
+      "quality_score": {
+        "zh": 4
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-base-zh-gguf",
+        "revision": "64385c681d79767be73ce8591b4609854ac750c9",
+        "filename": "moonshine-base-zh-Q8_0.gguf",
+        "size": 77476480,
+        "sha256": "1bae1d753b29b0c34038585b576d28e4f262ed10c6c7217e023fa5d624dc15ad"
+      }
+    },
+    {
+      "id": "moonshine-tiny-ar",
+      "name": "Moonshine Tiny Arabic",
+      "description": "",
+      "family": "moonshine",
+      "license": "mit",
+      "parameters": "27M",
+      "languages": [
+        "ar"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ar": 26.7
+      },
+      "quality_score": {
+        "ar": 3
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-tiny-ar-gguf",
+        "revision": "2360cb6893cb523da51875eaffc8050d2ca7b56d",
+        "filename": "moonshine-tiny-ar-Q8_0.gguf",
+        "size": 35466944,
+        "sha256": "e0bfa7c3aad2fe7acce022566daa1bb6140b6b263ba79655241acec7f7e0000b"
+      }
+    },
+    {
+      "id": "moonshine-base-ar",
+      "name": "Moonshine Base Arabic",
+      "description": "",
+      "family": "moonshine",
+      "license": "mit",
+      "parameters": "62M",
+      "languages": [
+        "ar"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "ar": 24.6
+      },
+      "quality_score": {
+        "ar": 3
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-base-ar-gguf",
+        "revision": "1ae85af52b16eac8bcebda0287e6195ed1956e86",
+        "filename": "moonshine-base-ar-Q8_0.gguf",
+        "size": 77476480,
+        "sha256": "1a5b34653dfff0917d5bc7de1aeafca674162a5efa674472358d1b7f1644cf73"
+      }
+    },
+    {
+      "id": "medasr",
+      "name": "MedASR",
+      "description": "For clinicians dictating notes. Poor on general speech",
+      "family": "medasr",
+      "license": "other",
+      "parameters": "105M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 37.5
+      },
+      "quality_score": {
+        "en": 2
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/medasr-gguf",
+        "revision": "6f481df085bb50ae922cea918fb578e664237126",
+        "filename": "medasr-Q5_K_M.gguf",
+        "size": 94239936,
+        "sha256": "873c90a9a78d98446b5e02506073108496df6ff2d062d26f5f7b90f6f1368f1f"
+      }
+    },
+    {
+      "id": "gigaam-multilingual-v2-e2e-rnnt",
+      "name": "GigaAM Multilingual v2 (21 languages)",
+      "description": "Russian-first multilingual dictation on the GigaAM v2 encoder; cased and punctuated.",
+      "family": "gigaam",
+      "license": "MIT",
+      "parameters": "~776M",
+      "languages": [
+        "ru",
+        "en",
+        "kk",
+        "ky",
+        "uz",
+        "be",
+        "fr",
+        "es",
+        "ba",
+        "ka",
+        "hy",
+        "ro",
+        "tk",
+        "az",
+        "tg",
+        "de",
+        "it",
+        "nl",
+        "pl",
+        "pt",
+        "tt"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 1.95
+      },
+      "quality_score": {
+        "ru": 9,
+        "en": 8,
+        "kk": 7,
+        "ky": 7,
+        "uz": 7,
+        "be": 7,
+        "fr": 7,
+        "es": 7,
+        "ba": 7,
+        "ka": 6,
+        "hy": 6,
+        "ro": 7,
+        "tk": 6,
+        "az": 7,
+        "tg": 6,
+        "de": 7,
+        "it": 7,
+        "nl": 7,
+        "pl": 7,
+        "pt": 7,
+        "tt": 6
+      },
+      "recommended_for": [
+        "ru",
+        "en",
+        "kk"
+      ],
+      "file": {
+        "repository": "handy-computer/gigaam-multilingual-v2-e2e-rnnt-gguf",
+        "revision": "61d4a3a14d18b84abb68812c4e984f3912f5a82d",
+        "filename": "gigaam-multilingual-v2-e2e-rnnt-Q5_K_M.gguf",
+        "size": 555713664,
+        "sha256": "229689d98286bd7f17698f33b8f7c8839567d66b256e29813ad1ab601d090031"
+      }
+    },
+    {
+      "id": "cohere-transcribe-2.0",
+      "name": "Cohere Transcribe 2 (14 languages)",
+      "description": "Large multilingual transcription model with word timestamps and strong European and Asian coverage.",
+      "family": "cohere_v2",
+      "license": "Apache-2.0",
+      "parameters": "~2.1B",
+      "languages": [
+        "en",
+        "fr",
+        "de",
+        "it",
+        "es",
+        "pt",
+        "el",
+        "nl",
+        "pl",
+        "zh",
+        "ja",
+        "ko",
+        "vi",
+        "ar"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 1.35
+      },
+      "quality_score": {
+        "en": 9,
+        "fr": 8,
+        "de": 8,
+        "it": 8,
+        "es": 8,
+        "pt": 8,
+        "el": 7,
+        "nl": 8,
+        "pl": 8,
+        "zh": 8,
+        "ja": 8,
+        "ko": 8,
+        "vi": 7,
+        "ar": 7
+      },
+      "recommended_for": [
+        "en",
+        "fr",
+        "de",
+        "es",
+        "zh",
+        "ja"
+      ],
+      "file": {
+        "repository": "handy-computer/cohere-transcribe-2.0-gguf",
+        "revision": "47f969d01becbc28b079ee87c60de04435871af7",
+        "filename": "cohere-transcribe-2.0-Q5_K_M.gguf",
+        "size": 1660023168,
+        "sha256": "dc4636fdfaee6f073eedc9f596277571b0d8ae978d5cb350aea1b68f9b1d6c72"
+      }
+    },
+    {
+      "id": "cohere-transcribe-2.0-nano",
+      "name": "Cohere Transcribe 2 Nano (14 languages)",
+      "description": "Compact 14-language transcription model with word timestamps; a low-RAM alternative to larger multilingual models.",
+      "family": "cohere_v2",
+      "license": "Apache-2.0",
+      "parameters": "~456M",
+      "languages": [
+        "en",
+        "fr",
+        "de",
+        "it",
+        "es",
+        "pt",
+        "el",
+        "nl",
+        "pl",
+        "zh",
+        "ja",
+        "ko",
+        "vi",
+        "ar"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 1.6
+      },
+      "quality_score": {
+        "en": 8,
+        "fr": 7,
+        "de": 7,
+        "it": 7,
+        "es": 7,
+        "pt": 7,
+        "el": 6,
+        "nl": 7,
+        "pl": 7,
+        "zh": 7,
+        "ja": 7,
+        "ko": 7,
+        "vi": 6,
+        "ar": 6
+      },
+      "recommended_for": [
+        "en",
+        "fr",
+        "de",
+        "es"
+      ],
+      "file": {
+        "repository": "handy-computer/cohere-transcribe-2.0-nano-gguf",
+        "revision": "41f3e2943e8109092ba85f2a9fd5dab8d37cd3e6",
+        "filename": "cohere-transcribe-2.0-nano-Q5_K_M.gguf",
+        "size": 385788960,
+        "sha256": "b4777c482d026ef4f9b9df26692e41abf0a214cf4324ebbee86756e97c16286f"
+      }
+    },
+    {
+      "id": "nemotron-labs-unified-asr-0.6b",
+      "name": "Nemotron Labs Unified ASR 0.6B",
+      "description": "Multilingual 25-language ASR with token timestamps and punctuation; strong European coverage.",
+      "family": "parakeet",
+      "license": "OpenMDW-1.1",
+      "parameters": "~627M",
+      "languages": [
+        "bg",
+        "hr",
+        "cs",
+        "da",
+        "nl",
+        "en",
+        "et",
+        "fi",
+        "fr",
+        "de",
+        "el",
+        "hu",
+        "it",
+        "lv",
+        "lt",
+        "mt",
+        "pl",
+        "pt",
+        "ro",
+        "sk",
+        "sl",
+        "es",
+        "sv",
+        "ru",
+        "uk"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 1.7
+      },
+      "quality_score": {
+        "en": 8,
+        "de": 8,
+        "fr": 8,
+        "es": 8,
+        "it": 8,
+        "nl": 7,
+        "pl": 7,
+        "pt": 7,
+        "ru": 8,
+        "uk": 7,
+        "sv": 7,
+        "da": 7,
+        "fi": 7,
+        "cs": 7,
+        "ro": 7,
+        "hu": 7,
+        "el": 6,
+        "bg": 6,
+        "hr": 6,
+        "sk": 6,
+        "sl": 6,
+        "et": 6,
+        "lv": 6,
+        "lt": 6,
+        "mt": 6
+      },
+      "recommended_for": [
+        "en",
+        "de",
+        "fr",
+        "ru"
+      ],
+      "file": {
+        "repository": "handy-computer/nemotron-labs-unified-asr-0.6b-gguf",
+        "revision": "4f829faf9c39d55175799affdd8f17a476638d86",
+        "filename": "nemotron-labs-unified-asr-0.6b-Q5_K_M.gguf",
+        "size": 549012352,
+        "sha256": "d2c12832ead59a37f4702cc36fdbbc748b44aa7dba6c6fd41899d2675068c409"
+      }
+    }
+  ]
+}

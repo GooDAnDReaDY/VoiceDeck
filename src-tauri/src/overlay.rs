@@ -1,0 +1,158 @@
+//! Overlay "island" controller: positions the transparent window on the
+//! monitor under the cursor and drives its visibility from state events.
+//! The window is click-through and never takes focus (DESIGN.md); cancel
+//! is Esc / hotkey during a session.
+
+use serde::Serialize;
+use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition};
+
+#[derive(Serialize, Clone)]
+pub struct OverlayState {
+    pub state: String,
+    pub chars: Option<u64>,
+    pub msg: Option<String>,
+}
+
+/// Show the island centered horizontally on the cursor's monitor,
+/// bottom-aligned with a taskbar clearance.
+fn show_centered(app: &tauri::AppHandle) -> Result<(), String> {
+    let win = app
+        .get_webview_window("overlay")
+        .ok_or("overlay window missing")?;
+    // Native live input and the experimental preview need a wider pill with
+    // room for one line of tentative text.
+    let settings = crate::settings::load(app);
+    let native_live = settings.streaming_dictation.unwrap_or(false)
+        && settings
+            .active_model
+            .as_deref()
+            .map(crate::engine_manager::model_supports_streaming)
+            .unwrap_or(false);
+    let preview = native_live
+        || (settings.experimental_enabled.unwrap_or(false)
+            && settings.stream_preview.unwrap_or(false));
+    let size = if preview {
+        LogicalSize::new(360.0, 64.0)
+    } else {
+        LogicalSize::new(120.0, 40.0)
+    };
+    let _ = win.set_size(size);
+    let cursor = app
+        .cursor_position()
+        .map_err(|e| format!("cursor pos: {e}"))?;
+    let monitors = app
+        .available_monitors()
+        .map_err(|e| format!("monitors: {e}"))?;
+    let monitor = monitors
+        .into_iter()
+        .find(|m| {
+            let pos = m.position();
+            let size = m.size();
+            cursor.x >= pos.x as f64
+                && cursor.x < pos.x as f64 + size.width as f64
+                && cursor.y >= pos.y as f64
+                && cursor.y < pos.y as f64 + size.height as f64
+        })
+        .or_else(|| app.primary_monitor().ok().flatten())
+        .ok_or("no monitor")?;
+    let mpos = monitor.position();
+    let msize = monitor.size();
+    let win_size = win.outer_size().map_err(|e| format!("win size: {e}"))?;
+    let x = mpos.x as f64 + (msize.width as f64 - win_size.width as f64) / 2.0;
+    let top = settings.island_position.as_deref() == Some("top");
+    let margin = settings.island_margin_px.unwrap_or(52).min(500) as f64;
+    let y = if top {
+        mpos.y as f64 + margin
+    } else {
+        mpos.y as f64 + msize.height as f64 - win_size.height as f64 - margin
+    };
+    win.set_position(PhysicalPosition::new(x as i32, y as i32))
+        .map_err(|e| format!("set position: {e}"))?;
+    // Show without stealing focus (MeetThink pattern): the user must keep
+    // typing into their app while the island is visible. The island stays
+    // non-focusable and click-through for its whole lifetime: a click on it
+    // would otherwise move focus away from the dictation target and the next
+    // paste would land in the webview.
+    let _ = win.set_focusable(false);
+    let _ = win.set_ignore_cursor_events(true);
+    win.show().map_err(|e| format!("show: {e}"))?;
+    Ok(())
+}
+
+fn hide(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("overlay") {
+        let _ = win.hide();
+    }
+}
+
+/// Drive island visibility from lifecycle events; payload mirrors the
+/// frontend state machine (recording | transcribing | done | error | hidden).
+///
+/// Window operations dispatch to the main thread and block until it
+/// processes them. Callers include the global-hotkey handler which runs ON
+/// the main thread - calling this synchronously there would deadlock, so
+/// every state change is applied on a short-lived worker thread instead.
+pub fn set_state(app: &tauri::AppHandle, state: &str, chars: Option<u64>, msg: Option<&str>) {
+    // Island display is enabled by default. It can be disabled in settings or
+    // at runtime with VOICEDECK_ISLAND=0 (e.g. while diagnosing WebView2).
+    let configured = crate::settings::load(app).overlay_enabled.unwrap_or(true);
+    let enabled = configured
+        && crate::wayland::island_enabled()
+        && std::env::var("VOICEDECK_ISLAND")
+            .map(|v| v != "0")
+            .unwrap_or(true);
+    if configured && !enabled && crate::wayland::is_wayland() {
+        log::debug!(
+            "overlay: island is hidden on Wayland; set VOICEDECK_WAYLAND_ISLAND=1 to opt in"
+        );
+    }
+    if !enabled {
+        let _ = app.emit(
+            "overlay-state",
+            OverlayState {
+                state: state.to_string(),
+                chars,
+                msg: msg.map(|m| m.to_string()),
+            },
+        );
+        return;
+    }
+    let app = app.clone();
+    let state = state.to_string();
+    let msg = msg.map(|m| m.to_string());
+    std::thread::spawn(move || {
+        let payload = OverlayState {
+            state: state.clone(),
+            chars,
+            msg: msg.clone(),
+        };
+        match state.as_str() {
+            "recording" => {
+                crate::translation::hide(&app);
+                if show_centered(&app).is_err() {
+                    log::warn!("overlay positioning failed; showing at default position");
+                    if let Some(win) = app.get_webview_window("overlay") {
+                        let _ = win.set_focusable(false);
+                        let _ = win.set_ignore_cursor_events(true);
+                        let _ = win.show();
+                    }
+                }
+            }
+            "hidden" => hide(&app),
+            _ => {}
+        }
+        if let Some(win) = app.get_webview_window("overlay") {
+            log::info!(
+                "overlay state={} visible={:?}",
+                state,
+                win.is_visible().unwrap_or(false)
+            );
+        }
+        let _ = app.emit("overlay-state", payload);
+    });
+}
+
+#[tauri::command]
+pub fn overlay_hide(app: tauri::AppHandle) {
+    hide(&app);
+}

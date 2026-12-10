@@ -1,0 +1,1237 @@
+//! Microphone capture manager.
+//!
+//! cpal::Stream is `!Send` on Windows (WASAPI handles), so the stream is
+//! owned by a dedicated audio thread that receives commands over a channel;
+//! the Tauri-managed state holds only Send types (pipeline Arc, metadata,
+//! command sender). Always-on streams stay open between recordings for zero
+//! start latency (lesson from Handy #1283). Loopback (system audio) is #5.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+use vd_core::audio::{AudioPipeline, CaptureConfig, DeviceInfo, Source};
+
+pub struct AudioManager {
+    pub(crate) inner: Arc<Mutex<Inner>>,
+    watchdog_started: Arc<AtomicBool>,
+    lazy_close_started: Arc<AtomicBool>,
+}
+
+pub(crate) struct Inner {
+    pub sys_stop: Option<Arc<AtomicBool>>,
+    pub pipeline: Option<Arc<Mutex<AudioPipeline>>>,
+    /// Which source owns `pipeline`/`sys_stop`; prevents reusing a mic
+    /// pipeline as system audio after a source switch.
+    pub source: Option<Source>,
+    pub cfg: CaptureConfig,
+    pub recording: bool,
+    /// Name of the device currently feeding the pipeline. Shared with the
+    /// audio thread so a hot-plug fallback is visible to commands.
+    pub device_name: Arc<Mutex<String>>,
+    pub last_clip: Option<Vec<f32>>,
+    pub cmd_tx: Option<std::sync::mpsc::Sender<AudioCmd>>,
+    /// Set by a stream error callback or the watchdog; the audio thread
+    /// rebuilds the input stream on the next available priority device.
+    pub lost: Arc<AtomicBool>,
+    pub level_thread_stop: Arc<AtomicBool>,
+    pub last_callback_ms: Arc<AtomicU64>,
+    pub last_stop_ms: Arc<AtomicU64>,
+    pub muted: Option<bool>,
+    /// Media was paused by this session and must be resumed on stop.
+    pub media_paused: bool,
+    /// The 30-minute capture cap has already ended this session.
+    pub limit_notified: bool,
+    pub vad_enabled: bool,
+    pub vad_backend: String,
+    /// Monotonic session id: finish must only act on the session it saw
+    /// before the tail sleep (audit 0.1.112).
+    pub session: u64,
+    silero: Option<transcribe_cpp::VadSession>,
+}
+
+pub(crate) enum AudioCmd {
+    Close,
+}
+
+impl Inner {
+    fn fresh(cfg: CaptureConfig) -> Self {
+        Self {
+            sys_stop: None,
+            pipeline: None,
+            source: None,
+            cfg,
+            recording: false,
+            device_name: Arc::new(Mutex::new(String::new())),
+            last_clip: None,
+            cmd_tx: None,
+            lost: Arc::new(AtomicBool::new(false)),
+            level_thread_stop: Arc::new(AtomicBool::new(false)),
+            last_callback_ms: Arc::new(AtomicU64::new(0)),
+            last_stop_ms: Arc::new(AtomicU64::new(0)),
+            muted: None,
+            session: 0,
+            media_paused: false,
+            limit_notified: false,
+            vad_enabled: true,
+            vad_backend: "auto".into(),
+            silero: None,
+        }
+    }
+}
+
+impl Default for AudioManager {
+    fn default() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(Inner::fresh(CaptureConfig::default()))),
+            watchdog_started: Arc::new(AtomicBool::new(false)),
+            lazy_close_started: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+pub(crate) fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Load the optional Silero VAD model from a runtime component. When absent,
+/// the energy VAD remains the fallback.
+pub(crate) fn silero_model_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let local = crate::paths::runtime_dir()
+        .map(|d| d.join("vad"))
+        .map(|d| d.join("silero-vad-v6.2-F32.gguf"));
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join("models").join("silero-vad-v6.2-F32.gguf"));
+    local
+        .filter(|p| p.is_file())
+        .or_else(|| app_data.filter(|p| p.is_file()))
+}
+
+pub fn init_silero_vad(app: &AppHandle) {
+    let Some(path) = silero_model_path(app) else {
+        log::info!("silero VAD model not installed; using energy VAD");
+        return;
+    };
+    match transcribe_cpp::Model::load(&path) {
+        Ok(model) => match model.vad_session_with(&transcribe_cpp::VadSessionOptions::default()) {
+            Ok(session) => {
+                if let Ok(mut inner) = app.state::<AudioManager>().inner.lock() {
+                    inner.silero = Some(session);
+                    log::info!("silero VAD loaded: {}", path.display());
+                }
+            }
+            Err(e) => log::warn!("silero VAD session failed: {e}"),
+        },
+        Err(e) => log::warn!("silero VAD load failed: {e}"),
+    }
+}
+
+#[derive(Serialize, Clone)]
+pub struct MicLevel {
+    pub rms: f32,
+    pub peak: f32,
+    pub speech: bool,
+}
+
+#[derive(Serialize, Clone)]
+pub struct CaptureState {
+    pub recording: bool,
+    pub device: String,
+    pub stream_open: bool,
+    pub speech: bool,
+}
+
+/// Speech segments for long-form chunk planning (#142). Uses the already
+/// loaded Silero VAD; `None` when it is unavailable, so callers fall back to
+/// the energy-based boundary.
+pub(crate) fn vad_segments(manager: &AudioManager, samples: &[f32]) -> Option<Vec<(usize, usize)>> {
+    // Run the model outside the audio lock: a 30-minute clip must not block
+    // capture_state, start/stop or the status writer.
+    let mut vad = {
+        let mut inner = manager.inner.lock().ok()?;
+        inner.silero.take()?
+    };
+    let result = vad.run(samples, &transcribe_cpp::VadOptions::default());
+    if let Ok(mut inner) = manager.inner.lock() {
+        inner.silero = Some(vad);
+    }
+    let result = result.ok()?;
+    Some(
+        result
+            .segments
+            .into_iter()
+            .map(|s| (s.start_sample.max(0) as usize, s.end_sample.max(0) as usize))
+            .collect(),
+    )
+}
+
+/// Render devices for the start/stop cue and audio feedback (#136).
+#[tauri::command]
+pub fn list_output_devices() -> Result<Vec<DeviceInfo>, String> {
+    let host = cpal::default_host();
+    let default_name = host.default_output_device().and_then(|d| d.name().ok());
+    let mut out = Vec::new();
+    for d in host.output_devices().map_err(|e| e.to_string())? {
+        let name = d.name().map_err(|e| e.to_string())?;
+        let (max_channels, default_rate) = d
+            .default_output_config()
+            .map(|c| (c.channels(), c.sample_rate().0))
+            .unwrap_or((0, 0));
+        out.push(DeviceInfo {
+            is_default: default_name.as_deref() == Some(name.as_str()),
+            max_channels,
+            default_rate,
+            name,
+        });
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn list_mics() -> Result<Vec<DeviceInfo>, String> {
+    let host = cpal::default_host();
+    let default_name = host.default_input_device().and_then(|d| d.name().ok());
+    let mut out = Vec::new();
+    for d in host.input_devices().map_err(|e| e.to_string())? {
+        let name = d.name().map_err(|e| e.to_string())?;
+        let (max_channels, default_rate) = d
+            .default_input_config()
+            .map(|c| (c.channels(), c.sample_rate().0))
+            .unwrap_or((0, 0));
+        out.push(DeviceInfo {
+            is_default: default_name.as_deref() == Some(name.as_str()),
+            max_channels,
+            default_rate,
+            name,
+        });
+    }
+    Ok(out)
+}
+
+/// Ordered capture candidates: explicit device first, then the user's
+/// fallback list, then the system default. Empty/duplicate names are removed.
+fn mic_candidates(primary: Option<&str>, priority: &[String]) -> Vec<Option<String>> {
+    fn push(out: &mut Vec<Option<String>>, name: Option<&str>) {
+        match name.map(str::trim).filter(|n| !n.is_empty()) {
+            Some(name) => {
+                if !out.iter().any(|c| c.as_deref() == Some(name)) {
+                    out.push(Some(name.to_string()));
+                }
+            }
+            None => {
+                if !out.iter().any(Option::is_none) {
+                    out.push(None);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(name) = primary {
+        push(&mut out, Some(name));
+    }
+    for name in priority {
+        push(&mut out, Some(name));
+    }
+    push(&mut out, None);
+    out
+}
+
+fn available_input_names(host: &cpal::Host) -> Vec<String> {
+    host.input_devices()
+        .map(|devices| devices.filter_map(|d| d.name().ok()).collect())
+        .unwrap_or_default()
+}
+
+/// Highest-priority candidate that is currently enumerated. A missing
+/// preferred device therefore falls through to the next fallback.
+fn first_available_input(
+    host: &cpal::Host,
+    candidates: &[Option<String>],
+) -> Result<String, String> {
+    let names = available_input_names(host);
+    for candidate in candidates {
+        match candidate {
+            Some(name) if names.iter().any(|n| n == name) => return Ok(name.clone()),
+            Some(_) => {}
+            None => {
+                if let Some(name) = host.default_input_device().and_then(|d| d.name().ok()) {
+                    return Ok(name);
+                }
+            }
+        }
+    }
+    Err("no input device available".into())
+}
+
+fn stop_mic_stream(inner: &mut Inner) {
+    inner.level_thread_stop.store(true, Ordering::Relaxed);
+    if let Some(tx) = inner.cmd_tx.take() {
+        let _ = tx.send(AudioCmd::Close);
+    }
+}
+
+fn stop_system_stream(inner: &mut Inner) {
+    if let Some(stop) = inner.sys_stop.take() {
+        stop.store(true, Ordering::Relaxed);
+    }
+}
+
+fn validate_capture_config(mut config: CaptureConfig) -> Result<CaptureConfig, String> {
+    if !config.input_gain.is_finite() {
+        return Err("input_gain must be finite".into());
+    }
+    if !config.vad_margin_db.is_finite() {
+        return Err("vad_margin_db must be finite".into());
+    }
+    config.tail_ms = config.tail_ms.min(2_000);
+    config.lazy_close_secs = config.lazy_close_secs.min(3_600);
+    config.input_gain = config.input_gain.clamp(0.1, 8.0);
+    config.vad_margin_db = config.vad_margin_db.clamp(1.0, 30.0);
+    Ok(config)
+}
+
+pub(crate) fn start_capture(
+    app: &AppHandle,
+    manager: &AudioManager,
+    config: CaptureConfig,
+) -> Result<String, String> {
+    let config = validate_capture_config(config)?;
+    // Settings and device enumeration must not run under the audio lock: a
+    // slow disk or device open would stall every audio command (audit
+    // 0.1.112, L15). The lock is taken only for state installation.
+    let prefs = crate::settings::load(app);
+    let pause_media = prefs.pause_media_while_recording.unwrap_or(false);
+    let host = cpal::default_host();
+    let system = config.source == vd_core::audio::Source::System;
+    let (candidates, desired) = if system {
+        (Vec::new(), String::new())
+    } else {
+        let candidates = mic_candidates(
+            config.device.as_deref(),
+            prefs.mic_priority.as_deref().unwrap_or(&[]),
+        );
+        let desired =
+            first_available_input(&host, &candidates).map_err(|e| format!("microphone: {e}"))?;
+        (candidates, desired)
+    };
+
+    enum SystemSetup {
+        Reuse,
+        New(
+            Arc<Mutex<AudioPipeline>>,
+            Arc<AtomicBool>,
+            std::sync::mpsc::Receiver<
+                std::result::Result<crate::wasapi_loopback::LoopbackInfo, String>,
+            >,
+        ),
+    }
+    enum MicSetup {
+        Reuse,
+        New(
+            std::sync::mpsc::Receiver<std::result::Result<String, String>>,
+            Arc<AtomicBool>,
+            Arc<Mutex<AudioPipeline>>,
+            std::sync::mpsc::Sender<AudioCmd>,
+            Arc<AtomicBool>,
+        ),
+    }
+
+    let (sys_setup, mic_setup) = {
+        let mut inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
+        inner.vad_enabled = prefs.vad_enabled.unwrap_or(true);
+        inner.vad_backend = prefs.vad_backend.unwrap_or_else(|| "auto".into());
+        inner.limit_notified = false;
+        // A source switch must not inherit the previous stream's timestamp:
+        // the watchdog would see a stale value and report a false stall.
+        inner.last_callback_ms.store(now_ms(), Ordering::Relaxed);
+        if system {
+            let reuse = inner.pipeline.is_some()
+                && inner.sys_stop.is_some()
+                && inner.source == Some(Source::System);
+            if !reuse {
+                // A source switch must release both stream kinds before the
+                // new pipeline is installed; otherwise a stale mic
+                // pipeline/sys_stop can be mistaken for a loopback stream.
+                stop_mic_stream(&mut inner);
+                stop_system_stream(&mut inner);
+                inner.pipeline = None;
+            }
+            if reuse {
+                (Some(SystemSetup::Reuse), None)
+            } else {
+                let stop = Arc::new(AtomicBool::new(false));
+                let stop_thread = Arc::clone(&stop);
+                let pipeline = Arc::new(Mutex::new(AudioPipeline::new(&config, 48_000, 2)));
+                let (info_tx, info_rx) = std::sync::mpsc::channel();
+                let cb_pipeline = Arc::clone(&pipeline);
+                let cb_stamp = Arc::clone(&inner.last_callback_ms);
+                std::thread::spawn(move || {
+                    crate::wasapi_loopback::run_loopback(
+                        move |samples| {
+                            if stop_thread.load(Ordering::Relaxed) {
+                                return false;
+                            }
+                            cb_stamp.store(now_ms(), Ordering::Relaxed);
+                            if let Ok(mut pl) = cb_pipeline.lock() {
+                                pl.push_interleaved(samples);
+                            }
+                            true
+                        },
+                        info_tx,
+                    );
+                });
+                (Some(SystemSetup::New(pipeline, stop, info_rx)), None)
+            }
+        } else {
+            let current = inner
+                .device_name
+                .lock()
+                .map_err(|_| "device name poisoned")?
+                .clone();
+            let reuse = inner.pipeline.is_some()
+                && inner.cmd_tx.is_some()
+                && inner.source == Some(Source::Mic)
+                && current == desired;
+            if !reuse {
+                // Release the previous mic thread and any stale loopback
+                // stream.
+                stop_mic_stream(&mut inner);
+                stop_system_stream(&mut inner);
+                inner.pipeline = None;
+                inner.level_thread_stop = Arc::new(AtomicBool::new(false));
+            }
+            if reuse {
+                (None, Some(MicSetup::Reuse))
+            } else {
+                // The real rate/channels are negotiated by the audio thread;
+                // this placeholder is replaced before the first callback.
+                let pipeline = Arc::new(Mutex::new(AudioPipeline::new(&config, 48_000, 1)));
+                let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<AudioCmd>();
+                let (reply_tx, reply_rx) = std::sync::mpsc::channel::<Result<String, String>>();
+                let stamp = Arc::clone(&inner.last_callback_ms);
+                let cb_pipeline = Arc::clone(&pipeline);
+                let cb_device = Arc::clone(&inner.device_name);
+                let lost = Arc::new(AtomicBool::new(false));
+                let cb_lost = Arc::clone(&lost);
+                let abort = Arc::new(AtomicBool::new(false));
+                let cb_abort = Arc::clone(&abort);
+                std::thread::spawn(move || {
+                    run_audio_thread(
+                        candidates,
+                        cb_pipeline,
+                        stamp,
+                        cb_device,
+                        cb_lost,
+                        cb_abort,
+                        cmd_rx,
+                        reply_tx,
+                    );
+                });
+                (
+                    None,
+                    Some(MicSetup::New(reply_rx, abort, pipeline, cmd_tx, lost)),
+                )
+            }
+        }
+    };
+
+    // The audio lock is released here: the device-open wait below must not
+    // block capture_state, capture_stop or the watchdog.
+    if let Some(SystemSetup::New(pipeline, stop, info_rx)) = sys_setup.as_ref() {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let info = match info_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(info)) => info,
+            Ok(Err(e)) => {
+                stop.store(true, Ordering::Relaxed);
+                return Err(format!("system audio: {e}"));
+            }
+            Err(_) => {
+                stop.store(true, Ordering::Relaxed);
+                return Err("system audio: loopback init timed out".into());
+            }
+        };
+        if let Ok(mut pl) = pipeline.lock() {
+            pl.reconfigure(info.rate, info.channels);
+        }
+        log::info!(
+            "loopback capture ready: {} Hz, {} ch",
+            info.rate,
+            info.channels
+        );
+        // WASAPI Initialize success does not mean the stream runs: the thread
+        // confirms again after Start() (audit 0.1.112).
+        let remaining = deadline
+            .checked_duration_since(std::time::Instant::now())
+            .unwrap_or(Duration::from_millis(1))
+            .max(Duration::from_millis(1));
+        match info_rx.recv_timeout(remaining) {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                stop.store(true, Ordering::Relaxed);
+                return Err(format!("system audio: {e}"));
+            }
+            Err(_) => {
+                stop.store(true, Ordering::Relaxed);
+                return Err("system audio: loopback did not start".into());
+            }
+        }
+    }
+    if let Some(MicSetup::New(reply_rx, abort, ..)) = mic_setup.as_ref() {
+        match reply_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                abort.store(true, Ordering::Relaxed);
+                return Err(e);
+            }
+            Err(_) => {
+                abort.store(true, Ordering::Relaxed);
+                return Err("audio start timed out".into());
+            }
+        }
+    }
+
+    let started = {
+        let mut inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
+        if system {
+            if let Some(SystemSetup::New(pipeline, stop, _)) = sys_setup.as_ref() {
+                inner.pipeline = Some(Arc::clone(pipeline));
+                inner.sys_stop = Some(Arc::clone(stop));
+                inner.source = Some(Source::System);
+                inner.level_thread_stop = Arc::new(AtomicBool::new(false));
+                spawn_level_emitter(
+                    app,
+                    Arc::clone(&manager.inner),
+                    Arc::clone(&inner.level_thread_stop),
+                );
+                spawn_watchdog(
+                    app.clone(),
+                    Arc::clone(&manager.inner),
+                    Arc::clone(&manager.watchdog_started),
+                );
+                spawn_lazy_close(
+                    Arc::clone(&manager.inner),
+                    Arc::clone(&manager.lazy_close_started),
+                );
+                *inner
+                    .device_name
+                    .lock()
+                    .map_err(|_| "device name poisoned")? = "System Audio".into();
+            }
+        } else if let Some(MicSetup::New(_, _, pipeline, cmd_tx, lost)) = mic_setup.as_ref() {
+            inner.pipeline = Some(Arc::clone(pipeline));
+            inner.cmd_tx = Some(cmd_tx.clone());
+            inner.lost = Arc::clone(lost);
+            inner.source = Some(Source::Mic);
+            inner.level_thread_stop = Arc::new(AtomicBool::new(false));
+            spawn_level_emitter(
+                app,
+                Arc::clone(&manager.inner),
+                Arc::clone(&inner.level_thread_stop),
+            );
+            spawn_watchdog(
+                app.clone(),
+                Arc::clone(&manager.inner),
+                Arc::clone(&manager.watchdog_started),
+            );
+            spawn_lazy_close(
+                Arc::clone(&manager.inner),
+                Arc::clone(&manager.lazy_close_started),
+            );
+        }
+        if let Some(p) = &inner.pipeline {
+            let mut pipeline = p.lock().map_err(|_| "pipeline poisoned")?;
+            pipeline.apply_config(&config);
+            pipeline.set_recording(true);
+        }
+        inner.cfg = config;
+        if let Some(vad) = inner.silero.as_mut() {
+            vad.stream_reset();
+        }
+        inner.recording = true;
+        inner.session = inner.session.wrapping_add(1);
+        if !system && pause_media {
+            app.state::<crate::media_pause::MediaPause>().pause();
+            inner.media_paused = true;
+        }
+        let started = inner
+            .device_name
+            .lock()
+            .map_err(|_| "device name poisoned")?
+            .clone();
+        started
+    };
+    // Status-file validation and fsync stay outside the audio lock (L15),
+    // mirroring the finish path.
+    crate::status_file::write(app, "recording");
+    let _ = app.emit("capture-state", "recording");
+    crate::overlay::set_state(app, "recording", None, None);
+    Ok(started)
+}
+/// Build one input stream for a candidate and point the shared pipeline at
+/// its negotiated format. `None` means the system default device.
+fn build_input_stream(
+    candidate: &Option<String>,
+    pipeline: &Arc<Mutex<AudioPipeline>>,
+    stamp: &Arc<AtomicU64>,
+    lost: &Arc<AtomicBool>,
+) -> Result<(cpal::Stream, String), String> {
+    let host = cpal::default_host();
+    let device = match candidate {
+        Some(name) => host
+            .input_devices()
+            .map_err(|e| e.to_string())?
+            .find(|d| d.name().map(|n| n == *name).unwrap_or(false))
+            .ok_or_else(|| format!("input device not found: {name}"))?,
+        None => host
+            .default_input_device()
+            .ok_or("no default input device")?,
+    };
+    let name = device.name().map_err(|e| e.to_string())?;
+    let stream_cfg = device.default_input_config().map_err(|e| e.to_string())?;
+    let rate = stream_cfg.sample_rate().0;
+    let channels = stream_cfg.channels();
+    pipeline
+        .lock()
+        .map_err(|_| "pipeline poisoned")?
+        .reconfigure(rate, channels);
+    let fmt = stream_cfg.sample_format();
+    let sconf: cpal::StreamConfig = stream_cfg.into();
+    let stream = match fmt {
+        cpal::SampleFormat::F32 => {
+            let pl = Arc::clone(pipeline);
+            let st = Arc::clone(stamp);
+            let el = Arc::clone(lost);
+            let err_name = name.clone();
+            device.build_input_stream(
+                &sconf,
+                move |d: &[f32], _| {
+                    st.store(now_ms(), Ordering::Relaxed);
+                    if let Ok(mut p) = pl.lock() {
+                        p.push_interleaved(d);
+                    }
+                },
+                move |err| {
+                    log::error!("capture stream error ({err_name}): {err}");
+                    el.store(true, Ordering::Relaxed);
+                },
+                None,
+            )
+        }
+        cpal::SampleFormat::I16 => {
+            let pl = Arc::clone(pipeline);
+            let st = Arc::clone(stamp);
+            let el = Arc::clone(lost);
+            let err_name = name.clone();
+            device.build_input_stream(
+                &sconf,
+                move |d: &[i16], _| {
+                    st.store(now_ms(), Ordering::Relaxed);
+                    let f: Vec<f32> = d.iter().map(|s| *s as f32 / 32768.0).collect();
+                    if let Ok(mut p) = pl.lock() {
+                        p.push_interleaved(&f);
+                    }
+                },
+                move |err| {
+                    log::error!("capture stream error ({err_name}): {err}");
+                    el.store(true, Ordering::Relaxed);
+                },
+                None,
+            )
+        }
+        fmt => return Err(format!("unsupported sample format: {fmt}")),
+    }
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok((stream, name))
+}
+
+/// Try candidates in priority order. On a hot-plug recovery the device that
+/// just failed is tried last, so a still-enumerated but broken device cannot
+/// starve the other fallbacks.
+fn build_first_available(
+    candidates: &[Option<String>],
+    skip: Option<&str>,
+    pipeline: &Arc<Mutex<AudioPipeline>>,
+    stamp: &Arc<AtomicU64>,
+    lost: &Arc<AtomicBool>,
+) -> Result<(cpal::Stream, String), String> {
+    let mut errors: Vec<String> = Vec::new();
+    let mut passes = vec![true];
+    if skip.is_some() {
+        passes.push(false);
+    }
+    for skip_current in passes {
+        for candidate in candidates {
+            if skipped_for_recovery(candidate, skip, skip_current) {
+                continue;
+            }
+            match build_input_stream(candidate, pipeline, stamp, lost) {
+                Ok(ok) => return Ok(ok),
+                Err(e) => errors.push(format!(
+                    "{}: {e}",
+                    candidate.as_deref().unwrap_or("system default")
+                )),
+            }
+        }
+    }
+    if errors.is_empty() {
+        Err("no input device available".into())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+/// A failed device is skipped only on the first recovery pass. `None` means
+/// "system default"; it must never match a missing skip token.
+fn skipped_for_recovery(candidate: &Option<String>, skip: Option<&str>, first_pass: bool) -> bool {
+    first_pass && skip.is_some() && candidate.as_deref() == skip
+}
+
+/// Owns the cpal stream (which is !Send on Windows) on this dedicated
+/// thread; builds it, reports the result, then serves commands until Close.
+/// A stream error or watchdog request rebuilds on the next priority device.
+fn run_audio_thread(
+    candidates: Vec<Option<String>>,
+    pipeline: Arc<Mutex<AudioPipeline>>,
+    stamp: Arc<AtomicU64>,
+    device_name: Arc<Mutex<String>>,
+    lost: Arc<AtomicBool>,
+    abort: Arc<AtomicBool>,
+    cmd_rx: std::sync::mpsc::Receiver<AudioCmd>,
+    reply_tx: std::sync::mpsc::Sender<Result<String, String>>,
+) {
+    let (stream, name) = match build_first_available(&candidates, None, &pipeline, &stamp, &lost) {
+        Ok(ok) => ok,
+        Err(e) => {
+            let _ = reply_tx.send(Err(e));
+            return;
+        }
+    };
+    if abort.load(Ordering::Relaxed) {
+        drop(stream);
+        return;
+    }
+    if let Ok(mut current) = device_name.lock() {
+        *current = name.clone();
+    }
+    let _ = reply_tx.send(Ok(name));
+    let mut stream = Some(stream);
+    let mut last_attempt = std::time::Instant::now() - Duration::from_secs(5);
+
+    loop {
+        if abort.load(Ordering::Relaxed) {
+            break;
+        }
+        match cmd_rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(AudioCmd::Close) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if !(lost.swap(false, Ordering::Relaxed) || stream.is_none()) {
+            continue;
+        }
+        // Failed rebuilds retry at most every two seconds while the watchdog
+        // keeps the session alive.
+        if stream.is_none() && last_attempt.elapsed() < Duration::from_secs(2) {
+            continue;
+        }
+        last_attempt = std::time::Instant::now();
+        let failed = device_name.lock().ok().map(|name| name.clone());
+        drop(stream.take());
+        match build_first_available(&candidates, failed.as_deref(), &pipeline, &stamp, &lost) {
+            Ok((next, next_name)) => {
+                log::info!("audio input switched to {next_name}");
+                if let Ok(mut current) = device_name.lock() {
+                    *current = next_name;
+                }
+                // A late error callback from the stream we just dropped must
+                // not trigger another rebuild on the next tick.
+                lost.store(false, Ordering::Relaxed);
+                stream = Some(next);
+            }
+            Err(e) => log::error!("audio input recovery failed: {e}"),
+        }
+    }
+    drop(stream);
+}
+
+pub(crate) fn stop_capture(app: &AppHandle, manager: &AudioManager) -> Result<usize, String> {
+    finish_capture(app, manager, true)
+}
+
+pub(crate) fn cancel_capture(app: &AppHandle, manager: &AudioManager) -> Result<usize, String> {
+    finish_capture(app, manager, false)
+}
+
+/// Resume media only when this session paused it. Called after the capture
+/// tail so resumed playback cannot leak into the last syllable.
+fn resume_media_if_paused(app: &AppHandle, inner: &mut Inner) {
+    if inner.media_paused {
+        inner.media_paused = false;
+        app.state::<crate::media_pause::MediaPause>().resume();
+    }
+}
+
+/// Finalize a session. `keep_clip=false` discards the audio (cancel path:
+/// no transcription, island hides immediately).
+fn finish_capture(
+    app: &tauri::AppHandle,
+    manager: &AudioManager,
+    keep_clip: bool,
+) -> Result<usize, String> {
+    let (tail_ms, session) = {
+        let mut inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
+        if !inner.recording {
+            resume_media_if_paused(app, &mut inner);
+            return Ok(0);
+        }
+        (inner.cfg.tail_ms as u64, inner.session)
+    };
+    // Keep recording for the configured tail so the clip does not cut the
+    // last word. Do not hold the audio lock while sleeping: a slow stop must
+    // not freeze capture_state, the status file or the next UI command.
+    std::thread::sleep(Duration::from_millis(tail_ms));
+
+    let mut inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
+    // A stop racing a newer start must not steal that session's audio: only
+    // finalize the session observed before the tail sleep (audit 0.1.112).
+    if !inner.recording || inner.session != session {
+        resume_media_if_paused(app, &mut inner);
+        return Ok(0);
+    }
+    let pipeline = inner.pipeline.clone();
+    let mut stored = 0usize;
+    if let Some(p) = pipeline {
+        let mut pl = p.lock().map_err(|_| "pipeline poisoned")?;
+        pl.set_recording(false);
+        let mut samples = pl.take_store().drain();
+        stored = samples.len();
+        if keep_clip {
+            // Quiet mics starve ASR: peak-normalize the finished clip.
+            let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            if peak > 0.0005 && peak < 0.7 {
+                let gain = (0.7 / peak).min(10.0);
+                for s in samples.iter_mut() {
+                    *s = (*s * gain).clamp(-1.0, 1.0);
+                }
+                log::info!("clip normalized: peak {peak:.4} gain x{gain:.1}");
+            }
+            inner.last_clip = Some(samples);
+        }
+    }
+    inner.recording = false;
+    inner.last_stop_ms.store(now_ms(), Ordering::Relaxed);
+    resume_media_if_paused(app, &mut inner);
+    drop(inner);
+
+    // Validation + fsync of the status file must stay outside the audio lock.
+    crate::status_file::write(app, "idle");
+    let _ = app.emit("capture-state", "idle");
+    if !keep_clip {
+        crate::overlay::set_state(app, "hidden", None, None);
+    }
+    Ok(stored)
+}
+
+/// Drain audio captured since the previous call (streaming dictation).
+pub(crate) fn drain_stream(manager: &AudioManager) -> Result<(Vec<f32>, bool), String> {
+    let pipeline = {
+        let inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
+        inner
+            .pipeline
+            .clone()
+            .ok_or_else(|| "capture is not running".to_string())?
+    };
+    let mut pl = pipeline.lock().map_err(|_| "pipeline poisoned")?;
+    let level = pl.last_level();
+    // A quiet pause must end the phrase even if the VAD still reports speech.
+    let energy_speech = level.speech && level.rms > 0.0015;
+    let samples = pl.take_store().drain();
+    drop(pl);
+    let (vad_enabled, use_silero) = {
+        let guard = manager.inner.lock().map_err(|_| "audio state poisoned")?;
+        (
+            guard.vad_enabled,
+            guard.vad_backend != "energy" && guard.silero.is_some(),
+        )
+    };
+    if !vad_enabled {
+        let speech = !samples.is_empty();
+        return Ok((samples, speech));
+    }
+    let silero_speech = if samples.is_empty() || !use_silero {
+        None
+    } else {
+        // Run the VAD outside the audio lock, mirroring vad_segments: a large
+        // streamed chunk must not block capture_state/stop (audit 0.1.112).
+        let mut taken = manager
+            .inner
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.silero.take());
+        let result = taken.as_mut().and_then(|vad| {
+            vad.stream_feed(&samples)
+                .ok()
+                .and_then(|result| result.probs.last().copied())
+                .map(|p| p > 0.3)
+        });
+        if let Some(vad) = taken {
+            if let Ok(mut guard) = manager.inner.lock() {
+                guard.silero = Some(vad);
+            }
+        }
+        result
+    };
+    Ok((samples, silero_speech.unwrap_or(energy_speech)))
+}
+
+#[tauri::command]
+pub fn capture_state(manager: State<'_, AudioManager>) -> Result<CaptureState, String> {
+    let inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
+    let speech = inner
+        .pipeline
+        .as_ref()
+        .and_then(|p| p.lock().ok().map(|pl| pl.last_level().speech))
+        .unwrap_or(false);
+    let device = inner
+        .device_name
+        .lock()
+        .map_err(|_| "device name poisoned")?
+        .clone();
+    Ok(CaptureState {
+        recording: inner.recording,
+        device,
+        stream_open: inner.cmd_tx.is_some() && inner.pipeline.is_some(),
+        speech,
+    })
+}
+
+fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<AtomicBool>) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut last: Option<MicLevel> = None;
+        let mut ticks = 0usize;
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(33));
+            let (pipeline, recording) = {
+                let guard = match inner.lock() {
+                    Ok(g) => g,
+                    Err(_) => break,
+                };
+                match &guard.pipeline {
+                    Some(p) => (Arc::clone(p), guard.recording),
+                    None => continue,
+                }
+            };
+            let level = match pipeline.lock() {
+                Ok(p) => {
+                    let l = p.last_level();
+                    MicLevel {
+                        rms: l.rms,
+                        peak: l.peak,
+                        speech: l.speech,
+                    }
+                }
+                Err(_) => continue,
+            };
+            if recording {
+                let reached = pipeline
+                    .lock()
+                    .map(|pipeline| pipeline.limit_reached())
+                    .unwrap_or(false);
+                let notify = reached
+                    && inner
+                        .lock()
+                        .map(|mut guard| {
+                            if guard.recording && !guard.limit_notified {
+                                guard.limit_notified = true;
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                        .unwrap_or(false);
+                if notify {
+                    log::warn!(
+                        "capture reached the {}-minute limit; stopping and transcribing the captured part",
+                        vd_core::audio::MAX_CAPTURE_SECONDS / 60
+                    );
+                    let _ = app.emit(
+                        "capture-error",
+                        format!(
+                            "Recording stopped at the {}-minute limit; the captured audio will be transcribed.",
+                            vd_core::audio::MAX_CAPTURE_SECONDS / 60
+                        ),
+                    );
+                    let handled = crate::hotkey_manager::finish_from_limit(&app);
+                    if !handled {
+                        let am = app.state::<AudioManager>();
+                        let _ = stop_capture(&app, &am);
+                        crate::overlay::set_state(&app, "hidden", None, None);
+                        let _ = app.emit("capture-state", "idle");
+                    }
+                }
+            }
+            // ~30 FPS steady while recording; when idle, emit only on
+            // meaningful change (2% rms or speech flip) to avoid churn.
+            let changed = recording
+                || match &last {
+                    None => true,
+                    Some(prev) => {
+                        (prev.rms - level.rms).abs() > 0.02 || prev.speech != level.speech
+                    }
+                };
+            if changed {
+                last = Some(level.clone());
+                let _ = app.emit("mic-level", level.clone());
+            }
+            ticks += 1;
+            if recording && ticks.is_multiple_of(15) {
+                log::info!(
+                    "mic: rms={:.3} peak={:.3} speech={}",
+                    level.rms,
+                    level.peak,
+                    level.speech
+                );
+            }
+        }
+    });
+}
+
+fn spawn_watchdog(app: AppHandle, inner: Arc<Mutex<Inner>>, started: Arc<AtomicBool>) {
+    if started.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut stale_ticks = 0u32;
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+            let stalled = {
+                let mut guard = match inner.lock() {
+                    Ok(g) => g,
+                    Err(_) => break,
+                };
+                if !guard.recording || guard.pipeline.is_none() {
+                    stale_ticks = 0;
+                    continue;
+                }
+                let last = guard.last_callback_ms.load(Ordering::Relaxed);
+                let stale_ms = now_ms().saturating_sub(last);
+                if last > 0 && stale_ms > 5_000 {
+                    // Ask the audio thread to rebuild on the next priority
+                    // device; only give up after three failed watchdog ticks.
+                    guard.lost.store(true, Ordering::Relaxed);
+                    stale_ticks += 1;
+                    if stale_ticks < 3 {
+                        log::warn!(
+                            "audio watchdog: no callbacks for {stale_ms} ms; requesting fallback ({stale_ticks}/3)"
+                        );
+                        continue;
+                    }
+                    log::error!(
+                        "audio watchdog: no callbacks for {stale_ms} ms and no fallback recovered; aborting session"
+                    );
+                    // Release the stream first; the hotkey session is cancelled
+                    // below after this guard is dropped.
+                    guard.level_thread_stop.store(true, Ordering::Relaxed);
+                    if let Some(tx) = guard.cmd_tx.take() {
+                        let _ = tx.send(AudioCmd::Close);
+                    }
+                    if let Some(stop) = guard.sys_stop.take() {
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                    guard.pipeline = None;
+                    guard.source = None;
+                    Some(stale_ms)
+                } else {
+                    stale_ticks = 0;
+                    None
+                }
+            };
+            if let Some(stale_ms) = stalled {
+                let _ = app.emit("capture-state", "idle");
+                let _ = app.emit(
+                    "capture-error",
+                    format!("audio device stalled ({stale_ms} ms without data); no fallback microphone recovered"),
+                );
+                // Clear the hotkey session, Escape registration and mute state.
+                let had_hotkey_session = crate::hotkey_manager::abort_session(&app);
+                if !had_hotkey_session {
+                    // Direct capture_start sessions have no hotkey state; clear
+                    // the backend recording flag themselves.
+                    if let Ok(mut guard) = inner.lock() {
+                        guard.recording = false;
+                        resume_media_if_paused(&app, &mut guard);
+                    }
+                    crate::status_file::write(&app, "idle");
+                    crate::audio_mute::restore(&app);
+                    crate::overlay::set_state(&app, "hidden", None, None);
+                    let _ = app.emit("capture-state", "idle");
+                }
+            }
+        }
+    });
+}
+
+fn spawn_lazy_close(inner: Arc<Mutex<Inner>>, started: Arc<AtomicBool>) {
+    if started.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let mut guard = match inner.lock() {
+                Ok(g) => g,
+                Err(_) => break,
+            };
+            if guard.pipeline.is_none() || guard.recording || guard.cfg.always_on {
+                continue;
+            }
+            let last = guard.last_stop_ms.load(Ordering::Relaxed);
+            let idle_ms = now_ms().saturating_sub(last);
+            if last > 0 && idle_ms > guard.cfg.lazy_close_secs.saturating_mul(1000) {
+                log::info!("lazy stream close after {idle_ms} ms idle");
+                guard.level_thread_stop.store(true, Ordering::Relaxed);
+                if let Some(tx) = guard.cmd_tx.take() {
+                    let _ = tx.send(AudioCmd::Close);
+                }
+                if let Some(stop) = guard.sys_stop.take() {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                guard.pipeline = None;
+                guard.source = None;
+                break;
+            }
+        }
+        // Allow a later capture session to start a fresh lazy-close thread.
+        started.store(false, Ordering::Relaxed);
+    });
+}
+
+#[tauri::command]
+pub async fn capture_start(app: AppHandle, config: CaptureConfig) -> Result<String, String> {
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let manager = app2.state::<AudioManager>();
+        start_capture(&app2, &manager, config)
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
+}
+
+#[tauri::command]
+pub async fn capture_stop(app: AppHandle) -> Result<usize, String> {
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let manager = app2.state::<AudioManager>();
+        stop_capture(&app2, &manager)
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
+}
+
+#[tauri::command]
+pub async fn capture_cancel(app: AppHandle) -> Result<usize, String> {
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let manager = app2.state::<AudioManager>();
+        cancel_capture(&app2, &manager)
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mic_candidates, validate_capture_config};
+    use vd_core::audio::CaptureConfig;
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn capture_config_rejects_non_finite_values() {
+        let mut cfg = CaptureConfig::default();
+        cfg.input_gain = f32::NAN;
+        assert!(validate_capture_config(cfg.clone()).is_err());
+        cfg.input_gain = 1.0;
+        cfg.vad_margin_db = f32::INFINITY;
+        assert!(validate_capture_config(cfg).is_err());
+    }
+
+    #[test]
+    fn capture_config_clamps_hostile_ranges() {
+        let cfg = CaptureConfig {
+            tail_ms: u32::MAX,
+            lazy_close_secs: u64::MAX,
+            input_gain: 100.0,
+            vad_margin_db: 0.0,
+            ..Default::default()
+        };
+        let out = validate_capture_config(cfg).unwrap();
+        assert_eq!(out.tail_ms, 2_000);
+        assert_eq!(out.lazy_close_secs, 3_600);
+        assert_eq!(out.input_gain, 8.0);
+        assert_eq!(out.vad_margin_db, 1.0);
+    }
+
+    #[test]
+    fn candidates_put_primary_then_priority_then_default() {
+        let got = mic_candidates(Some("USB Mic"), &names(&["Headset", "USB Mic", "  "]));
+        assert_eq!(
+            got,
+            vec![
+                Some("USB Mic".to_string()),
+                Some("Headset".to_string()),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn candidates_use_priority_before_default_without_primary() {
+        let got = mic_candidates(None, &names(&["Desk", "Desk", "Headset"]));
+        assert_eq!(
+            got,
+            vec![Some("Desk".to_string()), Some("Headset".to_string()), None]
+        );
+    }
+
+    #[test]
+    fn candidates_always_end_with_system_default() {
+        assert_eq!(mic_candidates(None, &[]), vec![None]);
+        assert_eq!(mic_candidates(Some("  "), &[]), vec![None]);
+    }
+
+    #[test]
+    fn default_candidate_is_not_skipped_without_a_skip_name() {
+        assert!(!super::skipped_for_recovery(&None, None, true));
+        assert!(!super::skipped_for_recovery(
+            &Some("USB".into()),
+            None,
+            true
+        ));
+        assert!(super::skipped_for_recovery(
+            &Some("USB".into()),
+            Some("USB"),
+            true
+        ));
+        assert!(!super::skipped_for_recovery(
+            &Some("USB".into()),
+            Some("USB"),
+            false
+        ));
+    }
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-transcribe-last"
+description = "Enables the transcribe_last command without any pre-configured scope."
+commands.allow = ["transcribe_last"]
+
+[[permission]]
+identifier = "deny-transcribe-last"
+description = "Denies the transcribe_last command without any pre-configured scope."
+commands.deny = ["transcribe_last"]

@@ -1,0 +1,1050 @@
+//! Transcription history (#11): every finished dictation is stored as a
+//! WAV recording plus a JSONL index entry. The index is rewritten atomically
+//! under a process-wide lock; SQLite migration remains a later pass.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use tauri::Manager;
+
+static HISTORY_LOCK: Mutex<()> = Mutex::new(());
+static ID_SEQ: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct HistoryEntry {
+    pub id: String,
+    pub created_at: String, // RFC3339-ish local time string
+    pub duration_ms: u64,
+    pub source: String, // mic | system
+    pub model: String,
+    pub text: String,
+    #[serde(default)]
+    pub translation: Option<String>,
+    pub audio_file: String, // file name inside recordings/
+    #[serde(default)]
+    pub favorite: bool,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub original_text: Option<String>,
+    #[serde(default)]
+    pub assistant_action: Option<String>,
+}
+
+fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app data dir: {e}"))?;
+    std::fs::create_dir_all(dir.join("recordings")).map_err(|e| e.to_string())?;
+    let _ = crate::paths::ensure_private_dir(&dir);
+    let _ = crate::paths::ensure_private_dir(&dir.join("recordings"));
+    Ok(dir)
+}
+
+fn index_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(data_dir(app)?.join("history.jsonl"))
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn new_id() -> (String, String) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = now.as_secs();
+    let seq = ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    (format!("{}-{:04}", now.as_millis(), seq), format!("{secs}"))
+}
+
+fn read_entries(path: &std::path::Path) -> Vec<HistoryEntry> {
+    std::fs::read_to_string(path)
+        .map(|content| {
+            content
+                .lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Replace the JSONL index atomically: a complete temp file is renamed over
+/// the old index, so a crash cannot leave a truncated history.
+fn write_entries(path: &Path, entries: &[HistoryEntry]) -> Result<(), String> {
+    let mut body = String::new();
+    for entry in entries {
+        let line = serde_json::to_string(entry).map_err(|e| e.to_string())?;
+        body.push_str(&line);
+        body.push('\n');
+    }
+    crate::atomic_file::write_atomic(path, body.as_bytes())
+}
+
+fn write_wav(path: &Path, samples: &[f32]) -> Result<(), String> {
+    let bytes = samples
+        .len()
+        .checked_mul(2)
+        .ok_or_else(|| "recording is too large for a WAV file".to_string())?;
+    if bytes > u32::MAX as usize - 36 {
+        return Err("recording exceeds the 4 GiB WAV limit".into());
+    }
+    let data_len = bytes as u32;
+    let riff_len = 36 + data_len;
+    let mut out: Vec<u8> = Vec::with_capacity(44 + samples.len() * 2);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&riff_len.to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes()); // PCM chunk size
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&16_000u32.to_le_bytes());
+    out.extend_from_slice(&(16_000u32 * 2).to_le_bytes()); // byte rate
+    out.extend_from_slice(&2u16.to_le_bytes()); // block align
+    out.extend_from_slice(&16u16.to_le_bytes()); // bits
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        let v = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    crate::atomic_file::write_atomic(path, &out)
+}
+
+struct PrunePlan {
+    changed: bool,
+    delete_files: Vec<String>,
+}
+
+/// Plan retention without touching the filesystem. Files are removed only
+/// after the new index has been atomically committed, so a failed commit
+/// cannot leave index rows pointing at deleted recordings. Favorites are
+/// never removed and their WAVs are never discarded by age cleanup.
+/// Default number of entries kept on disk when the user never chose a limit
+/// (owner decision 09.12.2026: 2000; favorites are always kept).
+pub const DEFAULT_HISTORY_LIMIT: u32 = 2000;
+
+fn plan_prune(
+    entries: &mut Vec<HistoryEntry>,
+    limit: Option<u32>,
+    retention_days: Option<u32>,
+) -> PrunePlan {
+    let mut changed = false;
+    let mut delete_files = Vec::new();
+    if let Some(days) = retention_days.filter(|d| *d > 0) {
+        let cutoff = now_secs().saturating_sub(days as u64 * 86_400);
+        for e in entries.iter_mut() {
+            let ts = e.created_at.parse::<u64>().unwrap_or(0);
+            if ts > 0 && ts < cutoff && !e.favorite && !e.audio_file.is_empty() {
+                delete_files.push(e.audio_file.clone());
+                e.audio_file.clear();
+                changed = true;
+            }
+        }
+    }
+    if let Some(limit) = limit.filter(|l| *l > 0) {
+        let excess = entries.len().saturating_sub(limit as usize);
+        if excess > 0 {
+            let mut drop_at: Vec<usize> = Vec::new();
+            for (idx, entry) in entries.iter().enumerate() {
+                if drop_at.len() >= excess {
+                    break;
+                }
+                if !entry.favorite {
+                    drop_at.push(idx);
+                }
+            }
+            for idx in drop_at.into_iter().rev() {
+                let removed = entries.remove(idx);
+                if !removed.audio_file.is_empty() {
+                    delete_files.push(removed.audio_file);
+                }
+                changed = true;
+            }
+        }
+    }
+    delete_files.sort();
+    PrunePlan {
+        changed,
+        delete_files,
+    }
+}
+
+fn safe_recording_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\'])
+        && std::path::Path::new(name).components().count() == 1
+}
+
+fn recording_path(app: &tauri::AppHandle, name: &str) -> Result<std::path::PathBuf, String> {
+    if !safe_recording_name(name) {
+        return Err("invalid recording file name".into());
+    }
+    Ok(data_dir(app)?.join("recordings").join(name))
+}
+
+fn remove_files(dir: &Path, files: Vec<String>) {
+    for file in files {
+        if safe_recording_name(&file) {
+            let _ = std::fs::remove_file(dir.join("recordings").join(file));
+        }
+    }
+}
+
+/// Enforce retention: drop whole entries beyond `limit` (oldest first) and
+/// delete recordings older than `retention_days` while keeping their text.
+pub fn prune(app: &tauri::AppHandle, limit: Option<u32>, retention_days: Option<u32>) {
+    let Ok(dir) = data_dir(app) else { return };
+    let _guard = HISTORY_LOCK.lock().ok();
+    let path = dir.join("history.jsonl");
+    let mut entries = read_entries(&path);
+    let plan = plan_prune(&mut entries, limit, retention_days);
+    if !plan.changed {
+        return;
+    }
+    match write_entries(&path, &entries) {
+        Ok(()) => remove_files(&dir, plan.delete_files),
+        Err(e) => log::warn!("history prune: index write failed, keeping recordings: {e}"),
+    }
+}
+
+/// Store one finished dictation; returns the created entry.
+pub fn record(
+    app: &tauri::AppHandle,
+    samples: &[f32],
+    text: &str,
+    translation: Option<&str>,
+    source: &str,
+    model: &str,
+) -> Result<HistoryEntry, String> {
+    let duration_ms = (samples.len() as u64) * 1000 / 16_000;
+    record_with_duration(
+        app,
+        samples,
+        duration_ms,
+        text,
+        translation,
+        source,
+        model,
+        &[],
+    )
+}
+
+/// Same as [`record`], but the caller supplies the real session duration. The
+/// streaming history buffer is capped, so the WAV may be shorter than the
+/// dictation; the index still reports the true duration.
+#[allow(clippy::too_many_arguments)]
+pub fn record_with_duration(
+    app: &tauri::AppHandle,
+    samples: &[f32],
+    duration_ms: u64,
+    text: &str,
+    translation: Option<&str>,
+    source: &str,
+    model: &str,
+    tags: &[String],
+) -> Result<HistoryEntry, String> {
+    let dir = data_dir(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let (id, created_at) = new_id();
+    let file = format!("vd-{id}.wav");
+    let final_path = dir.join("recordings").join(&file);
+    write_wav(&final_path, samples)?;
+    let entry = HistoryEntry {
+        id: id.clone(),
+        created_at,
+        duration_ms,
+        source: source.to_string(),
+        model: model.to_string(),
+        text: text.to_string(),
+        translation: translation.map(|t| t.to_string()),
+        audio_file: file,
+        favorite: false,
+        tags: tags.to_vec(),
+        original_text: None,
+        assistant_action: None,
+    };
+    let path = index_path(app)?;
+    let mut entries = read_entries(&path);
+    entries.push(entry.clone());
+    let s = crate::settings::load(app);
+    let plan = plan_prune(
+        &mut entries,
+        s.history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
+        s.retention_days,
+    );
+    if let Err(e) = write_entries(&path, &entries) {
+        let _ = std::fs::remove_file(&final_path);
+        return Err(e);
+    }
+    remove_files(&dir, plan.delete_files);
+    Ok(entry)
+}
+
+/// Register a complete WAV produced by the streaming file decoder (#142),
+/// moving it into the recordings folder without loading PCM into memory.
+pub fn record_from_wav(
+    app: &tauri::AppHandle,
+    wav_path: &std::path::Path,
+    duration_ms: u64,
+    text: &str,
+    source: &str,
+    model: &str,
+    tags: &[String],
+) -> Result<HistoryEntry, String> {
+    let dir = data_dir(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let (id, created_at) = new_id();
+    let file = format!("vd-{id}.wav");
+    let final_path = dir.join("recordings").join(&file);
+    std::fs::rename(wav_path, &final_path).map_err(|e| e.to_string())?;
+    let entry = HistoryEntry {
+        id: id.clone(),
+        created_at,
+        duration_ms,
+        source: source.to_string(),
+        model: model.to_string(),
+        text: text.to_string(),
+        translation: None,
+        audio_file: file,
+        favorite: false,
+        tags: tags.to_vec(),
+        original_text: None,
+        assistant_action: None,
+    };
+    let path = index_path(app)?;
+    let mut entries = read_entries(&path);
+    entries.push(entry.clone());
+    let s = crate::settings::load(app);
+    let plan = plan_prune(
+        &mut entries,
+        s.history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
+        s.retention_days,
+    );
+    if let Err(e) = write_entries(&path, &entries) {
+        let _ = std::fs::remove_file(&final_path);
+        return Err(e);
+    }
+    remove_files(&dir, plan.delete_files);
+    Ok(entry)
+}
+
+/// Last dictation text (the translation when there is one) for tray actions.
+pub fn latest_text(app: &tauri::AppHandle) -> Option<String> {
+    let path = index_path(app).ok()?;
+    let content = std::fs::read_to_string(path).ok()?;
+    let entry: HistoryEntry = serde_json::from_str(content.lines().last()?).ok()?;
+    if let Some(translation) = entry.translation.filter(|t| !t.trim().is_empty()) {
+        return Some(translation);
+    }
+    if entry.text.trim().is_empty() {
+        None
+    } else {
+        Some(entry.text)
+    }
+}
+
+/// Latest entry selected for "translate last dictation": its stable id and
+/// source text. The id prevents a concurrent dictation from receiving the
+/// translation when the result is saved later.
+pub fn latest_source_entry(app: &tauri::AppHandle) -> Option<(String, String)> {
+    let path = index_path(app).ok()?;
+    let content = std::fs::read_to_string(path).ok()?;
+    let entry: HistoryEntry = serde_json::from_str(content.lines().last()?).ok()?;
+    if entry.text.trim().is_empty() {
+        None
+    } else {
+        Some((entry.id.clone(), entry.text))
+    }
+}
+
+fn set_translation_in(
+    entries: &mut [HistoryEntry],
+    id: &str,
+    translation: &str,
+) -> Result<(), String> {
+    let entry = entries
+        .iter_mut()
+        .find(|entry| entry.id == id)
+        .ok_or_else(|| format!("history entry not found: {id}"))?;
+    entry.translation = Some(translation.to_string());
+    Ok(())
+}
+
+/// Attach a translation to the entry chosen before translation started.
+pub fn set_translation(app: &tauri::AppHandle, id: &str, translation: &str) -> Result<(), String> {
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let path = index_path(app)?;
+    let mut entries = read_entries(&path);
+    set_translation_in(&mut entries, id, translation)?;
+    write_entries(&path, &entries)
+}
+
+#[tauri::command]
+pub async fn list_history(
+    app: tauri::AppHandle,
+    limit: usize,
+) -> Result<Vec<HistoryEntry>, String> {
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || list_history_impl(app2, limit))
+        .await
+        .map_err(|e| format!("join: {e}"))?
+}
+
+fn list_history_impl(app: tauri::AppHandle, limit: usize) -> Result<Vec<HistoryEntry>, String> {
+    let path = index_path(&app)?;
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return Ok(Vec::new());
+    };
+    let mut entries: Vec<HistoryEntry> = content
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    entries.reverse();
+    entries.truncate(limit.min(200));
+    Ok(entries)
+}
+
+#[tauri::command]
+pub async fn delete_history(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    tauri::async_runtime::spawn_blocking(move || delete_history_impl(app, id))
+        .await
+        .map_err(|e| format!("join: {e}"))?
+}
+
+fn delete_history_impl(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let path = index_path(&app)?;
+    let mut entries = read_entries(&path);
+    let mut removed_file: Option<String> = None;
+    entries.retain(|e| {
+        if e.id == id {
+            removed_file = Some(e.audio_file.clone());
+            false
+        } else {
+            true
+        }
+    });
+    write_entries(&path, &entries)?;
+    if let Some(file) = removed_file {
+        if !file.is_empty() {
+            if let Ok(path) = recording_path(&app, &file) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Clone)]
+pub struct HistoryPrefs {
+    pub history_limit: Option<u32>,
+    pub retention_days: Option<u32>,
+}
+
+#[tauri::command]
+pub fn get_history_prefs(app: tauri::AppHandle) -> HistoryPrefs {
+    let s = crate::settings::load(&app);
+    HistoryPrefs {
+        history_limit: s.history_limit,
+        retention_days: s.retention_days,
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_history_prefs(
+    app: tauri::AppHandle,
+    history_limit: Option<u32>,
+    retention_days: Option<u32>,
+) -> Result<(), String> {
+    crate::settings::update(&app, |s| {
+        s.history_limit = history_limit;
+        s.retention_days = retention_days;
+    })?;
+    prune(
+        &app,
+        history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
+        retention_days,
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_history_favorite(
+    app: tauri::AppHandle,
+    id: String,
+    favorite: bool,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || set_history_favorite_impl(app, id, favorite))
+        .await
+        .map_err(|e| format!("join: {e}"))?
+}
+
+fn set_history_favorite_impl(
+    app: tauri::AppHandle,
+    id: String,
+    favorite: bool,
+) -> Result<(), String> {
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let path = index_path(&app)?;
+    let mut entries = read_entries(&path);
+    let mut found = false;
+    for entry in entries.iter_mut() {
+        if entry.id == id {
+            entry.favorite = favorite;
+            found = true;
+        }
+    }
+    if found {
+        write_entries(&path, &entries)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_history_audio(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || get_history_audio_impl(app, id))
+        .await
+        .map_err(|e| format!("join: {e}"))?
+}
+
+fn get_history_audio_impl(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<tauri::ipc::Response, String> {
+    let path = index_path(&app)?;
+    let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let entry = content
+        .lines()
+        .filter_map(|l| serde_json::from_str::<HistoryEntry>(l).ok())
+        .find(|e| e.id == id)
+        .ok_or("entry not found")?;
+    if entry.audio_file.is_empty() {
+        return Err("recording was removed".into());
+    }
+    let bytes =
+        std::fs::read(recording_path(&app, &entry.audio_file)?).map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+fn read_wav_samples(path: &std::path::Path) -> Result<Vec<f32>, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    if bytes.len() <= 44 {
+        return Ok(Vec::new());
+    }
+    Ok(bytes[44..]
+        .chunks_exact(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
+        .collect())
+}
+
+fn apply_retranscription(entry: &mut HistoryEntry, text: String) {
+    if entry.text != text {
+        entry.translation = None;
+        entry.original_text = None;
+    }
+    entry.text = text;
+}
+
+#[tauri::command]
+pub async fn retranscribe_history(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<HistoryEntry, String> {
+    crate::require_studio(&window)?;
+    let entry = {
+        let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+        let path = index_path(&app)?;
+        read_entries(&path)
+            .into_iter()
+            .find(|e| e.id == id)
+            .ok_or("entry not found")?
+    };
+    if entry.audio_file.is_empty() {
+        return Err("recording was removed".into());
+    }
+    let samples = read_wav_samples(&recording_path(&app, &entry.audio_file)?)?;
+    if samples.is_empty() {
+        return Err("recording is empty".into());
+    }
+    let mgr = app.state::<crate::engine_manager::EngineManager>();
+    let text = crate::engine_manager::transcribe_clip_only(&mgr, &samples)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let path = index_path(&app)?;
+    let mut entries = read_entries(&path);
+    let Some(updated) = entries.iter_mut().find(|e| e.id == id) else {
+        return Err("entry was deleted during retranscription".into());
+    };
+    apply_retranscription(updated, text);
+    let result = updated.clone();
+    write_entries(&path, &entries)?;
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn search_history(
+    app: tauri::AppHandle,
+    query: String,
+    limit: usize,
+) -> Result<Vec<HistoryEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || search_history_impl(app, query, limit))
+        .await
+        .map_err(|e| format!("join: {e}"))?
+}
+
+fn search_history_impl(
+    app: tauri::AppHandle,
+    query: String,
+    limit: usize,
+) -> Result<Vec<HistoryEntry>, String> {
+    let path = index_path(&app)?;
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return Ok(Vec::new());
+    };
+    let q = query.trim().to_lowercase();
+    let mut entries: Vec<HistoryEntry> = content
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    entries.reverse();
+    if !q.is_empty() {
+        entries.retain(|e| {
+            e.text.to_lowercase().contains(&q)
+                || e.translation
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(&q)
+                || e.model.to_lowercase().contains(&q)
+                || e.tags.iter().any(|tag| tag.to_lowercase().contains(&q))
+        });
+    }
+    entries.truncate(limit.min(500));
+    Ok(entries)
+}
+
+#[tauri::command]
+pub async fn set_history_tags(
+    app: tauri::AppHandle,
+    id: String,
+    tags: Vec<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || set_history_tags_impl(app, id, tags))
+        .await
+        .map_err(|e| format!("join: {e}"))?
+}
+
+fn set_history_tags_impl(
+    app: tauri::AppHandle,
+    id: String,
+    tags: Vec<String>,
+) -> Result<(), String> {
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let path = index_path(&app)?;
+    let mut entries = read_entries(&path);
+    let cleaned: Vec<String> = tags
+        .into_iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .take(20)
+        .collect();
+    let mut found = false;
+    for entry in entries.iter_mut() {
+        if entry.id == id {
+            entry.tags = cleaned.clone();
+            found = true;
+        }
+    }
+    if found {
+        write_entries(&path, &entries)?;
+    }
+    Ok(())
+}
+
+fn civil_from_epoch(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (h, m) = (rem / 3600, (rem % 3600) / 60);
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if mo <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", y, mo, d, h, m)
+}
+
+#[tauri::command]
+pub fn export_history(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    format: String,
+    path: String,
+) -> Result<usize, String> {
+    crate::require_studio(&window)?;
+    let idx = index_path(&app)?;
+    let content = std::fs::read_to_string(idx).map_err(|e| e.to_string())?;
+    let entries: Vec<HistoryEntry> = content
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let body = match format.as_str() {
+        "json" => serde_json::to_string_pretty(&entries).map_err(|e| e.to_string())?,
+        "md" => {
+            let mut out = String::from(
+                "# VoiceDeck history
+
+",
+            );
+            for e in &entries {
+                let secs = e.created_at.parse::<u64>().unwrap_or(0);
+                out.push_str(&format!(
+                    "## {} · {} · {:.1}s
+",
+                    civil_from_epoch(secs),
+                    e.model,
+                    e.duration_ms as f64 / 1000.0
+                ));
+                if !e.tags.is_empty() {
+                    out.push_str(&format!(
+                        "`{}`
+
+",
+                        e.tags
+                            .iter()
+                            .map(|tag| tag.replace('`', "\\`").replace(['\r', '\n'], " "))
+                            .collect::<Vec<_>>()
+                            .join("`, `")
+                    ));
+                } else {
+                    out.push('\n');
+                }
+                out.push_str(&e.text);
+                out.push_str(
+                    "
+
+",
+                );
+                if let Some(t) = &e.translation {
+                    out.push_str(&format!(
+                        "> {t}
+
+"
+                    ));
+                }
+                out.push_str(
+                    "---
+
+",
+                );
+            }
+            out
+        }
+        "txt" => {
+            let mut out = String::new();
+            for e in &entries {
+                let secs = e.created_at.parse::<u64>().unwrap_or(0);
+                out.push_str(&format!(
+                    "[{}] {}
+{}
+",
+                    civil_from_epoch(secs),
+                    e.model,
+                    e.text
+                ));
+                if let Some(t) = &e.translation {
+                    out.push_str(&format!(
+                        "-> {t}
+"
+                    ));
+                }
+                out.push('\n');
+            }
+            out
+        }
+        other => return Err(format!("unsupported format: {other}")),
+    };
+    // Atomic rename replaces a symlink itself instead of following it.
+    crate::atomic_file::write_atomic(std::path::Path::new(&path), body.as_bytes())
+        .map_err(|e| e.to_string())?;
+    Ok(entries.len())
+}
+
+#[tauri::command]
+pub async fn get_history_stats(app: tauri::AppHandle) -> serde_json::Value {
+    tauri::async_runtime::spawn_blocking(move || get_history_stats_impl(app))
+        .await
+        .unwrap_or_else(|_| serde_json::json!({}))
+}
+
+fn get_history_stats_impl(app: tauri::AppHandle) -> serde_json::Value {
+    let Ok(path) = index_path(&app) else {
+        return serde_json::json!({});
+    };
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return serde_json::json!({});
+    };
+    let entries: Vec<HistoryEntry> = content
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let words: u64 = entries
+        .iter()
+        .map(|e| e.text.split_whitespace().count() as u64)
+        .sum();
+    let duration_ms: u64 = entries.iter().map(|e| e.duration_ms).sum();
+    let favorites = entries.iter().filter(|e| e.favorite).count();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut daily = Vec::new();
+    for back in (0..14).rev() {
+        let day = now.saturating_sub(back * 86_400);
+        let date = epoch_date(day);
+        let count = entries
+            .iter()
+            .filter(|e| {
+                let secs = e.created_at.parse::<u64>().unwrap_or(0);
+                secs / 86_400 == day / 86_400
+            })
+            .count();
+        daily.push(serde_json::json!({"date": date, "count": count}));
+    }
+    let mut models = std::collections::BTreeMap::new();
+    for e in &entries {
+        *models.entry(e.model.clone()).or_insert(0u64) += 1;
+    }
+    let recordings_bytes = crate::history::data_dir(&app)
+        .ok()
+        .and_then(|dir| std::fs::read_dir(dir.join("recordings")).ok())
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter_map(|e| e.metadata().ok())
+                .map(|m| m.len())
+                .sum::<u64>()
+        })
+        .unwrap_or(0);
+    serde_json::json!({
+        "entries": entries.len(),
+        "recordings_bytes": recordings_bytes,
+        "words": words,
+        "duration_secs": duration_ms / 1000,
+        "favorites": favorites,
+        "models": models,
+        "daily": daily,
+    })
+}
+
+fn epoch_date(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if mo <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02}", y, mo, d)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn apply_assistant_result(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+    text: String,
+    action: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let path = index_path(&app)?;
+    let mut entries = read_entries(&path);
+    let mut found = false;
+    for entry in entries.iter_mut() {
+        if entry.id == id {
+            if entry.original_text.is_none() {
+                entry.original_text = Some(entry.text.clone());
+            }
+            entry.text = text.clone();
+            entry.assistant_action = Some(action.clone());
+            found = true;
+        }
+    }
+    if found {
+        write_entries(&path, &entries)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn restore_history_text(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    tauri::async_runtime::spawn_blocking(move || restore_history_text_impl(app, id))
+        .await
+        .map_err(|e| format!("join: {e}"))?
+}
+
+fn restore_history_text_impl(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let path = index_path(&app)?;
+    let mut entries = read_entries(&path);
+    let mut found = false;
+    for entry in entries.iter_mut() {
+        if entry.id == id {
+            if let Some(orig) = entry.original_text.take() {
+                entry.text = orig;
+            }
+            entry.assistant_action = None;
+            found = true;
+        }
+    }
+    if found {
+        write_entries(&path, &entries)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn default_limit_prunes_oldest_and_keeps_favorites() {
+        let mut entries: Vec<HistoryEntry> = (0..2005)
+            .map(|i| HistoryEntry {
+                id: format!("id-{i}"),
+                created_at: (1_700_000_000u64 + i).to_string(),
+                duration_ms: 1000,
+                source: "mic".into(),
+                model: "m".into(),
+                text: format!("text {i}"),
+                translation: None,
+                audio_file: format!("vd-{i}.wav"),
+                favorite: i == 2,
+                tags: Vec::new(),
+                original_text: None,
+                assistant_action: None,
+            })
+            .collect();
+        let plan = plan_prune(&mut entries, Some(DEFAULT_HISTORY_LIMIT), None);
+        assert_eq!(entries.len(), DEFAULT_HISTORY_LIMIT as usize);
+        assert!(entries.iter().any(|e| e.id == "id-2"));
+        assert!(!entries.iter().any(|e| e.id == "id-0"));
+        assert!(plan.delete_files.iter().any(|f| f == "vd-0.wav"));
+    }
+
+    use super::*;
+
+    fn entry(id: &str, age_days: u64, favorite: bool, audio: &str) -> HistoryEntry {
+        HistoryEntry {
+            id: id.into(),
+            created_at: now_secs().saturating_sub(age_days * 86_400).to_string(),
+            duration_ms: 1_000,
+            source: "mic".into(),
+            model: "test".into(),
+            text: id.into(),
+            translation: None,
+            audio_file: audio.into(),
+            favorite,
+            tags: Vec::new(),
+            original_text: None,
+            assistant_action: None,
+        }
+    }
+
+    #[test]
+    fn age_retention_keeps_favorite_recording() {
+        let mut entries = vec![
+            entry("old-favorite", 40, true, "fav.wav"),
+            entry("old-plain", 40, false, "plain.wav"),
+            entry("new", 1, false, "new.wav"),
+        ];
+        let plan = plan_prune(&mut entries, None, Some(30));
+        assert_eq!(plan.delete_files, vec!["plain.wav".to_string()]);
+        assert_eq!(entries[0].audio_file, "fav.wav");
+        assert!(entries[1].audio_file.is_empty());
+        assert_eq!(entries[2].audio_file, "new.wav");
+    }
+
+    #[test]
+    fn retranscription_clears_a_stale_translation() {
+        let mut e = entry("retry", 0, false, "r.wav");
+        e.translation = Some("old translation".into());
+        apply_retranscription(&mut e, "new source text".into());
+        assert_eq!(e.text, "new source text");
+        assert!(e.translation.is_none());
+    }
+
+    #[test]
+    fn translation_is_applied_to_selected_id_not_the_latest_entry() {
+        let mut entries = vec![
+            entry("first", 2, false, "a.wav"),
+            entry("second", 1, false, "b.wav"),
+        ];
+        set_translation_in(&mut entries, "first", "translated").unwrap();
+        assert_eq!(entries[0].translation.as_deref(), Some("translated"));
+        assert!(entries[1].translation.is_none());
+        assert!(set_translation_in(&mut entries, "missing", "x").is_err());
+        assert!(entries
+            .iter()
+            .all(|e| e.translation.as_deref() != Some("x")));
+    }
+
+    #[test]
+    fn count_retention_drops_oldest_non_favorites_only() {
+        let mut entries = vec![
+            entry("old-favorite", 40, true, "fav.wav"),
+            entry("old-plain", 39, false, "plain.wav"),
+            entry("new", 1, false, "new.wav"),
+        ];
+        let plan = plan_prune(&mut entries, Some(2), None);
+        assert_eq!(plan.delete_files, vec!["plain.wav".to_string()]);
+        let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["old-favorite", "new"]);
+    }
+
+    #[test]
+    fn count_limit_below_favorites_keeps_every_favorite() {
+        let mut entries = vec![
+            entry("fav-a", 40, true, "a.wav"),
+            entry("plain", 30, false, "plain.wav"),
+            entry("fav-b", 20, true, "b.wav"),
+            entry("new", 1, false, "new.wav"),
+        ];
+        let plan = plan_prune(&mut entries, Some(1), None);
+        let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["fav-a", "fav-b"]);
+        assert_eq!(
+            plan.delete_files,
+            vec!["new.wav".to_string(), "plain.wav".to_string()]
+        );
+    }
+}

@@ -1,0 +1,1946 @@
+//! Inference supervisor (Handy-style): a dedicated writer thread owns the
+//! worker's stdin, a reader thread owns its stdout, and requests never
+//! hold any mutex while doing pipe I/O or waiting for a reply. Timeouts
+//! and worker death fail the request and let the next one respawn the
+//! worker (reloading the retained model).
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tauri::{Emitter, Manager};
+
+pub struct EngineManager {
+    pub(crate) inner: Arc<Mutex<EngineInner>>,
+}
+
+pub(crate) type PendingReplies =
+    Arc<Mutex<HashMap<u64, std::sync::mpsc::SyncSender<Result<String, String>>>>>;
+
+pub(crate) struct EngineInner {
+    pub model_path: Option<String>,
+    pub child: Option<Child>,
+    /// Frames (JSON line + optional raw PCM) queued to the writer thread.
+    pub io_tx: Option<std::sync::mpsc::Sender<Vec<u8>>>,
+    pub pending: PendingReplies,
+    pub last_activity: Option<Instant>,
+    pub unload_timer_started: bool,
+    pub next_id: u64,
+    pub generation: u64,
+    pub model_generation: u64,
+    pub translator_path: Option<String>,
+    pub translator_generation: u64,
+    pub langid_path: Option<String>,
+    pub langid_generation: u64,
+}
+
+impl Default for EngineManager {
+    fn default() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(EngineInner {
+                model_path: None,
+                child: None,
+                io_tx: None,
+                pending: Arc::new(Mutex::new(HashMap::new())),
+                last_activity: None,
+                unload_timer_started: false,
+                next_id: 0,
+                generation: 0,
+                model_generation: 0,
+                translator_path: None,
+                translator_generation: 0,
+                langid_path: None,
+                langid_generation: 0,
+            })),
+        }
+    }
+}
+
+fn worker_command() -> Command {
+    let mut cmd = Command::new(std::env::current_exe().unwrap_or_else(|_| "voicedeck.exe".into()));
+    cmd.arg("--worker");
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+fn read_log_tail(path: &std::path::Path, max: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    if file.seek(SeekFrom::Start(len.saturating_sub(max))).is_err() {
+        return String::new();
+    }
+    let mut bytes = Vec::new();
+    if file.read_to_end(&mut bytes).is_err() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+
+fn spawn_worker_locked(
+    arc: &Arc<Mutex<EngineInner>>,
+    inner: &mut EngineInner,
+) -> Result<(), String> {
+    inner.io_tx = None;
+    if let Some(mut c) = inner.child.take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    log::info!("spawning inference worker: current_exe --worker");
+    let worker_log = crate::paths::logs_dir().join("engine-worker.log");
+    if let Some(parent) = worker_log.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    crate::rotate_if_large(&worker_log);
+    let worker_stderr = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&worker_log)
+        .map(Stdio::from)
+        .unwrap_or_else(|_| Stdio::null());
+    let mut child = worker_command()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(worker_stderr)
+        .spawn()
+        .map_err(|e| format!("spawn worker: {e}"))?;
+    log::info!("inference worker spawned (pid {:?})", child.id());
+    let stdin: ChildStdin = child.stdin.take().ok_or("no worker stdin")?;
+    let stdout = child.stdout.take().ok_or("no worker stdout")?;
+    inner.child = Some(child);
+    inner.generation += 1;
+    let generation = inner.generation;
+
+    // Writer thread: owns stdin; blocking writes can never hold a lock.
+    let (io_tx, io_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut stdin = stdin;
+        for frame in io_rx {
+            if stdin.write_all(&frame).and_then(|_| stdin.flush()).is_err() {
+                break;
+            }
+        }
+    });
+    inner.io_tx = Some(io_tx);
+
+    // Reader thread: owns stdout; dispatches replies to pending by id.
+    let pending = Arc::clone(&inner.pending);
+    let mgr_arc = Arc::clone(arc);
+    std::thread::spawn(move || {
+        use std::io::{BufRead, Read};
+        // A single worker line must be bounded: a wedged or tampered worker
+        // must not grow the GUI process without limit (audit 0.1.112).
+        const MAX_LINE: usize = 1024 * 1024;
+        let mut reader = std::io::BufReader::with_capacity(64 * 1024, stdout);
+        loop {
+            let mut line = Vec::with_capacity(4096);
+            let mut limited = (&mut reader).take((MAX_LINE + 1) as u64);
+            let read = limited.read_until(b'\n', &mut line).unwrap_or(0);
+            if read == 0 {
+                break;
+            }
+            if line.len() > MAX_LINE {
+                log::error!("worker produced an oversized line; killing it");
+                break;
+            }
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end_matches(['\n', '\r']);
+            let v: serde_json::Value = match serde_json::from_str(line) {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            let id = v.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
+            let outcome = match v.get("ev").and_then(|x| x.as_str()) {
+                Some("ready") => {
+                    log::info!(
+                        "worker ready: backend={} device={}",
+                        v.get("backend").and_then(|x| x.as_str()).unwrap_or("?"),
+                        v.get("device").and_then(|x| x.as_str()).unwrap_or("?")
+                    );
+                    Ok(String::new())
+                }
+                Some("unloaded") | Some("bye") => Ok(String::new()),
+                Some("result") => Ok(v
+                    .get("text")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or_default()
+                    .to_string()),
+                Some("stream") => Ok(format!(
+                    "{}\u{1f}{}",
+                    v.get("committed")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or_default(),
+                    v.get("tentative")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or_default()
+                )),
+                Some("cancelled") => Ok(String::new()),
+                Some("error") => Err(v
+                    .get("msg")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("unknown worker error")
+                    .to_string()),
+                _ => continue,
+            };
+            let tx = pending.lock().ok().and_then(|mut p| p.remove(&id));
+            if let Some(tx) = tx {
+                let _ = tx.send(outcome);
+            }
+        }
+        // Worker died: fail everything pending, allow respawn on next call.
+        // Hold the engine lock while draining so a new generation cannot
+        // insert fresh requests between the generation check and the drain.
+        let worker_log = crate::paths::logs_dir().join("engine-worker.log");
+        log::warn!("inference worker exited; details: {}", worker_log.display());
+        if let Ok(mut g) = mgr_arc.lock() {
+            if g.generation != generation {
+                log::info!("stale worker reader {generation} ignored");
+                return;
+            }
+            let tail = read_log_tail(&worker_log, 8 * 1024);
+            if !tail.is_empty() {
+                log::error!("engine worker log tail: {tail}");
+            }
+            if let Ok(mut p) = g.pending.lock() {
+                for (_, tx) in p.drain() {
+                    let _ = tx.send(Err(format!(
+                        "engine worker exited; see {}",
+                        worker_log.display()
+                    )));
+                }
+            }
+            g.io_tx = None;
+            if let Some(mut c) = g.child.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    });
+    Ok(())
+}
+
+fn ensure_worker(arc: &Arc<Mutex<EngineInner>>) -> Result<u64, String> {
+    let _guard = SPAWN_LOCK
+        .lock()
+        .map_err(|_| "engine spawn lock poisoned")?;
+    let mut inner = arc.lock().map_err(|_| "engine state poisoned")?;
+    if inner.child.is_some() && inner.io_tx.is_some() {
+        return Ok(inner.generation);
+    }
+    log::info!("request: spawning worker");
+    spawn_worker_locked(arc, &mut inner)?;
+    Ok(inner.generation)
+}
+
+fn request(
+    arc: &Arc<Mutex<EngineInner>>,
+    id: u64,
+    cmd: serde_json::Value,
+    pcm: Option<&[f32]>,
+    timeout: Duration,
+) -> Result<String, String> {
+    // Ensure a live worker and remember which generation this request owns.
+    let generation = ensure_worker(arc)?;
+    log::info!("request {id}: generation {generation}");
+    // Encode the whole frame (JSON line + optional PCM) up front.
+    let mut frame: Vec<u8> = Vec::new();
+    let mut line = cmd;
+    line["id"] = serde_json::json!(id);
+    let line_str = serde_json::to_string(&line).map_err(|e| format!("encode: {e}"))?;
+    frame.extend_from_slice(line_str.as_bytes());
+    frame.push(b'\n');
+    if let Some(samples) = pcm {
+        let mut bytes = Vec::with_capacity(samples.len() * 4);
+        for s in samples {
+            bytes.extend_from_slice(&s.to_le_bytes());
+        }
+        frame.extend_from_slice(&bytes);
+    }
+    // Register the reply channel and grab the writer queue - both under a
+    // short lock; nothing is held while the frame is written or awaited.
+    let (io_tx, rx) = {
+        let g = arc.lock().map_err(|_| "engine state poisoned")?;
+        let io_tx = g.io_tx.as_ref().ok_or("worker stdin closed")?.clone();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        g.pending
+            .lock()
+            .map_err(|_| "pending poisoned")?
+            .insert(id, tx);
+        (io_tx, rx)
+    };
+    if io_tx.send(frame).is_err() {
+        if let Ok(mut g) = arc.lock() {
+            if let Ok(mut pending) = g.pending.lock() {
+                pending.remove(&id);
+            }
+            if g.generation == generation {
+                g.io_tx = None;
+                if let Some(mut child) = g.child.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+        return Err("worker writer thread stopped".into());
+    }
+    if let Ok(mut g) = arc.lock() {
+        g.last_activity = Some(Instant::now());
+    }
+    log::info!("request {id}: sent, waiting for reply ({timeout:?})");
+    match rx.recv_timeout(timeout) {
+        Ok(res) => {
+            log::info!("request {id}: reply received");
+            res
+        }
+        Err(_) => {
+            let _ = arc.lock().map(|g| {
+                g.pending.lock().ok().map(|mut p| p.remove(&id));
+            });
+            // A hung worker must die so the next request respawns cleanly,
+            // but an old request must never kill a newer generation.
+            if let Ok(mut g) = arc.lock() {
+                if g.generation == generation {
+                    g.io_tx = None;
+                    if let Some(mut c) = g.child.take() {
+                        let _ = c.kill();
+                        let _ = c.wait();
+                    }
+                }
+            }
+            log::error!("request {id}: timed out after {timeout:?}; worker killed");
+            Err("engine request timed out".into())
+        }
+    }
+}
+
+pub(crate) fn ensure_model(
+    app: &tauri::AppHandle,
+    mgr: &EngineManager,
+    path: String,
+) -> Result<(), String> {
+    log::info!("ensure_model: {path}");
+    let id = {
+        let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+        if g.model_path.as_deref() == Some(path.as_str())
+            && g.child.is_some()
+            && g.model_generation == g.generation
+        {
+            return Ok(());
+        }
+        g.next_id += 1;
+        g.next_id
+    };
+    let res = request(
+        &mgr.inner,
+        id,
+        serde_json::json!({"cmd":"load","path":path,"backend":compute_backend(app),"device":compute_device(app)}),
+        None,
+        Duration::from_secs(120),
+    );
+    let _ = app;
+    match res {
+        Ok(_) => {
+            log::info!("model loaded into worker");
+            let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+            g.model_path = Some(path);
+            g.model_generation = g.generation;
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn transcribe_samples(
+    app: &tauri::AppHandle,
+    mgr: &EngineManager,
+    samples: &[f32],
+    force_postprocess: bool,
+) -> Result<String, String> {
+    // Short lock: read state, reserve id, maybe schedule a transparent reload.
+    let (path, id, need_reload) = {
+        let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+        let path = g
+            .model_path
+            .clone()
+            .ok_or("no model loaded - load a model first")?;
+        let need_reload = g.model_generation != g.generation;
+        g.next_id += 1;
+        (path, g.next_id, need_reload)
+    };
+    if need_reload {
+        log::info!("worker was respawned: reloading model before transcribe");
+        let load_id = id;
+        let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+        g.next_id += 1;
+        let real_load_id = g.next_id;
+        drop(g);
+        request(
+            &mgr.inner,
+            real_load_id,
+            serde_json::json!({"cmd":"load","path":path,"backend":compute_backend(app),"device":compute_device(app)}),
+            None,
+            Duration::from_secs(120),
+        )?;
+        let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+        g.model_generation = g.generation;
+        let _ = load_id;
+    }
+    let mut settings = crate::settings::load(app);
+    crate::app_modes::apply_overrides(app, &mut settings);
+    if force_postprocess {
+        settings.postprocess_enabled = Some(true);
+    }
+    let vocabulary = settings.custom_words.clone().unwrap_or_default();
+    let preferred = settings.spoken_languages.clone().unwrap_or_default();
+    let (mut language_hint, language_prompt) = selected_language(&settings);
+    let long_form = settings.long_form_chunking.unwrap_or(true);
+    let overlap_secs = if long_form {
+        settings.chunk_overlap_secs.unwrap_or(1).min(5)
+    } else {
+        0
+    };
+    let vad_segments = if long_form {
+        let am = app.state::<crate::audio_manager::AudioManager>();
+        crate::audio_manager::vad_segments(&am, samples)
+    } else {
+        None
+    };
+    log::info!(
+        "chunking: long_form={long_form} overlap={overlap_secs}s vad_segments={}",
+        vad_segments.as_ref().map(|s| s.len()).unwrap_or(0)
+    );
+    let mut langid_ready = false;
+    // Explicit "Always" overrides the selected language; "WhenNeeded" only
+    // fills an automatic choice. A missing detector degrades to the ASR
+    // model's own language handling.
+    let policy = settings
+        .language_detection_policy
+        .as_deref()
+        .unwrap_or("when_needed");
+    let need_detect = match policy {
+        "always" => true,
+        "when_needed" => language_hint.is_none(),
+        _ => false,
+    };
+    if need_detect && langid_model_path(app).is_some() {
+        match ensure_langid(app, mgr) {
+            Ok(()) => {
+                langid_ready = true;
+                let window = detection_window_samples(&settings).min(samples.len());
+                if window >= 8_000 {
+                    match detect_language_samples(app, mgr, &samples[..window], &preferred) {
+                        Ok((lang, p, mass)) if p >= 0.35 && mass >= 0.2 => {
+                            if model_supports_language(&path, &lang) {
+                                log::info!("language: detected {lang} (p={p:.2}, mass={mass:.2})");
+                                language_hint = Some(lang.clone());
+                            } else {
+                                log::warn!(
+                                    "language: detected {lang} is not supported by the active model"
+                                );
+                            }
+                        }
+                        Ok((lang, p, mass)) => {
+                            log::info!("language: weak candidate {lang} (p={p:.2}, mass={mass:.2})")
+                        }
+                        Err(e) => log::warn!("language: detection failed: {e}"),
+                    }
+                }
+            }
+            Err(e) => log::warn!("language: detector load failed ({e}); keeping manual choice"),
+        }
+    }
+    let language_prompt = if is_whisper(&path) {
+        language_prompt
+    } else {
+        None
+    };
+    // Per-chunk language routing: a single-language ASR would mangle other
+    // languages, so each chunk is detected independently and the best
+    // multilingual model takes over where needed (#140). No-op unless the
+    // language-ID model is installed.
+    let routing = settings.auto_route.unwrap_or(false)
+        && !model_is_multilingual(&path)
+        && langid_model_path(app).is_some();
+    let mut routing_ready = false;
+    if routing {
+        if langid_ready {
+            routing_ready = true;
+        } else {
+            match ensure_langid(app, mgr) {
+                Ok(()) => routing_ready = true,
+                Err(e) => log::warn!("routing: language-ID load failed ({e}); routing disabled"),
+            }
+        }
+    }
+    let mut multi_path: Option<String> = None;
+    let mut used_active = false;
+    let mut used_multi = false;
+    let started = Instant::now();
+    let res: Result<String, String> = (|| {
+        let chunks = crate::chunking::split_chunks(samples, overlap_secs, vad_segments.as_deref());
+        log::info!(
+            "transcribe: {} samples in {} chunk(s) (routing={})",
+            samples.len(),
+            chunks.len(),
+            routing_ready
+        );
+        let mut merged = String::new();
+        for (idx, (a, b)) in chunks.iter().enumerate() {
+            let slice = &samples[*a..*b];
+            let mut use_multi = false;
+            let mut detected: Option<String> = None;
+            if routing_ready {
+                match detect_language_samples(app, mgr, slice, &preferred) {
+                    Ok((lang, p, _mass)) if p >= 0.35 && !model_supports_language(&path, &lang) => {
+                        log::info!("routing: chunk {} -> {lang} (p={p:.2})", idx + 1);
+                        detected = Some(lang);
+                    }
+                    Ok((lang, p, _mass)) => {
+                        log::info!("routing: chunk {} -> {lang} (p={p:.2})", idx + 1)
+                    }
+                    Err(e) => log::warn!("routing: chunk {} detection failed: {e}", idx + 1),
+                }
+            }
+            if let Some(lang) = detected.as_deref() {
+                match crate::models::select_installed_model(app, Some(lang), false, true) {
+                    Some(choice) => {
+                        let candidate = choice.path.to_string_lossy().to_string();
+                        if multi_path.as_deref() != Some(candidate.as_str()) {
+                            match ensure_aux_model(app, mgr, &candidate) {
+                                Ok(()) => multi_path = Some(candidate),
+                                Err(e) => {
+                                    log::warn!(
+                                        "routing: {lang} model load failed ({e}); using active"
+                                    );
+                                }
+                            }
+                        }
+                        if multi_path.is_some() {
+                            log::info!(
+                                "routing: chunk {} -> {lang} via {} ({})",
+                                idx + 1,
+                                choice.name,
+                                choice.reason
+                            );
+                            use_multi = true;
+                        }
+                    }
+                    None => log::warn!(
+                        "routing: no installed multilingual model for {lang}; using active"
+                    ),
+                }
+            }
+            let part = if use_multi {
+                used_multi = true;
+                transcribe_multilingual(app, mgr, slice)?
+            } else {
+                used_active = true;
+                let chunk_id = next_request_id(mgr)?;
+                let prompt = chunk_prompt(&language_prompt, &merged, long_form);
+                request(
+                    &mgr.inner,
+                    chunk_id,
+                    serde_json::json!({"cmd":"transcribe","pcm_len":slice.len(),"vocabulary":vocabulary,"language":language_hint.clone(),"prompt":prompt}),
+                    Some(slice),
+                    Duration::from_secs(90),
+                )?
+            };
+            log::info!(
+                "transcribe: chunk {}/{} ({:.1}s) -> {} chars",
+                idx + 1,
+                chunks.len(),
+                (b - a) as f32 / 16_000.0,
+                part.chars().count()
+            );
+            if !part.trim().is_empty() {
+                crate::chunking::append_part(&mut merged, part.trim(), overlap_secs > 0);
+            }
+        }
+        Ok(merged)
+    })();
+    match res {
+        Ok(text) => {
+            log::info!(
+                "transcribe: done in {:?}, {} chars (empty={})",
+                started.elapsed(),
+                text.chars().count(),
+                text.trim().is_empty()
+            );
+            // Independent translation stage: a separate lightweight whisper
+            // model translates the same audio; the ASR model stays untouched.
+            let translate_enabled = settings.translate_to_english.unwrap_or(false);
+            let target = settings.translate_to.clone().unwrap_or_else(|| "en".into());
+            let mut final_text = text.clone();
+            if translate_enabled {
+                let mt_source = settings
+                    .translate_from
+                    .clone()
+                    .filter(|v| v != "auto" && !v.is_empty())
+                    .or_else(|| language_hint.clone())
+                    .or_else(|| settings.model_language.clone())
+                    .unwrap_or_else(|| "auto".into());
+                if let Some(mt) = crate::translation_mt::translate(&text, &mt_source, &target) {
+                    final_text = mt;
+                } else if target == "en" {
+                    let source_lang = settings
+                        .translate_from
+                        .clone()
+                        .filter(|v| v != "auto" && !v.is_empty());
+                    let mut translated = String::new();
+                    let mut failed = false;
+                    for (a, b) in crate::chunking::split_chunks(
+                        samples,
+                        overlap_secs,
+                        vad_segments.as_deref(),
+                    ) {
+                        match translate_samples(
+                            app,
+                            mgr,
+                            &samples[a..b],
+                            &text,
+                            source_lang.as_deref(),
+                        ) {
+                            Ok(t) if !t.trim().is_empty() => crate::chunking::append_part(
+                                &mut translated,
+                                t.trim(),
+                                overlap_secs > 0,
+                            ),
+                            Ok(_) => {
+                                failed = true;
+                                break;
+                            }
+                            Err(e) => {
+                                log::warn!("translation chunk failed ({e})");
+                                failed = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !failed && !translated.is_empty() {
+                        final_text = translated;
+                    } else if settings.allow_remote_translate_fallback.unwrap_or(false) {
+                        if let Some(t) = crate::postprocess::translate(&text, "en", &settings) {
+                            log::warn!("translation: using remote LLM fallback (explicit consent)");
+                            final_text = t;
+                        }
+                    } else {
+                        log::warn!(
+                            "translation to en unavailable; keeping source (remote fallback disabled)"
+                        );
+                    }
+                } else if settings.allow_remote_translate_fallback.unwrap_or(false) {
+                    match crate::postprocess::translate(&text, &target, &settings) {
+                        Some(t) => {
+                            log::warn!(
+                                "translation: using remote LLM fallback to {target} (explicit consent)"
+                            );
+                            final_text = t;
+                        }
+                        None => log::warn!("translation to {target} unavailable; keeping source"),
+                    }
+                } else {
+                    log::warn!(
+                        "translation to {target} unavailable; keeping source (remote fallback disabled)"
+                    );
+                }
+            }
+            // Voice-triggered assistant: "перепиши как письмо", "сократи",
+            // "переведи на немецкий" — the command is replaced by its result.
+            let mut assistant_applied = false;
+            let mut translated_last = false;
+            let mut translation_source: Option<String> = None;
+            let mut translation_target_id: Option<String> = None;
+            if settings.assistant_voice_commands.unwrap_or(true) {
+                if let Some((action, rest, target)) = crate::assistant::detect_command(&text)
+                    .or_else(|| crate::assistant::detect_command(&final_text))
+                {
+                    if action == "translate_last" {
+                        if let Some((entry_id, source)) = crate::history::latest_source_entry(app) {
+                            let tgt = target
+                                .or_else(|| settings.translate_to.clone())
+                                .unwrap_or_else(|| "en".into());
+                            match crate::assistant::transform(
+                                &source,
+                                "translate",
+                                &tgt,
+                                0,
+                                &settings,
+                            ) {
+                                Ok(res) => {
+                                    log::info!("assistant: translate last dictation -> {tgt}");
+                                    translation_source = Some(source);
+                                    translation_target_id = Some(entry_id);
+                                    final_text = res;
+                                    assistant_applied = true;
+                                    translated_last = true;
+                                }
+                                Err(e) => log::warn!("assistant: translate last failed: {e}"),
+                            }
+                        }
+                    } else {
+                        let source = if rest.trim().is_empty() {
+                            crate::history::latest_text(app).unwrap_or_default()
+                        } else {
+                            rest
+                        };
+                        if !source.trim().is_empty() {
+                            let tgt = target
+                                .or_else(|| settings.translate_to.clone())
+                                .unwrap_or_else(|| "en".into());
+                            match crate::assistant::transform(&source, &action, &tgt, 0, &settings)
+                            {
+                                Ok(res) => {
+                                    log::info!("assistant: voice command '{action}' applied");
+                                    final_text = res;
+                                    assistant_applied = true;
+                                }
+                                Err(e) => log::warn!("assistant: voice command failed: {e}"),
+                            }
+                        }
+                    }
+                }
+            }
+            // Optional LLM polish before the local cleanup rules.
+            if !assistant_applied {
+                if let Some(polished) = crate::postprocess::run(&final_text, &settings) {
+                    final_text = polished;
+                }
+            }
+            let model_name = if used_multi && used_active {
+                "GigaAM + Whisper".to_string()
+            } else if used_multi {
+                multi_path
+                    .as_deref()
+                    .map(|p| {
+                        std::path::Path::new(p)
+                            .file_name()
+                            .map(|f| f.to_string_lossy().to_string())
+                            .unwrap_or_else(|| p.to_string())
+                    })
+                    .unwrap_or_else(|| "Whisper".into())
+            } else {
+                std::path::Path::new(&path)
+                    .file_name()
+                    .map(|f| f.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.clone())
+            };
+            // Optional cleanup before the text leaves the app.
+            let out_text = if assistant_applied {
+                let mut t = final_text.trim().to_string();
+                if settings.trailing_space.unwrap_or(false) && !t.is_empty() && !t.ends_with(' ') {
+                    t.push(' ');
+                }
+                t
+            } else {
+                let words = settings.custom_words.clone().unwrap_or_default();
+                let fillers = settings.custom_filler_words.clone().unwrap_or_default();
+                postprocess(
+                    &final_text,
+                    &CleanupOptions {
+                        custom_words: &words,
+                        custom_filler_words: &fillers,
+                        word_correction_threshold: settings
+                            .word_correction_threshold
+                            .unwrap_or(DEFAULT_WORD_CORRECTION_THRESHOLD),
+                        remove_fillers: settings.remove_fillers.unwrap_or(true),
+                        trailing_space: settings.trailing_space.unwrap_or(false),
+                        voice_commands: settings.voice_commands.unwrap_or(true),
+                        snippets: &settings.snippets.clone().unwrap_or_default(),
+                    },
+                )
+            };
+            // External hook (#88): stdin JSON, stdout replacement. It runs on
+            // the final text, before history and paste, so redaction/formatting
+            // is what the user sees and what is stored.
+            let hook = crate::hooks::apply(
+                &settings,
+                &out_text,
+                &text,
+                language_hint.as_deref(),
+                &model_name,
+            );
+            let source_text = hook
+                .as_ref()
+                .and_then(|h| h.source_text.clone())
+                .unwrap_or_else(|| text.clone());
+            let out_text = hook.map(|h| h.text).unwrap_or(out_text);
+            let out_text = if crate::streaming::is_short_hallucination(&out_text, samples.len()) {
+                log::info!(
+                    "dropping short ASR hallucination ({} chars)",
+                    out_text.chars().count()
+                );
+                String::new()
+            } else {
+                out_text
+            };
+            if out_text.trim().is_empty() {
+                crate::overlay::set_state(app, "done", Some(0), None);
+                return Ok(String::new());
+            }
+            // History: translate-last updates the previous entry instead of
+            // creating a duplicate for the spoken command.
+            if translated_last {
+                if let Some(target_id) = translation_target_id.as_deref() {
+                    if let Err(e) = crate::history::set_translation(app, target_id, &out_text) {
+                        log::warn!("history translation update failed: {e}");
+                    } else {
+                        let _ = app.emit("history-updated", ());
+                    }
+                } else {
+                    log::warn!("history translation target id is missing");
+                }
+            } else if !samples.is_empty() {
+                let source = settings.source.clone().unwrap_or_else(|| "mic".into());
+                let (hist_text, translation) = if assistant_applied {
+                    (out_text.clone(), None)
+                } else if translate_enabled && final_text != text {
+                    (source_text.clone(), Some(out_text.clone()))
+                } else {
+                    (out_text.clone(), None)
+                };
+                if let Err(e) = crate::history::record(
+                    app,
+                    samples,
+                    &hist_text,
+                    translation.as_deref(),
+                    &source,
+                    &model_name,
+                ) {
+                    log::warn!("history record failed: {e}");
+                } else {
+                    let _ = app.emit("history-updated", ());
+                }
+            }
+            if translated_last {
+                if let Some(source) = translation_source.as_deref() {
+                    crate::translation::show(app, source, &out_text);
+                }
+            } else if !assistant_applied && translate_enabled && final_text != text {
+                crate::translation::show(app, &source_text, &out_text);
+            }
+            let _ = app.emit("transcript-ready", serde_json::json!({"text": out_text}));
+            // The whole point of the app: put the text at the cursor.
+            crate::paste::paste_transcript(app, &out_text);
+            // Close the island session: without this the island stays on
+            // "transcribing" forever even though the text was pasted.
+            crate::overlay::set_state(app, "done", Some(out_text.chars().count() as u64), None);
+            Ok(text)
+        }
+        Err(e) => {
+            let _ = app.emit("transcribe-error", e.clone());
+            crate::overlay::set_state(app, "error", None, Some(&e));
+            Err(e)
+        }
+    }
+}
+
+/// Pick a translation model by capability, source language and rating (#140).
+/// An explicitly configured model wins, but a missing one falls back to the
+/// best installed translate-capable catalog model.
+fn resolve_translator(
+    app: &tauri::AppHandle,
+    source_lang: Option<&str>,
+) -> Option<crate::models::ModelChoice> {
+    let settings = crate::settings::load(app);
+    if let Some(path) = settings.translate_model {
+        if std::path::Path::new(&path).exists() {
+            let name = std::path::Path::new(&path)
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.clone());
+            log::info!("translator: using configured model {name}");
+            return Some(crate::models::ModelChoice {
+                path: path.into(),
+                name,
+                reason: "configured".into(),
+            });
+        }
+        log::warn!("translator: configured model is missing: {path}");
+    }
+    let choice = crate::models::select_installed_model(app, source_lang, true, false);
+    if choice.is_none() {
+        log::warn!("translator: no installed translate-capable model for lang={source_lang:?}");
+    }
+    choice
+}
+
+fn model_is_multilingual(path: &str) -> bool {
+    let Some(name) = std::path::Path::new(path)
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+    else {
+        return false;
+    };
+    crate::models::catalog()
+        .models
+        .iter()
+        .find(|m| m.file.filename == name)
+        .map(|m| m.languages.iter().any(|l| l == "multilingual"))
+        .unwrap_or(false)
+}
+
+fn is_whisper(path: &str) -> bool {
+    std::path::Path::new(path)
+        .file_name()
+        .map(|f| f.to_string_lossy().to_lowercase().contains("whisper"))
+        .unwrap_or(false)
+}
+
+pub(crate) fn langid_model_path(app: &tauri::AppHandle) -> Option<String> {
+    let dir = crate::models::models_dir(app).ok()?;
+    for m in &crate::models::catalog().models {
+        if m.family == "voxlingua" {
+            let p = dir.join(&m.file.filename);
+            if p.exists() {
+                return Some(p.to_string_lossy().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Native transcribe.cpp Stream API support for the active catalog model
+/// (#133). Custom/local models have no metadata and use the phrase fallback.
+pub(crate) fn model_supports_streaming(path: &str) -> bool {
+    let Some(name) = std::path::Path::new(path)
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+    else {
+        return false;
+    };
+    crate::models::catalog()
+        .models
+        .iter()
+        .find(|m| m.file.filename == name)
+        .map(|m| m.capabilities.streaming)
+        .unwrap_or(false)
+}
+
+fn model_supports_language(path: &str, lang: &str) -> bool {
+    let Some(name) = std::path::Path::new(path)
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+    else {
+        return true;
+    };
+    let Some(model) = crate::models::catalog()
+        .models
+        .iter()
+        .find(|m| m.file.filename == name)
+    else {
+        // Custom/local models carry no catalog metadata; trust the user.
+        return true;
+    };
+    model
+        .languages
+        .iter()
+        .any(|l| l == "multilingual" || l.eq_ignore_ascii_case(lang))
+}
+
+fn chinese_prompt(script: &str) -> String {
+    if script.eq_ignore_ascii_case("traditional") {
+        "以下是繁體中文的句子。".into()
+    } else {
+        "以下是简体中文普通话的句子。".into()
+    }
+}
+
+fn chinese_script_prompt(settings: &crate::settings::Settings) -> Option<String> {
+    Some(chinese_prompt(
+        settings.chinese_script.as_deref().unwrap_or("simplified"),
+    ))
+}
+
+/// Resolve the configured dictation language to the ASR code plus an
+/// optional Whisper conditioning prompt (Chinese script selection).
+/// Condition each chunk on the previous transcript tail so words and style
+/// survive chunk boundaries (#142).
+fn chunk_prompt(base: &Option<String>, merged: &str, long_form: bool) -> Option<String> {
+    let mut prompt = base.clone().unwrap_or_default();
+    if long_form {
+        let tail = crate::chunking::context_tail(merged, 200);
+        if !tail.is_empty() {
+            if !prompt.is_empty() {
+                prompt.push(' ');
+            }
+            prompt.push_str(&tail);
+        }
+    }
+    if prompt.trim().is_empty() {
+        None
+    } else {
+        Some(prompt)
+    }
+}
+
+fn selected_language(settings: &crate::settings::Settings) -> (Option<String>, Option<String>) {
+    let raw = settings
+        .dictation_language
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && !v.eq_ignore_ascii_case("auto"));
+    match raw.map(|v| v.to_ascii_lowercase()) {
+        Some(code) if code == "zh" => (Some("zh".into()), chinese_script_prompt(settings)),
+        Some(code) if code == "zh-hans" || code == "zh-hant" => {
+            let script = if code == "zh-hant" {
+                "traditional"
+            } else {
+                "simplified"
+            };
+            (Some("zh".into()), Some(chinese_prompt(script)))
+        }
+        Some(code) => (Some(code), None),
+        None => (None, None),
+    }
+}
+
+fn detection_window_samples(settings: &crate::settings::Settings) -> usize {
+    settings
+        .language_detection_window_secs
+        .unwrap_or(5)
+        .clamp(2, 30) as usize
+        * 16_000
+}
+
+fn compute_backend(app: &tauri::AppHandle) -> String {
+    crate::settings::load(app)
+        .compute_backend
+        .unwrap_or_else(|| "auto".into())
+}
+
+/// Persisted exact-device key sent to the worker (#139). The worker resolves
+/// it against its own process-local device registry.
+fn compute_device(app: &tauri::AppHandle) -> Option<String> {
+    crate::settings::load(app)
+        .compute_device
+        .filter(|key| !key.trim().is_empty())
+}
+
+fn next_request_id(mgr: &EngineManager) -> Result<u64, String> {
+    let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+    g.next_id += 1;
+    Ok(g.next_id)
+}
+
+fn ensure_langid(app: &tauri::AppHandle, mgr: &EngineManager) -> Result<(), String> {
+    let path = langid_model_path(app).ok_or("language-ID model is not installed")?;
+    let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+    let stale =
+        g.langid_path.as_deref() != Some(path.as_str()) || g.langid_generation != g.generation;
+    if stale {
+        g.next_id += 1;
+        let load_id = g.next_id;
+        drop(g);
+        log::info!("langid: loading {path}");
+        request(
+            &mgr.inner,
+            load_id,
+            serde_json::json!({"cmd":"load_langid","path":path,"backend":compute_backend(app),"device":compute_device(app)}),
+            None,
+            Duration::from_secs(60),
+        )?;
+        let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+        g.langid_path = Some(path);
+        g.langid_generation = g.generation;
+    }
+    Ok(())
+}
+
+fn detect_language_samples(
+    _app: &tauri::AppHandle,
+    mgr: &EngineManager,
+    samples: &[f32],
+    allowed: &[String],
+) -> Result<(String, f32, f32), String> {
+    let id = next_request_id(mgr)?;
+    let raw = request(
+        &mgr.inner,
+        id,
+        serde_json::json!({
+            "cmd":"detect_language",
+            "pcm_len":samples.len(),
+            "allowed": allowed
+        }),
+        Some(samples),
+        Duration::from_secs(30),
+    )?;
+    let mut parts = raw.splitn(3, '|');
+    let lang = parts.next().unwrap_or("").to_string();
+    let p = parts
+        .next()
+        .and_then(|x| x.parse::<f32>().ok())
+        .unwrap_or(0.0);
+    let mass = parts
+        .next()
+        .and_then(|x| x.parse::<f32>().ok())
+        .unwrap_or(0.0);
+    Ok((lang, p, mass))
+}
+
+fn transcribe_multilingual(
+    _app: &tauri::AppHandle,
+    mgr: &EngineManager,
+    samples: &[f32],
+) -> Result<String, String> {
+    let id = next_request_id(mgr)?;
+    request(
+        &mgr.inner,
+        id,
+        serde_json::json!({"cmd":"transcribe_audio","pcm_len":samples.len()}),
+        Some(samples),
+        Duration::from_secs(90),
+    )
+}
+
+/// Load (or reuse) the secondary model used for routing and translation.
+fn ensure_aux_model(app: &tauri::AppHandle, mgr: &EngineManager, path: &str) -> Result<(), String> {
+    let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+    let stale =
+        g.translator_path.as_deref() != Some(path) || g.translator_generation != g.generation;
+    if stale {
+        g.next_id += 1;
+        let load_id = g.next_id;
+        drop(g);
+        log::info!("aux model: loading {path}");
+        request(
+            &mgr.inner,
+            load_id,
+            serde_json::json!({"cmd":"load_translator","path":path,"backend":compute_backend(app)}),
+            None,
+            Duration::from_secs(120),
+        )?;
+        let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+        g.translator_path = Some(path.to_string());
+        g.translator_generation = g.generation;
+    }
+    Ok(())
+}
+
+/// Transcribe one already-planned chunk (file streaming, #142).
+pub(crate) fn transcribe_chunk_only(
+    mgr: &EngineManager,
+    samples: &[f32],
+) -> Result<String, String> {
+    let id = next_request_id(mgr)?;
+    request(
+        &mgr.inner,
+        id,
+        serde_json::json!({"cmd":"transcribe","pcm_len":samples.len()}),
+        Some(samples),
+        Duration::from_secs(90),
+    )
+}
+
+pub(crate) fn transcribe_clip_only(mgr: &EngineManager, samples: &[f32]) -> Result<String, String> {
+    let chunks = crate::chunking::split_chunks(samples, 1, None);
+    let mut merged = String::new();
+    for (a, b) in chunks {
+        let part = transcribe_chunk_only(mgr, &samples[a..b])?;
+        if !part.trim().is_empty() {
+            crate::chunking::append_part(&mut merged, part.trim(), true);
+        }
+    }
+    Ok(merged)
+}
+
+pub(crate) fn stream_begin(
+    app: &tauri::AppHandle,
+    mgr: &EngineManager,
+    vocabulary: &[String],
+    language: Option<&str>,
+) -> Result<(), String> {
+    let path = {
+        let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+        g.model_path
+            .clone()
+            .ok_or_else(|| "no model loaded - load a model first".to_string())?
+    };
+    ensure_model(app, mgr, path)?;
+    let id = next_request_id(mgr)?;
+    request(
+        &mgr.inner,
+        id,
+        serde_json::json!({
+            "cmd":"stream_begin",
+            "vocabulary": vocabulary,
+            "language": language.unwrap_or("")
+        }),
+        None,
+        Duration::from_secs(120),
+    )?;
+    Ok(())
+}
+
+fn split_stream_reply(reply: String) -> (String, String) {
+    let mut parts = reply.splitn(2, '\u{1f}');
+    (
+        parts.next().unwrap_or_default().to_string(),
+        parts.next().unwrap_or_default().to_string(),
+    )
+}
+
+pub(crate) fn stream_feed(
+    mgr: &EngineManager,
+    samples: &[f32],
+) -> Result<(String, String), String> {
+    let id = next_request_id(mgr)?;
+    let reply = request(
+        &mgr.inner,
+        id,
+        serde_json::json!({"cmd":"stream_feed","pcm_len":samples.len()}),
+        Some(samples),
+        Duration::from_secs(30),
+    )?;
+    Ok(split_stream_reply(reply))
+}
+
+pub(crate) fn stream_end(mgr: &EngineManager) -> Result<String, String> {
+    let id = next_request_id(mgr)?;
+    let reply = request(
+        &mgr.inner,
+        id,
+        serde_json::json!({"cmd":"stream_end"}),
+        None,
+        Duration::from_secs(60),
+    )?;
+    Ok(split_stream_reply(reply).0)
+}
+
+pub(crate) fn stream_cancel(mgr: &EngineManager) {
+    let alive = mgr
+        .inner
+        .lock()
+        .map(|g| g.child.is_some() && g.io_tx.is_some())
+        .unwrap_or(false);
+    if !alive {
+        return;
+    }
+    if let Ok(id) = next_request_id(mgr) {
+        let _ = request(
+            &mgr.inner,
+            id,
+            serde_json::json!({"cmd":"stream_cancel"}),
+            None,
+            Duration::from_secs(5),
+        );
+    }
+}
+
+pub(crate) fn translate_samples(
+    app: &tauri::AppHandle,
+    mgr: &EngineManager,
+    samples: &[f32],
+    _source_text: &str,
+    source_lang: Option<&str>,
+) -> Result<String, String> {
+    let choice = resolve_translator(app, source_lang).ok_or_else(|| {
+        "no translate-capable model installed for the source language".to_string()
+    })?;
+    ensure_aux_model(app, mgr, &choice.path.to_string_lossy())?;
+    log::info!(
+        "translate: using {} ({}; source={:?})",
+        choice.name,
+        choice.reason,
+        source_lang
+    );
+    let id = {
+        let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+        g.next_id += 1;
+        g.next_id
+    };
+    let started = Instant::now();
+    let res = request(
+        &mgr.inner,
+        id,
+        serde_json::json!({
+            "cmd":"translate_audio",
+            "pcm_len":samples.len(),
+            "language": source_lang.unwrap_or("")
+        }),
+        Some(samples),
+        Duration::from_secs(120),
+    );
+    match &res {
+        Ok(t) => log::info!(
+            "translate: done in {:?}, {} chars",
+            started.elapsed(),
+            t.chars().count()
+        ),
+        Err(e) => log::warn!("translate: failed: {e}"),
+    }
+    res
+}
+
+pub(crate) fn take_last_clip(am: &crate::audio_manager::AudioManager) -> Result<Vec<f32>, String> {
+    let mut inner = am.inner.lock().map_err(|_| "audio state poisoned")?;
+    inner
+        .last_clip
+        .take()
+        .ok_or_else(|| "no captured audio - record something first".to_string())
+}
+
+static TRANSCRIBE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True while a clip is being transcribed/pasted; exit paths wait (bounded)
+/// for it so quitting does not discard the finished dictation.
+pub(crate) fn transcription_in_flight() -> bool {
+    TRANSCRIBE_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+struct TranscribeActiveGuard;
+
+impl TranscribeActiveGuard {
+    fn new() -> Self {
+        TRANSCRIBE_ACTIVE.store(true, std::sync::atomic::Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for TranscribeActiveGuard {
+    fn drop(&mut self) {
+        TRANSCRIBE_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn transcribe_last_core(
+    app: &tauri::AppHandle,
+    force_postprocess: bool,
+) -> Result<String, String> {
+    let _guard = TranscribeActiveGuard::new();
+    let am = app.state::<crate::audio_manager::AudioManager>();
+    let mgr = app.state::<EngineManager>();
+    let clip = take_last_clip(&am)?;
+    if clip.is_empty() {
+        return Err("captured clip is empty".into());
+    }
+    log::info!("auto-transcribe: clip of {} samples", clip.len());
+    transcribe_samples(app, &mgr, &clip, force_postprocess)
+}
+
+/// Kill the current worker so an in-flight request fails immediately.
+/// Used by streaming stop/cancel when the worker is wedged.
+pub(crate) fn kill_worker(mgr: &EngineManager) {
+    if let Ok(mut guard) = mgr.inner.lock() {
+        guard.io_tx = None;
+        if let Some(mut child) = guard.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Stop the worker's loaded model before its file is deleted. Windows keeps
+/// the GGUF mapped in the worker process, so deleting first can fail or leave
+/// a stale model.
+pub(crate) fn unload_model(mgr: &EngineManager) {
+    let Ok(id) = next_request_id(mgr) else {
+        return;
+    };
+    let has_model = mgr
+        .inner
+        .lock()
+        .map(|g| g.model_path.is_some())
+        .unwrap_or(false);
+    if has_model {
+        let _ = request(
+            &mgr.inner,
+            id,
+            serde_json::json!({"cmd":"unload"}),
+            None,
+            Duration::from_secs(30),
+        );
+    }
+    if let Ok(mut guard) = mgr.inner.lock() {
+        guard.model_path = None;
+        guard.translator_path = None;
+        guard.translator_generation = 0;
+        guard.langid_path = None;
+        guard.langid_generation = 0;
+    }
+}
+
+pub(crate) fn ensure_unload_timer(app: &tauri::AppHandle, mgr: &EngineManager) {
+    if let Ok(mut inner) = mgr.inner.lock() {
+        if !inner.unload_timer_started {
+            inner.unload_timer_started = true;
+            spawn_unload_timer(app.clone(), Arc::clone(&mgr.inner));
+        }
+    }
+}
+
+fn spawn_unload_timer(app: tauri::AppHandle, arc: Arc<Mutex<EngineInner>>) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(30));
+        let timeout = crate::settings::load(&app)
+            .model_unload_timeout_secs
+            .unwrap_or(300)
+            .clamp(30, 3600);
+        let (should_unload, id) = {
+            let mut guard = match arc.lock() {
+                Ok(g) => g,
+                Err(_) => break,
+            };
+            if guard.child.is_none() {
+                guard.unload_timer_started = false;
+                break;
+            }
+            let idle = guard.last_activity.map(|t| t.elapsed()).unwrap_or_default();
+            if guard.model_path.is_some() && idle > Duration::from_secs(timeout) {
+                guard.next_id += 1;
+                (true, guard.next_id)
+            } else {
+                (false, 0)
+            }
+        };
+        if should_unload {
+            let res = request(
+                &arc,
+                id,
+                serde_json::json!({"cmd":"unload"}),
+                None,
+                Duration::from_secs(30),
+            );
+            if res.is_ok() {
+                if let Ok(mut g) = arc.lock() {
+                    if g.model_path.is_some() {
+                        g.model_path = None;
+                    }
+                }
+                log::info!("engine model unloaded after idle");
+            }
+        }
+    });
+}
+
+#[tauri::command]
+pub async fn set_model(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    mgr: tauri::State<'_, EngineManager>,
+    path: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let model_path = std::path::Path::new(&path);
+    let extension = model_path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default();
+    if !model_path.is_file()
+        || !(extension.eq_ignore_ascii_case("gguf") || extension.eq_ignore_ascii_case("bin"))
+    {
+        return Err("model path must be an existing .gguf/.bin file".into());
+    }
+    let size = std::fs::metadata(model_path)
+        .map_err(|e| e.to_string())?
+        .len();
+    if !(1024 * 1024..=16 * 1024 * 1024 * 1024).contains(&size) {
+        return Err("model file size is outside the supported range".into());
+    }
+    ensure_unload_timer(&app, &mgr);
+    ensure_model(&app, &mgr, path)
+}
+
+#[tauri::command]
+pub async fn transcribe_last(app: tauri::AppHandle) -> Result<String, String> {
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || transcribe_last_core(&app2, false))
+        .await
+        .map_err(|e| format!("join: {e}"))?
+}
+
+pub(crate) fn restart_worker(mgr: &EngineManager) -> Result<(), String> {
+    let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+    if let Some(mut c) = g.child.take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    g.io_tx = None;
+    g.model_path = None;
+    g.generation += 1;
+    g.model_generation = 0;
+    g.translator_path = None;
+    g.translator_generation = 0;
+    g.langid_path = None;
+    g.langid_generation = 0;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn engine_state(mgr: tauri::State<'_, EngineManager>) -> serde_json::Value {
+    match mgr.inner.lock() {
+        Ok(g) => serde_json::json!({
+            "model": g.model_path,
+            "worker_alive": g.child.is_some(),
+        }),
+        Err(_) => serde_json::json!({"model": null, "worker_alive": false}),
+    }
+}
+
+/// Default normalized edit-distance threshold for vocabulary correction (#138).
+pub(crate) const DEFAULT_WORD_CORRECTION_THRESHOLD: f32 = 0.18;
+
+pub(crate) struct CleanupOptions<'a> {
+    pub custom_words: &'a [String],
+    pub custom_filler_words: &'a [String],
+    pub word_correction_threshold: f32,
+    pub remove_fillers: bool,
+    pub trailing_space: bool,
+    pub voice_commands: bool,
+    pub snippets: &'a [crate::snippets::Snippet],
+}
+
+/// Optional output cleanup: vocabulary correction, filler removal, trailing space.
+pub(crate) fn postprocess(text: &str, opts: &CleanupOptions<'_>) -> String {
+    let corrected = apply_vocabulary(text, opts.custom_words, opts.word_correction_threshold);
+    let snipped = crate::snippets::apply(&corrected, opts.snippets);
+    let commanded = if opts.voice_commands {
+        apply_voice_commands(&snipped)
+    } else {
+        snipped
+    };
+    let deduped = strip_repetitions(&commanded);
+    let mut out = if opts.remove_fillers {
+        strip_fillers(&deduped, opts.custom_filler_words)
+    } else {
+        deduped.trim().to_string()
+    };
+    if opts.trailing_space && !out.is_empty() && !out.ends_with(char::is_whitespace) {
+        out.push(' ');
+    }
+    out
+}
+
+/// Drop standalone hesitation sounds plus the user's custom fillers (#138).
+/// Custom entries may be multi-word phrases; matching is case-insensitive and
+/// ignores surrounding punctuation.
+fn strip_fillers(text: &str, custom: &[String]) -> String {
+    const FILLERS: &[&str] = &[
+        "э", "ээ", "эээ", "э-э", "э-э-э", "эм", "эмм", "um", "uh", "uhm", "erm", "hmm", "hm",
+    ];
+    let normalize = |w: &str| -> String {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    let mut phrases: Vec<Vec<String>> = Vec::new();
+    for item in custom {
+        let parts: Vec<String> = item
+            .split_whitespace()
+            .map(normalize)
+            .filter(|p| !p.is_empty())
+            .collect();
+        if !parts.is_empty() && parts.len() <= 4 {
+            phrases.push(parts);
+        }
+    }
+    // Longest phrases first so "you know" wins over a one-word overlap.
+    phrases.sort_by_key(|p| std::cmp::Reverse(p.len()));
+
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    let cores: Vec<String> = tokens.iter().map(|t| normalize(t)).collect();
+    let mut out: Vec<&str> = Vec::new();
+    let mut i = 0usize;
+    'outer: while i < tokens.len() {
+        for phrase in &phrases {
+            let end = i + phrase.len();
+            if end <= tokens.len() && phrase.iter().zip(&cores[i..end]).all(|(a, b)| a == b) {
+                i = end;
+                continue 'outer;
+            }
+        }
+        if !FILLERS.contains(&cores[i].as_str()) {
+            out.push(tokens[i]);
+        }
+        i += 1;
+    }
+    out.join(" ")
+}
+
+/// Nudge the model output toward user vocabulary. Exact case-insensitive
+/// matches apply to any script; threshold-based fuzzy matches only to Latin
+/// terms (names, product names) to avoid damaging Russian morphology.
+fn apply_vocabulary(text: &str, custom_words: &[String], threshold: f32) -> String {
+    let threshold = threshold.clamp(0.05, 0.5);
+    let words: Vec<&String> = custom_words
+        .iter()
+        .filter(|w| !w.trim().is_empty())
+        .collect();
+    if words.is_empty() {
+        return text.to_string();
+    }
+    let mut out: Vec<String> = Vec::new();
+    'tokens: for token in text.split_whitespace() {
+        let lead: String = token.chars().take_while(|c| !c.is_alphanumeric()).collect();
+        let trail_rev: String = token
+            .chars()
+            .rev()
+            .take_while(|c| !c.is_alphanumeric())
+            .collect();
+        let trail: String = trail_rev.chars().rev().collect();
+        let core = token.trim_matches(|c: char| !c.is_alphanumeric());
+        if core.is_empty() {
+            out.push(token.to_string());
+            continue;
+        }
+        let lower = core.to_lowercase();
+        for w in &words {
+            let wl = w.to_lowercase();
+            if lower == wl {
+                out.push(format!("{lead}{w}{trail}"));
+                continue 'tokens;
+            }
+            if is_latin(&wl) && is_latin(&lower) && core.chars().count() >= 6 {
+                let dist = levenshtein(&lower, &wl);
+                let span = lower.chars().count().max(wl.chars().count()) as f32;
+                let ratio = dist as f32 / span.max(1.0);
+                if dist > 0 && ratio <= threshold && lower.chars().next() == wl.chars().next() {
+                    out.push(format!("{lead}{w}{trail}"));
+                    continue 'tokens;
+                }
+            }
+        }
+        out.push(token.to_string());
+    }
+    out.join(" ")
+}
+
+fn is_latin(s: &str) -> bool {
+    s.chars()
+        .all(|c| c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '-' || c == '_' || c == '.')
+}
+
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0usize; b.len() + 1];
+    for i in 1..=a.len() {
+        cur[0] = i;
+        for j in 1..=b.len() {
+            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}
+
+/// Collapse immediate word/bigram repeats the ASR sometimes emits ("и и",
+/// "вот вот", "как бы как бы") while leaving intentional repeats untouched.
+fn strip_repetitions(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut out: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let w = words[i];
+        if let Some(last) = out.last() {
+            if norm_word(last) == norm_word(w) {
+                i += 1;
+                continue;
+            }
+        }
+        if i + 3 < words.len()
+            && norm_word(words[i]) == norm_word(words[i + 2])
+            && norm_word(words[i + 1]) == norm_word(words[i + 3])
+        {
+            out.push(words[i]);
+            out.push(words[i + 1]);
+            i += 2;
+            continue;
+        }
+        out.push(w);
+        i += 1;
+    }
+    out.join(" ")
+}
+
+fn norm_word(w: &str) -> String {
+    w.trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
+}
+
+/// Spoken punctuation: "привет запятая мир" -> "привет, мир".
+fn apply_voice_commands(text: &str) -> String {
+    let mut s = text.to_string();
+    for (from, to) in [
+        ("точка с запятой", ";"),
+        ("вопросительный знак", "?"),
+        ("восклицательный знак", "!"),
+        (
+            "перенос строки",
+            "
+",
+        ),
+        (
+            "новая строка",
+            "
+",
+        ),
+        (
+            "новый абзац",
+            "
+
+",
+        ),
+        (
+            "new paragraph",
+            "
+
+",
+        ),
+        (
+            "new line", "
+",
+        ),
+        ("question mark", "?"),
+        ("exclamation mark", "!"),
+    ] {
+        s = replace_ci(&s, from, to);
+    }
+    let mut out = String::new();
+    let mut pending_space = false;
+    for tok in s.split_whitespace() {
+        let core = tok
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        let punct = match core.as_str() {
+            "запятая" | "comma" => Some(","),
+            "точка" | "period" => Some("."),
+            "вопрос" => Some("?"),
+            "восклицание" => Some("!"),
+            "двоеточие" | "colon" => Some(":"),
+            "тире" => Some("—"),
+            "дефис" | "hyphen" => Some("-"),
+            _ => None,
+        };
+        if let Some(p) = punct {
+            out.push_str(p);
+            pending_space = true;
+            continue;
+        }
+        if !out.is_empty() && !out.ends_with('\n') && (pending_space || !out.ends_with(' ')) {
+            out.push(' ');
+        }
+        out.push_str(tok);
+        pending_space = false;
+    }
+    out
+}
+
+fn find_ci(hay: &str, needle: &str, from: usize) -> Option<(usize, usize)> {
+    if needle.is_empty() {
+        return None;
+    }
+    let needle_lower: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    if needle_lower.is_empty() {
+        return None;
+    }
+    let chars: Vec<(usize, char)> = hay
+        .char_indices()
+        .filter(|(index, _)| *index >= from)
+        .collect();
+    for start in 0..chars.len() {
+        let mut lowered = Vec::new();
+        for (offset, ch) in &chars[start..] {
+            lowered.extend(ch.to_lowercase());
+            if lowered.len() >= needle_lower.len() {
+                if lowered[..needle_lower.len()] == needle_lower[..] {
+                    return Some((chars[start].0, *offset + ch.len_utf8()));
+                }
+                break;
+            }
+        }
+    }
+    None
+}
+
+fn replace_ci(hay: &str, needle: &str, to: &str) -> String {
+    let mut out = String::new();
+    let mut cursor = 0;
+    while let Some((start, end)) = find_ci(hay, needle, cursor) {
+        out.push_str(&hay[cursor..start]);
+        out.push_str(to);
+        cursor = end;
+    }
+    out.push_str(&hay[cursor..]);
+    out
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::replace_ci;
+
+    #[test]
+    fn replaces_ascii_words_case_insensitively() {
+        assert_eq!(
+            replace_ci("Hello COMMA world", "comma", ","),
+            "Hello , world"
+        );
+    }
+
+    #[test]
+    fn handles_length_changing_unicode_case_mappings() {
+        assert_eq!(replace_ci("İ comma", "comma", ","), "İ ,");
+        assert_eq!(replace_ci("ẞ period", "period", "."), "ẞ .");
+    }
+
+    #[test]
+    fn replaces_cyrillic_words_case_insensitively() {
+        assert_eq!(
+            replace_ci("Привет ЗАПЯТАЯ мир", "запятая", ","),
+            "Привет , мир"
+        );
+    }
+
+    #[test]
+    fn missing_needle_keeps_the_input() {
+        assert_eq!(
+            replace_ci("no punctuation here", "comma", ","),
+            "no punctuation here"
+        );
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::*;
+
+    fn settings(lang: &str) -> crate::settings::Settings {
+        crate::settings::Settings {
+            dictation_language: Some(lang.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn detection_window_is_clamped_to_two_thirty_seconds() {
+        let mut s = settings("auto");
+        s.language_detection_window_secs = Some(0);
+        assert_eq!(detection_window_samples(&s), 2 * 16_000);
+        s.language_detection_window_secs = Some(99);
+        assert_eq!(detection_window_samples(&s), 30 * 16_000);
+        s.language_detection_window_secs = Some(7);
+        assert_eq!(detection_window_samples(&s), 7 * 16_000);
+    }
+
+    #[test]
+    fn chinese_script_maps_to_zh_and_prompt() {
+        let mut s = settings("zh");
+        s.chinese_script = Some("traditional".into());
+        let (lang, prompt) = selected_language(&s);
+        assert_eq!(lang.as_deref(), Some("zh"));
+        assert!(prompt.unwrap().contains("繁體"));
+
+        s.dictation_language = Some("zh-hans".into());
+        let (lang, prompt) = selected_language(&s);
+        assert_eq!(lang.as_deref(), Some("zh"));
+        assert!(prompt.unwrap().contains("简体"));
+    }
+
+    #[test]
+    fn catalog_language_support_is_family_specific() {
+        assert!(model_supports_language(
+            "gigaam-v4-e2e-rnnt-Q5_K_M.gguf",
+            "en"
+        ));
+        assert!(!model_supports_language(
+            "gigaam-v3-e2e-rnnt-Q5_K_M.gguf",
+            "en"
+        ));
+        assert!(model_supports_language(
+            "whisper-large-v3-Q5_K_M.gguf",
+            "de"
+        ));
+        // Unknown/custom file: trust the user.
+        assert!(model_supports_language("my-custom-model.gguf", "xx"));
+    }
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+
+    fn cleanup(text: &str, words: &[&str], fillers: &[&str], threshold: f32) -> String {
+        let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+        let fillers: Vec<String> = fillers.iter().map(|w| w.to_string()).collect();
+        postprocess(
+            text,
+            &CleanupOptions {
+                custom_words: &words,
+                custom_filler_words: &fillers,
+                word_correction_threshold: threshold,
+                remove_fillers: true,
+                trailing_space: false,
+                voice_commands: false,
+                snippets: &[],
+            },
+        )
+    }
+
+    #[test]
+    fn builtin_and_custom_fillers_are_removed() {
+        let out = cleanup("э, привет как бы мир uh", &[], &["как бы"], 0.18);
+        assert_eq!(out, "привет мир");
+    }
+
+    #[test]
+    fn custom_filler_phrase_ignores_case_and_punctuation() {
+        let out = cleanup("Ну, You know, это тест", &[], &["you know"], 0.18);
+        assert_eq!(out, "Ну, это тест");
+    }
+
+    #[test]
+    fn fillers_are_kept_when_cleanup_is_off() {
+        let words: Vec<String> = Vec::new();
+        let fillers = vec!["как бы".to_string()];
+        let out = postprocess(
+            "это как бы тест",
+            &CleanupOptions {
+                custom_words: &words,
+                custom_filler_words: &fillers,
+                word_correction_threshold: 0.18,
+                remove_fillers: false,
+                trailing_space: false,
+                voice_commands: false,
+                snippets: &[],
+            },
+        );
+        assert_eq!(out, "это как бы тест");
+    }
+
+    #[test]
+    fn threshold_controls_fuzzy_vocabulary_matches() {
+        let words = vec!["Voicedeck".to_string()];
+        // One edit in nine characters: 0.11 passes the default 0.18.
+        assert_eq!(apply_vocabulary("voicedek", &words, 0.18), "Voicedeck");
+        assert_eq!(apply_vocabulary("voicedek", &words, 0.05), "voicedek");
+        // Two edits in nine characters: 0.22 needs a raised threshold.
+        assert_eq!(apply_vocabulary("voicepack", &words, 0.18), "voicepack");
+        assert_eq!(apply_vocabulary("voicepack", &words, 0.30), "Voicedeck");
+    }
+
+    #[test]
+    fn false_replacements_are_guarded() {
+        let words = vec!["Voicedeck".to_string()];
+        // Different first letter is never corrected.
+        assert_eq!(apply_vocabulary("moicedeck", &words, 0.5), "moicedeck");
+        // Russian morphology stays untouched by the Latin fuzzy pass.
+        let ru = vec!["Айфон".to_string()];
+        assert_eq!(apply_vocabulary("айфан", &ru, 0.5), "айфан");
+        // Short tokens are too risky for fuzzy matching.
+        let short = vec!["Cat".to_string()];
+        assert_eq!(apply_vocabulary("cot", &short, 0.5), "cot");
+        // Exact case-insensitive matches still apply.
+        assert_eq!(apply_vocabulary("айфон", &ru, 0.05), "Айфон");
+    }
+}

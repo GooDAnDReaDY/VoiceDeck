@@ -1,0 +1,552 @@
+import { useCallback, useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open } from "@tauri-apps/plugin-dialog";
+import { useTranslation } from "react-i18next";
+import type {
+  AppBehaviorPrefs,
+  AppMode,
+  AudioPrefs,
+  DeviceInfo,
+  Diagnostics,
+  HistoryEntry,
+  HistoryPrefs,
+  HotkeyConfig,
+  MicLevel,
+  ModelStatus,
+  OnboardingState,
+  OutputPrefs,
+  PostprocessPrefs,
+  Snippet,
+  ThemeMode,
+  WritingPrefs,
+} from "../types";
+
+export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) {
+  const { t, i18n } = useTranslation();
+
+  const [theme, setThemeState] = useState<ThemeMode>(() =>
+    localStorage.getItem("voicedeck.theme") === "light" ? "light" : "dark",
+  );
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [fileBusy, setFileBusy] = useState(false);
+  const [transcript, setTranscript] = useState("");
+  const [error, setError] = useState("");
+  const [statusFileError, setStatusFileError] = useState("");
+  const [level, setLevel] = useState<MicLevel | null>(null);
+
+  const [mics, setMics] = useState<DeviceInfo[]>([]);
+  const [audio, setAudio] = useState<AudioPrefs | null>(null);
+  const [hotkey, setHotkey] = useState<HotkeyConfig | null>(null);
+  const [autostart, setAutostart] = useState(false);
+  const [output, setOutput] = useState<OutputPrefs | null>(null);
+  const [writing, setWriting] = useState<WritingPrefs | null>(null);
+  const [appModes, setAppModes] = useState<AppMode[]>([]);
+  const [snippets, setSnippets] = useState<Snippet[]>([]);
+  const [postprocess, setPostprocess] = useState<PostprocessPrefs | null>(null);
+  const [models, setModels] = useState<ModelStatus[]>([]);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [historyPrefs, setHistoryPrefs] = useState<HistoryPrefs | null>(null);
+  const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
+  const [silentUpdate, setSilentUpdate] = useState(false);
+  const [appBehavior, setAppBehavior] = useState<AppBehaviorPrefs | null>(null);
+  const [notice, setNotice] = useState<{ kind: "welcome" | "whatsnew"; version: string } | null>(null);
+  const [version, setVersion] = useState("");
+  const [availableUpdate, setAvailableUpdate] = useState<string | null>(null);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateError, setUpdateError] = useState("");
+
+  const applyThemeLocal = useCallback((next: ThemeMode) => {
+    setThemeState(next);
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("voicedeck.theme", next);
+  }, []);
+
+  const refreshSettings = useCallback(() => {
+    invoke<DeviceInfo[]>("list_mics").then(setMics).catch(() => {});
+    invoke<AudioPrefs>("get_audio_prefs").then(setAudio).catch(() => {});
+    invoke<HotkeyConfig>("get_hotkey_config").then(setHotkey).catch(() => {});
+    invoke<boolean>("autostart_status").then(setAutostart).catch(() => {});
+    invoke<OutputPrefs>("get_output_prefs").then(setOutput).catch(() => {});
+    invoke<WritingPrefs>("get_writing_prefs").then(setWriting).catch(() => {});
+    invoke<AppMode[]>("get_app_modes").then(setAppModes).catch(() => {});
+    invoke<Snippet[]>("get_snippets").then(setSnippets).catch(() => {});
+    invoke<PostprocessPrefs>("get_postprocess_prefs").then(setPostprocess).catch(() => {});
+    invoke<AppBehaviorPrefs>("get_app_behavior").then(setAppBehavior).catch(() => {});
+    invoke<HistoryPrefs>("get_history_prefs").then(setHistoryPrefs).catch(() => {});
+    invoke<boolean>("get_update_silent").then(setSilentUpdate).catch(() => {});
+    invoke<ThemeMode>("get_theme")
+      .then((th) => applyThemeLocal(th === "light" ? "light" : "dark"))
+      .catch(() => {});
+  }, [applyThemeLocal]);
+
+  const refreshModels = useCallback(() => {
+    invoke<ModelStatus[]>("list_models").then(setModels).catch(() => {});
+  }, []);
+
+  const refreshHistory = useCallback(() => {
+    invoke<HistoryEntry[]>("list_history", { limit: 100 })
+      .then((list) => {
+        setHistory(list);
+        if (list.length > 0) {
+          setTranscript((prev) => prev || list[0].text);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const refreshDiagnostics = useCallback(() => {
+    invoke<Diagnostics>("get_diagnostics").then(setDiagnostics).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    refreshSettings();
+    refreshModels();
+    refreshHistory();
+    refreshDiagnostics();
+    invoke<{ version: string }>("app_info")
+      .then((i) => setVersion(i.version))
+      .catch(() => {});
+    invoke<string | null>("get_available_update")
+      .then((v) => setAvailableUpdate(v ?? null))
+      .catch(() => {});
+    invoke("check_updates_now").catch(() => {});
+    invoke<OnboardingState>("get_onboarding_state")
+      .then((o) => {
+        if (!o.onboarded) setNotice({ kind: "welcome", version: o.version });
+        else if (o.show_whats_new && o.last_seen_version !== o.version)
+          setNotice({ kind: "whatsnew", version: o.version });
+      })
+      .catch(() => {});
+  }, [refreshSettings, refreshModels, refreshHistory, refreshDiagnostics]);
+
+  useEffect(() => {
+    const uns = [
+      listen<MicLevel>("mic-level", (e) => setLevel(e.payload)),
+      listen<string>("capture-state", (e) => {
+        if (e.payload === "recording") {
+          setRecording(true);
+          setTranscribing(false);
+          setError("");
+        } else if (e.payload === "transcribing") {
+          setRecording(false);
+          setTranscribing(true);
+        } else {
+          setRecording(false);
+          setTranscribing(false);
+        }
+      }),
+      listen<string>("capture-error", (e) => {
+        setError(e.payload);
+        setRecording(false);
+        setTranscribing(false);
+      }),
+      listen("streaming-audio-truncated", () => {
+        setError(t("warnings.audio_truncated"));
+      }),
+      listen<number>("file-transcribe-warning", (e) => {
+        setError(t("warnings.file_decode", { count: e.payload }));
+      }),
+      listen<string>("update-available", (e) => {
+        setAvailableUpdate(e.payload);
+        setUpdateInstalling(false);
+        setUpdateError("");
+      }),
+      listen("update-available-cleared", () => {
+        setAvailableUpdate(null);
+        setUpdateInstalling(false);
+      }),
+      listen<{ text: string }>("transcript-ready", (e) => {
+        setTranscript(e.payload.text.trim() === "" ? "" : e.payload.text);
+        setTranscribing(false);
+        refreshHistory();
+      }),
+      listen<string>("transcribe-error", (e) => {
+        setError(e.payload);
+        setTranscribing(false);
+      }),
+      listen<string>("paste-error", (e) => setError(e.payload)),
+      listen("models-refresh", refreshModels),
+      listen<{ id: string; downloaded: number; total?: number }>("model-download-progress", (e) => {
+        setModels((prev) =>
+          prev.map((m) =>
+            m.id === e.payload.id
+              ? {
+                  ...m,
+                  downloading: true,
+                  downloaded_bytes: e.payload.downloaded,
+                  size: e.payload.total && e.payload.total > 0 ? e.payload.total : m.size,
+                }
+              : m,
+          ),
+        );
+      }),
+      listen("history-updated", refreshHistory),
+      listen("settings-changed", refreshSettings),
+      listen<string>("theme-changed", (e) => {
+        applyThemeLocal(e.payload === "light" ? "light" : "dark");
+      }),
+    ];
+    return () => {
+      uns.forEach((u) => u.then((f) => f()));
+    };
+  }, [applyThemeLocal, refreshHistory, refreshModels, refreshSettings]);
+
+  useEffect(() => {
+    const un = getCurrentWebview().onDragDropEvent((e) => {
+      if (e.payload.type === "drop" && e.payload.paths.length > 0) {
+        setFileBusy(true);
+        setError("");
+        invoke<HistoryEntry>("transcribe_file", { path: e.payload.paths[0] })
+          .then((entry) => {
+            setTranscript(entry.text);
+            refreshHistory();
+            onFileTranscribed?.(entry);
+          })
+          .catch((err) => setError(String(err)))
+          .finally(() => setFileBusy(false));
+      }
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [onFileTranscribed, refreshHistory]);
+
+  const setTheme = useCallback(
+    (next: ThemeMode) => {
+      applyThemeLocal(next);
+      invoke("set_theme", { theme: next }).catch(() => {});
+    },
+    [applyThemeLocal],
+  );
+
+  const saveHotkey = useCallback(
+    (next: HotkeyConfig) => {
+      const prev = hotkey;
+      setHotkey(next);
+      invoke("set_hotkey_config", { config: next }).catch((e) => {
+        setHotkey(prev);
+        setError(String(e));
+      });
+    },
+    [hotkey],
+  );
+
+  const saveAudio = useCallback(
+    (patch: Partial<AudioPrefs>) => {
+      const prev = audio;
+      const next: AudioPrefs = {
+        mic_device: patch.mic_device !== undefined ? patch.mic_device : audio?.mic_device ?? null,
+        mic_priority:
+          patch.mic_priority !== undefined ? patch.mic_priority : audio?.mic_priority ?? [],
+        channel: patch.channel !== undefined ? patch.channel : audio?.channel ?? "Mix",
+        source: patch.source !== undefined ? patch.source : audio?.source ?? "mic",
+        input_gain: patch.input_gain !== undefined ? patch.input_gain : audio?.input_gain ?? 1,
+        vad_sensitivity:
+          patch.vad_sensitivity !== undefined ? patch.vad_sensitivity : audio?.vad_sensitivity ?? "normal",
+        audio_feedback:
+          patch.audio_feedback !== undefined ? patch.audio_feedback : audio?.audio_feedback ?? false,
+        audio_feedback_volume:
+          patch.audio_feedback_volume !== undefined
+            ? patch.audio_feedback_volume
+            : audio?.audio_feedback_volume ?? 60,
+        audio_feedback_theme:
+          patch.audio_feedback_theme !== undefined
+            ? patch.audio_feedback_theme
+            : audio?.audio_feedback_theme ?? "soft",
+        always_on_microphone:
+          patch.always_on_microphone !== undefined
+            ? patch.always_on_microphone
+            : audio?.always_on_microphone ?? false,
+        mute_while_recording:
+          patch.mute_while_recording !== undefined
+            ? patch.mute_while_recording
+            : audio?.mute_while_recording ?? false,
+        pause_media_while_recording:
+          patch.pause_media_while_recording !== undefined
+            ? patch.pause_media_while_recording
+            : audio?.pause_media_while_recording ?? false,
+        output_device:
+          patch.output_device !== undefined ? patch.output_device : audio?.output_device ?? null,
+        extra_recording_buffer_ms:
+          patch.extra_recording_buffer_ms !== undefined
+            ? patch.extra_recording_buffer_ms
+            : audio?.extra_recording_buffer_ms ?? 0,
+        vad_enabled:
+          patch.vad_enabled !== undefined ? patch.vad_enabled : audio?.vad_enabled ?? true,
+        vad_backend:
+          patch.vad_backend !== undefined ? patch.vad_backend : audio?.vad_backend ?? "auto",
+        model_unload_timeout_secs:
+          patch.model_unload_timeout_secs !== undefined
+            ? patch.model_unload_timeout_secs
+            : audio?.model_unload_timeout_secs ?? 300,
+        overlay_enabled:
+          patch.overlay_enabled !== undefined
+            ? patch.overlay_enabled
+            : audio?.overlay_enabled ?? true,
+      };
+      setAudio(next);
+      invoke("set_audio_prefs", {
+        mic_device: next.mic_device,
+        mic_priority: next.mic_priority,
+        channel: next.channel,
+        source: next.source,
+        input_gain: next.input_gain,
+        vad_sensitivity: next.vad_sensitivity,
+        audio_feedback: next.audio_feedback,
+        audio_feedback_volume: next.audio_feedback_volume,
+        audio_feedback_theme: next.audio_feedback_theme,
+        always_on_microphone: next.always_on_microphone,
+        mute_while_recording: next.mute_while_recording,
+        pause_media_while_recording: next.pause_media_while_recording,
+        output_device: next.output_device,
+        extra_recording_buffer_ms: next.extra_recording_buffer_ms,
+        vad_enabled: next.vad_enabled,
+        vad_backend: next.vad_backend,
+        model_unload_timeout_secs: next.model_unload_timeout_secs,
+        overlay_enabled: next.overlay_enabled,
+      }).catch(() => setAudio(prev));
+    },
+    [audio],
+  );
+
+  const saveOutput = useCallback(
+    (patch: Partial<OutputPrefs>) => {
+      const prev = output;
+      const base: OutputPrefs = output ?? {
+        paste_method: "clipboard",
+        auto_submit: false,
+        auto_submit_key: "enter",
+        translate_to_english: false,
+        translate_to: "en",
+        translate_from: "auto",
+        translate_style: "neutral",
+        dictation_language: "auto",
+        allow_remote_translate_fallback: false,
+        paste_delay_ms: 0,
+        paste_delay_after_ms: 800,
+        clipboard_handling: "restore",
+        terminal_direct: true,
+        streaming_dictation: false,
+      };
+      const next = { ...base, ...patch };
+      setOutput(next);
+      invoke("set_output_prefs", next).catch(() => setOutput(prev));
+    },
+    [output],
+  );
+
+  const saveWriting = useCallback(
+    (patch: Partial<WritingPrefs>) => {
+      const prev = writing;
+      const base: WritingPrefs = writing ?? {
+        custom_words: [],
+        remove_fillers: true,
+        custom_filler_words: [],
+        word_correction_threshold: 0.18,
+        long_form_chunking: true,
+        chunk_overlap_secs: 1,
+        trailing_space: false,
+        auto_route: false,
+        island_position: "bottom",
+        island_margin_px: 52,
+        voice_commands: true,
+        assistant_voice_commands: true,
+        post_transcript_hook: "",
+        post_transcript_hook_timeout_ms: 5000,
+      };
+      const next = { ...base, ...patch };
+      setWriting(next);
+      invoke("set_writing_prefs", next).catch(() => setWriting(prev));
+    },
+    [writing],
+  );
+
+  const saveAppBehavior = useCallback(
+    (patch: Partial<AppBehaviorPrefs>) => {
+      const prev = appBehavior;
+      const base: AppBehaviorPrefs = appBehavior ?? {
+        show_tray_icon: true,
+        start_hidden: true,
+        log_level: "info",
+        status_file: "auto",
+        experimental_enabled: false,
+        lazy_stream_close: true,
+        stream_preview: false,
+        update_checks_enabled: true,
+        show_whats_new_on_update: true,
+      };
+      const next = { ...base, ...patch };
+      setAppBehavior(next);
+      invoke("set_app_behavior", next)
+        .then(() => {
+          if (patch.status_file !== undefined) setStatusFileError("");
+        })
+        .catch((e) => {
+          if (patch.status_file !== undefined) setStatusFileError(String(e));
+          setAppBehavior(prev);
+        });
+    },
+    [appBehavior],
+  );
+
+  const saveAppModes = useCallback((next: AppMode[]) => {
+    setAppModes(next);
+    invoke("set_app_modes", { modes: next }).catch(() => {});
+  }, []);
+
+  const saveSnippets = useCallback((next: Snippet[]) => {
+    setSnippets(next);
+    invoke("set_snippets", { snippets: next }).catch(() => {});
+  }, []);
+
+  const savePostprocess = useCallback(
+    (patch: Partial<PostprocessPrefs>) => {
+      const prev = postprocess;
+      const base: PostprocessPrefs = postprocess ?? {
+        enabled: false,
+        provider: "custom",
+        url: "http://127.0.0.1:11434/v1/chat/completions",
+        model: "qwen2.5:3b-instruct",
+        style: "clean",
+        profiles: [],
+        prompts: [],
+        api_key: "",
+        has_api_key: false,
+        fallback_enabled: false,
+        fallback_provider: "openai",
+        fallback_url: "",
+        fallback_model: "",
+        fallback_has_api_key: false,
+      };
+      const next = { ...base, ...patch };
+      setPostprocess(next);
+      const { has_api_key: _hasKey, ...payload } = next;
+      invoke("set_postprocess_prefs", payload).catch(() => setPostprocess(prev));
+    },
+    [postprocess],
+  );
+
+  const saveHistoryPrefs = useCallback(
+    (patch: Partial<HistoryPrefs>) => {
+      const prev = historyPrefs;
+      const base: HistoryPrefs = historyPrefs ?? { history_limit: null, retention_days: null };
+      const next = { ...base, ...patch };
+      setHistoryPrefs(next);
+      invoke("set_history_prefs", next).catch(() => setHistoryPrefs(prev));
+    },
+    [historyPrefs],
+  );
+
+  const toggleAutostart = useCallback(() => {
+    invoke("autostart_set", { enable: !autostart })
+      .then(() => setAutostart(!autostart))
+      .catch(() => {});
+  }, [autostart]);
+
+  const pickAudioFile = useCallback(async () => {
+    try {
+      const path = await open({
+        multiple: false,
+        filters: [{ name: "Audio", extensions: ["wav", "mp3", "m4a", "flac", "ogg"] }],
+      });
+      if (typeof path !== "string") return;
+      setFileBusy(true);
+      setError("");
+      const entry = await invoke<HistoryEntry>("transcribe_file", { path });
+      setTranscript(entry.text);
+      refreshHistory();
+      onFileTranscribed?.(entry);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setFileBusy(false);
+    }
+  }, [onFileTranscribed, refreshHistory]);
+
+  const dismissNotice = useCallback(() => {
+    if (!notice) return;
+    invoke("set_onboarding_done", { version: notice.version }).catch(() => {});
+    setNotice(null);
+  }, [notice]);
+
+  const installAvailableUpdate = useCallback(async () => {
+    setUpdateInstalling(true);
+    setUpdateError("");
+    try {
+      await invoke("install_available_update");
+    } catch (e) {
+      setUpdateInstalling(false);
+      setUpdateError(String(e));
+    }
+  }, []);
+
+  const activeModel = models.find((m) => m.active) ?? null;
+  const phase = fileBusy
+    ? t("status.files")
+    : recording
+      ? t("status.recording")
+      : transcribing
+        ? t("status.transcribing")
+        : t("status.ready");
+
+  return {
+    t,
+    i18n,
+    theme,
+    setTheme,
+    recording,
+    transcribing,
+    fileBusy,
+    phase,
+    transcript,
+    error,
+    statusFileError,
+    setError,
+    level,
+    mics,
+    audio,
+    saveAudio,
+    hotkey,
+    saveHotkey,
+    autostart,
+    toggleAutostart,
+    output,
+    saveOutput,
+    writing,
+    saveWriting,
+    appModes,
+    saveAppModes,
+    snippets,
+    saveSnippets,
+    postprocess,
+    savePostprocess,
+    models,
+    activeModel,
+    refreshModels,
+    history,
+    refreshHistory,
+    historyPrefs,
+    saveHistoryPrefs,
+    diagnostics,
+    refreshDiagnostics,
+    silentUpdate,
+    setSilentUpdate,
+    appBehavior,
+    saveAppBehavior,
+    notice,
+    dismissNotice,
+    version,
+    availableUpdate,
+    updateInstalling,
+    updateError,
+    installAvailableUpdate,
+    pickAudioFile,
+  };
+}

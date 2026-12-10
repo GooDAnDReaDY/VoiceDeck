@@ -1,0 +1,28 @@
+# Node / frontend
+node_modules/
+dist/
+*.local
+
+# Rust / Tauri
+/target/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# .NET plugin build output
+integrations/powertoys/**/bin/
+integrations/powertoys/**/obj/
+
+# Workflow artifacts (server-side only, never published)
+.worktrees/
+.planning/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Internal wiki (owner decision 03.12: keep out of the repo)
+openwiki/
+
+# Built installers
+src-tauri/installer/*.exe
+src-tauri/installer/*.sig

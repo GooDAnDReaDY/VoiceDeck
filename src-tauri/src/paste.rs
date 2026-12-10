@@ -1,0 +1,1386 @@
+//! Paste engine (#9): clipboard snapshot/restore, privacy formats that keep
+//! dictation out of Win+V and cloud clipboard, elevated-window detection,
+//! and a Unicode typing fallback. Auto-runs after each transcription.
+//!
+//! Reliable path: the transcript is published as a delayed-render promise and
+//! restored after the target reads it (WM_RENDERFORMAT read receipt); the
+//! fixed-delay snapshot path remains as a fallback.
+
+/// Outcome of a synthetic injection, used to keep history/overlay honest.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum TypeOutcome {
+    Full,
+    Partial,
+    Failed,
+}
+
+/// `restore` (default) snapshots and restores the clipboard; `leave` keeps
+/// the transcript on it (#143).
+pub(crate) fn restore_clipboard_for(handling: &str) -> bool {
+    handling != "leave"
+}
+
+/// Typing paths must not inject control characters: a newline presses Enter
+/// in terminals and chat apps, ESC hijacks shells. Windows and Linux typing
+/// sinks share this normalization.
+pub(crate) fn flatten_control_chars(text: &str) -> String {
+    text.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Clipboard paths keep line structure, but C0/C1 control characters must
+/// not reach CF_UNICODETEXT or a clipboard target: NUL truncates, ESC can be
+/// interpreted by terminals that accept pasted text.
+pub(crate) fn sanitize_clipboard_text(text: &str) -> String {
+    text.chars()
+        .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\r' | '\t'))
+        .collect()
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::{flatten_control_chars, sanitize_clipboard_text};
+    use std::sync::{mpsc::Sender, Arc, Mutex, Once};
+    use std::time::{Duration, Instant};
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{
+        SetLastError, ERROR_SUCCESS, HANDLE, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
+    };
+    use windows::Win32::Security::TOKEN_QUERY;
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
+        GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+        RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+        VIRTUAL_KEY, VK_CONTROL, VK_V,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
+        GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, KillTimer, PostQuitMessage,
+        RegisterClassW, SetTimer, SetWindowLongPtrW, GWLP_USERDATA, HWND_MESSAGE, MSG,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WM_DESTROYCLIPBOARD, WM_RENDERALLFORMATS, WM_RENDERFORMAT,
+        WM_TIMER, WNDCLASSW,
+    };
+
+    const CF_UNICODETEXT: u32 = 13;
+    const CF_BITMAP: u32 = 2;
+    const CF_DIB: u32 = 8;
+    const CF_HDROP: u32 = 15;
+
+    fn foreground_elevated() -> bool {
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 {
+                return false;
+            }
+            let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return true; // cannot even query: treat as elevated
+            };
+            // PROCESS_QUERY_LIMITED_INFORMATION succeeds across the integrity
+            // boundary, so opening the process proves nothing. Opening the
+            // process token fails for elevated processes: that is the signal.
+            let mut token = HANDLE::default();
+            let elevated = OpenProcessToken(handle, TOKEN_QUERY, &mut token).is_err();
+            let _ = windows::Win32::Foundation::CloseHandle(handle);
+            elevated
+        }
+    }
+
+    fn clipboard_has_non_text() -> bool {
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return false;
+            }
+            let mut fmt = 0u32;
+            loop {
+                fmt = EnumClipboardFormats(fmt);
+                if fmt == 0 {
+                    break;
+                }
+                if fmt == CF_BITMAP || fmt == CF_DIB || fmt == CF_HDROP {
+                    let _ = CloseClipboard();
+                    return true;
+                }
+            }
+            let _ = CloseClipboard();
+            false
+        }
+    }
+
+    fn clipboard_get_text() -> Option<String> {
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return None;
+            }
+            let mut out = None;
+            if IsClipboardFormatAvailable(CF_UNICODETEXT).is_ok() {
+                if let Ok(handle) = GetClipboardData(CF_UNICODETEXT) {
+                    let h = HGLOBAL(handle.0);
+                    let ptr = GlobalLock(h) as *const u16;
+                    if !ptr.is_null() {
+                        // Clipboard data is owned by another process and is
+                        // not guaranteed to be NUL-terminated. Bound the scan
+                        // by the HGLOBAL size instead of reading past it.
+                        let max_units = (GlobalSize(h) / std::mem::size_of::<u16>()) as usize;
+                        let mut len = 0usize;
+                        while len < max_units && *ptr.add(len) != 0 {
+                            len += 1;
+                        }
+                        let slice = std::slice::from_raw_parts(ptr, len);
+                        out = Some(String::from_utf16_lossy(slice));
+                        let _ = GlobalUnlock(h);
+                    }
+                }
+            }
+            let _ = CloseClipboard();
+            out
+        }
+    }
+
+    fn clipboard_set_handle(fmt: u32, bytes: &[u8]) -> bool {
+        unsafe {
+            let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).unwrap_or_default();
+            if h.is_invalid() {
+                return false;
+            }
+            let ptr = GlobalLock(h) as *mut u8;
+            if ptr.is_null() {
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+            let _ = GlobalUnlock(h);
+            if SetClipboardData(fmt, Some(HANDLE(h.0))).is_err() {
+                return false;
+            }
+            // Ownership transferred to the clipboard.
+            true
+        }
+    }
+
+    /// Put text on the clipboard with privacy markers. Replaces all content.
+    fn clipboard_set_private_text(text: &str) -> bool {
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return false;
+            }
+            if EmptyClipboard().is_err() {
+                let _ = CloseClipboard();
+                return false;
+            }
+            let mut utf16: Vec<u16> = text.encode_utf16().collect();
+            utf16.push(0);
+            let bytes: Vec<u8> = utf16.iter().flat_map(|u| u.to_le_bytes()).collect();
+            let ok = clipboard_set_handle(CF_UNICODETEXT, &bytes);
+            // Privacy: keep dictation out of clipboard history / cloud sync.
+            for name in [
+                "ExcludeClipboardContentFromMonitorProcessing",
+                "CanIncludeInClipboardHistory",
+                "CanUploadToCloudClipboard",
+            ] {
+                let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+                let fmt = RegisterClipboardFormatW(windows::core::PCWSTR(wide.as_ptr()));
+                if fmt != 0 {
+                    clipboard_set_handle(fmt, &0u32.to_le_bytes());
+                }
+            }
+            let _ = CloseClipboard();
+            ok
+        }
+    }
+
+    /// Copy-only path used by tray quick actions (no paste, no restore dance).
+    pub fn copy_text(text: &str) -> Result<(), String> {
+        if clipboard_set_private_text(text) {
+            Ok(())
+        } else {
+            Err("clipboard: could not copy text".into())
+        }
+    }
+
+    fn key_input(vk: VIRTUAL_KEY, up: bool) -> INPUT {
+        let mut input = INPUT::default();
+        input.r#type = INPUT_KEYBOARD;
+        input.Anonymous.ki = KEYBDINPUT {
+            wVk: vk,
+            dwFlags: if up {
+                KEYEVENTF_KEYUP
+            } else {
+                Default::default()
+            },
+            ..Default::default()
+        };
+        input
+    }
+
+    fn send_ctrl_v() -> bool {
+        let inputs = [
+            key_input(VK_CONTROL, false),
+            key_input(VK_V, false),
+            key_input(VK_V, true),
+            key_input(VK_CONTROL, true),
+        ];
+        let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        sent as usize == inputs.len()
+    }
+
+    /// Handy's send_return_key: Enter or Ctrl+Enter.
+    fn send_submit(key: &str) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+        let with_ctrl = key == "ctrl_enter";
+        let mut inputs: Vec<INPUT> = Vec::new();
+        if with_ctrl {
+            inputs.push(key_input(VK_CONTROL, false));
+        }
+        inputs.push(key_input(VK_RETURN, false));
+        inputs.push(key_input(VK_RETURN, true));
+        if with_ctrl {
+            inputs.push(key_input(VK_CONTROL, true));
+        }
+        unsafe {
+            SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+
+    /// Type text as Unicode code units - layout independent, works where
+    /// clipboard paste is blocked.
+    pub(super) fn type_unicode(text: &str, delay_ms: u64) {
+        for unit in text.encode_utf16() {
+            let mut inputs: Vec<INPUT> = Vec::with_capacity(2);
+            for up in [false, true] {
+                let mut input = INPUT::default();
+                input.r#type = INPUT_KEYBOARD;
+                input.Anonymous.ki = KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0),
+                    wScan: unit,
+                    dwFlags: if up {
+                        KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+                    } else {
+                        KEYEVENTF_UNICODE
+                    },
+                    ..Default::default()
+                };
+                inputs.push(input);
+            }
+            unsafe {
+                SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+            }
+            if delay_ms > 0 {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+            }
+        }
+    }
+
+    /// Type one character at a time with a short pause. A single SendInput
+    /// burst makes Chromium/Electron-based targets drop part of the text, so
+    /// streaming insertion must stay near human typing speed.
+    pub(super) fn type_unicode_batch(text: &str) -> (super::TypeOutcome, usize) {
+        const CHAR_DELAY_MS: u64 = 12;
+        let total = text.chars().count();
+        if total == 0 {
+            return (super::TypeOutcome::Failed, 0);
+        }
+        let mut typed = 0usize;
+        for ch in text.chars() {
+            let mut buf = [0u16; 2];
+            let encoded = ch.encode_utf16(&mut buf);
+            let mut inputs: Vec<INPUT> = Vec::with_capacity(encoded.len() * 2);
+            for &unit in encoded.iter() {
+                for up in [false, true] {
+                    let mut input = INPUT::default();
+                    input.r#type = INPUT_KEYBOARD;
+                    input.Anonymous.ki = KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0),
+                        wScan: unit,
+                        dwFlags: if up {
+                            KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+                        } else {
+                            KEYEVENTF_UNICODE
+                        },
+                        ..Default::default()
+                    };
+                    inputs.push(input);
+                }
+            }
+            let expected = inputs.len();
+            let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) as usize };
+            if sent != expected {
+                // Release any key that was pressed without its key-up.
+                let mut releases: Vec<INPUT> = Vec::with_capacity(encoded.len());
+                for &unit in encoded.iter() {
+                    let mut input = INPUT::default();
+                    input.r#type = INPUT_KEYBOARD;
+                    input.Anonymous.ki = KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0),
+                        wScan: unit,
+                        dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                        ..Default::default()
+                    };
+                    releases.push(input);
+                }
+                unsafe {
+                    SendInput(&releases, std::mem::size_of::<INPUT>() as i32);
+                }
+                let outcome = if typed == 0 {
+                    super::TypeOutcome::Failed
+                } else {
+                    super::TypeOutcome::Partial
+                };
+                return (outcome, typed);
+            }
+            typed += 1;
+            if typed < total {
+                std::thread::sleep(Duration::from_millis(CHAR_DELAY_MS));
+            }
+        }
+        (super::TypeOutcome::Full, typed)
+    }
+
+    // ---- Reliable paste: delayed rendering + read receipts -----------------
+    //
+    // The transcript is published as a delayed-render promise: Windows sends
+    // WM_RENDERFORMAT when a consumer actually reads the clipboard. That read
+    // is the receipt; auto-submit waits for it, and the previous clipboard is
+    // restored only after reads go quiet, guarded by the sequence number.
+
+    const RELIABLE_CLASS: PCWSTR = w!("VoiceDeckPasteTxWindow");
+    const RELIABLE_TIMER_ID: usize = 1;
+    const RELIABLE_TIMER_MS: u32 = 25;
+    const QUIET_PERIOD_MS: u64 = 200;
+    const RESTORE_TIMEOUT_MS: u64 = 8_000;
+    const FAILED_INJECTION_TIMEOUT_MS: u64 = 500;
+
+    struct TxState {
+        published_at: Instant,
+        injected_at: Option<Instant>,
+        injection_failed: bool,
+        receipts: Vec<Instant>,
+        ownership_lost: bool,
+        auto_submit_sent: bool,
+        finished: bool,
+    }
+
+    impl TxState {
+        fn new() -> Self {
+            Self {
+                published_at: Instant::now(),
+                injected_at: None,
+                injection_failed: false,
+                receipts: Vec::new(),
+                ownership_lost: false,
+                auto_submit_sent: false,
+                finished: false,
+            }
+        }
+
+        fn last_receipt_after_injection(&self) -> Option<Instant> {
+            let injected = self.injected_at?;
+            self.receipts.iter().copied().rev().find(|t| *t >= injected)
+        }
+
+        fn any_receipt_after_injection(&self) -> bool {
+            self.last_receipt_after_injection().is_some()
+        }
+    }
+
+    struct ReliableTx {
+        state: Mutex<TxState>,
+        text: String,
+        saved: Mutex<Option<String>>,
+        sequence: Mutex<u32>,
+        submit: Option<String>,
+        restore: bool,
+    }
+
+    unsafe fn render_transcript(tx: &ReliableTx) {
+        let mut utf16: Vec<u16> = tx.text.encode_utf16().collect();
+        utf16.push(0);
+        let bytes: Vec<u8> = utf16.iter().flat_map(|u| u.to_le_bytes()).collect();
+        if clipboard_set_handle(CF_UNICODETEXT, &bytes) {
+            // Realizing the delayed render may bump the sequence number; keep
+            // the ownership guard aligned with our own write.
+            if let Ok(mut slot) = tx.sequence.lock() {
+                *slot = GetClipboardSequenceNumber();
+            }
+        } else {
+            log::warn!("reliable paste: could not render the transcript");
+        }
+    }
+
+    unsafe extern "system" fn reliable_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const ReliableTx;
+        if !ptr.is_null() {
+            let tx = &*ptr;
+            match msg {
+                WM_RENDERFORMAT => {
+                    if let Ok(mut st) = tx.state.lock() {
+                        st.receipts.push(Instant::now());
+                    }
+                    if wparam.0 as u32 == CF_UNICODETEXT {
+                        render_transcript(tx);
+                    }
+                    return LRESULT(0);
+                }
+                WM_RENDERALLFORMATS => {
+                    // Not a consumer read: only render if we still own the board.
+                    if OpenClipboard(Some(hwnd)).is_ok() {
+                        if GetClipboardOwner().map(|o| o == hwnd).unwrap_or(false) {
+                            render_transcript(tx);
+                        }
+                        let _ = CloseClipboard();
+                    }
+                    return LRESULT(0);
+                }
+                WM_DESTROYCLIPBOARD => {
+                    if let Ok(mut st) = tx.state.lock() {
+                        st.ownership_lost = true;
+                    }
+                    return LRESULT(0);
+                }
+                WM_TIMER => {
+                    on_timer(hwnd, tx);
+                    return LRESULT(0);
+                }
+                _ => {}
+            }
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    fn on_timer(_hwnd: HWND, tx: &ReliableTx) {
+        let now = Instant::now();
+        let (receipt, ownership_lost, finish) = {
+            let Ok(mut st) = tx.state.lock() else { return };
+            if st.finished {
+                return;
+            }
+            let receipt = st.any_receipt_after_injection();
+            let quiet = st
+                .last_receipt_after_injection()
+                .map(|t| now.duration_since(t).as_millis() as u64 >= QUIET_PERIOD_MS)
+                .unwrap_or(false);
+            let deadline = if st.injection_failed {
+                FAILED_INJECTION_TIMEOUT_MS
+            } else {
+                RESTORE_TIMEOUT_MS
+            };
+            let timed_out = now.duration_since(st.published_at).as_millis() as u64 >= deadline;
+            let finish = st.ownership_lost || quiet || timed_out;
+            if finish {
+                st.finished = true;
+            }
+            (receipt, st.ownership_lost, finish)
+        };
+        if !finish {
+            return;
+        }
+        if ownership_lost {
+            log::info!("reliable paste: clipboard ownership lost; leaving it");
+        } else if receipt {
+            log::info!("reliable paste: reads went quiet; settling");
+        } else {
+            log::info!("reliable paste: no read before timeout; restoring");
+        }
+
+        // Press Enter only when the target demonstrably read the transcript.
+        if let Some(key) = tx.submit.clone() {
+            let should_submit = tx
+                .state
+                .lock()
+                .map(|mut st| {
+                    let ok = receipt && !st.auto_submit_sent;
+                    if ok {
+                        st.auto_submit_sent = true;
+                    }
+                    ok
+                })
+                .unwrap_or(false);
+            if should_submit {
+                send_submit(&key);
+                log::info!("reliable paste: submit key '{key}' sent after receipt");
+            }
+        }
+
+        if !tx.restore {
+            // DontModify: leave the transcript on the clipboard as real data
+            // before the delayed-render owner window goes away (#143).
+            let _ = clipboard_set_private_text(&tx.text);
+            log::info!("reliable paste: clipboard left with transcript");
+        } else {
+            let sequence = tx.sequence.lock().map(|s| *s).unwrap_or(0);
+            let still_ours = !ownership_lost && unsafe { GetClipboardSequenceNumber() } == sequence;
+            if still_ours {
+                let saved = tx.saved.lock().ok().and_then(|s| s.clone());
+                match saved {
+                    Some(prev) => {
+                        let _ = clipboard_set_private_text(&prev);
+                        log::info!("reliable paste: restored previous clipboard");
+                    }
+                    None => unsafe {
+                        if OpenClipboard(None).is_ok() {
+                            let _ = EmptyClipboard();
+                            let _ = CloseClipboard();
+                        }
+                    },
+                }
+            } else {
+                log::info!("reliable paste: clipboard changed externally; skipping restore");
+            }
+        }
+        unsafe {
+            PostQuitMessage(0);
+        }
+    }
+
+    unsafe fn publish_reliable(hwnd: HWND) -> Result<u32, String> {
+        OpenClipboard(Some(hwnd)).map_err(|e| format!("OpenClipboard: {e}"))?;
+        let mut result: Result<(), String> = Ok(());
+        if let Err(e) = EmptyClipboard() {
+            result = Err(format!("EmptyClipboard: {e}"));
+        }
+        if result.is_ok() {
+            for (name, value) in [
+                ("ExcludeClipboardContentFromMonitorProcessing", 1u32),
+                ("CanIncludeInClipboardHistory", 0u32),
+                ("CanUploadToCloudClipboard", 0u32),
+            ] {
+                let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+                let fmt = RegisterClipboardFormatW(PCWSTR(wide.as_ptr()));
+                if fmt != 0 {
+                    clipboard_set_handle(fmt, &value.to_le_bytes());
+                }
+            }
+            // NULL handle = delayed rendering: the data is requested only when
+            // a consumer reads it, which is exactly the read receipt.
+            SetLastError(ERROR_SUCCESS);
+            if let Err(e) = SetClipboardData(CF_UNICODETEXT, None) {
+                if e.code().is_err() {
+                    result = Err(format!("SetClipboardData: {e}"));
+                }
+            }
+        }
+        let closed = CloseClipboard();
+        result?;
+        closed.map_err(|e| format!("CloseClipboard: {e}"))?;
+        Ok(GetClipboardSequenceNumber())
+    }
+
+    unsafe fn destroy_reliable_window(hwnd: HWND) {
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const ReliableTx;
+        let _ = DestroyWindow(hwnd);
+        if !ptr.is_null() {
+            drop(Arc::from_raw(ptr));
+        }
+    }
+
+    fn ensure_reliable_class(hinstance: HINSTANCE) {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| unsafe {
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(reliable_wnd_proc),
+                hInstance: hinstance,
+                lpszClassName: RELIABLE_CLASS,
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+        });
+    }
+
+    fn pump_reliable(tx: Arc<ReliableTx>, ready: Sender<Result<(), String>>) {
+        unsafe {
+            let hinstance = match GetModuleHandleW(PCWSTR::null()) {
+                Ok(h) => HINSTANCE(h.0),
+                Err(e) => {
+                    let _ = ready.send(Err(format!("GetModuleHandleW: {e}")));
+                    return;
+                }
+            };
+            ensure_reliable_class(hinstance);
+            let hwnd = match CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                RELIABLE_CLASS,
+                w!("VoiceDeckPasteTx"),
+                WINDOW_STYLE::default(),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                Some(hinstance),
+                None,
+            ) {
+                Ok(hwnd) => hwnd,
+                Err(e) => {
+                    let _ = ready.send(Err(format!("CreateWindowExW: {e}")));
+                    return;
+                }
+            };
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, Arc::into_raw(tx.clone()) as isize);
+
+            if let Ok(mut saved) = tx.saved.lock() {
+                *saved = clipboard_get_text();
+            }
+            match publish_reliable(hwnd) {
+                Ok(sequence) => {
+                    if let Ok(mut slot) = tx.sequence.lock() {
+                        *slot = sequence;
+                    }
+                    if let Ok(mut st) = tx.state.lock() {
+                        st.published_at = Instant::now();
+                    }
+                    let _ = SetTimer(Some(hwnd), RELIABLE_TIMER_ID, RELIABLE_TIMER_MS, None);
+                    let _ = ready.send(Ok(()));
+                }
+                Err(e) => {
+                    if let Ok(saved) = tx.saved.lock() {
+                        if let Some(prev) = saved.as_deref() {
+                            let _ = clipboard_set_private_text(prev);
+                        }
+                    }
+                    destroy_reliable_window(hwnd);
+                    let _ = ready.send(Err(e));
+                    return;
+                }
+            }
+
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                let _ = DispatchMessageW(&msg);
+            }
+            let _ = KillTimer(Some(hwnd), RELIABLE_TIMER_ID);
+            destroy_reliable_window(hwnd);
+        }
+    }
+
+    fn paste_via_clipboard_reliable(
+        text: &str,
+        submit: Option<&str>,
+        paste_delay_ms: u64,
+        restore: bool,
+    ) -> Result<(), String> {
+        let tx = Arc::new(ReliableTx {
+            state: Mutex::new(TxState::new()),
+            text: text.to_string(),
+            saved: Mutex::new(None),
+            sequence: Mutex::new(0),
+            submit: submit.map(str::to_string),
+            restore,
+        });
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let pump_tx = Arc::clone(&tx);
+        std::thread::spawn(move || pump_reliable(pump_tx, ready_tx));
+        match ready_rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(e),
+            Err(_) => return Err("reliable paste: publish timed out".into()),
+        }
+        log::info!("paste: transcript published as delayed render");
+        if paste_delay_ms > 0 {
+            std::thread::sleep(Duration::from_millis(paste_delay_ms));
+        }
+        if let Ok(mut st) = tx.state.lock() {
+            st.injected_at = Some(Instant::now());
+        }
+        if !send_ctrl_v() {
+            if let Ok(mut st) = tx.state.lock() {
+                st.injection_failed = true;
+            }
+            log::warn!("paste: SendInput failed; clipboard restores in 500ms");
+        }
+        Ok(())
+    }
+
+    pub fn paste_text(
+        text: &str,
+        method: &str,
+        submit: Option<&str>,
+        paste_delay_ms: u64,
+        paste_delay_after_ms: u64,
+        restore_clipboard: bool,
+        terminal_direct: bool,
+    ) -> Result<(), String> {
+        if text.trim().is_empty() {
+            return Err("nothing to paste".into());
+        }
+        if method == "none" {
+            return Ok(());
+        }
+        if foreground_elevated() {
+            return Err("Целевое окно запущено от администратора: вставка недоступна".into());
+        }
+        let typed = flatten_control_chars(text);
+        if method == "direct" {
+            type_unicode(&typed, 6);
+            if let Some(key) = submit {
+                std::thread::sleep(Duration::from_millis(50));
+                send_submit(key);
+            }
+            return Ok(());
+        }
+        // Terminals reject or mangle synthetic clipboard paste in some hosts;
+        // typing is the reliable path there.
+        if method != "direct" && terminal_direct {
+            let (exe, _) = crate::app_modes::foreground_app();
+            let exe = exe.to_lowercase();
+            let is_terminal = [
+                "windowsterminal",
+                "windows terminal",
+                "conhost",
+                "cmd.exe",
+                "powershell",
+                "pwsh",
+                "openconsole",
+                "mintty",
+                "alacritty",
+                "wezterm",
+            ]
+            .iter()
+            .any(|n| exe.contains(n));
+            if is_terminal {
+                type_unicode(&typed, 2);
+                if let Some(key) = submit {
+                    std::thread::sleep(Duration::from_millis(50));
+                    send_submit(key);
+                }
+                return Ok(());
+            }
+        }
+        // Restore mode: a non-text clipboard (images, files) cannot be
+        // snapshotted, so typing keeps it intact. Leave mode may replace it.
+        if restore_clipboard && clipboard_has_non_text() {
+            type_unicode(&typed, 0);
+            return Ok(());
+        }
+        // Reliable path: delayed rendering + read receipt; auto-submit waits
+        // until the target actually reads the transcript. The clipboard must
+        // never carry control characters (hook output is untrusted text).
+        let clip = sanitize_clipboard_text(text);
+        match paste_via_clipboard_reliable(&clip, submit, paste_delay_ms, restore_clipboard) {
+            Ok(()) => return Ok(()),
+            Err(e) => log::warn!("paste: reliable path failed ({e}); falling back"),
+        }
+        let saved = if restore_clipboard {
+            clipboard_get_text()
+        } else {
+            None
+        };
+        if !clipboard_set_private_text(&clip) {
+            type_unicode(&typed, 0);
+            return Ok(());
+        }
+        let our_seq = unsafe { GetClipboardSequenceNumber() };
+        let delay = paste_delay_ms.max(60);
+        std::thread::sleep(Duration::from_millis(delay));
+        let _ = send_ctrl_v();
+        // Give slow apps (browsers, Electron) time to consume the paste,
+        // then restore only if nobody else touched the clipboard since.
+        std::thread::sleep(Duration::from_millis(paste_delay_after_ms.max(50)));
+        if restore_clipboard {
+            let current_seq = unsafe { GetClipboardSequenceNumber() };
+            if current_seq == our_seq {
+                if let Some(prev) = saved {
+                    let _ = clipboard_set_private_text(&prev);
+                }
+            } else {
+                log::info!("paste: clipboard changed by target app; skipping restore");
+            }
+        }
+        // Handy order: paste -> restore -> 50ms -> submit key.
+        if let Some(key) = submit {
+            std::thread::sleep(Duration::from_millis(50));
+            send_submit(key);
+            log::info!("paste: submit key '{key}' sent");
+        }
+        Ok(())
+    }
+}
+
+/// Linux input backend (#85): clipboard through wl-clipboard/xclip/xsel and
+/// synthetic input through wtype/xdotool/dotool. Wayland is preferred when a
+/// Wayland session is detected; XWayland falls back to the X11 tools.
+#[cfg(target_os = "linux")]
+mod linux_imp {
+    use super::TypeOutcome;
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    fn in_path(name: &str) -> Option<PathBuf> {
+        let path = std::env::var_os("PATH")?;
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(name))
+            .find(|p| p.is_file())
+    }
+
+    fn wayland_session() -> bool {
+        std::env::var("XDG_SESSION_TYPE")
+            .map(|v| v.eq_ignore_ascii_case("wayland"))
+            .unwrap_or(false)
+            || std::env::var_os("WAYLAND_DISPLAY").is_some()
+    }
+
+    fn x11_session() -> bool {
+        std::env::var_os("DISPLAY").is_some()
+    }
+
+    #[derive(Clone, Copy)]
+    enum Clipboard {
+        Wl,
+        Xclip,
+        Xsel,
+    }
+
+    fn clipboard_backend() -> Option<Clipboard> {
+        let wl = in_path("wl-copy").is_some();
+        let xclip = in_path("xclip").is_some();
+        let xsel = in_path("xsel").is_some();
+        if wayland_session() && wl {
+            return Some(Clipboard::Wl);
+        }
+        if x11_session() && xclip {
+            return Some(Clipboard::Xclip);
+        }
+        if x11_session() && xsel {
+            return Some(Clipboard::Xsel);
+        }
+        if wl {
+            Some(Clipboard::Wl)
+        } else if xclip {
+            Some(Clipboard::Xclip)
+        } else if xsel {
+            Some(Clipboard::Xsel)
+        } else {
+            None
+        }
+    }
+
+    fn set_clipboard(text: &str) -> Result<(), String> {
+        let (program, args): (&str, &[&str]) =
+            match clipboard_backend() {
+                Some(Clipboard::Wl) => ("wl-copy", &["--type", "text/plain;charset=utf-8"]),
+                Some(Clipboard::Xclip) => ("xclip", &["-selection", "clipboard", "-in"]),
+                Some(Clipboard::Xsel) => ("xsel", &["--clipboard", "--input"]),
+                None => return Err(
+                    "no clipboard tool found: install wl-clipboard (Wayland) or xclip/xsel (X11)"
+                        .into(),
+                ),
+            };
+        // Clipboard owners (xclip, wl-copy) fork a daemon that inherits the
+        // parent's pipes and keeps the selection alive. Capturing stderr and
+        // calling wait_with_output would therefore never see EOF; wait only
+        // for the short-lived parent and discard the daemon's output.
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("{program}: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|e| format!("{program} stdin: {e}"))?;
+        }
+        let status = child.wait().map_err(|e| format!("{program} wait: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{program} failed with {status}"))
+        }
+    }
+
+    /// True when the clipboard advertises images/files/application payloads.
+    fn clipboard_has_non_text() -> bool {
+        let output = match clipboard_backend() {
+            Some(Clipboard::Wl) => Command::new("wl-paste").arg("--list-types").output().ok(),
+            Some(Clipboard::Xclip) => Command::new("xclip")
+                .args(["-selection", "clipboard", "-t", "TARGETS", "-o"])
+                .output()
+                .ok(),
+            _ => None,
+        };
+        let Some(output) = output else { return false };
+        if !output.status.success() {
+            return false;
+        }
+        let targets = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
+        targets.lines().any(|line| {
+            let line = line.trim();
+            line.starts_with("image/")
+                || line.starts_with("text/uri-list")
+                || line.starts_with("application/")
+        })
+    }
+
+    fn get_clipboard() -> Option<String> {
+        let output = match clipboard_backend()? {
+            Clipboard::Wl => Command::new("wl-paste").arg("--no-newline").output().ok()?,
+            Clipboard::Xclip => Command::new("xclip")
+                .args(["-selection", "clipboard", "-out"])
+                .output()
+                .ok()?,
+            Clipboard::Xsel => Command::new("xsel")
+                .args(["--clipboard", "--output"])
+                .output()
+                .ok()?,
+        };
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn keysym(key: &str) -> &str {
+        match key {
+            "enter" | "return" => "Return",
+            "tab" => "Tab",
+            "esc" | "escape" => "Escape",
+            "space" => "space",
+            other => other,
+        }
+    }
+
+    fn send_keys(combo: &str) -> Result<(), String> {
+        let combo: String = combo
+            .trim()
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '_' | '-'))
+            .collect();
+        if combo.is_empty() {
+            return Ok(());
+        }
+        let parts: Vec<&str> = combo.split('+').filter(|p| !p.is_empty()).collect();
+        let Some((key, modifiers)) = parts.split_last() else {
+            return Ok(());
+        };
+        if let Some(wtype) = in_path("wtype") {
+            let mut cmd = Command::new(wtype);
+            for modifier in modifiers {
+                cmd.args(["-M", modifier]);
+            }
+            // Named keys (Return, Tab, Escape) must be pressed as keys, not
+            // typed as literal text.
+            cmd.args(["-P", keysym(key), "-p", keysym(key)]);
+            for modifier in modifiers.iter().rev() {
+                cmd.args(["-m", modifier]);
+            }
+            let output = cmd.output().map_err(|e| format!("wtype: {e}"))?;
+            if output.status.success() {
+                return Ok(());
+            }
+            log::warn!(
+                "paste: wtype failed for {combo}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        if let Some(xdotool) = in_path("xdotool") {
+            let combo = format!(
+                "{}{}",
+                modifiers
+                    .iter()
+                    .map(|m| format!("{m}+"))
+                    .collect::<String>(),
+                keysym(key)
+            );
+            let output = Command::new(xdotool)
+                .args(["key", "--clearmodifiers", &combo])
+                .output()
+                .map_err(|e| format!("xdotool: {e}"))?;
+            if output.status.success() {
+                return Ok(());
+            }
+            log::warn!(
+                "paste: xdotool failed for {combo}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        if let Some(dotool) = in_path("dotool") {
+            let mut child = Command::new(dotool)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("dotool: {e}"))?;
+            if let Some(mut stdin) = child.stdin.take() {
+                writeln!(stdin, "key {combo}").map_err(|e| format!("dotool stdin: {e}"))?;
+            }
+            let output = child
+                .wait_with_output()
+                .map_err(|e| format!("dotool wait: {e}"))?;
+            if output.status.success() {
+                return Ok(());
+            }
+            log::warn!(
+                "paste: dotool failed for {combo}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        Err("no input tool found: install wtype (Wayland), xdotool (X11), or dotool".into())
+    }
+
+    fn type_text(text: &str) -> Result<(), String> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        if let Some(wtype) = in_path("wtype") {
+            let mut child = Command::new(wtype)
+                .args(["-d", "2", "-"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("wtype: {e}"))?;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin
+                    .write_all(text.as_bytes())
+                    .map_err(|e| format!("wtype stdin: {e}"))?;
+            }
+            let output = child
+                .wait_with_output()
+                .map_err(|e| format!("wtype wait: {e}"))?;
+            if output.status.success() {
+                return Ok(());
+            }
+            log::warn!(
+                "paste: wtype typing failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        if let Some(xdotool) = in_path("xdotool") {
+            let output = Command::new(xdotool)
+                .args(["type", "--clearmodifiers", "--delay", "2", "--", text])
+                .output()
+                .map_err(|e| format!("xdotool: {e}"))?;
+            if output.status.success() {
+                return Ok(());
+            }
+            log::warn!(
+                "paste: xdotool typing failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        if let Some(dotool) = in_path("dotool") {
+            // dotool reads a line protocol; never let transcript newlines
+            // become a second command.
+            let safe: String = text
+                .chars()
+                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                .collect();
+            let mut child = Command::new(dotool)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("dotool: {e}"))?;
+            if let Some(mut stdin) = child.stdin.take() {
+                write!(stdin, "type {safe}").map_err(|e| format!("dotool stdin: {e}"))?;
+            }
+            let output = child
+                .wait_with_output()
+                .map_err(|e| format!("dotool wait: {e}"))?;
+            if output.status.success() {
+                return Ok(());
+            }
+            log::warn!(
+                "paste: dotool typing failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        Err("no typing tool found: install wtype (Wayland), xdotool (X11), or dotool".into())
+    }
+
+    fn submit_key(key: &str) -> Result<(), String> {
+        send_keys(key)
+    }
+
+    pub fn type_stream_text(text: &str) -> (TypeOutcome, usize) {
+        match type_text(text) {
+            Ok(()) => (TypeOutcome::Full, text.chars().count()),
+            Err(e) => {
+                log::warn!("streaming: linux typing failed: {e}");
+                (TypeOutcome::Failed, 0)
+            }
+        }
+    }
+
+    pub fn paste_text(
+        text: &str,
+        method: &str,
+        submit: Option<&str>,
+        paste_delay_ms: u64,
+        paste_delay_after_ms: u64,
+        restore_clipboard: bool,
+        terminal_direct: bool,
+    ) -> Result<(), String> {
+        if method == "none" {
+            return Ok(());
+        }
+        let delay = Duration::from_millis(paste_delay_ms);
+        // Same contract as the Windows typing paths: no control characters,
+        // newlines must never become Enter presses in the focused app.
+        let typed = super::flatten_control_chars(text);
+        let clip = super::sanitize_clipboard_text(text);
+        if method == "direct" || method == "type" || terminal_direct {
+            std::thread::sleep(delay);
+            type_text(&typed)?;
+            if let Some(key) = submit {
+                std::thread::sleep(Duration::from_millis(50));
+                submit_key(key)?;
+            }
+            return Ok(());
+        }
+        if method != "clipboard" {
+            return Err(format!("unknown paste method '{method}'"));
+        }
+
+        if restore_clipboard && clipboard_has_non_text() {
+            log::info!("paste: non-text clipboard; typing to preserve it");
+            type_text(&typed)?;
+        } else {
+            let saved = if restore_clipboard {
+                get_clipboard()
+            } else {
+                None
+            };
+            if let Err(e) = set_clipboard(&clip) {
+                log::warn!("paste: clipboard unavailable ({e}); typing instead");
+                type_text(&typed)?;
+            } else {
+                std::thread::sleep(delay.max(Duration::from_millis(40)));
+                send_keys("ctrl+v")?;
+                std::thread::sleep(Duration::from_millis(paste_delay_after_ms.max(50)));
+                if restore_clipboard {
+                    if get_clipboard().as_deref() == Some(clip.as_str()) {
+                        if let Some(prev) = saved {
+                            let _ = set_clipboard(&prev);
+                        }
+                    } else {
+                        log::info!("paste: clipboard changed by target app; skipping restore");
+                    }
+                }
+            }
+        }
+        if let Some(key) = submit {
+            std::thread::sleep(Duration::from_millis(50));
+            submit_key(key)?;
+        }
+        Ok(())
+    }
+
+    pub fn copy_text(text: &str) -> Result<(), String> {
+        set_clipboard(text)
+    }
+
+    pub fn foreground_window() -> isize {
+        let Some(xdotool) = in_path("xdotool") else {
+            return 0;
+        };
+        Command::new(xdotool)
+            .arg("getactivewindow")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+            })
+            .unwrap_or(0) as isize
+    }
+}
+
+/// Windows handle of the current foreground window, captured so streaming
+/// never types into an application the user switched to mid-dictation.
+#[cfg(windows)]
+pub(crate) fn foreground_window() -> isize {
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn foreground_window() -> isize {
+    linux_imp::foreground_window()
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+pub(crate) fn foreground_window() -> isize {
+    0
+}
+
+/// Streaming dictation: type a finalized phrase directly, never press Enter.
+/// Newlines are flattened by the caller so a line break cannot submit a form.
+#[cfg(windows)]
+pub(crate) fn type_stream_text(text: &str) -> (TypeOutcome, usize) {
+    imp::type_unicode_batch(text)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn type_stream_text(text: &str) -> (TypeOutcome, usize) {
+    linux_imp::type_stream_text(text)
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+pub(crate) fn type_stream_text(_text: &str) -> (TypeOutcome, usize) {
+    (TypeOutcome::Failed, 0)
+}
+
+#[cfg(windows)]
+pub fn paste_text(
+    text: &str,
+    method: &str,
+    submit: Option<&str>,
+    paste_delay_ms: u64,
+    paste_delay_after_ms: u64,
+    restore_clipboard: bool,
+    terminal_direct: bool,
+) -> Result<(), String> {
+    imp::paste_text(
+        text,
+        method,
+        submit,
+        paste_delay_ms,
+        paste_delay_after_ms,
+        restore_clipboard,
+        terminal_direct,
+    )
+}
+
+#[cfg(target_os = "linux")]
+pub fn paste_text(
+    text: &str,
+    method: &str,
+    submit: Option<&str>,
+    paste_delay_ms: u64,
+    paste_delay_after_ms: u64,
+    restore_clipboard: bool,
+    terminal_direct: bool,
+) -> Result<(), String> {
+    linux_imp::paste_text(
+        text,
+        method,
+        submit,
+        paste_delay_ms,
+        paste_delay_after_ms,
+        restore_clipboard,
+        terminal_direct,
+    )
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+pub fn paste_text(
+    _text: &str,
+    _method: &str,
+    _submit: Option<&str>,
+    _paste_delay_ms: u64,
+    _paste_delay_after_ms: u64,
+    _restore_clipboard: bool,
+    _terminal_direct: bool,
+) -> Result<(), String> {
+    Err("paste is not implemented on this platform".into())
+}
+
+/// Put text on the clipboard with the same privacy markers as pasted text.
+#[cfg(windows)]
+pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    imp::copy_text(text)
+}
+
+#[cfg(target_os = "linux")]
+pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    linux_imp::copy_text(text)
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+pub fn copy_to_clipboard(_text: &str) -> Result<(), String> {
+    Err("clipboard is not implemented on this platform".into())
+}
+
+/// Paste the finished transcript according to the persisted output prefs.
+pub fn paste_transcript(app: &tauri::AppHandle, text: &str) {
+    use tauri::Emitter;
+    let mut settings = crate::settings::load(app);
+    crate::app_modes::apply_overrides(app, &mut settings);
+    let method = settings
+        .paste_method
+        .clone()
+        .unwrap_or_else(|| "clipboard".into());
+    let submit = if settings.auto_submit.unwrap_or(false) && method != "none" {
+        Some(
+            settings
+                .auto_submit_key
+                .clone()
+                .unwrap_or_else(|| "enter".into()),
+        )
+    } else {
+        None
+    };
+    let delay = settings.paste_delay_ms.unwrap_or(0) as u64;
+    let delay_after = settings.paste_delay_after_ms.unwrap_or(800).min(3_000) as u64;
+    let restore_clipboard =
+        restore_clipboard_for(settings.clipboard_handling.as_deref().unwrap_or("restore"));
+    let terminal_direct = settings.terminal_direct.unwrap_or(true);
+    match paste_text(
+        text,
+        &method,
+        submit.as_deref(),
+        delay,
+        delay_after,
+        restore_clipboard,
+        terminal_direct,
+    ) {
+        Ok(()) => {
+            log::info!("paste: ok via {method}");
+            let _ = app.emit("paste-done", ());
+        }
+        Err(e) => {
+            log::error!("paste failed: {e}");
+            let _ = app.emit("paste-error", e);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{flatten_control_chars, restore_clipboard_for, sanitize_clipboard_text};
+
+    #[test]
+    fn clipboard_handling_defaults_to_restore() {
+        assert!(restore_clipboard_for("restore"));
+        assert!(restore_clipboard_for(""));
+        assert!(restore_clipboard_for("unknown"));
+        assert!(!restore_clipboard_for("leave"));
+    }
+
+    #[test]
+    fn flatten_removes_control_chars_and_newlines() {
+        assert_eq!(flatten_control_chars("hello\r\nworld\u{7}"), "hello world");
+        assert_eq!(flatten_control_chars("  a   b  "), "a b");
+    }
+
+    #[test]
+    fn sanitize_keeps_lines_but_strips_controls() {
+        assert_eq!(sanitize_clipboard_text("a\nb\tc\u{0}d\u{1b}e"), "a\nb\tcde");
+    }
+}

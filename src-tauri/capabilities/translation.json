@@ -1,0 +1,13 @@
+{
+  "identifier": "translation",
+  "windows": [
+    "translation"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-get-theme",
+    "allow-get-translation-display",
+    "allow-translation-hide",
+    "allow-get-ui-language"
+  ]
+}

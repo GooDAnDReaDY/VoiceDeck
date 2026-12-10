@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-sync-state"
+description = "Enables the get_sync_state command without any pre-configured scope."
+commands.allow = ["get_sync_state"]
+
+[[permission]]
+identifier = "deny-get-sync-state"
+description = "Denies the get_sync_state command without any pre-configured scope."
+commands.deny = ["get_sync_state"]

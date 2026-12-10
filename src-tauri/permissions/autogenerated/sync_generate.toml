@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sync-generate"
+description = "Enables the sync_generate command without any pre-configured scope."
+commands.allow = ["sync_generate"]
+
+[[permission]]
+identifier = "deny-sync-generate"
+description = "Denies the sync_generate command without any pre-configured scope."
+commands.deny = ["sync_generate"]

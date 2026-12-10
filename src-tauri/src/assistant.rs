@@ -1,0 +1,226 @@
+//! On-demand LLM actions over a transcript (#45): rewrite, shorten,
+//! summarize, fix, translate. Uses the OpenAI-compatible provider configured
+//! for post-processing.
+
+use std::time::Duration;
+
+use crate::settings::Settings;
+
+const MAX_CHARS: usize = 12_000;
+
+fn prompt(action: &str, target: &str) -> String {
+    match action {
+        "letter" => "Перепиши текст как деловое письмо: вежливо, ясно, структурированно. Сохрани язык исходника. Верни только готовый текст без пояснений.".into(),
+        "short" => "Сократи текст до 1–3 предложений, сохранив главный смысл и язык исходника. Верни только готовый текст без пояснений.".into(),
+        "summary" => "Сделай конспект текста короткими пунктами. Сохрани язык исходника. Верни только готовый текст без пояснений.".into(),
+        "fix" => "Исправь пунктуацию, регистр и очевидные ошибки распознавания, убери слова-паразиты и повторы. Не меняй смысл и язык. Верни только готовый текст без пояснений.".into(),
+        "translate" => format!(
+            "Переведи текст на язык с ISO-кодом '{target}'. Сохрани переносы строк, абзацы, списки, Markdown, URL, код и имена. Верни только перевод без пояснений."
+        ),
+        _ => "Приведи текст в порядок, сохранив смысл и язык. Верни только готовый текст без пояснений.".into(),
+    }
+}
+
+pub fn transform(
+    text: &str,
+    action: &str,
+    target: &str,
+    variant: u32,
+    s: &Settings,
+) -> Result<String, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("нечего обрабатывать: текст пуст".into());
+    }
+    if text.chars().count() > MAX_CHARS {
+        return Err(format!(
+            "текст слишком длинный (максимум {MAX_CHARS} символов)"
+        ));
+    }
+    if action == "translate" {
+        let src = s
+            .translate_from
+            .clone()
+            .filter(|v| v != "auto" && !v.is_empty())
+            .or_else(|| s.model_language.clone())
+            .unwrap_or_else(|| "auto".into());
+        if let Some(t) = crate::translation_mt::translate(text, &src, target) {
+            return Ok(t);
+        }
+    }
+    let mut system_prompt = prompt(action, target);
+    if action == "translate" {
+        let src = s.translate_from.clone().unwrap_or_else(|| "auto".into());
+        if src != "auto" {
+            system_prompt.push_str(&format!(" Исходный язык: {src}."));
+        }
+        match s.translate_style.as_deref() {
+            Some("formal") => system_prompt.push_str(" Стиль: формальный."),
+            Some("informal") => system_prompt.push_str(" Стиль: неформальный."),
+            _ => {}
+        }
+    }
+    let user_text = if variant == 0 {
+        text.to_string()
+    } else {
+        format!(
+            "{text}
+
+(Дай другой вариант ответа, не повторяй предыдущий.)"
+        )
+    };
+    let reply = crate::llm::complete(
+        &system_prompt,
+        &user_text,
+        s,
+        Duration::from_secs(60),
+        0.2 + (variant.min(4) as f64) * 0.15,
+    )
+    .map_err(|e| e.to_string())?;
+    if reply.used_fallback {
+        log::info!("assistant: used fallback provider {}", reply.provider);
+    }
+    Ok(reply.text)
+}
+
+/// Language names -> ISO codes for "переведи на немецкий".
+fn language_code(name: &str) -> Option<&'static str> {
+    let n = name
+        .trim()
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    Some(match n.as_str() {
+        "английский" | "english" | "en" => "en",
+        "немецкий" | "german" | "de" => "de",
+        "французский" | "french" | "fr" => "fr",
+        "испанский" | "spanish" | "es" => "es",
+        "итальянский" | "italian" | "it" => "it",
+        "португальский" | "portuguese" | "pt" => "pt",
+        "польский" | "polish" | "pl" => "pl",
+        "турецкий" | "turkish" | "tr" => "tr",
+        "украинский" | "ukrainian" | "uk" => "uk",
+        "китайский" | "chinese" | "zh" => "zh",
+        "японский" | "japanese" | "ja" => "ja",
+        "корейский" | "korean" | "ko" => "ko",
+        _ => return None,
+    })
+}
+
+/// Detect a leading assistant command. Returns (action, remaining text, target).
+/// `rest` is empty for a standalone command ("сократи это"), in which case the
+/// caller should apply it to the previous transcript.
+pub fn detect_command(text: &str) -> Option<(String, String, Option<String>)> {
+    let trimmed = text.trim();
+    let lower = trimmed.to_lowercase();
+    let mut body = lower.as_str();
+    for prefix in ["ассистент", "assistant"] {
+        if let Some(rest) = body.strip_prefix(prefix) {
+            body = rest.trim_start_matches([',', ':', ' ', '-']);
+        }
+    }
+    if body.is_empty() {
+        return None;
+    }
+    let original_tail = |prefix_len: usize| -> String {
+        // Map a byte offset in the lowercase string back to the original.
+        let start = trimmed.len().saturating_sub(body.len()) + prefix_len;
+        trimmed
+            .get(start..)
+            .unwrap_or("")
+            .trim_start_matches([',', ':', ' ', '-'])
+            .to_string()
+    };
+    let exact_or_prefix = |phrase: &str| -> Option<usize> {
+        if body == phrase {
+            Some(phrase.len())
+        } else if let Some(rest) = body.strip_prefix(phrase) {
+            let next = rest.chars().next();
+            if next
+                .map(|c| c == ' ' || c == ',' || c == ':' || c == '-')
+                .unwrap_or(true)
+            {
+                Some(phrase.len())
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    for (phrases, action) in [
+        (
+            &[
+                "перепиши как письмо",
+                "напиши письмом",
+                "rewrite as a letter",
+                "write as an email",
+            ][..],
+            "letter",
+        ),
+        (&["сделай конспект", "конспект", "summarize"][..], "summary"),
+        (&["сократи это", "сократи", "shorten"][..], "short"),
+        (&["исправь текст", "исправь", "fix text", "fix"][..], "fix"),
+    ] {
+        for phrase in phrases {
+            if let Some(len) = exact_or_prefix(phrase) {
+                return Some((action.to_string(), original_tail(len), None));
+            }
+        }
+    }
+    for phrase in [
+        "переведи последнюю диктовку",
+        "переведи последний текст",
+        "translate last dictation",
+        "translate the last dictation",
+    ] {
+        if let Some(len) = exact_or_prefix(phrase) {
+            let rest = original_tail(len);
+            if rest.trim().is_empty() {
+                return Some(("translate_last".into(), String::new(), None));
+            }
+        }
+    }
+    for phrase in ["переведи на", "переведи", "translate to", "translate"] {
+        if let Some(len) = exact_or_prefix(phrase) {
+            let rest = original_tail(len);
+            let mut parts = rest.splitn(2, ' ');
+            let first = parts.next().unwrap_or("");
+            let target = language_code(first);
+            let remaining = if target.is_some() {
+                parts.next().unwrap_or("").trim().to_string()
+            } else {
+                rest.trim().to_string()
+            };
+            return Some(("translate".into(), remaining, target.map(|t| t.to_string())));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn translate_last_dictation_is_recognized() {
+        for phrase in [
+            "переведи последнюю диктовку",
+            "Переведи последний текст",
+            "translate last dictation",
+            "translate the last dictation",
+        ] {
+            let (action, rest, target) = detect_command(phrase).expect(phrase);
+            assert_eq!(action, "translate_last");
+            assert!(rest.is_empty());
+            assert!(target.is_none());
+        }
+    }
+
+    #[test]
+    fn regular_translate_command_still_works() {
+        let (action, rest, target) = detect_command("переведи на немецкий привет мир").unwrap();
+        assert_eq!(action, "translate");
+        assert_eq!(rest, "привет мир");
+        assert_eq!(target.as_deref(), Some("de"));
+    }
+}

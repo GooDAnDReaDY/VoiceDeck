@@ -1,0 +1,14 @@
+{
+  "ID": "68E7536F20E246ABBA3936075F4F37D2",
+  "ActionKeyword": "vd",
+  "IsGlobal": false,
+  "Name": "VoiceDeck",
+  "Author": "goodandready",
+  "Version": "0.1.113",
+  "Language": "csharp",
+  "Website": "https://github.com/goodandready/voicedeck",
+  "ExecuteFileName": "VoiceDeck.PowerToys.dll",
+  "IcoPathDark": "Images\\voicedeck.png",
+  "IcoPathLight": "Images\\voicedeck.png",
+  "DynamicLoading": false
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-onboarding-done"
+description = "Enables the set_onboarding_done command without any pre-configured scope."
+commands.allow = ["set_onboarding_done"]
+
+[[permission]]
+identifier = "deny-set-onboarding-done"
+description = "Denies the set_onboarding_done command without any pre-configured scope."
+commands.deny = ["set_onboarding_done"]

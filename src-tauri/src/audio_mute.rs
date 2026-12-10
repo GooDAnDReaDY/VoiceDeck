@@ -1,0 +1,115 @@
+//! Mute the default output while recording from the microphone (#136).
+//! Returns the previous mute state so the caller can restore it.
+
+#[cfg(windows)]
+pub fn set_mute(mute: bool) -> Option<bool> {
+    use windows::Win32::Foundation::S_OK;
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{
+        eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let result = (|| {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+            let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
+            let previous = volume.GetMute().ok()?.as_bool();
+            volume.SetMute(mute, std::ptr::null()).ok()?;
+            Some(previous)
+        })();
+        if hr == S_OK {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn set_mute(mute: bool) -> Option<bool> {
+    let status = std::process::Command::new("pactl")
+        .args(["get-sink-mute", "@DEFAULT_SINK@"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&status.stdout).to_ascii_lowercase();
+    let previous = if text.contains("yes") {
+        true
+    } else if text.contains("no") {
+        false
+    } else {
+        return None;
+    };
+    let arg = if mute { "1" } else { "0" };
+    let ok = std::process::Command::new("pactl")
+        .args(["set-sink-mute", "@DEFAULT_SINK@", arg])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    ok.then_some(previous)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn set_mute(_mute: bool) -> Option<bool> {
+    None
+}
+
+/// Restore the mute state captured at session start. Safe to call when no
+/// session muted the output; also used on quit so a mid-recording exit does
+/// not leave the system muted (#136).
+/// Persist the pre-session mute state so a crash cannot leave the system
+/// sink muted (audit 0.1.112).
+pub(crate) fn persist_previous(previous: bool) {
+    let Some(dir) = crate::paths::app_data_dir() else {
+        return;
+    };
+    let path = dir.join("audio-muted.json");
+    let json = format!("{{\"previous\":{previous}}}");
+    let _ = crate::atomic_file::write_atomic(&path, json.as_bytes());
+    crate::paths::restrict_file(&path);
+}
+
+fn clear_marker() {
+    if let Some(dir) = crate::paths::app_data_dir() {
+        let _ = std::fs::remove_file(dir.join("audio-muted.json"));
+    }
+}
+
+/// Restore the sink if a previous run muted it and never got to restore
+/// (crash/kill). Runs once at startup.
+pub(crate) fn reconcile_on_startup() {
+    let Some(dir) = crate::paths::app_data_dir() else {
+        return;
+    };
+    let path = dir.join("audio-muted.json");
+    if !path.exists() {
+        return;
+    }
+    let previous = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("previous").and_then(|x| x.as_bool()))
+        .unwrap_or(false);
+    let _ = set_mute(previous);
+    log::info!("audio output mute reconciled after an unclean exit");
+    let _ = std::fs::remove_file(&path);
+}
+
+pub(crate) fn restore(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let shared = {
+        let am = app.state::<crate::audio_manager::AudioManager>();
+        std::sync::Arc::clone(&am.inner)
+    };
+    let Ok(mut inner) = shared.lock() else {
+        return;
+    };
+    if let Some(previous) = inner.muted.take() {
+        let _ = set_mute(previous);
+        clear_marker();
+        log::info!("audio output mute restored");
+    }
+}

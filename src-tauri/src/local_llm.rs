@@ -1,0 +1,1085 @@
+//! On-demand local LLM runtime for the assistant and post-processing.
+//!
+//! The runtime is a pinned llama.cpp `llama-server` build downloaded from the
+//! official ggml-org release. Models are curated GGUF files downloaded from
+//! Hugging Face. Nothing is bundled in the installer.
+
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use tauri::{Emitter, Manager};
+
+const RUNTIME_TAG: &str = "b13047";
+
+/// Serializes start finalization, stop and removal so a stop cannot land
+/// between the ownership re-check and the published endpoint (audit L10).
+static LOCAL_LLM_OP: Mutex<()> = Mutex::new(());
+const RUNTIME_MARKER: &str = "runtime.json";
+
+struct RuntimeAsset {
+    url: &'static str,
+    sha256: &'static str,
+    size: u64,
+    archive: &'static str,
+}
+
+fn runtime_asset() -> Option<RuntimeAsset> {
+    #[cfg(windows)]
+    {
+        Some(RuntimeAsset {
+            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13047/llama-b13047-bin-win-cpu-x64.zip",
+            sha256: "587b1503d51207a9f211cba303e28edb8aaa95b22dff1e48e3a7a940f148db0c",
+            size: 25_634_510,
+            archive: "llama-runtime.zip",
+        })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Some(RuntimeAsset {
+            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13047/llama-b13047-bin-ubuntu-x64.tar.gz",
+            sha256: "c3e65751adc155dbc05d868b5a9281007aaa5e45b69066d1a3dc0e0fed83469d",
+            size: 23_820_621,
+            archive: "llama-runtime.tar.gz",
+        })
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        None
+    }
+}
+
+struct ModelDef {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    license: &'static str,
+    params: &'static str,
+    size: u64,
+    sha256: &'static str,
+    url: &'static str,
+    filename: &'static str,
+}
+
+const MODELS: &[ModelDef] = &[
+    ModelDef {
+        id: "qwen2.5-1.5b",
+        name: "Qwen2.5 1.5B Instruct",
+        description: "Fast, lightweight assistant for rewriting, summaries and fixes.",
+        license: "Apache-2.0",
+        params: "1.5B",
+        size: 1_117_320_736,
+        sha256: "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+        url: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/dd26da440ef0330c47919d1ecae0966d24022222/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        filename: "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+    },
+    ModelDef {
+        id: "qwen2.5-3b",
+        name: "Qwen2.5 3B Instruct",
+        description: "Balanced quality and speed for everyday assistant work.",
+        license: "Qwen license",
+        params: "3B",
+        size: 1_929_903_264,
+        sha256: "9c9f56a391a3abbd5b89d0245bf6106081bcc3173119d4229235dd9d23253f94",
+        url: "https://huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF/resolve/254600e47ea694216f6108325376ce5b35d456a1/Qwen2.5-3B-Instruct-Q4_K_M.gguf",
+        filename: "Qwen2.5-3B-Instruct-Q4_K_M.gguf",
+    },
+    ModelDef {
+        id: "phi-3.5-mini",
+        name: "Phi-3.5 Mini Instruct",
+        description: "Strong English reasoning and summaries; modest memory footprint.",
+        license: "MIT",
+        params: "3.8B",
+        size: 2_393_232_672,
+        sha256: "e4165e3a71af97f1b4820da61079826d8752a2088e313af0c7d346796c38eff5",
+        url: "https://huggingface.co/bartowski/Phi-3.5-mini-instruct-GGUF/resolve/b1693692c4758ac83f0d0e65aff9b4f945f29941/Phi-3.5-mini-instruct-Q4_K_M.gguf",
+        filename: "Phi-3.5-mini-instruct-Q4_K_M.gguf",
+    },
+    ModelDef {
+        id: "llama-3.2-3b",
+        name: "Llama 3.2 3B Instruct",
+        description: "General assistant model with good instruction following.",
+        license: "Llama 3.2",
+        params: "3B",
+        size: 2_019_377_696,
+        sha256: "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff",
+        url: "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/c1f82a567baf4622ef1be9094a208511846e60df/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+        filename: "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+    },
+    ModelDef {
+        id: "qwen2.5-7b",
+        name: "Qwen2.5 7B Instruct",
+        description: "Best local quality for long rewrites and nuanced summaries; needs more RAM.",
+        license: "Apache-2.0",
+        params: "7B",
+        size: 4_683_074_240,
+        sha256: "65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423",
+        url: "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/8c2fd26a844d07c5b88ba9b1fd61989effec8593/Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+        filename: "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+    },
+];
+
+fn model(id: &str) -> Option<&'static ModelDef> {
+    MODELS.iter().find(|m| m.id == id)
+}
+
+struct LlmChild {
+    attempt: u64,
+    child: Child,
+}
+
+#[derive(Default)]
+pub struct LocalLlmManager {
+    child: Mutex<Option<LlmChild>>,
+    /// Serializes process ownership: a stale readiness loop must never stop a
+    /// child that belongs to a newer start attempt.
+    attempt: AtomicU64,
+    endpoint: Mutex<String>,
+    /// Bearer token of the running loopback server, stored in the OS
+    /// credential store for the "custom" provider while it runs.
+    api_key: Mutex<Option<String>>,
+    active_model: Mutex<Option<String>>,
+    cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    progress: Mutex<HashMap<String, u64>>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct LocalLlmModelStatus {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub license: String,
+    pub params: String,
+    pub size_bytes: u64,
+    pub installed: bool,
+    pub downloading: bool,
+    pub downloaded_bytes: u64,
+}
+
+#[derive(Serialize, Clone)]
+pub struct LocalLlmStatus {
+    pub supported: bool,
+    pub runtime_version: String,
+    pub runtime_installed: bool,
+    pub running: bool,
+    pub endpoint: String,
+    pub active_model: Option<String>,
+    pub models: Vec<LocalLlmModelStatus>,
+}
+
+fn root() -> Result<PathBuf, String> {
+    crate::paths::runtime_dir()
+        .map(|p| p.join("llm"))
+        .ok_or_else(|| "platform data directory is not available".to_string())
+}
+
+fn runtime_dir(root: &Path) -> PathBuf {
+    root.join("runtime")
+}
+
+fn models_dir(root: &Path) -> PathBuf {
+    root.join("models")
+}
+
+fn find_file(root: &Path, name: &str, depth: usize) -> Option<PathBuf> {
+    if depth == 0 {
+        return None;
+    }
+    let entries = std::fs::read_dir(root).ok()?;
+    let mut dirs = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() && path.file_name().and_then(|n| n.to_str()) == Some(name) {
+            return Some(path);
+        }
+        if path.is_dir() {
+            dirs.push(path);
+        }
+    }
+    for dir in dirs {
+        if let Some(found) = find_file(&dir, name, depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn server_path(root: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    let name = "llama-server.exe";
+    #[cfg(not(windows))]
+    let name = "llama-server";
+    find_file(&runtime_dir(root), name, 4)
+}
+
+fn server_in(dir: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    let name = "llama-server.exe";
+    #[cfg(not(windows))]
+    let name = "llama-server";
+    find_file(dir, name, 4)
+}
+
+/// A runtime is usable only when the executable, its DLLs and the pinned
+/// version marker are all present. A half-extracted directory is repaired by
+/// reinstalling instead of being accepted because `llama-server` exists.
+fn runtime_ready(root: &Path) -> bool {
+    runtime_ready_dir(&runtime_dir(root))
+}
+
+fn runtime_ready_dir(dest: &Path) -> bool {
+    let Some(server) = server_in(dest) else {
+        return false;
+    };
+    if !server.is_file() {
+        return false;
+    }
+    let marker = dest.join(RUNTIME_MARKER);
+    let marker_ok = std::fs::read_to_string(marker)
+        .map(|body| body.contains(RUNTIME_TAG))
+        .unwrap_or(false);
+    if !marker_ok {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let dir = server.parent().unwrap_or(dest);
+        let dlls = ["ggml.dll", "ggml-base.dll"];
+        if !dlls.iter().all(|name| dir.join(name).is_file()) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Hash cache keyed by (size, mtime) so repeated starts do not re-hash the
+/// large server binary unless it changed (audit L4).
+static RUNTIME_HASH_CACHE: Mutex<Option<(u64, u64, String)>> = Mutex::new(None);
+
+/// Verify the installed llama-server binary against the hash recorded at
+/// install time. Old installations are trusted once (TOFU) and get the hash
+/// recorded on first use (audit L4).
+fn verify_runtime_dir(dest: &Path) -> Result<(), String> {
+    let server = server_in(dest).ok_or_else(|| "local LLM runtime is not installed".to_string())?;
+    let meta = std::fs::metadata(&server).map_err(|e| e.to_string())?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let cached = RUNTIME_HASH_CACHE.lock().ok().and_then(|c| {
+        c.as_ref()
+            .filter(|(len, mt, _)| *len == meta.len() && *mt == mtime)
+            .map(|(_, _, hash)| hash.clone())
+    });
+    let hash = match cached {
+        Some(hash) => hash,
+        None => {
+            let hash = sha256_file(&server)?;
+            if let Ok(mut c) = RUNTIME_HASH_CACHE.lock() {
+                *c = Some((meta.len(), mtime, hash.clone()));
+            }
+            hash
+        }
+    };
+    let marker_path = dest.join(RUNTIME_MARKER);
+    let mut marker: serde_json::Value = std::fs::read_to_string(&marker_path)
+        .ok()
+        .and_then(|body| serde_json::from_str(&body).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    match marker.get("server_sha256").and_then(|v| v.as_str()) {
+        Some(want) if !want.eq_ignore_ascii_case(&hash) => Err(
+            "local LLM runtime was modified (server hash mismatch); reinstall it in Components"
+                .into(),
+        ),
+        Some(_) => Ok(()),
+        None => {
+            if let Some(obj) = marker.as_object_mut() {
+                obj.insert(
+                    "version".into(),
+                    serde_json::Value::String(RUNTIME_TAG.into()),
+                );
+                obj.insert("server_sha256".into(), serde_json::Value::String(hash));
+                let body = serde_json::to_string(&marker).unwrap_or_default();
+                let _ = std::fs::write(&marker_path, body);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn verify_runtime_server(root: &Path) -> Result<(), String> {
+    verify_runtime_dir(&runtime_dir(root))
+}
+
+fn unique_sibling(dest: &Path, prefix: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    parent.join(format!(".{prefix}-{}-{nanos}", std::process::id()))
+}
+
+fn model_path(root: &Path, def: &ModelDef) -> PathBuf {
+    models_dir(root).join(def.filename)
+}
+
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path).map_err(|e| format!("open: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 1024 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| format!("read: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn set_progress(app: &tauri::AppHandle, id: &str, done: u64, total: u64) {
+    let mgr = app.state::<LocalLlmManager>();
+    if let Ok(mut p) = mgr.progress.lock() {
+        p.insert(id.to_string(), done);
+    }
+    let _ = app.emit(
+        "local-llm-progress",
+        serde_json::json!({"id": id, "downloaded": done, "total": total}),
+    );
+}
+
+fn download(
+    app: &tauri::AppHandle,
+    id: &str,
+    url: &str,
+    dest: &Path,
+    size: u64,
+    sha256: &str,
+    cancel: &AtomicBool,
+    total: u64,
+) -> Result<(), String> {
+    if dest.is_file() {
+        if let Ok(meta) = std::fs::metadata(dest) {
+            if meta.len() == size {
+                if let Ok(hash) = sha256_file(dest) {
+                    if hash == sha256 {
+                        set_progress(app, id, total, total);
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        let _ = std::fs::remove_file(dest);
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
+    }
+    let partial = dest.with_extension("partial");
+    let mut file = File::create(&partial).map_err(|e| format!("create partial: {e}"))?;
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(30))
+        .timeout_read(Duration::from_secs(120))
+        .build();
+    let resp = agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("download {id}: {e}"))?;
+    let mut reader = resp.into_reader();
+    let mut buf = [0u8; 128 * 1024];
+    let mut written = 0u64;
+    let mut next = 2_000_000u64;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = std::fs::remove_file(&partial);
+            return Err("cancelled".into());
+        }
+        let n = reader.read(&mut buf).map_err(|e| format!("read: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n])
+            .map_err(|e| format!("write: {e}"))?;
+        written += n as u64;
+        if written >= next {
+            next = written.saturating_add(2_000_000);
+            set_progress(app, id, written.min(total), total);
+        }
+    }
+    drop(file);
+    if written != size {
+        let _ = std::fs::remove_file(&partial);
+        return Err(format!("{id}: size {written}, expected {size}"));
+    }
+    let hash = sha256_file(&partial)?;
+    if hash != sha256 {
+        let _ = std::fs::remove_file(&partial);
+        return Err(format!("{id}: sha256 mismatch"));
+    }
+    std::fs::rename(&partial, dest).map_err(|e| format!("finalize: {e}"))?;
+    set_progress(app, id, total, total);
+    Ok(())
+}
+
+fn extract_runtime(archive: &Path, dest: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dest).map_err(|e| format!("runtime dir: {e}"))?;
+    #[cfg(windows)]
+    {
+        let file = File::open(archive).map_err(|e| format!("open archive: {e}"))?;
+        let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("zip: {e}"))?;
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
+            let Some(rel) = entry.enclosed_name() else {
+                continue;
+            };
+            let out = dest.join(rel);
+            if entry.is_dir() {
+                std::fs::create_dir_all(&out).map_err(|e| format!("mkdir: {e}"))?;
+            } else {
+                if let Some(parent) = out.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| format!("mkdir: {e}"))?;
+                }
+                let mut f = File::create(&out).map_err(|e| format!("create: {e}"))?;
+                std::io::copy(&mut entry, &mut f).map_err(|e| format!("extract: {e}"))?;
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let file = File::open(archive).map_err(|e| format!("open archive: {e}"))?;
+        let decoder = flate2::read::GzDecoder::new(file);
+        let mut tar = tar::Archive::new(decoder);
+        tar.unpack(dest).map_err(|e| format!("tar: {e}"))?;
+    }
+    Ok(())
+}
+
+fn install_runtime_blocking(app: &tauri::AppHandle) -> Result<(), String> {
+    let asset =
+        runtime_asset().ok_or_else(|| "local LLM runtime is not supported here".to_string())?;
+    let root = root()?;
+    let dest = runtime_dir(&root);
+    if runtime_ready(&root) {
+        return Ok(());
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mgr = app.state::<LocalLlmManager>();
+        let mut c = mgr.cancels.lock().map_err(|_| "cancels poisoned")?;
+        if c.contains_key("runtime") {
+            return Err("runtime download already running".into());
+        }
+        c.insert("runtime".into(), Arc::clone(&cancel));
+    }
+    let result = (|| {
+        let archive = root.join(asset.archive);
+        download(
+            app,
+            "runtime",
+            asset.url,
+            &archive,
+            asset.size,
+            asset.sha256,
+            &cancel,
+            asset.size,
+        )?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
+        // Extract into a staging directory and publish it only after the
+        // executable, DLLs and marker all validate. An interrupted install
+        // leaves the previous runtime intact instead of a half-written one.
+        let staging = unique_sibling(&dest, "llama-extract");
+        let _ = std::fs::remove_dir_all(&staging);
+        extract_runtime(&archive, &staging)?;
+        if cancel.load(Ordering::Relaxed) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err("cancelled".into());
+        }
+        let server = server_in(&staging)
+            .ok_or_else(|| "llama runtime archive has no server binary".to_string())?;
+        let server_sha256 = sha256_file(&server)?;
+        let marker = staging.join(RUNTIME_MARKER);
+        let marker_body = serde_json::json!({
+            "version": RUNTIME_TAG,
+            "server_sha256": server_sha256,
+        });
+        std::fs::write(&marker, marker_body.to_string()).map_err(|e| format!("marker: {e}"))?;
+        if !runtime_ready_dir(&staging) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err("llama runtime archive is incomplete".into());
+        }
+        let backup = unique_sibling(&dest, "llama-old");
+        let had_old = dest.exists();
+        if had_old {
+            std::fs::rename(&dest, &backup).map_err(|e| format!("move old runtime: {e}"))?;
+        }
+        if let Err(e) = std::fs::rename(&staging, &dest) {
+            if had_old {
+                let _ = std::fs::rename(&backup, &dest);
+            }
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(format!("publish runtime: {e}"));
+        }
+        if had_old {
+            let _ = std::fs::remove_dir_all(&backup);
+        }
+        let _ = std::fs::remove_file(&archive);
+        if !runtime_ready(&root) {
+            return Err("llama runtime did not validate after install".into());
+        }
+        Ok(())
+    })();
+    if let Ok(mut c) = app.state::<LocalLlmManager>().cancels.lock() {
+        c.remove("runtime");
+    }
+    let _ = app.emit("local-llm-refresh", ());
+    result
+}
+
+fn install_model_blocking(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
+    let def = model(id).ok_or_else(|| format!("unknown local LLM model: {id}"))?;
+    let root = root()?;
+    let dest = model_path(&root, def);
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mgr = app.state::<LocalLlmManager>();
+        let mut c = mgr.cancels.lock().map_err(|_| "cancels poisoned")?;
+        if c.contains_key(def.id) {
+            return Err("model download already running".into());
+        }
+        c.insert(def.id.into(), Arc::clone(&cancel));
+    }
+    let result = download(
+        app, def.id, def.url, &dest, def.size, def.sha256, &cancel, def.size,
+    );
+    if let Ok(mut c) = app.state::<LocalLlmManager>().cancels.lock() {
+        c.remove(def.id);
+    }
+    if let Ok(mut p) = app.state::<LocalLlmManager>().progress.lock() {
+        p.remove(def.id);
+    }
+    let _ = app.emit("local-llm-refresh", ());
+    result
+}
+
+/// Start the last local model in the background when the saved primary
+/// endpoint is still a loopback address. Selecting a remote provider keeps
+/// the saved model but suppresses autostart.
+pub fn autostart(app: tauri::AppHandle) {
+    let s = crate::settings::load(&app);
+    let Some(id) = s.local_llm_model.clone() else {
+        return;
+    };
+    let url = s.postprocess_url.clone().unwrap_or_default();
+    // Shared policy instead of a raw prefix match: it parses the URL and only
+    // accepts real loopback hosts (audit 0.1.113).
+    if !url.starts_with("http://") || !crate::postprocess::endpoint_allows_key(&url) {
+        return;
+    }
+    std::thread::spawn(move || {
+        if let Err(e) = start_blocking(&app, &id) {
+            log::warn!("local llm autostart failed: {e}");
+        }
+    });
+}
+
+pub fn status(app: &tauri::AppHandle) -> LocalLlmStatus {
+    let mgr = app.state::<LocalLlmManager>();
+    let root = root().ok();
+    let runtime_installed = root.as_deref().and_then(server_path).is_some();
+    let running = mgr.child.lock().ok().map(|c| c.is_some()).unwrap_or(false);
+    let endpoint = mgr
+        .endpoint
+        .lock()
+        .ok()
+        .map(|e| e.clone())
+        .unwrap_or_default();
+    let active_model = mgr.active_model.lock().ok().and_then(|m| m.clone());
+    let models = MODELS
+        .iter()
+        .map(|def| {
+            let installed = root
+                .as_deref()
+                .map(|r| model_path(r, def).is_file())
+                .unwrap_or(false);
+            let downloading = mgr
+                .cancels
+                .lock()
+                .ok()
+                .map(|c| c.contains_key(def.id))
+                .unwrap_or(false);
+            let downloaded_bytes = mgr
+                .progress
+                .lock()
+                .ok()
+                .and_then(|p| p.get(def.id).copied())
+                .unwrap_or(0);
+            LocalLlmModelStatus {
+                id: def.id.into(),
+                name: def.name.into(),
+                description: def.description.into(),
+                license: def.license.into(),
+                params: def.params.into(),
+                size_bytes: def.size,
+                installed,
+                downloading,
+                downloaded_bytes,
+            }
+        })
+        .collect();
+    LocalLlmStatus {
+        supported: runtime_asset().is_some(),
+        runtime_version: RUNTIME_TAG.into(),
+        runtime_installed,
+        running,
+        endpoint,
+        active_model,
+        models,
+    }
+}
+
+#[tauri::command]
+pub fn list_local_llm(app: tauri::AppHandle) -> LocalLlmStatus {
+    status(&app)
+}
+
+#[tauri::command]
+pub fn install_local_llm_runtime(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = install_runtime_blocking(&app2) {
+            log::error!("local llm runtime: {e}");
+            let _ = app2.emit(
+                "local-llm-error",
+                serde_json::json!({"id": "runtime", "msg": e}),
+            );
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn install_local_llm_model(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    if model(&id).is_none() {
+        return Err("unknown local LLM model".into());
+    }
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = install_model_blocking(&app2, &id) {
+            log::error!("local llm model {id}: {e}");
+            let _ = app2.emit("local-llm-error", serde_json::json!({"id": id, "msg": e}));
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn cancel_local_llm_download(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let mgr = app.state::<LocalLlmManager>();
+    let c = mgr.cancels.lock().map_err(|_| "cancels poisoned")?;
+    match c.get(&id) {
+        Some(flag) => {
+            flag.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        None => Err("not downloading".into()),
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn remove_local_llm_model(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let mgr = app.state::<LocalLlmManager>();
+    {
+        let _op = LOCAL_LLM_OP
+            .lock()
+            .map_err(|_| "local LLM operation lock poisoned")?;
+        let running = mgr
+            .child
+            .lock()
+            .map(|child| child.is_some())
+            .unwrap_or(false);
+        let active = mgr.active_model.lock().ok().and_then(|m| m.clone());
+        if running && active.as_deref() == Some(id.as_str()) {
+            return Err("stop the local LLM before removing its active model".into());
+        }
+    }
+    let def = model(&id).ok_or_else(|| "unknown local LLM model".to_string())?;
+    let root = root()?;
+    let path = model_path(&root, def);
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| format!("remove model: {e}"))?;
+    }
+    let _ = app.emit("local-llm-refresh", ());
+    Ok(())
+}
+
+fn take_child(app: &tauri::AppHandle) -> Option<LlmChild> {
+    app.state::<LocalLlmManager>()
+        .child
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
+}
+
+fn clear_state(app: &tauri::AppHandle) {
+    let mgr = app.state::<LocalLlmManager>();
+    if let Ok(mut e) = mgr.endpoint.lock() {
+        e.clear();
+    }
+    if let Ok(mut k) = mgr.api_key.lock() {
+        k.take();
+    }
+    let _ = crate::secrets::set_llm_key_for("custom", None);
+    if let Ok(mut m) = mgr.active_model.lock() {
+        *m = None;
+    }
+    let s = crate::settings::load(app);
+    if s.local_llm_model.is_some() {
+        if let Err(e) = crate::settings::update(app, |st| st.local_llm_model = None) {
+            log::warn!("local llm: could not clear active model: {e}");
+        }
+    }
+    let _ = app.emit("local-llm-refresh", ());
+}
+
+pub(crate) fn stop_blocking(app: &tauri::AppHandle) {
+    let mgr = app.state::<LocalLlmManager>();
+    let _op = match LOCAL_LLM_OP.lock() {
+        Ok(op) => op,
+        Err(_) => return,
+    };
+    // Invalidate every in-flight readiness loop before touching the child.
+    mgr.attempt.fetch_add(1, Ordering::SeqCst);
+    if let Some(mut owned) = take_child(app) {
+        let _ = owned.child.kill();
+        let _ = owned.child.wait();
+    }
+    clear_state(app);
+}
+
+/// Stop only the child owned by `attempt`; a newer start is left untouched.
+fn stop_attempt(app: &tauri::AppHandle, attempt: u64) {
+    let mgr = app.state::<LocalLlmManager>();
+    let Ok(_op) = LOCAL_LLM_OP.lock() else {
+        return;
+    };
+    let owned = {
+        let mut slot = match mgr.child.lock() {
+            Ok(slot) => slot,
+            Err(_) => return,
+        };
+        if slot.as_ref().map(|c| c.attempt) != Some(attempt) {
+            return;
+        }
+        slot.take()
+    };
+    if let Some(mut owned) = owned {
+        let _ = owned.child.kill();
+        let _ = owned.child.wait();
+    }
+    clear_state(app);
+}
+
+#[tauri::command]
+pub fn stop_local_llm(app: tauri::AppHandle, window: tauri::Window) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    stop_blocking(&app);
+    Ok(())
+}
+
+fn server_model_id(port: u16, api_key: &str) -> Option<String> {
+    let url = format!("http://127.0.0.1:{port}/v1/models");
+    let resp = ureq::get(&url)
+        .set("Authorization", &format!("Bearer {api_key}"))
+        .timeout(Duration::from_secs(3))
+        .call()
+        .ok()?;
+    let raw = resp.into_string().ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    value["data"][0]["id"].as_str().map(str::to_string)
+}
+
+fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
+    let def = model(id).ok_or_else(|| "unknown local LLM model".to_string())?;
+    let root = root()?;
+    let server = server_path(&root).ok_or_else(|| {
+        "local LLM runtime is not installed; install it in Components".to_string()
+    })?;
+    verify_runtime_server(&root)?;
+    let model_file = model_path(&root, def);
+    if !model_file.is_file() {
+        return Err("local LLM model is not installed".into());
+    }
+    let attempt = {
+        let mgr = app.state::<LocalLlmManager>();
+        mgr.attempt.fetch_add(1, Ordering::SeqCst) + 1
+    };
+    // A loopback HTTP server must not be usable by other local processes or
+    // web pages: every request (including our readiness probe) needs this
+    // bearer token, and the bundled web UI is disabled (audit 0.1.113).
+    let api_key = {
+        use rand::RngCore;
+        let mut bytes = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut bytes);
+        bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    };
+    if let Some(mut owned) = take_child(app) {
+        let _ = owned.child.kill();
+        let _ = owned.child.wait();
+    }
+    clear_state(app);
+    let listener =
+        std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("find local port: {e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    drop(listener);
+
+    let log_path = crate::paths::logs_dir().join("llm-server.log");
+    if let Some(parent) = log_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    crate::rotate_if_large(&log_path);
+    let log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .map_err(|e| format!("open LLM log: {e}"))?;
+    let err = log.try_clone().map_err(|e| format!("clone log: {e}"))?;
+    let mut cmd = Command::new(&server);
+    cmd.arg("-m")
+        .arg(&model_file)
+        .arg("--host")
+        .arg("127.0.0.1")
+        .arg("--port")
+        .arg(port.to_string())
+        .arg("-c")
+        .arg("4096")
+        .arg("-ngl")
+        .arg("0")
+        .arg("--api-key")
+        .arg(&api_key)
+        .arg("--no-webui")
+        .current_dir(server.parent().unwrap_or(Path::new(".")))
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(err));
+    // llama-server is a console executable. Without CREATE_NO_WINDOW Windows
+    // opens a visible console window when the GUI app auto-starts it.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(parent) = server.parent() {
+            let old = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+            let value = if old.is_empty() {
+                parent.display().to_string()
+            } else {
+                format!("{}:{old}", parent.display())
+            };
+            cmd.env("LD_LIBRARY_PATH", value);
+        }
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("start llama-server: {e}"))?;
+    {
+        let mgr = app.state::<LocalLlmManager>();
+        let mut slot = mgr.child.lock().map_err(|_| "llm state poisoned")?;
+        if mgr.attempt.load(Ordering::SeqCst) != attempt {
+            drop(slot);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("local LLM start superseded".into());
+        }
+        *slot = Some(LlmChild { attempt, child });
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let mgr = app.state::<LocalLlmManager>();
+        if mgr.attempt.load(Ordering::SeqCst) != attempt {
+            return Err("local LLM start superseded".into());
+        }
+        if Instant::now() >= deadline {
+            stop_attempt(app, attempt);
+            return Err("llama-server did not become ready within 120 s".into());
+        }
+        let status = {
+            let mut slot = match mgr.child.lock() {
+                Ok(slot) => slot,
+                Err(_) => return Err("llm state poisoned".into()),
+            };
+            match slot.as_mut() {
+                Some(owned) if owned.attempt == attempt => owned.child.try_wait().ok().flatten(),
+                _ => return Err("local LLM start superseded".into()),
+            }
+        };
+        if let Some(status) = status {
+            if let Ok(mut slot) = mgr.child.lock() {
+                if slot.as_ref().map(|c| c.attempt) == Some(attempt) {
+                    *slot = None;
+                }
+            }
+            return Err(format!("llama-server exited with {status}"));
+        }
+        let health = ureq::get(&format!("http://127.0.0.1:{port}/health"))
+            .set("Authorization", &format!("Bearer {api_key}"))
+            .timeout(Duration::from_secs(2))
+            .call();
+        if health.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let mgr = app.state::<LocalLlmManager>();
+    {
+        let slot = mgr.child.lock().map_err(|_| "llm state poisoned")?;
+        if slot.as_ref().map(|c| c.attempt) != Some(attempt)
+            || mgr.attempt.load(Ordering::SeqCst) != attempt
+        {
+            return Err("local LLM start superseded".into());
+        }
+    }
+    let model_id = server_model_id(port, &api_key).unwrap_or_else(|| "local".into());
+    let endpoint = format!("http://127.0.0.1:{port}/v1/chat/completions");
+    if let Err(e) = crate::secrets::set_llm_key_for("custom", Some(&api_key)) {
+        stop_attempt(app, attempt);
+        return Err(format!("could not store the local LLM key: {e}"));
+    }
+    // Stop/remove take the same lock, so ownership cannot change between the
+    // final check and the published endpoint (audit L10).
+    let _op = LOCAL_LLM_OP
+        .lock()
+        .map_err(|_| "local LLM operation lock poisoned")?;
+    {
+        let slot = mgr.child.lock().map_err(|_| "llm state poisoned")?;
+        if slot.as_ref().map(|c| c.attempt) != Some(attempt)
+            || mgr.attempt.load(Ordering::SeqCst) != attempt
+        {
+            return Err("local LLM start superseded".into());
+        }
+    }
+    {
+        if let Ok(mut e) = mgr.endpoint.lock() {
+            *e = endpoint.clone();
+        }
+        if let Ok(mut k) = mgr.api_key.lock() {
+            *k = Some(api_key.clone());
+        }
+        if let Ok(mut m) = mgr.active_model.lock() {
+            *m = Some(def.id.into());
+        };
+    }
+    // Make the local server the primary LLM. The optional online fallback
+    // remains a separate setting and is not touched here.
+    let saved = crate::settings::update(app, |s| {
+        s.postprocess_provider = Some("custom".into());
+        s.postprocess_url = Some(endpoint.clone());
+        s.postprocess_model = Some(model_id.clone());
+        s.local_llm_model = Some(def.id.into());
+    });
+    if let Err(e) = saved {
+        log::warn!("local llm: could not persist provider settings: {e}");
+    }
+    let _ = app.emit("settings-changed", ());
+    let _ = app.emit("local-llm-refresh", ());
+    Ok(endpoint)
+}
+
+#[tauri::command]
+pub async fn start_local_llm(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<String, String> {
+    crate::require_studio(&window)?;
+    tauri::async_runtime::spawn_blocking(move || start_blocking(&app, &id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn runtime_hash_detects_a_modified_server() {
+        let dir = std::env::temp_dir().join(format!("vd-llmhash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = if cfg!(windows) {
+            "llama-server.exe"
+        } else {
+            "llama-server"
+        };
+        std::fs::write(dir.join(name), b"server-binary").unwrap();
+        std::fs::write(dir.join(RUNTIME_MARKER), "{\"version\":\"test\"}").unwrap();
+        assert!(verify_runtime_dir(&dir).is_ok());
+        let marker = std::fs::read_to_string(dir.join(RUNTIME_MARKER)).unwrap();
+        assert!(marker.contains("server_sha256"));
+        // Tamper with the recorded hash: verification must fail.
+        std::fs::write(dir.join(RUNTIME_MARKER), "{\"server_sha256\":\"00\"}").unwrap();
+        assert!(verify_runtime_dir(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    use super::*;
+
+    #[test]
+    fn incomplete_runtime_directory_is_not_ready() {
+        let dir =
+            std::env::temp_dir().join(format!("voicedeck-llama-runtime-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp runtime");
+        assert!(!runtime_ready_dir(&dir));
+
+        #[cfg(windows)]
+        let server = dir.join("llama-server.exe");
+        #[cfg(not(windows))]
+        let server = dir.join("llama-server");
+        std::fs::write(&server, b"stub").expect("server stub");
+        assert!(!runtime_ready_dir(&dir), "missing marker must fail");
+
+        std::fs::write(
+            dir.join(RUNTIME_MARKER),
+            format!("{{\"version\":\"{RUNTIME_TAG}\"}}"),
+        )
+        .expect("marker");
+        #[cfg(windows)]
+        for dll in ["ggml.dll", "ggml-base.dll"] {
+            std::fs::write(dir.join(dll), b"stub").expect("dll stub");
+        }
+        assert!(runtime_ready_dir(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

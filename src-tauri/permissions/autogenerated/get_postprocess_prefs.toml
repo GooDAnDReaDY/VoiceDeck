@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-postprocess-prefs"
+description = "Enables the get_postprocess_prefs command without any pre-configured scope."
+commands.allow = ["get_postprocess_prefs"]
+
+[[permission]]
+identifier = "deny-get-postprocess-prefs"
+description = "Denies the get_postprocess_prefs command without any pre-configured scope."
+commands.deny = ["get_postprocess_prefs"]

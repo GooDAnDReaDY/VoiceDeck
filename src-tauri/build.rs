@@ -1,0 +1,142 @@
+const APP_COMMANDS: &[&str] = &[
+    "app_info",
+    "list_mics",
+    "list_output_devices",
+    "capture_start",
+    "capture_stop",
+    "capture_cancel",
+    "capture_state",
+    "set_model",
+    "transcribe_last",
+    "engine_state",
+    "get_hotkey_config",
+    "set_hotkey_config",
+    "list_models",
+    "download_model",
+    "cancel_download",
+    "delete_model",
+    "use_model",
+    "add_custom_model",
+    "remove_custom_model",
+    "list_runtime_packages",
+    "install_runtime_package",
+    "cancel_runtime_package",
+    "remove_runtime_package",
+    "translation_hide",
+    "get_translation_display",
+    "mt_translate",
+    "overlay_hide",
+    "get_audio_prefs",
+    "set_audio_prefs",
+    "get_app_behavior",
+    "set_app_behavior",
+    "autostart_status",
+    "autostart_set",
+    "get_output_prefs",
+    "set_output_prefs",
+    "get_model_language",
+    "set_model_language",
+    "list_history",
+    "delete_history",
+    "get_history_prefs",
+    "set_history_prefs",
+    "set_history_favorite",
+    "get_history_audio",
+    "retranscribe_history",
+    "search_history",
+    "set_history_tags",
+    "export_history",
+    "get_history_stats",
+    "transcribe_file",
+    "transcribe_file_bytes",
+    "open_studio",
+    "get_theme",
+    "set_theme",
+    "get_ui_language",
+    "set_ui_language",
+    "get_app_modes",
+    "set_app_modes",
+    "get_update_silent",
+    "set_update_silent",
+    "get_pending_update",
+    "get_available_update",
+    "install_available_update",
+    "check_updates_now",
+    "get_snippets",
+    "set_snippets",
+    "get_diagnostics",
+    "open_logs",
+    "restart_engine",
+    "get_onboarding_state",
+    "set_onboarding_done",
+    "get_vocabulary_suggestions",
+    "dismiss_vocabulary_suggestion",
+    "assistant_transform",
+    "assistant_insert",
+    "get_compute_info",
+    "set_compute_backend",
+    "set_compute_device",
+    "get_sync_state",
+    "set_sync_relay",
+    "sync_generate",
+    "sync_push",
+    "sync_pull",
+    "apply_assistant_result",
+    "restore_history_text",
+    "get_postprocess_prefs",
+    "set_postprocess_prefs",
+    "postprocess_providers",
+    "clear_llm_key",
+    "get_writing_prefs",
+    "set_writing_prefs",
+    "get_language_prefs",
+    "set_language_prefs",
+    "list_local_llm",
+    "install_local_llm_runtime",
+    "install_local_llm_model",
+    "cancel_local_llm_download",
+    "remove_local_llm_model",
+    "start_local_llm",
+    "stop_local_llm",
+];
+
+fn main() {
+    // transcribe.cpp's Windows CUDA link manifest omits the CUDA runtime
+    // libraries, so downstream binaries get unresolved cudart/cublas symbols.
+    // Emit them explicitly when the cuda feature is enabled.
+    let dynamic = std::env::var_os("CARGO_FEATURE_DYNAMIC_BACKENDS").is_some();
+    let mut delay_load = false;
+    if !dynamic && std::env::var_os("CARGO_FEATURE_CUDA").is_some() {
+        if let Ok(cuda_path) = std::env::var("CUDA_PATH") {
+            let lib_dir = std::path::Path::new(&cuda_path).join("lib").join("x64");
+            println!("cargo:rustc-link-search=native={}", lib_dir.display());
+            for lib in ["cudart", "cublas", "cublasLt", "cuda"] {
+                println!("cargo:rustc-link-lib=dylib={lib}");
+            }
+            // Keep the CUDA runtime optional at startup: without the Toolkit
+            // the app must still run on Vulkan/CPU. The worker checks and
+            // disables CUDA before touching these delay-loaded imports.
+            for dll in ["cudart64_13.dll", "cublas64_13.dll", "cublasLt64_13.dll"] {
+                println!("cargo:rustc-link-arg=/DELAYLOAD:{dll}");
+            }
+            delay_load = true;
+        } else {
+            println!("cargo:warning=CUDA_PATH is not set; CUDA link libraries may be missing");
+        }
+    }
+    if !dynamic && std::env::var_os("CARGO_FEATURE_VULKAN").is_some() {
+        // The Vulkan loader ships with GPU drivers, but keep the app able to
+        // start on systems without it (CPU fallback) and let the runtime
+        // package install the loader on demand.
+        println!("cargo:rustc-link-arg=/DELAYLOAD:vulkan-1.dll");
+        delay_load = true;
+    }
+    if delay_load {
+        println!("cargo:rustc-link-arg=delayimp.lib");
+    }
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(APP_COMMANDS)),
+    )
+    .expect("failed to run tauri-build");
+}

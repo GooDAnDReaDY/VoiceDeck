@@ -1,0 +1,1601 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { useTranslation } from "react-i18next";
+import { Plus, RefreshCw, FolderOpen, RotateCw, Trash2, X } from "lucide-react";
+import { Segmented, Switch } from "./UiControls";
+import { HintLabel } from "./SettingsPrimitives";
+import type {
+  AppMode,
+  HistoryStats,
+  ProviderPreset,
+  Snippet,
+} from "../types";
+import type { useVoiceDeck } from "../hooks/useVoiceDeck";
+import { LocalLlmCard } from "./LocalLlmCard";
+
+type DeckState = ReturnType<typeof useVoiceDeck>;
+
+
+export { InputOutputTab } from "./InputOutputTab";
+
+export function RulesTab({ deck }: { deck: DeckState }) {
+  const { t, writing, saveWriting, appModes, saveAppModes, snippets, saveSnippets, postprocess, savePostprocess } =
+    deck;
+  const [newWord, setNewWord] = useState("");
+  const [newFiller, setNewFiller] = useState("");
+  const [thresholdInput, setThresholdInput] = useState(
+    String(writing?.word_correction_threshold ?? 0.18),
+  );
+  const [suggestions, setSuggestions] = useState<{ word: string; count: number }[]>([]);
+  useEffect(() => {
+    setThresholdInput(String(writing?.word_correction_threshold ?? 0.18));
+  }, [writing?.word_correction_threshold]);
+  const [ppUrl, setPpUrl] = useState(postprocess?.url ?? "http://127.0.0.1:11434/v1/chat/completions");
+  const [ppModel, setPpModel] = useState(postprocess?.model ?? "qwen2.5:3b-instruct");
+  const [ppKey, setPpKey] = useState(postprocess?.api_key ?? "");
+  const [fbProvider, setFbProvider] = useState(postprocess?.fallback_provider ?? "openai");
+  const [fbUrl, setFbUrl] = useState(postprocess?.fallback_url ?? "");
+  const [fbModel, setFbModel] = useState(postprocess?.fallback_model ?? "");
+  const [fbKey, setFbKey] = useState("");
+  const [hookCmd, setHookCmd] = useState(writing?.post_transcript_hook ?? "");
+  const [hookTimeout, setHookTimeout] = useState(writing?.post_transcript_hook_timeout_ms ?? 5000);
+  const [presets, setPresets] = useState<ProviderPreset[]>([]);
+
+  useEffect(() => {
+    invoke<ProviderPreset[]>("postprocess_providers")
+      .then(setPresets)
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (writing) {
+      setHookCmd(writing.post_transcript_hook ?? "");
+      setHookTimeout(writing.post_transcript_hook_timeout_ms ?? 5000);
+    }
+  }, [writing]);
+
+  const saveHook = () =>
+    saveWriting({
+      post_transcript_hook: hookCmd.trim(),
+      post_transcript_hook_timeout_ms: Math.min(30000, Math.max(500, hookTimeout || 5000)),
+    });
+
+  useEffect(() => {
+    if (postprocess) {
+      setPpUrl(postprocess.url || "http://127.0.0.1:11434/v1/chat/completions");
+      setPpModel(postprocess.model || "qwen2.5:3b-instruct");
+      setPpKey(postprocess.api_key ?? "");
+      setFbProvider(postprocess.fallback_provider || "openai");
+      setFbUrl(postprocess.fallback_url || "");
+      setFbModel(postprocess.fallback_model || "");
+    }
+  }, [postprocess]);
+
+  const provider = postprocess?.provider ?? "custom";
+  const profiles = postprocess?.profiles ?? [];
+  const prompts = postprocess?.prompts ?? [];
+  const builtinStyles = ["clean", "letter", "note", "chat", "technical", "business", "casual", "email"];
+  const applyProvider = (id: string) => {
+    const preset = presets.find((p) => p.id === id);
+    const saved = profiles.find((p) => p.id === id);
+    const url = saved?.url || preset?.url || ppUrl;
+    const model = saved?.model || preset?.model || ppModel;
+    setPpUrl(url);
+    setPpModel(model);
+    const nextProfiles = [
+      ...profiles.filter((p) => p.id !== id),
+      { id, url, model },
+    ];
+    savePostprocess({ provider: id, url, model, profiles: nextProfiles });
+  };
+  const saveEndpoint = (patch: { url?: string; model?: string }) => {
+    const url = patch.url ?? ppUrl;
+    const model = patch.model ?? ppModel;
+    const nextProfiles = [
+      ...profiles.filter((p) => p.id !== provider),
+      { id: provider, url, model },
+    ];
+    savePostprocess({ ...patch, profiles: nextProfiles });
+  };
+  const applyFallbackProvider = (id: string) => {
+    const preset = presets.find((p) => p.id === id);
+    const url = preset?.url ?? fbUrl;
+    const model = preset?.model ?? fbModel;
+    setFbProvider(id);
+    setFbUrl(url);
+    setFbModel(model);
+    savePostprocess({ fallback_provider: id, fallback_url: url, fallback_model: model });
+  };
+  const toggleFallback = () => {
+    const enabled = !(postprocess?.fallback_enabled ?? false);
+    if (enabled) {
+      const preset = presets.find((p) => p.id === fbProvider);
+      const url = fbUrl || preset?.url || "https://api.openai.com/v1/chat/completions";
+      const model = fbModel || preset?.model || "gpt-4o-mini";
+      setFbUrl(url);
+      setFbModel(model);
+      savePostprocess({ fallback_enabled: true, fallback_url: url, fallback_model: model });
+    } else {
+      savePostprocess({ fallback_enabled: false });
+    }
+  };
+  const updatePrompt = (id: string, patch: Partial<{ name: string; prompt: string }>) => {
+    savePostprocess({
+      prompts: prompts.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+    });
+  };
+  const addPrompt = () => {
+    const id = `custom-${Date.now()}`;
+    savePostprocess({
+      prompts: [...prompts, { id, name: "My prompt", prompt: "" }],
+      style: id,
+    });
+  };
+  const removePrompt = (id: string) => {
+    savePostprocess({
+      prompts: prompts.filter((p) => p.id !== id),
+      style: postprocess?.style === id ? "clean" : postprocess?.style ?? "clean",
+    });
+  };
+
+  useEffect(() => {
+    invoke<{ word: string; count: number }[]>("get_vocabulary_suggestions", { limit: 10 })
+      .then(setSuggestions)
+      .catch(() => {});
+  }, [writing?.custom_words]);
+
+  const addSuggestion = (word: string) => {
+    const current = writing?.custom_words ?? [];
+    if (!current.includes(word)) {
+      saveWriting({ custom_words: [...current, word] });
+    }
+    setSuggestions((prev) => prev.filter((x) => x.word !== word));
+  };
+
+  const dismissSuggestion = (word: string) => {
+    invoke("dismiss_vocabulary_suggestion", { word }).catch(() => {});
+    setSuggestions((prev) => prev.filter((x) => x.word !== word));
+  };
+
+  const addWord = () => {
+    const w = newWord.trim();
+    if (!w) return;
+    const current = writing?.custom_words ?? [];
+    if (!current.includes(w)) {
+      saveWriting({ custom_words: [...current, w] });
+    }
+    setNewWord("");
+  };
+
+  const removeWord = (w: string) => {
+    const current = writing?.custom_words ?? [];
+    saveWriting({ custom_words: current.filter((x) => x !== w) });
+  };
+
+  const addFiller = () => {
+    const w = newFiller.trim();
+    if (!w) return;
+    const current = writing?.custom_filler_words ?? [];
+    if (!current.some((x) => x.toLowerCase() === w.toLowerCase())) {
+      saveWriting({ custom_filler_words: [...current, w] });
+    }
+    setNewFiller("");
+  };
+
+  const removeFiller = (w: string) => {
+    const current = writing?.custom_filler_words ?? [];
+    saveWriting({ custom_filler_words: current.filter((x) => x !== w) });
+  };
+
+  const commitThreshold = () => {
+    const value = Number(thresholdInput);
+    if (!Number.isFinite(value)) {
+      setThresholdInput(String(writing?.word_correction_threshold ?? 0.18));
+      return;
+    }
+    const clamped = Math.max(0.05, Math.min(0.5, value));
+    setThresholdInput(String(clamped));
+    saveWriting({ word_correction_threshold: clamped });
+  };
+
+  const updateMode = (i: number, patch: Partial<AppMode>) =>
+    saveAppModes(appModes.map((m, j) => (j === i ? { ...m, ...patch } : m)));
+
+  const updateSnippet = (i: number, patch: Partial<Snippet>) =>
+    saveSnippets(snippets.map((sn, j) => (j === i ? { ...sn, ...patch } : sn)));
+
+  return (
+    <div className="space-y-4">
+      <h1 className="text-lg font-bold tracking-tight m-0">{t("nav.rules")}</h1>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+        <div className="space-y-4">
+          <div className="vd-card p-4 space-y-3 text-xs">
+            <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+              {t("general.vocabulary")}
+            </div>
+            <div className="flex justify-between items-center">
+              <HintLabel text={t("general.remove_fillers")} hint={t("general.hint_remove_fillers")} />
+              <Switch
+                checked={!!writing?.remove_fillers}
+                onToggle={() => saveWriting({ remove_fillers: !(writing?.remove_fillers ?? false) })}
+              />
+            </div>
+            <div className="space-y-1.5 pl-2 border-l" style={{ borderColor: "var(--vd-border)" }}>
+              <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                <HintLabel
+                  text={t("general.custom_fillers")}
+                  hint={t("general.hint_custom_fillers")}
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(writing?.custom_filler_words ?? []).map((w) => (
+                  <span key={w} className="vd-subcard px-2 py-0.5 inline-flex items-center gap-1.5">
+                    <span>{w}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeFiller(w)}
+                      className="bg-transparent border-0 p-0 cursor-pointer flex items-center"
+                      style={{ color: "var(--vd-muted)" }}
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  className="vd-input flex-1"
+                  placeholder={t("general.custom_fillers_hint")}
+                  value={newFiller}
+                  onChange={(e) => setNewFiller(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && addFiller()}
+                />
+                <button type="button" onClick={addFiller} className="vd-btn-cta px-3">
+                  <Plus size={13} />
+                </button>
+              </div>
+            </div>
+            <div className="flex justify-between items-center">
+              <HintLabel text={t("general.word_correction_threshold")} hint={t("general.hint_word_threshold")} />
+              <input
+                type="number"
+                min={0.05}
+                max={0.5}
+                step={0.01}
+                className="vd-input mono w-24 text-right"
+                value={thresholdInput}
+                onChange={(e) => setThresholdInput(e.target.value)}
+                onBlur={commitThreshold}
+                onKeyDown={(e) => e.key === "Enter" && commitThreshold()}
+              />
+            </div>
+            <div className="flex justify-between items-center">
+              <HintLabel text={t("general.long_form")} hint={t("general.hint_long_form")} />
+              <Switch
+                checked={writing?.long_form_chunking ?? true}
+                onToggle={() =>
+                  saveWriting({ long_form_chunking: !(writing?.long_form_chunking ?? true) })
+                }
+              />
+            </div>
+            {(writing?.long_form_chunking ?? true) && (
+              <div className="flex justify-between items-center">
+                <HintLabel text={t("general.chunk_overlap")} hint={t("general.hint_chunk_overlap")} />
+                <input
+                  type="number"
+                  min={0}
+                  max={5}
+                  step={1}
+                  className="vd-input mono w-24 text-right"
+                  value={writing?.chunk_overlap_secs ?? 1}
+                  onChange={(e) => {
+                    const value = Number(e.target.value);
+                    if (Number.isFinite(value)) {
+                      saveWriting({ chunk_overlap_secs: Math.max(0, Math.min(5, value)) });
+                    }
+                  }}
+                />
+              </div>
+            )}
+            <div className="flex justify-between items-center">
+              <HintLabel text={t("general.voice_commands")} hint={t("general.hint_voice_commands")} />
+              <Switch
+                checked={writing?.voice_commands ?? true}
+                onToggle={() => saveWriting({ voice_commands: !(writing?.voice_commands ?? true) })}
+              />
+            </div>
+            <div className="flex justify-between items-center">
+              <HintLabel text={t("general.assistant_voice")} hint={t("general.hint_assistant_voice")} />
+              <Switch
+                checked={writing?.assistant_voice_commands ?? true}
+                onToggle={() =>
+                  saveWriting({
+                    assistant_voice_commands: !(writing?.assistant_voice_commands ?? true),
+                  })
+                }
+              />
+            </div>
+            <div className="flex justify-between items-center">
+              <HintLabel text={t("general.auto_route")} hint={t("general.hint_auto_route")} />
+              <Switch
+                checked={writing?.auto_route ?? true}
+                onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? true) })}
+              />
+            </div>
+          </div>
+
+          <div className="vd-card p-4 space-y-2.5 text-xs">
+            <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+              {t("general.custom_words")}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(writing?.custom_words ?? []).map((w) => (
+                <span key={w} className="vd-subcard px-2.5 py-1 inline-flex items-center gap-1.5 text-xs">
+                  <span>{w}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeWord(w)}
+                    className="bg-transparent border-0 p-0 cursor-pointer flex items-center"
+                    style={{ color: "var(--vd-muted)" }}
+                  >
+                    <X size={12} />
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="flex gap-2 pt-1">
+              <input
+                type="text"
+                className="vd-input flex-1"
+                placeholder={t("general.custom_words_hint")}
+                value={newWord}
+                onChange={(e) => setNewWord(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && addWord()}
+              />
+              <button type="button" onClick={addWord} className="vd-btn-cta px-3">
+                <Plus size={13} />
+              </button>
+            </div>
+            {suggestions.length > 0 && (
+              <div className="pt-2 border-t space-y-1.5" style={{ borderColor: "var(--vd-border)" }}>
+                <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                  {t("general.vocab_suggestions")}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {suggestions.map((s) => (
+                    <span key={s.word} className="vd-subcard px-2 py-0.5 inline-flex items-center gap-1.5">
+                      <span>{s.word}</span>
+                      <span className="mono text-[10px]" style={{ color: "var(--vd-muted)" }}>{s.count}</span>
+                      <button
+                        type="button"
+                        onClick={() => addSuggestion(s.word)}
+                        className="bg-transparent border-0 p-0 cursor-pointer flex items-center"
+                        style={{ color: "var(--vd-success)" }}
+                        aria-label={t("general.add_snippet")}
+                      >
+                        <Plus size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => dismissSuggestion(s.word)}
+                        className="bg-transparent border-0 p-0 cursor-pointer flex items-center"
+                        style={{ color: "var(--vd-muted)" }}
+                        aria-label={t("general.remove")}
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="vd-card p-4 space-y-2.5 text-xs">
+            <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+              {t("general.post_hook")}
+            </div>
+            <input
+              type="text"
+              className="vd-input w-full mono"
+              placeholder={t("general.post_hook_placeholder")}
+              value={hookCmd}
+              onChange={(e) => setHookCmd(e.target.value)}
+              onBlur={saveHook}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.currentTarget.blur();
+                }
+              }}
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span>{t("general.post_hook_timeout")}</span>
+              <input
+                type="number"
+                min={500}
+                max={30000}
+                step={500}
+                className="vd-input mono w-24"
+                value={hookTimeout}
+                onChange={(e) => setHookTimeout(Number(e.target.value) || 5000)}
+                onBlur={saveHook}
+              />
+            </div>
+            <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+              {t("general.post_hook_hint")}
+            </div>
+          </div>
+
+          <div className="vd-card p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+                {t("general.postprocess")}
+              </span>
+              <Switch
+                checked={!!postprocess?.enabled}
+                onToggle={() => savePostprocess({ enabled: !(postprocess?.enabled ?? false) })}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>{t("general.postprocess_style")}</span>
+              <select
+                className="vd-input w-44"
+                value={postprocess?.style ?? "clean"}
+                onChange={(e) => savePostprocess({ style: e.target.value })}
+              >
+                <option value="clean">{t("general.style_clean")}</option>
+                <option value="technical">{t("general.style_technical")}</option>
+                <option value="business">{t("general.style_business")}</option>
+                <option value="casual">{t("general.style_casual")}</option>
+                <option value="email">{t("general.style_email")}</option>
+                <option value="letter">{t("general.style_letter")}</option>
+                <option value="note">{t("general.style_note")}</option>
+                <option value="chat">{t("general.style_chat")}</option>
+                {prompts.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                  {t("general.prompt_library")}
+                </span>
+                <button type="button" className="vd-btn text-[10px]" onClick={addPrompt}>
+                  <Plus size={11} />
+                  {t("general.add_prompt")}
+                </button>
+              </div>
+              {prompts.map((p) => (
+                <div key={p.id} className="vd-subcard p-2 space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      className="vd-input flex-1 mono text-[11px]"
+                      defaultValue={p.name}
+                      placeholder={t("general.prompt_name")}
+                      onBlur={(e) => updatePrompt(p.id, { name: e.target.value })}
+                    />
+                    <button
+                      type="button"
+                      className="vd-btn text-[10px] px-2"
+                      onClick={() => removePrompt(p.id)}
+                      aria-label={t("general.remove")}
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
+                  <textarea
+                    className="vd-input w-full mono text-[11px] min-h-16"
+                    defaultValue={p.prompt}
+                    placeholder={t("general.prompt_text")}
+                    onBlur={(e) => updatePrompt(p.id, { prompt: e.target.value })}
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                {t("general.postprocess_provider")}
+              </label>
+              <select className="vd-input w-full" value={provider} onChange={(e) => applyProvider(e.target.value)}>
+                {presets.length === 0 && <option value="custom">{t("general.postprocess_custom")}</option>}
+                {presets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                {t("general.postprocess_url")}
+              </label>
+              <input
+                className="vd-input w-full mono text-[11.5px]"
+                value={ppUrl}
+                onChange={(e) => setPpUrl(e.target.value)}
+                onBlur={() => saveEndpoint({ url: ppUrl })}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                {t("general.postprocess_model")}
+              </label>
+              <input
+                className="vd-input w-full mono text-[11.5px]"
+                value={ppModel}
+                onChange={(e) => setPpModel(e.target.value)}
+                onBlur={() => saveEndpoint({ model: ppModel })}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                {t("general.postprocess_key")}
+              </label>
+              <input
+                type="password"
+                className="vd-input w-full mono text-[11.5px]"
+                value={ppKey}
+                placeholder={
+                  postprocess?.has_api_key
+                    ? t("general.postprocess_key_saved")
+                    : t("general.postprocess_key_hint")
+                }
+                onChange={(e) => setPpKey(e.target.value)}
+                onBlur={() => {
+                  if (ppKey.trim()) savePostprocess({ api_key: ppKey });
+                }}
+              />
+              {postprocess?.has_api_key && (
+                <button
+                  type="button"
+                  className="vd-btn text-[10px]"
+                  onClick={() =>
+                    invoke("clear_llm_key", { provider })
+                      .then(() => {
+                        setPpKey("");
+                        savePostprocess({ has_api_key: false });
+                      })
+                      .catch(() => {})
+                  }
+                >
+                  {t("general.postprocess_key_clear")}
+                </button>
+              )}
+            </div>
+            <div className="border-t pt-3 space-y-2.5" style={{ borderColor: "var(--vd-border)" }}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold">{t("general.llm_fallback")}</span>
+                <Switch checked={!!postprocess?.fallback_enabled} onToggle={toggleFallback} />
+              </div>
+              <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+                {t("general.llm_fallback_hint")}
+              </p>
+              {(postprocess?.fallback_enabled ?? false) && (
+                <>
+                  <select
+                    className="vd-input w-full"
+                    value={postprocess?.fallback_provider ?? "openai"}
+                    onChange={(e) => applyFallbackProvider(e.target.value)}
+                  >
+                    {presets.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    className="vd-input w-full mono text-[11.5px]"
+                    value={fbUrl}
+                    placeholder={t("general.postprocess_url")}
+                    onChange={(e) => setFbUrl(e.target.value)}
+                    onBlur={() => savePostprocess({ fallback_url: fbUrl })}
+                  />
+                  <input
+                    className="vd-input w-full mono text-[11.5px]"
+                    value={fbModel}
+                    placeholder={t("general.postprocess_model")}
+                    onChange={(e) => setFbModel(e.target.value)}
+                    onBlur={() => savePostprocess({ fallback_model: fbModel })}
+                  />
+                  <input
+                    type="password"
+                    className="vd-input w-full mono text-[11.5px]"
+                    value={fbKey}
+                    placeholder={
+                      postprocess?.fallback_has_api_key
+                        ? t("general.postprocess_key_saved")
+                        : t("general.postprocess_key_hint")
+                    }
+                    onChange={(e) => setFbKey(e.target.value)}
+                    onBlur={() => {
+                      if (fbKey.trim()) {
+                        savePostprocess({ fallback_api_key: fbKey, fallback_has_api_key: true });
+                      }
+                    }}
+                  />
+                  {postprocess?.fallback_has_api_key && (
+                    <button
+                      type="button"
+                      className="vd-btn text-[10px]"
+                      onClick={() =>
+                        invoke("clear_llm_key", { provider: fbProvider })
+                          .then(() => {
+                            setFbKey("");
+                            savePostprocess({ fallback_has_api_key: false });
+                          })
+                          .catch(() => {})
+                      }
+                    >
+                      {t("general.postprocess_key_clear")}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <div className="vd-card p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+                {t("general.app_modes")}
+              </span>
+              <button
+                type="button"
+                onClick={() => saveAppModes([...appModes, { match: "" }])}
+                className="vd-btn text-[11px]"
+              >
+                <Plus size={12} />
+                <span>{t("general.add_app")}</span>
+              </button>
+            </div>
+            {appModes.map((m, i) => (
+              <div key={i} className="vd-subcard p-3 space-y-2.5">
+                <div className="flex gap-2">
+                  <input
+                    className="vd-input flex-1 mono text-xs"
+                    placeholder={t("general.app_match")}
+                    value={m.match}
+                    onChange={(e) => updateMode(i, { match: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className="vd-btn-danger px-2.5"
+                    onClick={() => saveAppModes(appModes.filter((_, j) => j !== i))}
+                    title={t("general.remove")}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Segmented
+                    value={(m.paste_method ?? "inherit") as "inherit" | "clipboard" | "direct"}
+                    options={[
+                      { value: "inherit", label: t("general.inherit") },
+                      { value: "clipboard", label: "Ctrl+V" },
+                      { value: "direct", label: t("general.paste_direct") },
+                    ]}
+                    onChange={(v) => updateMode(i, { paste_method: v === "inherit" ? null : v })}
+                  />
+                  <div className="flex items-center gap-2">
+                    <span>{t("general.translate_en")}</span>
+                    <Switch
+                      checked={m.translate_to_english === true}
+                      onToggle={() =>
+                        updateMode(i, { translate_to_english: !(m.translate_to_english === true) })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                    {t("general.formatting")}
+                  </span>
+                  <select
+                    className="vd-input text-xs"
+                    value={
+                      m.formatting_enabled === true
+                        ? "on"
+                        : m.formatting_enabled === false
+                          ? "off"
+                          : "inherit"
+                    }
+                    onChange={(e) =>
+                      updateMode(i, {
+                        formatting_enabled:
+                          e.target.value === "inherit" ? null : e.target.value === "on",
+                      })
+                    }
+                  >
+                    <option value="inherit">{t("general.inherit")}</option>
+                    <option value="on">{t("general.on")}</option>
+                    <option value="off">{t("general.off")}</option>
+                  </select>
+                  <select
+                    className="vd-input text-xs flex-1 min-w-[110px]"
+                    value={m.prompt_id || m.style || "inherit"}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      updateMode(
+                        i,
+                        v === "inherit"
+                          ? { prompt_id: null, style: null }
+                          : builtinStyles.includes(v)
+                            ? { style: v, prompt_id: null }
+                            : { prompt_id: v, style: null },
+                      );
+                    }}
+                  >
+                    <option value="inherit">{t("general.inherit")}</option>
+                    {builtinStyles.map((id) => (
+                      <option key={id} value={id}>
+                        {t(`general.style_${id}`)}
+                      </option>
+                    ))}
+                    {prompts.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="vd-card p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+                {t("general.snippets")}
+              </span>
+              <button
+                type="button"
+                onClick={() => saveSnippets([...snippets, { trigger: "", replacement: "" }])}
+                className="vd-btn text-[11px]"
+              >
+                <Plus size={12} />
+                <span>{t("general.add_snippet")}</span>
+              </button>
+            </div>
+            {snippets.map((sn, i) => (
+              <div key={i} className="vd-subcard p-3 space-y-2">
+                <div className="flex gap-2">
+                  <input
+                    className="vd-input flex-1"
+                    placeholder={t("general.snippet_trigger")}
+                    value={sn.trigger}
+                    onChange={(e) => updateSnippet(i, { trigger: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className="vd-btn-danger px-2.5"
+                    onClick={() => saveSnippets(snippets.filter((_, j) => j !== i))}
+                    title={t("general.remove")}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+                <textarea
+                  className="vd-input w-full"
+                  rows={2}
+                  placeholder={t("general.snippet_replacement")}
+                  value={sn.replacement}
+                  onChange={(e) => updateSnippet(i, { replacement: e.target.value })}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ComponentsTab() {
+  const { t } = useTranslation();
+  const [packages, setPackages] = useState<import("../types").RuntimePackageStatus[]>([]);
+  const [packageStatus, setPackageStatus] = useState("");
+  const refreshPackages = () =>
+    invoke<import("../types").RuntimePackageStatus[]>("list_runtime_packages")
+      .then(setPackages)
+      .catch(() => {});
+  useEffect(() => {
+    refreshPackages();
+    const listeners = [
+      listen("runtime-packages-refresh", refreshPackages),
+      listen<{ id: string; downloaded: number }>("runtime-package-progress", (e) => {
+        setPackages((prev) =>
+          prev.map((pkg) =>
+            pkg.id === e.payload.id
+              ? { ...pkg, downloading: true, downloaded_bytes: e.payload.downloaded }
+              : pkg,
+          ),
+        );
+      }),
+      listen("runtime-package-done", () => {
+        refreshPackages();
+        setPackageStatus(t("runtime.restart_hint"));
+      }),
+      listen<{ msg?: string }>("runtime-package-error", (e) => {
+        refreshPackages();
+        setPackageStatus(e.payload.msg || t("runtime.error"));
+      }),
+    ];
+    return () => {
+      listeners.forEach((un) => un.then((f) => f()));
+    };
+  }, [t]);
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-lg font-bold tracking-tight m-0">{t("nav.components")}</h1>
+        <p className="text-[10px] mt-1 m-0" style={{ color: "var(--vd-muted)" }}>
+          {t("runtime.sub")}
+        </p>
+      </div>
+      <LocalLlmCard />
+      <div id="runtime-components" className="vd-card p-4 space-y-3 text-xs">
+        {packages.map((pkg) => {
+          const hint =
+            t(`runtime.hint_${pkg.id.replace(/-/g, "_")}`, { defaultValue: "" }) ||
+            pkg.description;
+          const pct =
+            pkg.downloading && pkg.size > 0
+              ? Math.min(100, Math.round((pkg.downloaded_bytes / pkg.size) * 100))
+              : 0;
+          return (
+            <div key={pkg.id} className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold">
+                  <HintLabel text={pkg.name} hint={hint} />
+                </span>
+                <span style={{ color: "var(--vd-muted)" }}>
+                  {pkg.system
+                    ? t("runtime.system")
+                    : pkg.installed
+                      ? t("runtime.installed")
+                      : t("runtime.missing")}
+                </span>
+              </div>
+              <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+                {pkg.description} · {Math.round(pkg.size / 1048576)} MB
+              </div>
+              {pkg.downloading && (
+                <div className="space-y-1">
+                  <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--vd-border-strong)" }}>
+                    <div
+                      className="h-full transition-all"
+                      style={{ width: `${pct}%`, background: "var(--vd-transcribing)" }}
+                    />
+                  </div>
+                  <div className="flex justify-between items-center text-[10px]">
+                    <span>{pct}%</span>
+                    <button
+                      type="button"
+                      className="vd-btn"
+                      onClick={() => invoke("cancel_runtime_package", { id: pkg.id }).catch(() => {})}
+                    >
+                      {t("runtime.cancel")}
+                    </button>
+                  </div>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {!pkg.system && !pkg.installed && !pkg.downloading && (
+                  <button
+                    type="button"
+                    className="vd-btn-cta"
+                    onClick={() => {
+                      setPackageStatus(t("runtime.starting"));
+                      invoke("install_runtime_package", { id: pkg.id }).catch((e) =>
+                        setPackageStatus(String(e)),
+                      );
+                    }}
+                  >
+                    {t("runtime.install")}
+                  </button>
+                )}
+                {pkg.installed && !pkg.downloading && (
+                  <>
+                    <button
+                      type="button"
+                      className="vd-btn-danger"
+                      onClick={() =>
+                        invoke("remove_runtime_package", { id: pkg.id })
+                          .then(refreshPackages)
+                          .catch((e) => setPackageStatus(String(e)))
+                      }
+                    >
+                      {t("runtime.remove")}
+                    </button>
+                    <button
+                      type="button"
+                      className="vd-btn"
+                      onClick={() =>
+                        import("@tauri-apps/plugin-process").then(({ relaunch }) => relaunch())
+                      }
+                    >
+                      {t("runtime.restart")}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })}
+        {packageStatus && (
+          <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+            {packageStatus}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: number }) {
+  const {
+    t,
+    theme,
+    setTheme,
+    autostart,
+    toggleAutostart,
+    silentUpdate,
+    setSilentUpdate,
+    appBehavior,
+    saveAppBehavior,
+    statusFileError,
+    diagnostics,
+    refreshDiagnostics,
+    version,
+  } = deck;
+
+  const [stats, setStats] = useState<HistoryStats | null>(null);
+  const [statusFile, setStatusFile] = useState(appBehavior?.status_file ?? "auto");
+  const [sync, setSync] = useState<import("../types").SyncState | null>(null);
+  const [compute, setCompute] = useState<import("../types").ComputeInfo | null>(null);
+  const [uiLanguage, setUiLanguage] = useState("auto");
+  useEffect(() => {
+    setStatusFile(appBehavior?.status_file ?? "auto");
+  }, [appBehavior?.status_file]);
+  useEffect(() => {
+    invoke<string>("get_ui_language").then(setUiLanguage).catch(() => {});
+    const listener = listen<string>("ui-language-changed", (e) => setUiLanguage(e.payload));
+    return () => {
+      listener.then((f) => f()).catch(() => {});
+    };
+  }, []);
+  const refreshCompute = () => {
+    invoke<import("../types").ComputeInfo>("get_compute_info").then(setCompute).catch(() => {});
+  };
+  useEffect(() => {
+    refreshCompute();
+  }, []);
+  const [codeInput, setCodeInput] = useState("");
+  const [relayUrl, setRelayUrl] = useState("");
+  const [syncStatus, setSyncStatus] = useState("");
+  useEffect(() => {
+    invoke<import("../types").SyncState>("get_sync_state")
+      .then((s) => {
+        setSync(s);
+        setRelayUrl(s.relay);
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    invoke<HistoryStats>("get_history_stats").then(setStats).catch(() => {});
+  }, []);
+  const [updateStatus, setUpdateStatus] = useState("");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [pendingUpdate, setPendingUpdate] = useState<any>(null);
+  const [pendingAutoUpdate, setPendingAutoUpdate] = useState<string | null>(null);
+  const [installing, setInstalling] = useState(false);
+
+  useEffect(() => {
+    invoke<string | null>("get_pending_update")
+      .then((v) => setPendingAutoUpdate(v ?? null))
+      .catch(() => {});
+    const staged = listen<string>("update-staged", (e) => setPendingAutoUpdate(e.payload));
+    const cleared = listen("update-staged-cleared", () => setPendingAutoUpdate(null));
+    return () => {
+      staged.then((f) => f()).catch(() => {});
+      cleared.then((f) => f()).catch(() => {});
+    };
+  }, []);
+
+  const checkUpdates = async () => {
+    setUpdateStatus(t("about.checking"));
+    setPendingUpdate(null);
+    // Keep the backend availability state (Overview badge and tray label) in
+    // sync with this manual check.
+    invoke("check_updates_now").catch(() => {});
+    try {
+      const { check } = await import("@tauri-apps/plugin-updater");
+      const found = await check();
+      if (!found) {
+        setUpdateStatus(t("about.up_to_date"));
+        return;
+      }
+      setUpdateStatus(t("about.available", { version: found.version }));
+      setPendingUpdate(found);
+    } catch (e) {
+      setUpdateStatus(t("about.update_error", { error: String(e) }));
+    }
+  };
+
+  const installUpdate = async () => {
+    if (!pendingUpdate) return;
+    setInstalling(true);
+    setUpdateStatus(t("about.downloading", { pct: 0 }));
+    try {
+      let total = 0;
+      let done = 0;
+      await pendingUpdate.downloadAndInstall(
+        (ev: { event: string; data?: { contentLength?: number; chunkLength?: number } }) => {
+          if (ev.event === "Started") total = ev.data?.contentLength ?? 0;
+          if (ev.event === "Progress") {
+            done += ev.data?.chunkLength ?? 0;
+            if (total > 0) {
+              setUpdateStatus(t("about.downloading", { pct: Math.round((done / total) * 100) }));
+            }
+          }
+        },
+      );
+      setUpdateStatus(t("about.installing"));
+      const { relaunch } = await import("@tauri-apps/plugin-process");
+      await relaunch();
+    } catch (e) {
+      setUpdateStatus(t("about.update_error", { error: String(e) }));
+      setInstalling(false);
+    }
+  };
+
+  const lastCheck = useRef(0);
+  useEffect(() => {
+    if (checkTick > 0 && checkTick !== lastCheck.current) {
+      lastCheck.current = checkTick;
+      void checkUpdates();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkTick]);
+
+  return (
+    <div className="space-y-4">
+      <h1 className="text-lg font-bold tracking-tight m-0">{t("about.title")}</h1>
+
+      <div className="vd-card p-4 space-y-3 text-xs">
+        <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+          {t("stats.title")}
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {[
+            [t("stats.entries"), stats?.entries ?? 0],
+            [t("stats.words"), stats?.words ?? 0],
+            [t("stats.minutes"), Math.round((stats?.duration_secs ?? 0) / 60)],
+            [t("stats.favorites"), stats?.favorites ?? 0],
+          ].map(([label, value]) => (
+            <div key={String(label)} className="vd-subcard px-3 py-2">
+              <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>{label}</div>
+              <div className="mono text-lg font-bold">{value}</div>
+            </div>
+          ))}
+        </div>
+        {stats && Object.keys(stats.models).length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {Object.entries(stats.models).map(([name, count]) => (
+              <span key={name} className="text-[11px] px-2 py-0.5 rounded-full" style={{ background: "var(--vd-pill-bg)" }}>
+                {name}: {count}
+              </span>
+            ))}
+          </div>
+        )}
+        {stats && (
+          <div className="flex items-end gap-[3px] h-8">
+            {stats.daily.map((d) => {
+              const max = Math.max(1, ...stats.daily.map((x) => x.count));
+              return (
+                <span
+                  key={d.date}
+                  title={`${d.date}: ${d.count}`}
+                  style={{
+                    flex: 1,
+                    height: `${Math.max(8, (d.count / max) * 100)}%`,
+                    background: d.count > 0 ? "var(--vd-accent)" : "var(--vd-border-strong)",
+                    borderRadius: 2,
+                  }}
+                />
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="vd-card p-4 space-y-3 text-xs">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+            {t("sync.title")}
+          </span>
+          <span className="text-[10px]" style={{ color: "var(--vd-muted)" }}>{t("sync.free")}</span>
+        </div>
+        <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+          {t("sync.e2e_hint")}
+        </p>
+        <div className="flex items-center gap-2">
+          <span className="mono text-sm tracking-widest">{sync?.code || "—"}</span>
+          <button type="button" className="vd-btn" disabled={!sync?.code} onClick={() => sync?.code && navigator.clipboard?.writeText(sync.code).catch(() => {})}>
+            {t("history.copy")}
+          </button>
+          <button
+            type="button"
+            className="vd-btn-cta"
+            onClick={() =>
+              invoke<string>("sync_generate")
+                .then((code) => {
+                  setSyncStatus(t("sync.generated", { code }));
+                  invoke<import("../types").SyncState>("get_sync_state").then((s) => {
+                    setSync(s);
+                    setRelayUrl(s.relay);
+                  }).catch(() => {});
+                })
+                .catch((e) => setSyncStatus(String(e)))
+            }
+          >
+            {t("sync.generate")}
+          </button>
+        </div>
+        <div className="flex gap-2">
+          <input
+            className="vd-input flex-1 mono"
+            maxLength={14}
+            placeholder={t("sync.code_hint")}
+            value={codeInput}
+            onChange={(e) =>
+              setCodeInput(
+                e.target.value
+                  .toUpperCase()
+                  .replace(/[^A-Z0-9-]/g, "")
+                  .slice(0, 14),
+              )
+            }
+          />
+          <button
+            type="button"
+            className="vd-btn"
+            onClick={() =>
+              invoke("sync_pull", { code: codeInput.trim() || null })
+                .then(() => setSyncStatus(t("sync.done")))
+                .catch((e) => setSyncStatus(String(e)))
+            }
+          >
+            {t("sync.pull")}
+          </button>
+          <button
+            type="button"
+            className="vd-btn"
+            disabled={!sync?.code}
+            onClick={() =>
+              invoke("sync_push")
+                .then(() => setSyncStatus(t("sync.pushed")))
+                .catch((e) => setSyncStatus(String(e)))
+            }
+          >
+            {t("sync.push")}
+          </button>
+        </div>
+        <div className="flex items-center gap-2">
+          <span style={{ color: "var(--vd-muted)" }}>{t("sync.relay")}</span>
+          <input
+            className="vd-input flex-1 mono"
+            value={relayUrl}
+            onChange={(e) => setRelayUrl(e.target.value)}
+            onBlur={() => invoke("set_sync_relay", { url: relayUrl }).catch(() => {})}
+          />
+        </div>
+        {syncStatus && (
+          <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>{syncStatus}</div>
+        )}
+        {sync?.last_sync && (
+          <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+            {t("sync.last", { date: new Date(Number(sync.last_sync) * 1000).toLocaleString() })}
+          </div>
+        )}
+      </div>
+
+      <div className="vd-card p-4 space-y-2 text-xs">
+        <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+          {t("compute.title")}
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span>{t("compute.backend")}</span>
+          <select
+            className="vd-input w-40"
+            value={compute?.backend ?? "auto"}
+            onChange={(e) =>
+              invoke("set_compute_backend", { backend: e.target.value })
+                .then(refreshCompute)
+                .catch(() => {})
+            }
+          >
+            <option value="auto">Auto</option>
+            <option value="cpu">CPU</option>
+            <option value="vulkan" disabled={!compute?.available.vulkan}>Vulkan</option>
+            <option value="cuda" disabled={!compute?.available.cuda}>CUDA</option>
+            {compute?.available.metal && <option value="metal">Metal</option>}
+            {compute?.available.rocm && <option value="rocm">ROCm</option>}
+          </select>
+        </div>
+        {(compute?.devices ?? []).some((d) => d.selectable) && (
+          <div className="flex items-center justify-between gap-2">
+            <span>{t("compute.device")}</span>
+            <select
+              className="vd-input w-64"
+              value={compute?.device && compute.device_available ? compute.device : ""}
+              onChange={(e) =>
+                invoke("set_compute_device", { device: e.target.value || null })
+                  .then(refreshCompute)
+                  .catch(() => {})
+              }
+            >
+              <option value="">{t("compute.device_auto")}</option>
+              {(compute?.devices ?? [])
+                .filter((d) => d.selectable)
+                .map((d) => (
+                  <option key={d.key} value={d.key}>
+                    {d.name}
+                    {d.description && d.description !== d.name ? ` — ${d.description}` : ""}
+                    {d.memory_total > 0
+                      ? ` (${(d.memory_total / 1024 ** 3).toFixed(1)} GB)`
+                      : ""}
+                  </option>
+                ))}
+            </select>
+          </div>
+        )}
+        {compute?.device && !compute.device_available && (
+          <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+            {t("compute.device_missing")}
+          </div>
+        )}
+        <div className="text-[10px] mono" style={{ color: "var(--vd-muted)" }}>
+          {compute && compute.devices.length > 0
+            ? compute.devices.map((d) => `${d.name} [${d.kind}]`).join(" · ")
+            : "—"}
+        </div>
+        {compute && !compute.available.vulkan && !compute.available.cuda && (
+          <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+            {t("compute.no_gpu_build")}
+          </div>
+        )}
+        {compute && !compute.available.cuda && (
+          <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+            {t("compute.cuda_hint")}
+          </div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+        <div className="vd-card p-4 space-y-3">
+          <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+            {t("about.app_section")}
+          </div>
+
+          <div className="flex justify-between items-center">
+            <HintLabel
+              text={t("general.autostart")}
+              hint={t("general.hint_autostart")}
+            />
+            <Switch checked={autostart} onToggle={toggleAutostart} />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex justify-between items-center">
+              <span>{t("about.silent_updates")}</span>
+              <Switch
+                checked={silentUpdate}
+                onToggle={() => {
+                  const next = !silentUpdate;
+                  setSilentUpdate(next);
+                  if (!next) setPendingAutoUpdate(null);
+                  if (next && !(appBehavior?.update_checks_enabled ?? true)) {
+                    saveAppBehavior({ update_checks_enabled: true });
+                  }
+                  invoke("set_update_silent", { silent: next }).catch(() =>
+                    setSilentUpdate(!next),
+                  );
+                }}
+              />
+            </div>
+            <div className="text-[10px] leading-snug" style={{ color: "var(--vd-muted)" }}>
+              {t("about.silent_updates_hint")}
+            </div>
+            {pendingAutoUpdate && (
+              <div className="text-[10px] leading-snug" style={{ color: "var(--vd-accent-text)" }}>
+                {t("about.update_ready", { version: pendingAutoUpdate })}
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-between items-center">
+            <span>{t("about.show_tray")}</span>
+            <Switch
+              checked={appBehavior?.show_tray_icon ?? true}
+              onToggle={() =>
+                saveAppBehavior({ show_tray_icon: !(appBehavior?.show_tray_icon ?? true) })
+              }
+            />
+          </div>
+
+          {(appBehavior?.show_tray_icon ?? true) && (
+            <div className="flex justify-between items-center">
+              <span>{t("about.start_hidden")}</span>
+              <Switch
+                checked={appBehavior?.start_hidden ?? true}
+                onToggle={() =>
+                  saveAppBehavior({ start_hidden: !(appBehavior?.start_hidden ?? true) })
+                }
+              />
+            </div>
+          )}
+
+          <div className="flex justify-between items-center">
+            <span>{t("about.log_level")}</span>
+            <select
+              className="vd-input w-32"
+              value={appBehavior?.log_level ?? "info"}
+              onChange={(e) => saveAppBehavior({ log_level: e.target.value })}
+            >
+              <option value="info">{t("about.log_info")}</option>
+              <option value="debug">{t("about.log_debug")}</option>
+              <option value="warn">{t("about.log_warn")}</option>
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <span>{t("about.status_file")}</span>
+            <input
+              className="vd-input mono w-full"
+              value={statusFile}
+              onChange={(e) => setStatusFile(e.target.value)}
+              onBlur={() => saveAppBehavior({ status_file: statusFile })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+              }}
+            />
+            <div className="text-[10px] leading-snug" style={{ color: "var(--vd-muted)" }}>
+              {t("about.status_file_hint")}
+            </div>
+            {statusFileError && (
+              <div className="text-[10px] leading-snug" style={{ color: "var(--vd-danger)" }}>
+                {statusFileError}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex justify-between items-center">
+              <span>{t("about.update_checks")}</span>
+              <Switch
+                checked={appBehavior?.update_checks_enabled ?? true}
+                onToggle={() =>
+                  saveAppBehavior({
+                    update_checks_enabled: !(appBehavior?.update_checks_enabled ?? true),
+                  })
+                }
+              />
+            </div>
+            <div className="text-[10px] leading-snug" style={{ color: "var(--vd-muted)" }}>
+              {t("about.update_checks_hint")}
+            </div>
+          </div>
+
+          <div className="flex justify-between items-center">
+            <span>{t("about.whats_new_toggle")}</span>
+            <Switch
+              checked={appBehavior?.show_whats_new_on_update ?? true}
+              onToggle={() =>
+                saveAppBehavior({
+                  show_whats_new_on_update: !(appBehavior?.show_whats_new_on_update ?? true),
+                })
+              }
+            />
+          </div>
+
+          <div className="flex justify-between items-center">
+            <span>{t("theme.label")}</span>
+            <Segmented
+              value={theme}
+              options={[
+                { value: "dark", label: t("theme.dark") },
+                { value: "light", label: t("theme.light") },
+              ]}
+              onChange={setTheme}
+            />
+          </div>
+
+          <div className="flex justify-between items-center">
+            <span>{t("about.language")}</span>
+            <select
+              className="vd-input w-40"
+              value={uiLanguage}
+              onChange={(e) => {
+                const value = e.target.value;
+                const previous = uiLanguage;
+                setUiLanguage(value);
+                invoke("set_ui_language", {
+                  language: value === "auto" ? null : value,
+                }).catch(() => setUiLanguage(previous));
+              }}
+            >
+              <option value="auto">{t("about.language_auto")}</option>
+              <option value="en">English</option>
+              <option value="ru">Русский</option>
+              <option value="de">Deutsch</option>
+              <option value="es">Español</option>
+              <option value="fr">Français</option>
+              <option value="zh">中文</option>
+              <option value="ja">日本語</option>
+            </select>
+          </div>
+
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t"
+            style={{ borderColor: "var(--vd-border)" }}
+          >
+            <span className="mono" style={{ color: "var(--vd-muted)" }}>
+              v{version} · transcribe.cpp
+            </span>
+            <div className="flex items-center gap-2">
+              {updateStatus && (
+                <span className="vd-subcard px-2 py-0.5 text-[11px]">{updateStatus}</span>
+              )}
+              {pendingUpdate ? (
+                <>
+                  <button type="button" className="vd-btn-cta" onClick={installUpdate} disabled={installing}>
+                    {t("about.install")}
+                  </button>
+                  <button
+                    type="button"
+                    className="vd-btn"
+                    onClick={() => {
+                      setPendingUpdate(null);
+                      setUpdateStatus("");
+                    }}
+                    disabled={installing}
+                  >
+                    {t("about.later")}
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="vd-btn" onClick={checkUpdates} disabled={installing}>
+                  {t("about.check_updates")}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="vd-card p-4 space-y-3">
+          <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+            {t("about.diagnostics")}
+          </div>
+
+          <div className="flex justify-between items-center">
+            <span>{t("about.worker")}</span>
+            <span
+              className="font-semibold"
+              style={{ color: diagnostics?.worker_alive ? "var(--vd-success)" : "var(--vd-danger)" }}
+            >
+              ● {diagnostics ? (diagnostics.worker_alive ? t("about.worker_alive") : t("about.worker_dead")) : "—"}
+            </span>
+          </div>
+
+          <div className="flex justify-between items-center gap-2">
+            <span>{t("about.active_model")}</span>
+            <span className="mono text-[11px] truncate max-w-[200px]" style={{ color: "var(--vd-muted)" }}>
+              {diagnostics?.model ? diagnostics.model.split(/[\\/]/).pop() : "—"}
+            </span>
+          </div>
+
+          <div className="flex justify-between items-center gap-2">
+            <span>{t("about.licenses")}</span>
+            <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+              GigaAM (MIT) · Whisper (Apache-2.0)
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-2 border-t" style={{ borderColor: "var(--vd-border)" }}>
+            <button type="button" className="vd-btn" onClick={refreshDiagnostics}>
+              <RefreshCw size={12} />
+              <span>{t("about.refresh")}</span>
+            </button>
+            <button type="button" className="vd-btn" onClick={() => invoke("open_logs").catch(() => {})}>
+              <FolderOpen size={12} />
+              <span>{t("about.open_logs")}</span>
+            </button>
+            <button
+              type="button"
+              className="vd-btn"
+              onClick={() =>
+                invoke("restart_engine")
+                  .then(refreshDiagnostics)
+                  .catch(() => {})
+              }
+            >
+              <RotateCw size={12} />
+              <span>{t("about.restart_engine")}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="vd-card p-4 space-y-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+              {t("about.experimental")}
+            </div>
+            <div className="text-[11px] mt-0.5" style={{ color: "var(--vd-muted)" }}>
+              {t("about.experimental_hint")}
+            </div>
+          </div>
+          <Switch
+            checked={appBehavior?.experimental_enabled ?? false}
+            onToggle={() =>
+              saveAppBehavior({
+                experimental_enabled: !(appBehavior?.experimental_enabled ?? false),
+              })
+            }
+          />
+        </div>
+        {appBehavior?.experimental_enabled && (
+          <>
+            <div className="flex justify-between items-center">
+              <span>{t("about.lazy_stream_close")}</span>
+              <Switch
+                checked={appBehavior?.lazy_stream_close ?? true}
+                onToggle={() =>
+                  saveAppBehavior({
+                    lazy_stream_close: !(appBehavior?.lazy_stream_close ?? true),
+                  })
+                }
+              />
+            </div>
+            <div className="flex justify-between items-center">
+              <span>{t("about.stream_preview")}</span>
+              <Switch
+                checked={appBehavior?.stream_preview ?? false}
+                onToggle={() =>
+                  saveAppBehavior({ stream_preview: !(appBehavior?.stream_preview ?? false) })
+                }
+              />
+            </div>
+            <p className="text-[11px] m-0" style={{ color: "var(--vd-muted)" }}>
+              {t("about.earshot_unavailable")}
+            </p>
+          </>
+        )}
+      </div>
+
+      {diagnostics?.log_tail && (
+        <pre
+          className="vd-subcard p-3 mono text-[11px] max-h-40 overflow-auto m-0 whitespace-pre-wrap"
+          style={{ color: "var(--vd-muted)" }}
+        >
+          {diagnostics.log_tail}
+        </pre>
+      )}
+
+      <p className="text-[11.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+        {t("about.local_only")}
+      </p>
+    </div>
+  );
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-runtime-packages"
+description = "Enables the list_runtime_packages command without any pre-configured scope."
+commands.allow = ["list_runtime_packages"]
+
+[[permission]]
+identifier = "deny-list-runtime-packages"
+description = "Denies the list_runtime_packages command without any pre-configured scope."
+commands.deny = ["list_runtime_packages"]

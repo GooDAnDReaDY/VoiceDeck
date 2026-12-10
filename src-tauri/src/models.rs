@@ -1,0 +1,1709 @@
+//! Model catalog and downloader: curated manifest (embedded), resumable
+//! downloads with live progress events, SHA-256 verification on
+//! completion, and install/delete management in the app data dir.
+//!
+//! Catalog file data (hashes/sizes/revisions) is derived from the
+//! MIT-licensed Handy catalog; per-language quality numbers are our
+//! curated WER estimates.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::{Emitter, Manager};
+
+#[derive(Deserialize)]
+pub struct Catalog {
+    pub models: Vec<CatalogModel>,
+}
+
+#[derive(Deserialize, Clone, Serialize)]
+pub struct CatalogModel {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub family: String,
+    pub license: String,
+    pub parameters: String,
+    pub languages: Vec<String>,
+    pub capabilities: Capabilities,
+    /// Approximate WER percent per language (lower is better; null = n/a).
+    pub quality_wer_pct: serde_json::Value,
+    /// User-facing quality score 1-10 per language.
+    #[serde(default)]
+    pub quality_score: serde_json::Value,
+    pub recommended_for: Vec<String>,
+    pub file: CatalogFile,
+}
+
+#[derive(Deserialize, Clone, Serialize)]
+pub struct Capabilities {
+    pub translate: bool,
+    #[serde(rename = "languageDetection")]
+    pub language_detection: bool,
+    /// Native transcribe.cpp Stream API support (#133).
+    #[serde(default)]
+    pub streaming: bool,
+}
+
+#[derive(Deserialize, Clone, Serialize)]
+pub struct CatalogFile {
+    pub repository: String,
+    pub revision: String,
+    pub filename: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// A user-supplied GGUF model. Persisted in settings.json and merged into the
+/// model list next to the curated catalog.
+#[derive(Deserialize, Clone, Serialize)]
+pub struct CustomModel {
+    pub id: String,
+    pub name: String,
+    /// Normalized direct download URL (Hugging Face blob links become resolve links).
+    pub url: String,
+    pub filename: String,
+    #[serde(default)]
+    pub languages: Vec<String>,
+    /// Known/learned size in bytes (0 until probed).
+    #[serde(default)]
+    pub size: u64,
+    /// Optional expected SHA-256; when empty the hash is computed and stored after download.
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub added_at: u64,
+}
+
+impl CustomModel {
+    fn to_status(
+        &self,
+        dir: &std::path::Path,
+        active: Option<&str>,
+        downloading: bool,
+        downloaded_bytes: u64,
+    ) -> ModelStatus {
+        let path = dir.join(&self.filename);
+        ModelStatus {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            description: String::new(),
+            family: "custom".into(),
+            license: "custom".into(),
+            parameters: "custom".into(),
+            languages: self.languages.clone(),
+            capabilities: Capabilities {
+                translate: false,
+                language_detection: false,
+                streaming: false,
+            },
+            quality_wer_pct: serde_json::json!({}),
+            quality_score: serde_json::json!({}),
+            recommended_for: vec![],
+            filename: self.filename.clone(),
+            size: self.size,
+            installed: path.exists(),
+            active: is_active_model(active, &path),
+            downloading,
+            downloaded_bytes,
+            custom: true,
+            url: Some(self.url.clone()),
+        }
+    }
+}
+
+pub fn catalog() -> &'static Catalog {
+    use std::sync::OnceLock;
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(include_str!("catalog.json"))
+            .expect("embedded catalog.json must parse")
+    })
+}
+
+pub fn models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app data dir: {e}"))?
+        .join("models");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create models dir: {e}"))?;
+    let _ = crate::paths::ensure_private_dir(&dir);
+    Ok(dir)
+}
+
+#[derive(Serialize, Clone)]
+pub struct ModelStatus {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub family: String,
+    pub license: String,
+    pub parameters: String,
+    pub languages: Vec<String>,
+    pub capabilities: Capabilities,
+    pub quality_wer_pct: serde_json::Value,
+    #[serde(default)]
+    pub quality_score: serde_json::Value,
+    pub recommended_for: Vec<String>,
+    pub filename: String,
+    pub size: u64,
+    pub installed: bool,
+    pub active: bool,
+    pub downloading: bool,
+    pub downloaded_bytes: u64,
+    /// True for user-supplied models (not part of the curated catalog).
+    #[serde(default)]
+    pub custom: bool,
+    /// Direct download URL for custom models.
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Default)]
+pub struct ModelsManager {
+    pub active_model: Mutex<Option<String>>,
+    pub cancels: Arc<Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
+    pub progress: Arc<Mutex<std::collections::HashMap<String, u64>>>,
+    /// Ids whose delete operation owns the terminal state. New downloads see
+    /// this set and refuse to start while the file is being removed.
+    pub busy: Arc<Mutex<std::collections::HashSet<String>>>,
+}
+
+struct BusyMarker {
+    set: Arc<Mutex<std::collections::HashSet<String>>>,
+    id: String,
+}
+
+impl Drop for BusyMarker {
+    fn drop(&mut self) {
+        if let Ok(mut set) = self.set.lock() {
+            set.remove(&self.id);
+        }
+    }
+}
+
+fn release_download_state(sm: &ModelsManager, id: &str) {
+    // Remove progress first and cancels last: once cancels is gone a new
+    // download may register, and this thread must not touch the maps again.
+    if let Ok(mut p) = sm.progress.lock() {
+        p.remove(id);
+    }
+    if let Ok(mut c) = sm.cancels.lock() {
+        c.remove(id);
+    }
+}
+
+fn begin_busy(mgr: &ModelsManager, id: &str) -> Result<BusyMarker, String> {
+    let mut set = mgr.busy.lock().map_err(|_| "model state poisoned")?;
+    if !set.insert(id.to_string()) {
+        return Err("model is already being deleted".into());
+    }
+    Ok(BusyMarker {
+        set: Arc::clone(&mgr.busy),
+        id: id.to_string(),
+    })
+}
+
+/// Ask an in-flight download to stop and wait until its worker thread has
+/// released the model id. Deleting a file while the download thread still owns
+/// it leaves a race where the completed file is re-registered or overwritten.
+fn stop_download_and_wait(mgr: &ModelsManager, id: &str) -> Result<(), String> {
+    let flag = mgr
+        .cancels
+        .lock()
+        .map_err(|_| "model cancel state poisoned")?
+        .get(id)
+        .cloned();
+    let Some(flag) = flag else {
+        return Ok(());
+    };
+    flag.store(true, Ordering::SeqCst);
+    for _ in 0..50 {
+        let busy = mgr
+            .progress
+            .lock()
+            .map(|p| p.contains_key(id))
+            .unwrap_or(false)
+            || mgr
+                .cancels
+                .lock()
+                .map(|c| c.contains_key(id))
+                .unwrap_or(false);
+        if !busy {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err("download is still stopping; try again in a moment".into())
+}
+
+fn is_local_model_file(path: &std::path::Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    let ext = ext.to_ascii_lowercase();
+    if ext != "gguf" && ext != "bin" {
+        return false;
+    }
+    if path.to_string_lossy().ends_with(".partial") {
+        return false;
+    }
+    std::fs::metadata(path)
+        .map(|m| m.is_file() && m.len() >= 4 * 1024 * 1024)
+        .unwrap_or(false)
+}
+
+fn walk_model_files(root: &std::path::Path, out: &mut Vec<PathBuf>, depth: usize) {
+    if depth > 6 || out.len() >= 100 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if out.len() >= 100 {
+            break;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            walk_model_files(&path, out, depth + 1);
+        } else if is_local_model_file(&path) {
+            out.push(path);
+        }
+    }
+}
+
+fn hf_cache_dir() -> Option<PathBuf> {
+    if let Ok(hf) = std::env::var("HF_HUB_CACHE") {
+        let p = PathBuf::from(hf);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Ok(hf) = std::env::var("HF_HOME") {
+        let p = PathBuf::from(hf).join("hub");
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    let home = if cfg!(windows) {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?
+    } else {
+        std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?
+    };
+    let p = PathBuf::from(home)
+        .join(".cache")
+        .join("huggingface")
+        .join("hub");
+    p.is_dir().then_some(p)
+}
+
+fn canonical_path(path: &std::path::Path) -> std::path::PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        a.to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
+/// Absolute path without resolving the final symlink. This is the path the
+/// user picked, and therefore the path deletion must remove.
+fn entry_path(path: &std::path::Path) -> std::path::PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The same entry reached through an aliased parent directory. The final
+/// component is kept intact, so a symlink stays distinguishable from its
+/// target while `aliasdir/../real` and `real` compare equal.
+fn entry_identity(path: &std::path::Path) -> std::path::PathBuf {
+    let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    canonical_path(parent).join(path.file_name().unwrap_or_default())
+}
+
+fn entry_is_symlink(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+/// Local ids keep the selected entry (including a symlink) so `delete_model`
+/// never has to guess which link the user chose. The shared lock key is
+/// computed from the canonical target instead.
+fn local_model_id(path: &std::path::Path) -> String {
+    format!("local:{}", entry_path(path).to_string_lossy())
+}
+
+fn local_path_from_id(id: &str) -> Option<std::path::PathBuf> {
+    id.strip_prefix("local:").map(std::path::PathBuf::from)
+}
+
+fn local_model_path(id: &str) -> Result<std::path::PathBuf, String> {
+    let path = local_path_from_id(id).ok_or_else(|| format!("unknown model id: {id}"))?;
+    if path.is_file() || entry_is_symlink(&path) {
+        Ok(path)
+    } else {
+        Err("local model file not found".into())
+    }
+}
+
+fn model_extension_ok(path: &std::path::Path) -> bool {
+    let allowed = |candidate: &std::path::Path| {
+        candidate
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.eq_ignore_ascii_case("gguf") || ext.eq_ignore_ascii_case("bin"))
+            .unwrap_or(false)
+    };
+    allowed(path) || allowed(&canonical_path(path))
+}
+
+fn is_allowed_local_model(app: &tauri::AppHandle, path: &std::path::Path) -> bool {
+    if !model_extension_ok(path) {
+        return false;
+    }
+    let mut roots = Vec::new();
+    if let Ok(dir) = models_dir(app) {
+        roots.push(canonical_path(&dir));
+    }
+    if let Some(dir) = hf_cache_dir() {
+        roots.push(canonical_path(&dir));
+    }
+    if roots.is_empty() {
+        return false;
+    }
+    let target = canonical_path(path);
+    roots.iter().any(|root| target.starts_with(root))
+}
+
+fn known_model_id_for_target(
+    dir: &std::path::Path,
+    target: &std::path::Path,
+    custom: &[CustomModel],
+) -> Option<String> {
+    if let Some(m) = catalog()
+        .models
+        .iter()
+        .find(|m| same_path(&canonical_path(&dir.join(&m.file.filename)), target))
+    {
+        return Some(m.id.clone());
+    }
+    custom
+        .iter()
+        .find(|m| same_path(&canonical_path(&dir.join(&m.filename)), target))
+        .map(|m| m.id.clone())
+}
+
+fn local_lock_key(target: &std::path::Path) -> String {
+    format!("local:{}", target.to_string_lossy())
+}
+
+/// Remove exactly the selected entry. `remove_file` on a symlink unlinks the
+/// link, never the shared target; `symlink_metadata` also handles broken links.
+fn remove_file_entry(path: &std::path::Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => std::fs::remove_file(path).map_err(|e| format!("delete: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("delete: {e}")),
+    }
+}
+
+/// One underlying file has one lock key: a catalog/custom id when the target
+/// belongs to a known model, otherwise `local:<canonical target>`. The entry
+/// path is deliberately not part of the key, so activation through an alias
+/// and deletion through a symlink serialize together.
+fn model_lock_key(app: &tauri::AppHandle, path: &std::path::Path) -> String {
+    let target = canonical_path(path);
+    if let Ok(dir) = models_dir(app) {
+        let custom = crate::settings::load(app).custom_models.unwrap_or_default();
+        if let Some(id) = known_model_id_for_target(&dir, &target, &custom) {
+            return id;
+        }
+    }
+    local_lock_key(&target)
+}
+
+fn is_active_model(active: Option<&str>, entry: &std::path::Path) -> bool {
+    let Some(active) = active else {
+        return false;
+    };
+    same_path(
+        &canonical_path(std::path::Path::new(active)),
+        &canonical_path(entry),
+    )
+}
+
+/// Whether removing `entry` must clear the active model. Removing a symlink
+/// leaves its target and sibling links usable; removing a regular file
+/// invalidates every equivalent path to it.
+fn deletion_clears_active(active: &str, entry: &std::path::Path) -> bool {
+    let active_path = std::path::Path::new(active);
+    if same_path(&entry_path(active_path), &entry_path(entry))
+        || same_path(&entry_identity(active_path), &entry_identity(entry))
+    {
+        return true;
+    }
+    if entry_is_symlink(entry) {
+        return false;
+    }
+    same_path(&canonical_path(active_path), &canonical_path(entry))
+}
+
+fn local_models(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    let Ok(dir) = models_dir(app) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    walk_model_files(&dir, &mut found, 0);
+    if let Some(hf) = hf_cache_dir() {
+        walk_model_files(&hf, &mut found, 0);
+    }
+    let mut known: std::collections::HashSet<String> = catalog()
+        .models
+        .iter()
+        .map(|m| dir.join(&m.file.filename).to_string_lossy().to_string())
+        .collect();
+    for custom in crate::settings::load(app).custom_models.unwrap_or_default() {
+        known.insert(dir.join(&custom.filename).to_string_lossy().to_string());
+    }
+    let mut seen = std::collections::HashSet::new();
+    found
+        .into_iter()
+        .filter(|p| {
+            let key = p.to_string_lossy().to_string();
+            !known.contains(&key) && seen.insert(key)
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn list_models(
+    app: tauri::AppHandle,
+    mgr: tauri::State<'_, ModelsManager>,
+) -> Result<Vec<ModelStatus>, String> {
+    let dir = models_dir(&app)?;
+    let active = mgr.active_model.lock().ok().and_then(|g| g.clone());
+    let downloading = mgr
+        .cancels
+        .lock()
+        .map_err(|_| "cancels poisoned")?
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut out = Vec::new();
+    for m in &catalog().models {
+        let path = dir.join(&m.file.filename);
+        let installed = path.exists();
+        let progress = mgr.progress.lock().ok().and_then(|g| g.get(&m.id).copied());
+        out.push(ModelStatus {
+            id: m.id.clone(),
+            name: m.name.clone(),
+            description: m.description.clone(),
+            family: m.family.clone(),
+            license: m.license.clone(),
+            parameters: m.parameters.clone(),
+            languages: m.languages.clone(),
+            capabilities: m.capabilities.clone(),
+            quality_wer_pct: m.quality_wer_pct.clone(),
+            quality_score: m.quality_score.clone(),
+            recommended_for: m.recommended_for.clone(),
+            filename: m.file.filename.clone(),
+            size: m.file.size,
+            installed,
+            active: is_active_model(active.as_deref(), &path),
+            downloading: downloading.contains(&m.id),
+            downloaded_bytes: progress.unwrap_or(0),
+            custom: false,
+            url: None,
+        });
+    }
+    for m in crate::settings::load(&app)
+        .custom_models
+        .unwrap_or_default()
+    {
+        let progress = mgr.progress.lock().ok().and_then(|g| g.get(&m.id).copied());
+        out.push(m.to_status(
+            &dir,
+            active.as_deref(),
+            downloading.contains(&m.id),
+            progress.unwrap_or(0),
+        ));
+    }
+    for path in local_models(&app) {
+        let path_str = path.to_string_lossy().to_string();
+        let filename = path
+            .file_name()
+            .map(|f| f.to_string_lossy().to_string())
+            .unwrap_or_else(|| path_str.clone());
+        let name = path
+            .file_stem()
+            .map(|f| f.to_string_lossy().to_string())
+            .unwrap_or_else(|| filename.clone());
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        out.push(ModelStatus {
+            id: local_model_id(&path),
+            name,
+            description: "Local model file (auto-discovered from models folder or Hugging Face cache)".into(),
+            family: "custom".into(),
+            license: "custom".into(),
+            parameters: "local".into(),
+            languages: Vec::new(),
+            capabilities: Capabilities {
+                translate: false,
+                language_detection: false,
+                streaming: false,
+            },
+            quality_wer_pct: serde_json::json!({}),
+            quality_score: serde_json::json!({}),
+            recommended_for: Vec::new(),
+            filename,
+            size,
+            installed: true,
+            active: is_active_model(active.as_deref(), &path),
+            downloading: false,
+            downloaded_bytes: 0,
+            custom: true,
+            url: None,
+        });
+    }
+    Ok(out)
+}
+
+fn find_custom(app: &tauri::AppHandle, id: &str) -> Option<CustomModel> {
+    crate::settings::load(app)
+        .custom_models
+        .unwrap_or_default()
+        .into_iter()
+        .find(|m| m.id == id)
+}
+
+fn model_path(app: &tauri::AppHandle, id: &str) -> Result<(PathBuf, String, bool), String> {
+    if id.starts_with("local:") {
+        let path = local_model_path(id)?;
+        if !is_allowed_local_model(app, &path) {
+            return Err(
+                "local model must be a .gguf/.bin inside the VoiceDeck or Hugging Face cache"
+                    .into(),
+            );
+        }
+        return Ok((path, "custom".into(), true));
+    }
+    if let Some(m) = catalog().models.iter().find(|m| m.id == id) {
+        return Ok((
+            models_dir(app)?.join(&m.file.filename),
+            m.family.clone(),
+            false,
+        ));
+    }
+    let c = find_custom(app, id).ok_or_else(|| format!("unknown model id: {id}"))?;
+    Ok((models_dir(app)?.join(&c.filename), "custom".into(), true))
+}
+
+struct DownloadJob {
+    id: String,
+    filename: String,
+    url: String,
+    /// Exact size from the catalog or a HEAD probe; None for unknown custom files.
+    size: Option<u64>,
+    /// Expected hash; None for custom files without a user-supplied checksum.
+    sha256: Option<String>,
+    family: String,
+    custom: bool,
+}
+
+#[tauri::command]
+pub fn download_model(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    mgr: tauri::State<'_, ModelsManager>,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let job = if let Some(m) = catalog().models.iter().find(|m| m.id == id) {
+        DownloadJob {
+            id: m.id.clone(),
+            filename: m.file.filename.clone(),
+            url: format!(
+                "https://huggingface.co/{}/resolve/{}/{}",
+                m.file.repository, m.file.revision, m.file.filename
+            ),
+            size: Some(m.file.size),
+            sha256: Some(m.file.sha256.clone()),
+            family: m.family.clone(),
+            custom: false,
+        }
+    } else if let Some(c) = find_custom(&app, &id) {
+        DownloadJob {
+            id: c.id,
+            filename: c.filename,
+            url: c.url,
+            size: (c.size > 0).then_some(c.size),
+            sha256: c.sha256.filter(|s| !s.is_empty()),
+            family: "custom".into(),
+            custom: true,
+        }
+    } else {
+        return Err(format!("unknown model id: {id}"));
+    };
+    let dir = models_dir(&app)?;
+    {
+        let busy = mgr.busy.lock().map_err(|_| "model state poisoned")?;
+        if busy.contains(&job.id) {
+            return Err("model is busy (download, activation or deletion)".into());
+        }
+        let mut cancels = mgr.cancels.lock().map_err(|_| "cancels poisoned")?;
+        if cancels.contains_key(&job.id) {
+            return Err("already downloading".into());
+        }
+        cancels.insert(job.id.clone(), Arc::new(AtomicBool::new(false)));
+    }
+    let cancel = mgr.cancels.lock().map_err(|_| "cancels poisoned")?[&job.id].clone();
+    let active_before = mgr.active_model.lock().ok().and_then(|g| g.clone());
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        let res = run_download(&app2, &job, dir, Arc::clone(&cancel));
+        let sm = app2.state::<ModelsManager>();
+        // Keep the id in cancels/progress until activation is decided: a
+        // concurrent delete waits on these maps and must not run while the
+        // downloaded model is still being auto-activated.
+        (|| {
+            match res {
+                Ok((final_path, hash)) => {
+                    let path_str = entry_path(&final_path).to_string_lossy().to_string();
+                    if job.custom {
+                        let actual = std::fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
+                        let mut changed = false;
+                        let saved = crate::settings::update(&app2, |st| {
+                            if let Some(list) = st.custom_models.as_mut() {
+                                if let Some(cm) = list.iter_mut().find(|m| m.id == job.id) {
+                                    cm.size = actual;
+                                    if cm.sha256.as_deref().unwrap_or("").is_empty() {
+                                        cm.sha256 = Some(hash.clone());
+                                    }
+                                    changed = true;
+                                }
+                            }
+                        });
+                        if let Err(e) = saved {
+                            log::warn!("model download: could not save custom model metadata: {e}");
+                        }
+                        let _ = changed;
+                    }
+                    let em = app2.state::<crate::engine_manager::EngineManager>();
+                    if job.family == "voxlingua" {
+                        // Service model (language ID): never the active ASR model.
+                        release_download_state(&sm, &job.id);
+                        let _ = app2.emit("models-refresh", ());
+                        let _ = app2.emit(
+                            "model-download-done",
+                            serde_json::json!({"id": job.id, "path": path_str}),
+                        );
+                        return;
+                    }
+                    if job.custom && job.sha256.as_deref().unwrap_or("").is_empty() {
+                        // Unverified custom native model: keep it in the
+                        // library but require an explicit user activation.
+                        release_download_state(&sm, &job.id);
+                        let _ = app2.emit("models-refresh", ());
+                        let _ = app2.emit(
+                            "model-download-done",
+                            serde_json::json!({"id": job.id, "path": path_str, "requires_confirmation": true}),
+                        );
+                        return;
+                    }
+                    match crate::engine_manager::ensure_model(&app2, &em, path_str.clone()) {
+                        Ok(()) => {
+                            let active_now = sm.active_model.lock().ok().and_then(|g| g.clone());
+                            let custom_alive = !job.custom
+                                || crate::settings::load(&app2)
+                                    .custom_models
+                                    .as_ref()
+                                    .map(|list| list.iter().any(|m| m.id == job.id))
+                                    .unwrap_or(false);
+                            if active_now != active_before || !custom_alive {
+                                log::info!(
+                                "skip auto-activation of {} (selection changed or custom removed)",
+                                job.id
+                            );
+                                if let Some(previous) = active_now {
+                                    if std::path::Path::new(&previous).exists() {
+                                        let _ = crate::engine_manager::ensure_model(
+                                            &app2, &em, previous,
+                                        );
+                                    }
+                                }
+                                release_download_state(&sm, &job.id);
+                                let _ = app2.emit("models-refresh", ());
+                                let _ = app2.emit(
+                                    "model-download-done",
+                                    serde_json::json!({"id": job.id, "path": path_str}),
+                                );
+                                return;
+                            }
+                            if let Ok(mut a) = sm.active_model.lock() {
+                                *a = Some(path_str.clone());
+                            }
+                            if let Err(e) = crate::settings::update(&app2, |s| {
+                                s.active_model = Some(path_str.clone())
+                            }) {
+                                log::warn!("model download: could not persist active model: {e}");
+                            }
+                            release_download_state(&sm, &job.id);
+                            let _ = app2.emit("models-refresh", ());
+                            let _ = app2.emit(
+                                "model-download-done",
+                                serde_json::json!({"id": job.id, "path": path_str}),
+                            );
+                        }
+                        Err(e) => {
+                            log::error!("model load after download failed: {e}");
+                            release_download_state(&sm, &job.id);
+                            let _ = app2.emit("models-refresh", ());
+                            let _ = app2.emit("model-download-error", serde_json::json!({"id": job.id, "msg": format!("load after download: {e}")}));
+                        }
+                    }
+                }
+                Err(e) => {
+                    log::error!("model download failed: {e}");
+                    release_download_state(&sm, &job.id);
+                    let _ = app2.emit("models-refresh", ());
+                    let _ = app2.emit(
+                        "model-download-error",
+                        serde_json::json!({"id": job.id, "msg": e}),
+                    );
+                }
+            }
+        })();
+    });
+    Ok(())
+}
+
+fn header_total(resp: &ureq::Response, status: u16) -> Option<u64> {
+    if status == 206 {
+        // Content-Range: bytes 100-999/1000
+        if let Some(range) = resp.header("Content-Range") {
+            if let Some(total) = range.rsplit('/').next() {
+                if let Ok(n) = total.trim().parse::<u64>() {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    resp.header("Content-Length")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+}
+
+fn run_download(
+    app: &tauri::AppHandle,
+    job: &DownloadJob,
+    dir: PathBuf,
+    cancel: Arc<AtomicBool>,
+) -> Result<(PathBuf, String), String> {
+    let final_path = dir.join(&job.filename);
+    let partial = dir.join(format!("{}.partial", job.filename));
+    let mut start = if partial.exists() {
+        std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0)
+    } else {
+        0
+    };
+    if job.size.map(|s| start >= s).unwrap_or(false) {
+        std::fs::remove_file(&partial).map_err(|e| format!("reset stale partial: {e}"))?;
+        start = 0;
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(30))
+        .timeout_read(Duration::from_secs(60))
+        .build();
+    let mut req = agent.get(&job.url);
+    if start > 0 {
+        req = req.set("Range", &format!("bytes={start}-"));
+    }
+    let resp = req.call().map_err(|e| format!("request: {e}"))?;
+    if !resp.get_url().starts_with("https://") {
+        return Err("model download redirected to a non-HTTPS URL".into());
+    }
+    let status = resp.status();
+    if status != 200 && status != 206 {
+        return Err(format!("HTTP {status}"));
+    }
+    if start > 0 && status == 200 {
+        start = 0; // server ignored Range: start over
+    }
+    let total = job.size.or_else(|| header_total(&resp, status));
+    let mut reader = resp.into_reader();
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(start == 0)
+        .open(&partial)
+        .map_err(|e| format!("open partial: {e}"))?;
+    use std::io::{Seek, Write};
+    if start > 0 {
+        file.seek(std::io::SeekFrom::Start(start))
+            .map_err(|e| format!("seek: {e}"))?;
+    }
+    let mut buf = [0u8; 64 * 1024];
+    let mut written = start;
+    let mut next_emit = written.saturating_add(2_000_000);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into()); // partial kept for resume
+        }
+        let n = reader.read(&mut buf).map_err(|e| format!("read: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n])
+            .map_err(|e| format!("write: {e}"))?;
+        written += n as u64;
+        if written >= next_emit {
+            next_emit = written.saturating_add(2_000_000);
+            if let Ok(mut p) = app.state::<ModelsManager>().progress.lock() {
+                p.insert(job.id.clone(), written);
+            }
+            let _ = app.emit(
+                "model-download-progress",
+                serde_json::json!({"id": job.id, "downloaded": written, "total": total.unwrap_or(0)}),
+            );
+        }
+    }
+    drop(file);
+    let actual = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+    let final_total = total.unwrap_or(actual);
+    if let Ok(mut p) = app.state::<ModelsManager>().progress.lock() {
+        p.insert(job.id.clone(), final_total);
+    }
+    // 100% downloaded; hashing takes a moment - tell the UI.
+    let _ = app.emit(
+        "model-download-progress",
+        serde_json::json!({"id": job.id, "downloaded": final_total, "total": final_total, "verifying": true}),
+    );
+    log::info!(
+        "download complete: {} ({} bytes), verifying sha256",
+        job.filename,
+        actual
+    );
+    if let Some(expected) = job.size {
+        // Custom endpoints may report a different length (redirects, proxies);
+        // only the curated catalog enforces an exact size.
+        if actual != expected && !job.custom {
+            return Err(format!(
+                "size mismatch: got {actual}, expected {expected} (download incomplete)"
+            ));
+        }
+    }
+    let hash = sha256_file(&partial)?;
+    if let Some(expected) = job.sha256.as_deref().filter(|s| !s.is_empty()) {
+        if hash != expected {
+            std::fs::remove_file(&partial).ok();
+            return Err(format!("sha256 mismatch: got {hash}"));
+        }
+    }
+    std::fs::rename(&partial, &final_path).map_err(|e| format!("finalize: {e}"))?;
+    Ok((final_path, hash))
+}
+
+fn sha256_file(path: &std::path::Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).map_err(|e| format!("open: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 1024 * 1024];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| format!("read: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+#[tauri::command]
+pub fn cancel_download(mgr: tauri::State<'_, ModelsManager>, id: String) -> Result<(), String> {
+    let cancels = mgr.cancels.lock().map_err(|_| "cancels poisoned")?;
+    match cancels.get(&id) {
+        Some(flag) => {
+            flag.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        None => Err("no active download for this id".into()),
+    }
+}
+
+fn normalize_custom_url(raw: &str) -> Result<String, String> {
+    let url = raw.trim();
+    if !url.starts_with("https://") {
+        return Err("URL must use https://".into());
+    }
+    // Hugging Face file pages are not direct downloads; resolve links are.
+    Ok(url.replace("/blob/", "/resolve/"))
+}
+
+fn percent_decode_filename(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(hi), Some(lo)) = (hi, lo) {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn custom_filename(url: &str) -> Result<String, String> {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let last = path
+        .rsplit('/')
+        .find(|part| !part.is_empty())
+        .ok_or_else(|| "URL has no file name".to_string())?;
+    let decoded = percent_decode_filename(last);
+    let mut clean = String::new();
+    for ch in decoded.chars() {
+        if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+            continue;
+        }
+        clean.push(ch);
+    }
+    let mut clean = clean.trim().trim_matches('.').to_string();
+    if clean.is_empty() {
+        return Err("URL has no usable file name".into());
+    }
+    if !clean.to_ascii_lowercase().ends_with(".gguf") {
+        return Err("Only .gguf models are supported".into());
+    }
+    if clean.chars().count() > 120 {
+        let stem: String = clean[..clean.len() - 5].chars().take(100).collect();
+        clean = format!("{stem}.gguf");
+    }
+    let stem = clean[..clean.len() - 5].to_ascii_uppercase();
+    let reserved = matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if reserved {
+        return Ok(format!("model-{clean}"));
+    }
+    Ok(clean)
+}
+
+fn custom_id(url: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(url.as_bytes());
+    let digest = format!("{:x}", hasher.finalize());
+    format!("custom-{}", &digest[..12])
+}
+
+fn normalize_sha256(raw: Option<String>) -> Result<Option<String>, String> {
+    let value = raw.unwrap_or_default().trim().to_ascii_lowercase();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if value.len() != 64 || !value.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("SHA-256 must be 64 hexadecimal characters".into());
+    }
+    Ok(Some(value))
+}
+
+fn probe_size(url: &str) -> Option<u64> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(10))
+        .build();
+    agent
+        .head(url)
+        .call()
+        .ok()
+        .and_then(|resp| {
+            resp.header("Content-Length")
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        })
+        .filter(|n| *n > 0)
+}
+
+/// Register a user-supplied GGUF model (direct URL or Hugging Face file link).
+#[tauri::command]
+pub async fn add_custom_model(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    name: String,
+    url: String,
+    languages: Vec<String>,
+    sha256: Option<String>,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Model name is required".into());
+    }
+    if name.chars().count() > 80 {
+        return Err("Model name is too long (max 80 characters)".into());
+    }
+    let url = normalize_custom_url(&url)?;
+    let filename = custom_filename(&url)?;
+    let sha256 = normalize_sha256(sha256)?;
+    let id = custom_id(&url);
+
+    let mut langs = Vec::new();
+    for lang in languages {
+        let lang = lang.trim().to_ascii_lowercase();
+        if !lang.is_empty() && lang.len() <= 16 && !langs.contains(&lang) {
+            langs.push(lang);
+        }
+    }
+    if langs.is_empty() {
+        langs.push("multi".into());
+    }
+
+    let mut st = crate::settings::load(&app);
+    let list = st.custom_models.take().unwrap_or_default();
+    if list
+        .iter()
+        .any(|m| m.id == id || m.url.eq_ignore_ascii_case(&url))
+    {
+        return Err("This model URL is already in your library".into());
+    }
+    let mut final_filename = filename.clone();
+    let taken = catalog()
+        .models
+        .iter()
+        .any(|m| m.file.filename.eq_ignore_ascii_case(&final_filename))
+        || list
+            .iter()
+            .any(|m| m.filename.eq_ignore_ascii_case(&final_filename));
+    if taken {
+        let stem = filename[..filename.len() - 5].to_string();
+        final_filename = format!("{stem}-{}.gguf", &id["custom-".len()..]);
+    }
+    let size = tauri::async_runtime::spawn_blocking({
+        let probe_url = url.clone();
+        move || probe_size(&probe_url)
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(0);
+    let added_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let added = CustomModel {
+        id,
+        name,
+        url,
+        filename: final_filename,
+        languages: langs,
+        size,
+        sha256,
+        added_at,
+    };
+    // Mutate the fresh settings inside the update closure: assigning the
+    // snapshot captured before the network probe would revert a concurrent
+    // download metadata write (audit 0.1.113).
+    crate::settings::update(&app, |st| {
+        let list = st.custom_models.get_or_insert_with(Vec::new);
+        if !list
+            .iter()
+            .any(|m| m.id == added.id || m.url.eq_ignore_ascii_case(&added.url))
+        {
+            list.push(added.clone());
+        }
+    })?;
+    let _ = app.emit("models-refresh", ());
+    Ok(())
+}
+
+/// Forget a custom model and delete its downloaded file.
+#[tauri::command]
+pub async fn remove_custom_model(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    tauri::async_runtime::spawn_blocking(move || remove_custom_model_impl(app, id))
+        .await
+        .map_err(|e| format!("join: {e}"))?
+}
+
+fn remove_custom_model_impl(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    use tauri::Manager;
+    let mgr = app.state::<ModelsManager>();
+    let _marker = begin_busy(&mgr, &id)?;
+    stop_download_and_wait(&mgr, &id)?;
+    let st = crate::settings::load(&app);
+    let mut list = st.custom_models.clone().unwrap_or_default();
+    let idx = list
+        .iter()
+        .position(|m| m.id == id)
+        .ok_or_else(|| format!("unknown custom model id: {id}"))?;
+    let model = list.remove(idx);
+    let dir = models_dir(&app)?;
+    let path = dir.join(&model.filename);
+    let active = st
+        .active_model
+        .as_deref()
+        .map(|a| deletion_clears_active(a, &path))
+        .unwrap_or(false)
+        || mgr
+            .active_model
+            .lock()
+            .map(|a| {
+                a.as_deref()
+                    .map(|a| deletion_clears_active(a, &path))
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+    if active {
+        crate::engine_manager::unload_model(&app.state::<crate::engine_manager::EngineManager>());
+        if let Ok(mut a) = mgr.active_model.lock() {
+            *a = None;
+        }
+    }
+    crate::settings::update(&app, |s| {
+        if let Some(list) = s.custom_models.as_mut() {
+            list.retain(|m| m.id != id);
+        }
+        if s.active_model
+            .as_deref()
+            .map(|a| deletion_clears_active(a, &path))
+            .unwrap_or(false)
+        {
+            s.active_model = None;
+        }
+    })?;
+    remove_file_entry(&path)?;
+    let partial = dir.join(format!("{}.partial", model.filename));
+    if partial.exists() {
+        let _ = std::fs::remove_file(partial);
+    }
+    let _ = app.emit("models-refresh", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_model(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    tauri::async_runtime::spawn_blocking(move || delete_model_impl(app, id))
+        .await
+        .map_err(|e| format!("join: {e}"))?
+}
+
+fn delete_model_impl(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    use tauri::Manager;
+    let mgr = app.state::<ModelsManager>();
+    let (path, _family, _custom) = model_path(&app, &id)?;
+    // The UI id may point at a symlink while activation used the catalog id
+    // of the target. Lock on the underlying model, delete the selected entry.
+    let lock_key = model_lock_key(&app, &path);
+    let _marker = begin_busy(&mgr, &lock_key)?;
+    stop_download_and_wait(&mgr, &lock_key)?;
+    let active = crate::settings::load(&app)
+        .active_model
+        .as_deref()
+        .map(|a| deletion_clears_active(a, &path))
+        .unwrap_or(false)
+        || mgr
+            .active_model
+            .lock()
+            .map(|a| {
+                a.as_deref()
+                    .map(|a| deletion_clears_active(a, &path))
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+    if active {
+        crate::engine_manager::unload_model(&app.state::<crate::engine_manager::EngineManager>());
+        if let Ok(mut a) = mgr.active_model.lock() {
+            *a = None;
+        }
+        crate::settings::update(&app, |s| {
+            if s.active_model
+                .as_deref()
+                .map(|a| deletion_clears_active(a, &path))
+                .unwrap_or(false)
+            {
+                s.active_model = None;
+            }
+        })?;
+    }
+    remove_file_entry(&path)?;
+    let partial = path.with_file_name(format!(
+        "{}.partial",
+        path.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    ));
+    if partial.exists() {
+        let _ = std::fs::remove_file(partial);
+    }
+    let _ = app.emit("models-refresh", ());
+    Ok(())
+}
+
+/// Activate an installed model by absolute path. Shared by the UI command and
+/// the launcher bridge (`voicedeck --set-model <path>`).
+pub(crate) fn activate_model_path(
+    app: &tauri::AppHandle,
+    mgr: &ModelsManager,
+    em: &crate::engine_manager::EngineManager,
+    path: &std::path::Path,
+) -> Result<(), String> {
+    if !path.is_file() {
+        return Err("model is not installed".into());
+    }
+    // The lock key follows the canonical target, so activation through a
+    // symlink/alias and deletion of that entry serialize on one model.
+    let lock_key = model_lock_key(app, path);
+    let _busy = begin_busy(mgr, &lock_key)?;
+    if mgr
+        .cancels
+        .lock()
+        .map(|c| c.contains_key(&lock_key))
+        .unwrap_or(false)
+    {
+        return Err("model is still downloading".into());
+    }
+    // Store a normalized absolute entry path (not the canonical target):
+    // deleting a symlink clears it only when that exact link was active.
+    let path_str = entry_path(path).to_string_lossy().to_string();
+    crate::engine_manager::ensure_model(app, em, path_str.clone())?;
+    crate::engine_manager::ensure_unload_timer(app, em);
+    if let Ok(mut a) = mgr.active_model.lock() {
+        *a = Some(path_str.clone());
+    }
+    crate::settings::update(app, |s| s.active_model = Some(path_str))?;
+    let _ = app.emit("models-refresh", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn use_model(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    mgr: tauri::State<'_, ModelsManager>,
+    em: tauri::State<'_, crate::engine_manager::EngineManager>,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let (path, family, _custom) = model_path(&app, &id)?;
+    if family == "voxlingua" {
+        return Err("service model: selected automatically, not as the ASR model".into());
+    }
+    if crate::settings::load(&app)
+        .streaming_dictation
+        .unwrap_or(false)
+        && !crate::engine_manager::model_supports_streaming(&path.to_string_lossy())
+    {
+        return Err(
+            "live input is on: choose a model with the Live badge (streaming support)".into(),
+        );
+    }
+    activate_model_path(&app, &mgr, &em, &path)
+}
+
+/// A catalog model chosen for a language and capability requirement (#140).
+pub(crate) struct ModelChoice {
+    pub path: PathBuf,
+    pub name: String,
+    pub reason: String,
+}
+
+fn lang_score(model: &CatalogModel, lang: &str) -> Option<i64> {
+    model.quality_score.get(lang).and_then(|v| v.as_i64())
+}
+
+fn best_score(model: &CatalogModel) -> i64 {
+    model
+        .quality_score
+        .as_object()
+        .map(|scores| {
+            scores
+                .values()
+                .filter_map(|v| v.as_i64())
+                .max()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0)
+}
+
+fn supports_language(model: &CatalogModel, lang: &str) -> bool {
+    model
+        .languages
+        .iter()
+        .any(|l| l == "multilingual" || l.eq_ignore_ascii_case(lang))
+}
+
+fn is_multilingual(model: &CatalogModel) -> bool {
+    model.languages.iter().any(|l| l == "multilingual")
+}
+
+fn model_reason(model: &CatalogModel, lang: Option<&str>) -> String {
+    match lang {
+        Some(lang) => match lang_score(model, lang) {
+            Some(score) => format!("{score}/10 for {lang}"),
+            None => format!("best rated {}/10", best_score(model)),
+        },
+        None => format!("best rated {}/10", best_score(model)),
+    }
+}
+
+/// Rank candidates by language-specific score, overall score, explicit
+/// recommendation, then size (smaller wins for the same quality).
+fn rank(
+    model: &CatalogModel,
+    lang: Option<&str>,
+    require_multilingual: bool,
+) -> Option<(i32, i64, i32, i64)> {
+    if require_multilingual && !is_multilingual(model) {
+        return None;
+    }
+    if let Some(lang) = lang {
+        if !supports_language(model, lang) {
+            return None;
+        }
+    }
+    let specific = lang.and_then(|l| lang_score(model, l));
+    let score = specific.unwrap_or_else(|| best_score(model));
+    let recommended = lang
+        .map(|l| {
+            model
+                .recommended_for
+                .iter()
+                .any(|x| x.eq_ignore_ascii_case(l))
+        })
+        .unwrap_or(false);
+    Some((
+        specific.is_some() as i32,
+        score,
+        recommended as i32,
+        -(model.file.size as i64),
+    ))
+}
+
+/// Pick the best installed catalog model for a language, optionally requiring
+/// translation and/or true multilingual support (#140).
+pub(crate) fn pick_catalog_model<'a, F>(
+    models: &'a [CatalogModel],
+    lang: Option<&str>,
+    require_translate: bool,
+    require_multilingual: bool,
+    installed: F,
+) -> Option<&'a CatalogModel>
+where
+    F: Fn(&CatalogModel) -> bool,
+{
+    models
+        .iter()
+        .filter(|m| installed(m))
+        .filter(|m| !require_translate || m.capabilities.translate)
+        .filter_map(|m| rank(m, lang, require_multilingual).map(|r| (m, r)))
+        .max_by(|(_, a), (_, b)| a.cmp(b))
+        .map(|(m, _)| m)
+}
+
+/// Resolve and log the best installed model for the requested purpose.
+pub(crate) fn select_installed_model(
+    app: &tauri::AppHandle,
+    lang: Option<&str>,
+    require_translate: bool,
+    require_multilingual: bool,
+) -> Option<ModelChoice> {
+    let dir = models_dir(app).ok()?;
+    let model = pick_catalog_model(
+        &catalog().models,
+        lang,
+        require_translate,
+        require_multilingual,
+        |m| dir.join(&m.file.filename).exists(),
+    )?;
+    let reason = model_reason(model, lang);
+    let path = dir.join(&model.file.filename);
+    log::info!(
+        "model selection: {} for lang={:?} (translate={}, multilingual={}): {}",
+        model.name,
+        lang,
+        require_translate,
+        require_multilingual,
+        reason
+    );
+    Some(ModelChoice {
+        path,
+        name: model.name.clone(),
+        reason,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_model_urls_require_https() {
+        assert!(normalize_custom_url("http://example.com/model.gguf").is_err());
+        assert!(normalize_custom_url("https://example.com/model.gguf").is_ok());
+    }
+
+    #[test]
+    fn hugging_face_blob_links_become_resolve_links() {
+        assert_eq!(
+            normalize_custom_url("https://huggingface.co/org/repo/blob/main/model.gguf").unwrap(),
+            "https://huggingface.co/org/repo/resolve/main/model.gguf"
+        );
+    }
+
+    #[test]
+    fn custom_filename_extracts_and_decodes_last_segment() {
+        assert_eq!(
+            custom_filename("https://example.com/files/my%20model.gguf?download=1").unwrap(),
+            "my model.gguf"
+        );
+    }
+
+    #[test]
+    fn custom_filename_rejects_non_gguf() {
+        assert!(custom_filename("https://example.com/model.bin").is_err());
+    }
+
+    #[test]
+    fn custom_id_is_stable_and_unique_per_url() {
+        let a = custom_id("https://example.com/a.gguf");
+        let b = custom_id("https://example.com/a.gguf");
+        let c = custom_id("https://example.com/b.gguf");
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert!(a.starts_with("custom-"));
+    }
+
+    #[test]
+    fn sha256_validation() {
+        assert_eq!(normalize_sha256(None).unwrap(), None);
+        assert!(normalize_sha256(Some("abc".into())).is_err());
+        let good = "a".repeat(64);
+        assert_eq!(normalize_sha256(Some(good.clone())).unwrap(), Some(good));
+    }
+
+    fn installed_all(_m: &CatalogModel) -> bool {
+        true
+    }
+
+    #[test]
+    fn capability_aware_pick_prefers_language_score() {
+        let picked = pick_catalog_model(&catalog().models, Some("ru"), false, false, installed_all)
+            .expect("a RU model");
+        assert_eq!(picked.id, "gigaam-v4-e2e-rnnt");
+        assert_eq!(lang_score(picked, "ru"), Some(9));
+    }
+
+    #[test]
+    fn translation_choice_requires_translate_capability() {
+        let picked = pick_catalog_model(&catalog().models, Some("ru"), true, false, installed_all)
+            .expect("a translate-capable RU model");
+        assert!(picked.capabilities.translate);
+        assert!(is_multilingual(picked));
+    }
+
+    #[test]
+    fn routing_choice_requires_multilingual_support() {
+        let picked = pick_catalog_model(&catalog().models, Some("en"), false, true, installed_all)
+            .expect("a multilingual model");
+        assert!(is_multilingual(picked));
+        assert_ne!(picked.family, "gigaam");
+    }
+
+    #[test]
+    fn unsupported_language_has_no_choice() {
+        // GigaAM v4 supports RU/EN only; Japanese must not be selected.
+        let gigaam_only = &catalog().models[..1];
+        assert!(pick_catalog_model(gigaam_only, Some("ja"), false, false, installed_all).is_none());
+    }
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::catalog;
+
+    #[test]
+    fn streaming_capability_is_family_specific() {
+        let by_id = |id: &str| catalog().models.iter().find(|m| m.id == id).unwrap();
+        assert!(!by_id("parakeet-tdt-0.6b-v3").capabilities.streaming);
+        assert!(!by_id("parakeet-ultra").capabilities.streaming);
+        assert!(
+            by_id("nemotron-3.5-asr-streaming-0.6b")
+                .capabilities
+                .streaming
+        );
+        assert!(by_id("moonshine-streaming-tiny").capabilities.streaming);
+        assert!(
+            by_id("voxtral-mini-4b-realtime-2602")
+                .capabilities
+                .streaming
+        );
+        assert!(!by_id("gigaam-v4-e2e-rnnt").capabilities.streaming);
+        assert!(
+            !by_id("nemotron-labs-unified-asr-0.6b")
+                .capabilities
+                .streaming
+        );
+        assert!(!by_id("whisper-large-v3").capabilities.streaming);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod model_path_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("vd-models-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn shared_symlink_target_keeps_file_and_lock_key() {
+        let root = temp_root("symlink");
+        let blob = root.join("blobs").join("abc");
+        std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+        std::fs::write(&blob, b"shared model bytes").unwrap();
+
+        let snap1 = root.join("snapshots").join("rev1").join("model.gguf");
+        let snap2 = root.join("snapshots").join("rev2").join("model.gguf");
+        std::fs::create_dir_all(snap1.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(snap2.parent().unwrap()).unwrap();
+        symlink("../../blobs/abc", &snap1).unwrap();
+        symlink("../../blobs/abc", &snap2).unwrap();
+
+        let id1 = local_model_id(&snap1);
+        let id2 = local_model_id(&snap2);
+        assert_ne!(id1, id2, "each snapshot link is its own deletable entry");
+        assert!(id1.contains("snapshots"));
+        assert_eq!(local_path_from_id(&id1).unwrap(), entry_path(&snap1));
+        assert_eq!(local_model_path(&id1).unwrap(), entry_path(&snap1));
+        assert_eq!(canonical_path(&snap1), canonical_path(&blob));
+        assert_eq!(
+            local_lock_key(&canonical_path(&snap1)),
+            local_lock_key(&canonical_path(&snap2))
+        );
+
+        // Removing snap1 leaves the blob and the sibling snapshot usable.
+        assert!(!deletion_clears_active(&blob.to_string_lossy(), &snap1));
+        assert!(!deletion_clears_active(&snap2.to_string_lossy(), &snap1));
+        assert!(deletion_clears_active(&snap1.to_string_lossy(), &snap1));
+        remove_file_entry(&snap1).unwrap();
+        assert!(blob.exists());
+        assert!(snap2.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn catalog_and_custom_aliases_share_the_known_lock_key() {
+        let root = temp_root("catalog");
+        let dir = root.join("models");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let cat = &catalog().models[0];
+        let cat_file = dir.join(&cat.file.filename);
+        std::fs::write(&cat_file, b"catalog").unwrap();
+        let alias = dir.join("catalog-alias.gguf");
+        symlink(&cat.file.filename, &alias).unwrap();
+        assert_eq!(
+            known_model_id_for_target(&dir, &canonical_path(&alias), &[]),
+            Some(cat.id.clone())
+        );
+        assert!(local_model_id(&alias).contains("catalog-alias.gguf"));
+        assert_eq!(
+            local_path_from_id(&local_model_id(&alias)).unwrap(),
+            entry_path(&alias)
+        );
+
+        let custom = CustomModel {
+            id: "custom-test".into(),
+            name: "custom".into(),
+            url: "https://example.invalid/model.gguf".into(),
+            filename: "custom.gguf".into(),
+            languages: Vec::new(),
+            size: 0,
+            sha256: None,
+            added_at: 0,
+        };
+        let custom_file = dir.join(&custom.filename);
+        std::fs::write(&custom_file, b"custom").unwrap();
+        let custom_alias = dir.join("custom-alias.gguf");
+        symlink(&custom.filename, &custom_alias).unwrap();
+        assert_eq!(
+            known_model_id_for_target(&dir, &canonical_path(&custom_alias), &[custom]),
+            Some("custom-test".into())
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn regular_file_id_roundtrips_and_clears_equivalent_active_path() {
+        let root = temp_root("regular");
+        let dir = root.join("models");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("local.gguf");
+        std::fs::write(&file, b"local").unwrap();
+
+        let id = local_model_id(&file);
+        assert!(id.ends_with("local.gguf"));
+        assert_eq!(local_path_from_id(&id).unwrap(), entry_path(&file));
+        assert_eq!(local_model_path(&id).unwrap(), entry_path(&file));
+        let equivalent = dir.join(".").join("local.gguf");
+        assert_eq!(local_model_id(&equivalent), id);
+        assert!(deletion_clears_active(&equivalent.to_string_lossy(), &file));
+        assert!(deletion_clears_active(&file.to_string_lossy(), &file));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
