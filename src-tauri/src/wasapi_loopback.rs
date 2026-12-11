@@ -194,7 +194,6 @@ mod imp {
             if com_ok {
                 CoUninitialize();
             }
-            let _ = CoTaskMemFree;
         }
     }
 }
