@@ -94,6 +94,7 @@ pub fn hide_if_idle(app: &AppHandle) {
 struct TrayLabels {
     open: &'static str,
     studio: &'static str,
+    search: &'static str,
     copy_last: &'static str,
     recordings: &'static str,
     language: &'static str,
@@ -108,6 +109,7 @@ fn labels(lang: &str) -> TrayLabels {
         "ru" => TrayLabels {
             open: "Открыть пульт",
             studio: "Открыть студию VoiceDeck",
+            search: "Поиск по диктовкам",
             copy_last: "Копировать последнюю расшифровку",
             recordings: "Открыть папку записей",
             language: "Язык интерфейса",
@@ -119,6 +121,7 @@ fn labels(lang: &str) -> TrayLabels {
         "de" => TrayLabels {
             open: "Pult öffnen",
             studio: "VoiceDeck Studio öffnen",
+            search: "Diktate durchsuchen",
             copy_last: "Letztes Transkript kopieren",
             recordings: "Aufnahmeordner öffnen",
             language: "Sprache",
@@ -130,6 +133,7 @@ fn labels(lang: &str) -> TrayLabels {
         "es" => TrayLabels {
             open: "Abrir panel",
             studio: "Abrir VoiceDeck Studio",
+            search: "Buscar dictados",
             copy_last: "Copiar última transcripción",
             recordings: "Abrir carpeta de grabaciones",
             language: "Idioma",
@@ -141,6 +145,7 @@ fn labels(lang: &str) -> TrayLabels {
         "fr" => TrayLabels {
             open: "Ouvrir le panneau",
             studio: "Ouvrir VoiceDeck Studio",
+            search: "Rechercher des dictées",
             copy_last: "Copier la dernière transcription",
             recordings: "Ouvrir le dossier des enregistrements",
             language: "Langue",
@@ -152,6 +157,7 @@ fn labels(lang: &str) -> TrayLabels {
         "zh" => TrayLabels {
             open: "打开面板",
             studio: "打开 VoiceDeck 工作室",
+            search: "搜索听写记录",
             copy_last: "复制上次转写",
             recordings: "打开录音文件夹",
             language: "语言",
@@ -163,6 +169,7 @@ fn labels(lang: &str) -> TrayLabels {
         "ja" => TrayLabels {
             open: "パネルを開く",
             studio: "VoiceDeck Studio を開く",
+            search: "ディクテーションを検索",
             copy_last: "最後の文字起こしをコピー",
             recordings: "録音フォルダーを開く",
             language: "言語",
@@ -174,6 +181,7 @@ fn labels(lang: &str) -> TrayLabels {
         _ => TrayLabels {
             open: "Open deck",
             studio: "Open VoiceDeck Studio",
+            search: "Search dictations",
             copy_last: "Copy last transcript",
             recordings: "Open recordings folder",
             language: "Language",
@@ -208,6 +216,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let l = labels(&effective_language(app));
     let open = MenuItem::with_id(app, "open", l.open, true, None::<&str>)?;
     let studio = MenuItem::with_id(app, "open_studio", l.studio, true, None::<&str>)?;
+    let search = MenuItem::with_id(app, "search", l.search, true, None::<&str>)?;
     let copy_last = MenuItem::with_id(app, "copy_last", l.copy_last, true, None::<&str>)?;
     let recordings = MenuItem::with_id(app, "open_recordings", l.recordings, true, None::<&str>)?;
     let updates_label = if crate::update_worker::available_version(app).is_some() {
@@ -260,6 +269,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &open,
             &studio,
+            &search,
             &copy_last,
             &recordings,
             &sep1,
@@ -296,6 +306,10 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main(app),
             "open_studio" => show_studio(app, None),
+            "search" => {
+                show_main(app);
+                let _ = app.emit("open-search", ());
+            }
             "copy_last" => match crate::history::latest_text(app) {
                 Some(text) => match crate::paste::copy_to_clipboard(&text) {
                     Ok(()) => log::info!("tray: copied the last transcript"),

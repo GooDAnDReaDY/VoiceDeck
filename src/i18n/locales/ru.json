@@ -31,6 +31,7 @@
   },
   "flyout": {
     "recent": "Недавние диктовки",
+    "search_empty": "Ничего не найдено",
     "pick_file": "Файл…",
     "no_model": "Модель не выбрана",
     "translate_short": "Перевод → {{lang}}",

@@ -31,6 +31,7 @@
   },
   "flyout": {
     "recent": "Recent dictations",
+    "search_empty": "No matching dictations",
     "pick_file": "File…",
     "no_model": "No model active",
     "translate_short": "Translate → {{lang}}",
