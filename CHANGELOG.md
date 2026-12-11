@@ -55,6 +55,10 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Audio is properly low-pass filtered on the way to the 16 kHz ASR
   band (48/96 kHz devices): high-frequency energy no longer aliases
   into recognition.
+- Hold-Space mute no longer fights the dictation hotkey: Ctrl+Space
+  (push-to-talk) works as before, only a bare Space during a
+  recording mutes the input; with a bare-Space hotkey the feature is
+  disabled.
 - Process presets for dictations: four new LLM styles — sales
   message, dev agent prompt, social post agent prompt and task
   brief. Say «продажи - …», «разработка - …», «пост - …» or
@@ -141,6 +145,10 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Звук корректно фильтруется перед приведением к 16 кГц (микрофоны
   48/96 кГц): высокочастотная энергия больше не алиасится в полосу
   распознавания.
+- Hold-Space mute не конфликтует с горячей клавишей диктовки:
+  Ctrl+Space (push-to-talk) работает как раньше, глушит только
+  голый Space во время записи; при хоткее из чистого Space фича
+  отключается.
 - Пресеты процессов для диктовки: четыре новых LLM-стиля —
   сообщение клиенту, промт разработчику, промт для поста и
   постановка задачи. Скажите «продажи - …», «разработка - …»,
