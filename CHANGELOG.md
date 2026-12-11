@@ -50,6 +50,11 @@ maintained in English and Russian; the public history starts at 0.2.0.
   starts right after the key is released.
 - A dedicated "no speech detected" island state replaces the generic
   error for silent recordings.
+- Statistics card in Studio Overview: dictations, words, minutes and
+  favorites for today and all time.
+- Audio is properly low-pass filtered on the way to the 16 kHz ASR
+  band (48/96 kHz devices): high-frequency energy no longer aliases
+  into recognition.
 
 ### Fixed
 
@@ -125,6 +130,11 @@ maintained in English and Russian; the public history starts at 0.2.0.
   очистка стартует сразу после отпускания клавиши.
 - Отдельное состояние острова «Речь не обнаружена» вместо общей
   ошибки для тихих записей.
+- Карточка статистики в обзорной вкладке Studio: диктовки, слова,
+  минуты и избранное — за сегодня и за всё время.
+- Звук корректно фильтруется перед приведением к 16 кГц (микрофоны
+  48/96 кГц): высокочастотная энергия больше не алиасится в полосу
+  распознавания.
 
 ### Исправлено
 
