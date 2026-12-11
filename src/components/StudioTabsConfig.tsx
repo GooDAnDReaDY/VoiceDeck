@@ -76,7 +76,20 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const provider = postprocess?.provider ?? "custom";
   const profiles = postprocess?.profiles ?? [];
   const prompts = postprocess?.prompts ?? [];
-  const builtinStyles = ["clean", "letter", "note", "chat", "technical", "business", "casual", "email"];
+  const builtinStyles = [
+    "clean",
+    "letter",
+    "note",
+    "chat",
+    "technical",
+    "business",
+    "casual",
+    "email",
+    "sales",
+    "dev",
+    "post",
+    "task",
+  ];
   const applyProvider = (id: string) => {
     const preset = presets.find((p) => p.id === id);
     const saved = profiles.find((p) => p.id === id);

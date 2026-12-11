@@ -17,7 +17,7 @@ import json
 import pathlib
 import sys
 
-REPO = "https://github.com/goodandready/voicedeck"
+REPO = "https://github.com/GooDAnDReaDY/VoiceDeck"
 
 
 def parse_platform(value: str) -> tuple[str, str, str]:

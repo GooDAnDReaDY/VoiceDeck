@@ -27,21 +27,24 @@ fn request_mute(muted: bool) {
 unsafe extern "system" fn key_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-        if info.vkCode == VK_SPACE
-            && info.flags.0 & LLKHF_INJECTED == 0
-            && crate::audio_manager::capture_active()
-            && crate::audio_manager::HOLD_SPACE_MUTE.load(Ordering::Relaxed)
-        {
+        if info.vkCode == VK_SPACE && info.flags.0 & LLKHF_INJECTED == 0 {
             let pressed = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             let released = matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP);
-            if pressed {
+            // A held Space is always released by us, even when the session
+            // ended between the keydown and this keyup: otherwise a stray
+            // space lands in the focused app.
+            if released && SPACE_HELD.swap(false, Ordering::SeqCst) {
+                request_mute(false);
+                return LRESULT(1);
+            }
+            if pressed
+                && crate::audio_manager::capture_active()
+                && crate::audio_manager::HOLD_SPACE_MUTE.load(Ordering::Relaxed)
+            {
                 if !SPACE_HELD.swap(true, Ordering::SeqCst) {
                     request_mute(true);
                 }
-                return LRESULT(1);
-            }
-            if released && SPACE_HELD.swap(false, Ordering::SeqCst) {
-                request_mute(false);
+                // Auto-repeat is swallowed as well.
                 return LRESULT(1);
             }
         }

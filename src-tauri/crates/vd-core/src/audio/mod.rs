@@ -94,6 +94,8 @@ pub struct AudioPipeline {
     gain: f32,
     /// Hold-Space mute: input is zeroed while set.
     muted: bool,
+    /// Sticky truncation flag: survives take_store.
+    truncated: bool,
 }
 
 impl AudioPipeline {
@@ -120,6 +122,7 @@ impl AudioPipeline {
             last_level: LevelFrame::default(),
             recording: false,
             muted: false,
+            truncated: false,
             gain: if cfg.input_gain.is_finite() {
                 cfg.input_gain.clamp(0.1, 8.0)
             } else {
@@ -216,6 +219,9 @@ impl AudioPipeline {
             }
             if self.recording {
                 self.store.extend(&self.pending);
+                if self.store.limit_reached() {
+                    self.truncated = true;
+                }
             }
             self.vad.push(&self.pending);
         }
@@ -233,6 +239,12 @@ impl AudioPipeline {
 
     pub fn limit_reached(&self) -> bool {
         self.store.limit_reached()
+    }
+
+    /// Sticky truncation flag: set once the store cap is hit and kept
+    /// across take_store, so streaming sessions notice the limit.
+    pub fn truncated(&self) -> bool {
+        self.truncated
     }
 
     /// Switch to the negotiated device format before the first callback.

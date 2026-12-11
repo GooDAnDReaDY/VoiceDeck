@@ -367,6 +367,8 @@ pub(crate) fn transcribe_samples(
     samples: &[f32],
     force_postprocess: bool,
     force_translate: bool,
+    command_mode: bool,
+    target_window: isize,
 ) -> Result<String, String> {
     let mut path = {
         let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
@@ -592,12 +594,37 @@ pub(crate) fn transcribe_samples(
                 text.chars().count(),
                 text.trim().is_empty()
             );
+            // Command Mode parses the raw ASR text, before translation,
+            // assistant commands and post-processing can rewrite it.
+            if command_mode && crate::command_mode::run(app, &text)? {
+                crate::overlay::set_state(app, "hidden", None, None);
+                let _ = app.emit("capture-state", "idle");
+                return Ok(String::new());
+            }
+
+            // Spoken style preset: "продажи - ..." routes this dictation
+            // through the matching built-in style regardless of the
+            // post-processing switch, keeping only the dictated content.
+            let mut spoken_style: Option<String> = None;
+            let mut preset_text: Option<String> = None;
+            if let Some((style, body)) = crate::postprocess::detect_style_prefix(&text) {
+                log::info!("spoken style preset: {style}");
+                let styled = crate::postprocess::run_forced(&body, &style, &settings)
+                    .filter(|res| !res.trim().is_empty());
+                // When the LLM is unavailable, keep the dictated content so
+                // the trigger prefix never reaches the target app.
+                preset_text = Some(styled.unwrap_or(body));
+                spoken_style = Some(style);
+            }
             // Independent translation stage: a separate lightweight whisper
             // model translates the same audio; the ASR model stays untouched.
-            let translate_enabled =
-                settings.translate_to_english.unwrap_or(false) || force_translate;
+            let translate_enabled = spoken_style.is_none()
+                && (settings.translate_to_english.unwrap_or(false) || force_translate);
             let target = settings.translate_to.clone().unwrap_or_else(|| "en".into());
             let mut final_text = text.clone();
+            if let Some(res) = preset_text {
+                final_text = res;
+            }
             if translate_enabled {
                 let mt_source = settings
                     .translate_from
@@ -673,11 +700,13 @@ pub(crate) fn transcribe_samples(
             }
             // Voice-triggered assistant: "перепиши как письмо", "сократи",
             // "переведи на немецкий" — the command is replaced by its result.
-            let mut assistant_applied = false;
+            // A preset already produced the final text: skip the assistant
+            // commands and the rule-based cleanup for this dictation.
+            let mut assistant_applied = spoken_style.is_some();
             let mut translated_last = false;
             let mut translation_source: Option<String> = None;
             let mut translation_target_id: Option<String> = None;
-            if settings.assistant_voice_commands.unwrap_or(true) {
+            if spoken_style.is_none() && settings.assistant_voice_commands.unwrap_or(true) {
                 if let Some((action, rest, target)) = crate::assistant::detect_command(&text)
                     .or_else(|| crate::assistant::detect_command(&final_text))
                 {
@@ -805,7 +834,12 @@ pub(crate) fn transcribe_samples(
                 // #264: tell the user nothing was recognized instead of
                 // silently finishing with an empty result.
                 log::info!("no speech detected in the recording");
-                crate::overlay::set_state(app, "no_speech", Some(0), None);
+                let msg = crate::overlay::localized_message(
+                    app,
+                    "Речь не обнаружена",
+                    "No speech detected",
+                );
+                crate::overlay::set_state(app, "no_speech", Some(0), Some(&msg));
                 return Ok(String::new());
             }
             // History: translate-last updates the previous entry instead of
@@ -850,11 +884,28 @@ pub(crate) fn transcribe_samples(
                 crate::translation::show(app, &source_text, &out_text);
             }
             let _ = app.emit("transcript-ready", serde_json::json!({"text": out_text}));
-            // The whole point of the app: put the text at the cursor.
-            crate::paste::paste_transcript(app, &out_text);
-            // Close the island session: without this the island stays on
-            // "transcribing" forever even though the text was pasted.
-            crate::overlay::set_state(app, "done", Some(out_text.chars().count() as u64), None);
+            // The whole point of the app: put the text at the cursor, or
+            // copy it when the user prefers to insert manually.
+            if settings.copy_only.unwrap_or(false) {
+                match crate::paste::copy_to_clipboard(&out_text) {
+                    Ok(()) => log::info!("copy-only: transcript placed on the clipboard"),
+                    Err(e) => log::warn!("copy-only: clipboard write failed: {e}"),
+                }
+            } else {
+                let pasted = crate::paste::paste_transcript(app, &out_text, target_window);
+                if pasted {
+                    // Close the island session: without this the island
+                    // stays on "transcribing" forever even though the text
+                    // was pasted. A window change already switched the
+                    // island to an error with the text in the clipboard.
+                    crate::overlay::set_state(
+                        app,
+                        "done",
+                        Some(out_text.chars().count() as u64),
+                        None,
+                    );
+                }
+            }
             Ok(text)
         }
         Err(e) => {
@@ -1365,6 +1416,8 @@ pub(crate) fn transcribe_last_core(
     app: &tauri::AppHandle,
     force_postprocess: bool,
     force_translate: bool,
+    command_mode: bool,
+    target_window: isize,
 ) -> Result<String, String> {
     let _guard = TranscribeActiveGuard::new();
     let am = app.state::<crate::audio_manager::AudioManager>();
@@ -1374,7 +1427,15 @@ pub(crate) fn transcribe_last_core(
         return Err("captured clip is empty".into());
     }
     log::info!("auto-transcribe: clip of {} samples", clip.len());
-    transcribe_samples(app, &mgr, &clip, force_postprocess, force_translate)
+    transcribe_samples(
+        app,
+        &mgr,
+        &clip,
+        force_postprocess,
+        force_translate,
+        command_mode,
+        target_window,
+    )
 }
 
 /// Kill the current worker so an in-flight request fails immediately.
@@ -1503,9 +1564,11 @@ pub async fn set_model(
 #[tauri::command]
 pub async fn transcribe_last(app: tauri::AppHandle) -> Result<String, String> {
     let app2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || transcribe_last_core(&app2, false, false))
-        .await
-        .map_err(|e| format!("join: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        transcribe_last_core(&app2, false, false, false, 0)
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
 }
 
 pub(crate) fn restart_worker(mgr: &EngineManager) -> Result<(), String> {

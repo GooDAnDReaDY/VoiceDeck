@@ -1,11 +1,11 @@
 [package]
 name = "voicedeck"
-version = "0.2.2"
+version = "0.2.3"
 description = "VoiceDeck - local voice-to-text for desktop"
 edition = "2021"
 license = "MIT"
 authors = ["goodandready"]
-repository = "https://github.com/goodandready/voicedeck"
+repository = "https://github.com/GooDAnDReaDY/VoiceDeck"
 
 [workspace]
 members = [".", "crates/vd-core"]
@@ -40,8 +40,7 @@ tauri-plugin-process = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-log = "0.4"
-env_logger = "0.11"
+log = { version = "0.4", features = ["std"] }
 vd-core = { path = "crates/vd-core" }
 cpal = "0.15"
 # Pinned to the revision that adds the current model families (GigaAM v4 and

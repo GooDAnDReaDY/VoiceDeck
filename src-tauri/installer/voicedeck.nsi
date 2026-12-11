@@ -53,7 +53,9 @@ Section "Install"
   ; The updater exits the app right after launching this installer, so the
   ; installer brings the new version up (silent update and manual install).
   ; Single-instance handles an already running app.
-  Exec '"$INSTDIR\voicedeck.exe"'
+  ; Detached start: the updater waits for the installer, not for the
+  ; tray app that lives for hours (audit M3).
+  ExecShell open "$INSTDIR\voicedeck.exe"
 SectionEnd
 
 Section "Uninstall"
@@ -73,6 +75,7 @@ Section "Uninstall"
   Delete "$INSTDIR\ggml-cpu-skylakex.dll"
   Delete "$INSTDIR\ggml-cpu-sse42.dll"
   Delete "$INSTDIR\ggml-cpu-x64.dll"
+  Delete "$INSTDIR\ggml-cpu-*.dll"
   Delete "$INSTDIR\msvcp140.dll"
   Delete "$INSTDIR\vcruntime140.dll"
   Delete "$INSTDIR\vcruntime140_1.dll"

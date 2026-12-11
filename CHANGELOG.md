@@ -6,6 +6,175 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.3 — 2026-12-11
+
+**English**
+
+### Added
+
+- Any-to-any translation: source and target languages are picked in
+  Input & Output, and every hint mirrors the selected pair instead of
+  the old fixed "Translate → EN" label.
+- Ten more curated cleanup models (19 in total): five 2–5B models and
+  five text-biased models, each with a short description, verified
+  SHA-256 and a pinned revision.
+- Spoken numbers after voice commands: runs of number words become
+  digits ("сто сорок два" → 142, "one hundred twenty three" → 123),
+  while standalone units keep their prose form.
+- Stop word: a configured word is stripped from the end of every
+  transcript before the hook, History and paste.
+- Hold Space during a recording to mute the microphone without
+  stopping the dictation (Windows).
+- Dictation search: a field in the flyout filters saved transcripts
+  with copy and insert actions, and the tray menu opens it directly.
+- A one-shot translate hotkey (Ctrl+Alt+T) and a re-paste hotkey
+  (Ctrl+Alt+V) for the last transcript.
+- Fix last dictation in the tray: the cleanup assistant rewrites the
+  most recent entry, stores the corrected text and copies it.
+- Dictionary export and import: custom words, filler words, dismissed
+  suggestions, snippets and the prompt library travel as one JSON
+  file; imports merge case-insensitively.
+- The flyout shows dictation volume for the last 24 hours.
+- Copy-only dictation: every transcript goes to the clipboard
+  instead of the cursor; live streaming falls back to phrase mode.
+- Command mode (Ctrl+Alt+C): a spoken phrase becomes an app action —
+  copy, paste, translate or fix the last dictation, open Studio,
+  search, or cancel.
+- The search hotkey (Ctrl+Alt+S) opens the flyout focused on the
+  dictation search field.
+- What's New cards: the update notice lists structured release
+  highlights and can be reopened from About.
+- Failed recognition keeps the recording: the entry stays in History
+  tagged as failed and can be transcribed again.
+- The built-in cleanup model warms up while you speak, so cleanup
+  starts right after the key is released.
+- A dedicated "no speech detected" island state replaces the generic
+  error for silent recordings.
+- Statistics card in Studio Overview: dictations, words, minutes and
+  favorites for today and all time.
+- Audio is properly low-pass filtered on the way to the 16 kHz ASR
+  band (48/96 kHz devices): high-frequency energy no longer aliases
+  into recognition.
+- Process presets for dictations: four new LLM styles — sales
+  message, dev agent prompt, social post agent prompt and task
+  brief. Say «продажи - …», «разработка - …», «пост - …» or
+  «задача - …» before the text and this dictation is formatted by
+  the matching prompt even with post-processing off; picking a
+  style in settings formats every dictation.
+
+### Fixed
+
+- Opening Components no longer hangs or crashes the app: GPU and
+  device enumeration runs on a guarded worker thread with a dedicated
+  stack, and the related commands are async.
+- A corrupted settings file no longer resets every preference: valid
+  keys are salvaged one by one.
+- A dictation is never typed into a window that took focus while the
+  transcription was running: the transcript goes to the clipboard
+  and the island explains what happened.
+- The built-in cleanup server no longer overwrites the stored API
+  key of the custom provider, and the custom key survives stopping
+  the local server.
+- Sync envelopes expire after 48 hours, so a captured payload cannot
+  roll settings back; sync relay URLs are validated properly.
+- Streaming phrases are kept in History even when the focus moved
+  before insertion, and a respawned worker no longer loses the tail
+  of a live dictation.
+- Leaving the transcript on the clipboard no longer destroys images
+  or file lists that were there: non-text content is kept alongside
+  the text.
+- Sync pairing codes no longer accept the weak legacy 9-digit
+  format; older devices simply generate a new code to re-pair.
+- After installing an update the app starts detached, so the updater
+  no longer waits for the tray application.
+- The README gains a downloads badge, and the package metadata and
+  lockfiles move to 0.2.3.
+
+**Русский**
+
+### Добавлено
+
+- Перевод из любого языка в любой: исходный и целевой языки
+  выбираются в «Вводе и выводе», подсказки показывают выбранную пару
+  вместо прежнего жёсткого «Перевод → EN».
+- Ещё десять курируемых моделей очистки (всего 19): пять моделей
+  2–5B и пять текстовых, у каждой описание, проверенный SHA-256 и
+  закреплённая ревизия.
+- Числа словами после голосовых команд: серии числительных
+  превращаются в цифры («сто сорок два» → 142), одиночные единицы
+  остаются словами.
+- Стоп-слово: заданное слово удаляется с конца расшифровки до
+  внешнего hook, истории и вставки.
+- Удержание Space во время записи выключает микрофон, не прерывая
+  диктовку (Windows).
+- Поиск по диктовкам: поле в пульте фильтрует сохранённые
+  расшифровки с копированием и вставкой, пункт трея открывает его
+  сразу.
+- Хоткей одноразового перевода (Ctrl+Alt+T) и хоткей повторной
+  вставки последней расшифровки (Ctrl+Alt+V).
+- «Исправить последнюю диктовку» в трее: ассистент очистки
+  переписывает последнюю запись, сохраняет исправленный текст и
+  копирует его.
+- Экспорт и импорт словаря: свои слова, слова-паразиты, скрытые
+  подсказки, сниппеты и библиотека промптов в одном JSON-файле;
+  импорт объединяет записи без учёта регистра.
+- Пульт показывает объём диктовки за последние 24 часа.
+- Диктовка «только в буфер»: каждая расшифровка попадает в буфер
+  обмена вместо вставки в курсор; живой стриминг переходит в
+  фразовый режим.
+- Режим команд (Ctrl+Alt+C): произнесённая фраза становится
+  действием — скопировать, вставить, перевести или исправить
+  последнюю диктовку, открыть студию, поиск или отмена.
+- Хоткей поиска (Ctrl+Alt+S) открывает пульт с фокусом в поле
+  поиска по диктовкам.
+- Карточки «Что нового»: уведомление об обновлении показывает
+  структурированные highlights, их можно открыть заново из «О
+  программе».
+- Неудачное распознавание сохраняет запись: элемент остаётся в
+  истории с меткой failed и доступен для повторной транскрипции.
+- Встроенная модель очистки прогревается, пока вы говорите, поэтому
+  очистка стартует сразу после отпускания клавиши.
+- Отдельное состояние острова «Речь не обнаружена» вместо общей
+  ошибки для тихих записей.
+- Карточка статистики в обзорной вкладке Studio: диктовки, слова,
+  минуты и избранное — за сегодня и за всё время.
+- Звук корректно фильтруется перед приведением к 16 кГц (микрофоны
+  48/96 кГц): высокочастотная энергия больше не алиасится в полосу
+  распознавания.
+- Пресеты процессов для диктовки: четыре новых LLM-стиля —
+  сообщение клиенту, промт разработчику, промт для поста и
+  постановка задачи. Скажите «продажи - …», «разработка - …»,
+  «пост - …» или «задача - …» перед текстом — эта диктовка будет
+  отформатирована соответствующим промтом даже при выключенной
+  постобработке; выбранный в настройках стиль форматирует каждую
+  диктовку.
+
+### Исправлено
+
+- Открытие «Компонентов» больше не подвешивает и не роняет
+  приложение: перечисление GPU и устройств идёт в защищённом
+  worker-потоке с отдельным стеком, связанные команды асинхронны.
+- Повреждённый settings.json больше не сбрасывает все настройки:
+  корректные ключи спасаются по одному.
+- Диктовка никогда не вставится в окно, получившее фокус во время
+  распознавания: текст отправляется в буфер обмена, а остров
+  объясняет, что произошло.
+- Встроенный сервер очистки больше не перезаписывает сохранённый
+  API-ключ custom-провайдера: ключ переживает остановку локального
+  сервера.
+- Синк-конверты живут 48 часов: перехваченный пакет не сможет
+  откатить настройки; адрес relay проверяется корректно.
+- Фразы стриминга остаются в истории даже при смене фокуса до
+  вставки, а респавн воркера больше не теряет хвост живой диктовки.
+- Режим «оставить в буфере» больше не уничтожает картинки и списки
+  файлов: нетекстовое содержимое сохраняется вместе с расшифровкой.
+- Коды синхронизации больше не принимают слабый легаси-формат из
+  9 цифр; старым устройствам достаточно сгенерировать новый код.
+- После установки обновления приложение стартует независимо от
+  установщика — апдейтер больше не ждёт трей-приложение.
+- В README добавлен бейдж загрузок, версия пакета и lockfile
+  обновлены до 0.2.3.
+
 ## 0.2.2 — 2026-12-10
 
 **English**

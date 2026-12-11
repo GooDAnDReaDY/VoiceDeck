@@ -4,7 +4,6 @@
 
 use std::sync::OnceLock;
 
-use tauri::Manager;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetMessageW, SetWindowsHookExW, MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL,
@@ -12,11 +11,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+/// Mirror of the configured button: the low-level callback must not
+/// touch managed state on every mouse event.
+static BUTTON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_button(code: u8) {
+    BUTTON.store(code, std::sync::atomic::Ordering::Relaxed);
+}
 
 fn configured_button() -> Option<&'static str> {
-    let app = APP.get()?;
-    let hm = app.state::<crate::hotkey_manager::HotkeyManager>();
-    let code = hm.mouse_button.load(std::sync::atomic::Ordering::Relaxed);
+    let code = BUTTON.load(std::sync::atomic::Ordering::Relaxed);
     crate::hotkey_manager::mouse_button_name(code)
 }
 

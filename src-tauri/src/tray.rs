@@ -94,6 +94,7 @@ pub fn hide_if_idle(app: &AppHandle) {
 struct TrayLabels {
     open: &'static str,
     studio: &'static str,
+    search: &'static str,
     copy_last: &'static str,
     fix_last: &'static str,
     recordings: &'static str,
@@ -109,6 +110,7 @@ fn labels(lang: &str) -> TrayLabels {
         "ru" => TrayLabels {
             open: "Открыть пульт",
             studio: "Открыть студию VoiceDeck",
+            search: "Поиск по диктовкам",
             copy_last: "Копировать последнюю расшифровку",
             fix_last: "Исправить последнюю диктовку",
             recordings: "Открыть папку записей",
@@ -121,6 +123,7 @@ fn labels(lang: &str) -> TrayLabels {
         "de" => TrayLabels {
             open: "Pult öffnen",
             studio: "VoiceDeck Studio öffnen",
+            search: "Diktate durchsuchen",
             copy_last: "Letztes Transkript kopieren",
             fix_last: "Letzte Diktat korrigieren",
             recordings: "Aufnahmeordner öffnen",
@@ -133,6 +136,7 @@ fn labels(lang: &str) -> TrayLabels {
         "es" => TrayLabels {
             open: "Abrir panel",
             studio: "Abrir VoiceDeck Studio",
+            search: "Buscar dictados",
             copy_last: "Copiar última transcripción",
             fix_last: "Corregir última dictación",
             recordings: "Abrir carpeta de grabaciones",
@@ -145,6 +149,7 @@ fn labels(lang: &str) -> TrayLabels {
         "fr" => TrayLabels {
             open: "Ouvrir le panneau",
             studio: "Ouvrir VoiceDeck Studio",
+            search: "Rechercher des dictées",
             copy_last: "Copier la dernière transcription",
             fix_last: "Corriger la dernière dictée",
             recordings: "Ouvrir le dossier des enregistrements",
@@ -157,6 +162,7 @@ fn labels(lang: &str) -> TrayLabels {
         "zh" => TrayLabels {
             open: "打开面板",
             studio: "打开 VoiceDeck 工作室",
+            search: "搜索听写记录",
             copy_last: "复制上次转写",
             fix_last: "修正上次听写",
             recordings: "打开录音文件夹",
@@ -169,6 +175,7 @@ fn labels(lang: &str) -> TrayLabels {
         "ja" => TrayLabels {
             open: "パネルを開く",
             studio: "VoiceDeck Studio を開く",
+            search: "ディクテーションを検索",
             copy_last: "最後の文字起こしをコピー",
             fix_last: "最後のディクテーションを修正",
             recordings: "録音フォルダーを開く",
@@ -181,6 +188,7 @@ fn labels(lang: &str) -> TrayLabels {
         _ => TrayLabels {
             open: "Open deck",
             studio: "Open VoiceDeck Studio",
+            search: "Search dictations",
             copy_last: "Copy last transcript",
             fix_last: "Fix last dictation",
             recordings: "Open recordings folder",
@@ -216,6 +224,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let l = labels(&effective_language(app));
     let open = MenuItem::with_id(app, "open", l.open, true, None::<&str>)?;
     let studio = MenuItem::with_id(app, "open_studio", l.studio, true, None::<&str>)?;
+    let search = MenuItem::with_id(app, "search", l.search, true, None::<&str>)?;
     let copy_last = MenuItem::with_id(app, "copy_last", l.copy_last, true, None::<&str>)?;
     let fix_last = MenuItem::with_id(app, "fix_last", l.fix_last, true, None::<&str>)?;
     let recordings = MenuItem::with_id(app, "open_recordings", l.recordings, true, None::<&str>)?;
@@ -269,6 +278,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &open,
             &studio,
+            &search,
             &copy_last,
             &fix_last,
             &recordings,
@@ -306,6 +316,10 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main(app),
             "open_studio" => show_studio(app, None),
+            "search" => {
+                show_main(app);
+                let _ = app.emit("open-search", ());
+            }
             "copy_last" => match crate::history::latest_text(app) {
                 Some(text) => match crate::paste::copy_to_clipboard(&text) {
                     Ok(()) => log::info!("tray: copied the last transcript"),
