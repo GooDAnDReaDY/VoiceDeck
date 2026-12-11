@@ -580,6 +580,13 @@ export function InputOutputTab({
             />
           </SettingRow>
 
+          <SettingRow label={t("general.hold_space_mute")} hint={t("general.hint_hold_space")}>
+            <Switch
+              checked={audio?.hold_space_mute ?? true}
+              onToggle={() => saveAudio({ hold_space_mute: !(audio?.hold_space_mute ?? true) })}
+            />
+          </SettingRow>
+
           <SettingRow label={t("general.overlay_enabled")} hint={t("general.hint_overlay")}>
             <Switch
               checked={audio?.overlay_enabled ?? true}

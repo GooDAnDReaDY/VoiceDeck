@@ -21,6 +21,38 @@ pub struct AudioManager {
     lazy_close_started: Arc<AtomicBool>,
 }
 
+/// True while a capture session is active. Read by the global keyboard
+/// hook without touching the audio lock.
+pub(crate) static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Whether holding Space during a recording mutes the capture. Mirrored
+/// from settings so the hook never reads the settings file.
+pub(crate) static HOLD_SPACE_MUTE: AtomicBool = AtomicBool::new(true);
+
+#[cfg(windows)]
+pub(crate) fn capture_active() -> bool {
+    CAPTURE_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Silence the capture input without stopping the session (hold-Space
+/// mute). Called from the keyboard-hook worker, never from the hook.
+#[cfg(windows)]
+pub(crate) fn set_capture_muted(app: &AppHandle, muted: bool) {
+    let Some(am) = app.try_state::<AudioManager>() else {
+        return;
+    };
+    let pipeline = {
+        let Ok(inner) = am.inner.lock() else {
+            return;
+        };
+        inner.pipeline.clone()
+    };
+    if let Some(p) = pipeline {
+        if let Ok(mut pl) = p.lock() {
+            pl.set_muted(muted);
+        }
+    }
+}
+
 pub(crate) struct Inner {
     pub sys_stop: Option<Arc<AtomicBool>>,
     pub pipeline: Option<Arc<Mutex<AudioPipeline>>>,
@@ -551,12 +583,14 @@ pub(crate) fn start_capture(
             let mut pipeline = p.lock().map_err(|_| "pipeline poisoned")?;
             pipeline.apply_config(&config);
             pipeline.set_recording(true);
+            pipeline.set_muted(false);
         }
         inner.cfg = config;
         if let Some(vad) = inner.silero.as_mut() {
             vad.stream_reset();
         }
         inner.recording = true;
+        CAPTURE_ACTIVE.store(true, Ordering::Relaxed);
         inner.session = inner.session.wrapping_add(1);
         if !system && pause_media {
             app.state::<crate::media_pause::MediaPause>().pause();
@@ -790,6 +824,7 @@ fn finish_capture(
     let (tail_ms, session) = {
         let mut inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
         if !inner.recording {
+            CAPTURE_ACTIVE.store(false, Ordering::Relaxed);
             resume_media_if_paused(app, &mut inner);
             return Ok(0);
         }
@@ -812,6 +847,7 @@ fn finish_capture(
     if let Some(p) = pipeline {
         let mut pl = p.lock().map_err(|_| "pipeline poisoned")?;
         pl.set_recording(false);
+        pl.set_muted(false);
         let mut samples = pl.take_store().drain();
         stored = samples.len();
         if keep_clip {
@@ -828,6 +864,7 @@ fn finish_capture(
         }
     }
     inner.recording = false;
+    CAPTURE_ACTIVE.store(false, Ordering::Relaxed);
     inner.last_stop_ms.store(now_ms(), Ordering::Relaxed);
     resume_media_if_paused(app, &mut inner);
     drop(inner);
@@ -1069,6 +1106,7 @@ fn spawn_watchdog(app: AppHandle, inner: Arc<Mutex<Inner>>, started: Arc<AtomicB
                     // the backend recording flag themselves.
                     if let Ok(mut guard) = inner.lock() {
                         guard.recording = false;
+                        CAPTURE_ACTIVE.store(false, Ordering::Relaxed);
                         resume_media_if_paused(&app, &mut guard);
                     }
                     crate::status_file::write(&app, "idle");
