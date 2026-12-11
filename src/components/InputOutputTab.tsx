@@ -37,7 +37,9 @@ export function InputOutputTab({
   onOpenComponents?: () => void;
 }) {
   const { t, hotkey, saveHotkey, mics, audio, saveAudio, output, saveOutput, writing, saveWriting } = deck;
-  const [capturing, setCapturing] = useState<null | "transcribe" | "postprocess">(null);
+  const [capturing, setCapturing] = useState<
+    null | "transcribe" | "postprocess" | "translate"
+  >(null);
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
   const [detectorBusy, setDetectorBusy] = useState(false);
   const [outputs, setOutputs] = useState<DeviceInfo[]>([]);
@@ -135,6 +137,8 @@ export function InputOutputTab({
       const combo = [...mods, key].join("+");
       if (target === "postprocess") {
         saveHotkey({ ...hotkey, postprocess: combo });
+      } else if (target === "translate") {
+        saveHotkey({ ...hotkey, translate: combo });
       } else {
         saveHotkey({ ...hotkey, transcribe: combo });
       }
@@ -203,6 +207,23 @@ export function InputOutputTab({
               {capturing === "postprocess"
                 ? t("general.press_keys")
                 : hotkey?.postprocess || "—"}
+            </button>
+          </SettingRow>
+
+          <SettingRow label={t("general.record_translate")} hint={t("general.hint_record_translate")}>
+            <button
+              type="button"
+              onClick={() => setCapturing("translate")}
+              className="vd-btn mono font-semibold min-w-[118px] justify-center"
+              style={
+                capturing === "translate"
+                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
+                  : undefined
+              }
+            >
+              {capturing === "translate"
+                ? t("general.press_keys")
+                : hotkey?.translate || "—"}
             </button>
           </SettingRow>
 
