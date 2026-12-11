@@ -69,6 +69,13 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Streaming phrases are kept in History even when the focus moved
   before insertion, and a respawned worker no longer loses the tail
   of a live dictation.
+- Leaving the transcript on the clipboard no longer destroys images
+  or file lists that were there: non-text content is kept alongside
+  the text.
+- Sync pairing codes no longer accept the weak legacy 9-digit
+  format; older devices simply generate a new code to re-pair.
+- After installing an update the app starts detached, so the updater
+  no longer waits for the tray application.
 - The README gains a downloads badge, and the package metadata and
   lockfiles move to 0.2.3.
 
@@ -136,6 +143,12 @@ maintained in English and Russian; the public history starts at 0.2.0.
   откатить настройки; адрес relay проверяется корректно.
 - Фразы стриминга остаются в истории даже при смене фокуса до
   вставки, а респавн воркера больше не теряет хвост живой диктовки.
+- Режим «оставить в буфере» больше не уничтожает картинки и списки
+  файлов: нетекстовое содержимое сохраняется вместе с расшифровкой.
+- Коды синхронизации больше не принимают слабый легаси-формат из
+  9 цифр; старым устройствам достаточно сгенерировать новый код.
+- После установки обновления приложение стартует независимо от
+  установщика — апдейтер больше не ждёт трей-приложение.
 - В README добавлен бейдж загрузок, версия пакета и lockfile
   обновлены до 0.2.3.
 
