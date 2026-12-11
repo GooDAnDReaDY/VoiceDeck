@@ -76,6 +76,20 @@ fn primary(s: &Settings) -> Target {
             return target(provider, endpoint, model, Some(key));
         }
     }
+    // The built-in llama.cpp server can be switched in as the "custom"
+    // provider (its loopback endpoint is persisted in settings). Use the
+    // in-memory bearer key; the stored custom-provider key is never read
+    // or overwritten by the local server.
+    if let Some((endpoint, key)) = crate::local_llm::live_server() {
+        if s.postprocess_url.as_deref() == Some(endpoint.as_str()) {
+            let model = s
+                .postprocess_model
+                .clone()
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or_else(|| "auto".into());
+            return target(provider, endpoint, model, Some(key));
+        }
+    }
     let p = crate::postprocess::preset(&provider);
     let url = s
         .postprocess_url
@@ -292,6 +306,20 @@ pub(crate) fn complete(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_endpoint_uses_the_in_memory_key() {
+        crate::local_llm::set_live_server(Some((
+            "http://127.0.0.1:59999/".into(),
+            "test-token".into(),
+        )));
+        let mut s = Settings::default();
+        s.postprocess_provider = Some("custom".into());
+        s.postprocess_url = Some("http://127.0.0.1:59999/".into());
+        let t = primary(&s);
+        assert_eq!(t.key.as_deref(), Some("test-token"));
+        crate::local_llm::set_live_server(None);
+    }
 
     #[test]
     fn fallback_is_disabled_by_default() {

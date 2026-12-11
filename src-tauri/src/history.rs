@@ -640,6 +640,32 @@ fn search_history_impl(
     Ok(entries)
 }
 
+/// Mark a salvaged entry (audio kept after a failed recognition).
+pub(crate) fn tag_failed(app: &tauri::AppHandle, id: &str) {
+    let Ok(path) = index_path(app) else { return };
+    let Ok(_guard) = HISTORY_LOCK.lock() else {
+        return;
+    };
+    let Ok(content) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let mut lines: Vec<String> = Vec::new();
+    for line in content.lines() {
+        let updated = match serde_json::from_str::<HistoryEntry>(line) {
+            Ok(mut entry) if entry.id == id => {
+                if !entry.tags.iter().any(|t| t == "failed") {
+                    entry.tags.push("failed".into());
+                }
+                serde_json::to_string(&entry).unwrap_or_else(|_| line.to_string())
+            }
+            _ => line.to_string(),
+        };
+        lines.push(updated);
+    }
+    let body = format!("{}\n", lines.join("\n"));
+    let _ = crate::atomic_file::write_atomic(&path, body.as_bytes());
+}
+
 #[tauri::command]
 pub async fn set_history_tags(
     app: tauri::AppHandle,
@@ -873,6 +899,34 @@ fn epoch_date(secs: u64) -> String {
     format!("{:04}-{:02}-{:02}", y, mo, d)
 }
 
+/// Store an assistant result in History. Shared by the Studio command and
+/// tray actions; the original text is kept for "restore".
+pub(crate) fn apply_assistant_text(
+    app: &tauri::AppHandle,
+    id: &str,
+    text: &str,
+    action: &str,
+) -> Result<(), String> {
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let path = index_path(app)?;
+    let mut entries = read_entries(&path);
+    let mut found = false;
+    for entry in entries.iter_mut() {
+        if entry.id == id {
+            if entry.original_text.is_none() {
+                entry.original_text = Some(entry.text.clone());
+            }
+            entry.text = text.to_string();
+            entry.assistant_action = Some(action.to_string());
+            found = true;
+        }
+    }
+    if found {
+        write_entries(&path, &entries)?;
+    }
+    Ok(())
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub fn apply_assistant_result(
     app: tauri::AppHandle,
@@ -882,24 +936,7 @@ pub fn apply_assistant_result(
     action: String,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
-    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let path = index_path(&app)?;
-    let mut entries = read_entries(&path);
-    let mut found = false;
-    for entry in entries.iter_mut() {
-        if entry.id == id {
-            if entry.original_text.is_none() {
-                entry.original_text = Some(entry.text.clone());
-            }
-            entry.text = text.clone();
-            entry.assistant_action = Some(action.clone());
-            found = true;
-        }
-    }
-    if found {
-        write_entries(&path, &entries)?;
-    }
-    Ok(())
+    apply_assistant_text(&app, &id, &text, &action)
 }
 
 #[tauri::command]

@@ -49,6 +49,8 @@ pub struct Settings {
     pub always_on_microphone: Option<bool>,
     /// Mute the default output while recording from the microphone (#136).
     pub mute_while_recording: Option<bool>,
+    /// Hold Space during a recording to silence the microphone.
+    pub hold_space_mute: Option<bool>,
     /// Pause playing media while recording from the microphone.
     pub pause_media_while_recording: Option<bool>,
     /// Render device for the start/stop cue (None = system default) (#136).
@@ -125,6 +127,8 @@ pub struct Settings {
     pub island_margin_px: Option<u32>,
     /// Replace spoken punctuation commands ("запятая", "new line").
     pub voice_commands: Option<bool>,
+    /// Spoken stop word removed from the end of the transcript ("" = off).
+    pub stop_word: Option<String>,
     /// Download updates in the background and install them on the next launch.
     pub update_silent: Option<bool>,
     /// Delay before sending the paste chord, ms (#43).
@@ -233,9 +237,55 @@ fn read_unlocked(app: &tauri::AppHandle) -> Result<Settings, String> {
                     .unwrap_or(0)
             ));
             let _ = std::fs::rename(&p, backup);
-            Ok(Settings::default())
+            // #267: salvage every field that still deserializes instead
+            // of resetting the whole configuration.
+            match salvage_settings(&raw) {
+                Some(s) => {
+                    log::info!("settings: salvaged values from the corrupt file");
+                    Ok(s)
+                }
+                None => Ok(Settings::default()),
+            }
         }
     }
+}
+
+/// Merge keys from a partially valid JSON object onto defaults, keeping
+/// only the keys that still typecheck as part of the whole struct (#267).
+fn salvage_settings(raw: &str) -> Option<Settings> {
+    let serde_json::Value::Object(obj) = serde_json::from_str(raw).ok()? else {
+        return None;
+    };
+    let serde_json::Value::Object(default_obj) = serde_json::to_value(Settings::default()).ok()?
+    else {
+        return None;
+    };
+    let mut merged = default_obj.clone();
+    let mut kept = 0usize;
+    for (key, value) in obj {
+        if !default_obj.contains_key(&key) {
+            continue;
+        }
+        let previous = merged.get(&key).cloned();
+        merged.insert(key.clone(), value);
+        let candidate = serde_json::Value::Object(merged.clone());
+        if serde_json::from_value::<Settings>(candidate).is_err() {
+            match previous {
+                Some(prev) => {
+                    merged.insert(key, prev);
+                }
+                None => {
+                    merged.remove(&key);
+                }
+            }
+        } else {
+            kept += 1;
+        }
+    }
+    if kept == 0 {
+        return None;
+    }
+    serde_json::from_value(serde_json::Value::Object(merged)).ok()
 }
 
 fn load_unlocked(app: &tauri::AppHandle) -> Settings {
@@ -301,5 +351,29 @@ mod tests {
             "USB Mic".into(),
         ]);
         assert_eq!(got, vec!["USB Mic".to_string(), "Headset".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod salvage_tests {
+    use super::salvage_settings;
+
+    #[test]
+    fn salvage_keeps_valid_fields_and_drops_broken_ones() {
+        // A corrupt file whose JSON still parses: the valid key must survive,
+        // the mistyped one must fall back to its default.
+        let raw = r#"{"model_language": "ru", "translate_to": 123}"#;
+        let salvaged = salvage_settings(raw).expect("salvage should succeed");
+        assert_eq!(salvaged.model_language.as_deref(), Some("ru"));
+        assert_ne!(format!("{:?}", salvaged.translate_to), "123");
+        assert_eq!(
+            salvaged.translate_to,
+            super::Settings::default().translate_to
+        );
+    }
+
+    #[test]
+    fn salvage_returns_none_for_unparseable_json() {
+        assert!(salvage_settings("{not json").is_none());
     }
 }

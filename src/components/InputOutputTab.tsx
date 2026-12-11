@@ -37,7 +37,9 @@ export function InputOutputTab({
   onOpenComponents?: () => void;
 }) {
   const { t, hotkey, saveHotkey, mics, audio, saveAudio, output, saveOutput, writing, saveWriting } = deck;
-  const [capturing, setCapturing] = useState<null | "transcribe" | "postprocess">(null);
+  const [capturing, setCapturing] = useState<
+    null | "transcribe" | "postprocess" | "paste_last" | "translate"
+  >(null);
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
   const [detectorBusy, setDetectorBusy] = useState(false);
   const [outputs, setOutputs] = useState<DeviceInfo[]>([]);
@@ -135,6 +137,10 @@ export function InputOutputTab({
       const combo = [...mods, key].join("+");
       if (target === "postprocess") {
         saveHotkey({ ...hotkey, postprocess: combo });
+      } else if (target === "paste_last") {
+        saveHotkey({ ...hotkey, paste_last: combo });
+      } else if (target === "translate") {
+        saveHotkey({ ...hotkey, translate: combo });
       } else {
         saveHotkey({ ...hotkey, transcribe: combo });
       }
@@ -203,6 +209,40 @@ export function InputOutputTab({
               {capturing === "postprocess"
                 ? t("general.press_keys")
                 : hotkey?.postprocess || "—"}
+            </button>
+          </SettingRow>
+
+          <SettingRow label={t("general.paste_last")} hint={t("general.hint_paste_last")}>
+            <button
+              type="button"
+              onClick={() => setCapturing("paste_last")}
+              className="vd-btn mono font-semibold min-w-[118px] justify-center"
+              style={
+                capturing === "paste_last"
+                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
+                  : undefined
+              }
+            >
+              {capturing === "paste_last"
+                ? t("general.press_keys")
+                : hotkey?.paste_last || "—"}
+            </button>
+          </SettingRow>
+
+          <SettingRow label={t("general.record_translate")} hint={t("general.hint_record_translate")}>
+            <button
+              type="button"
+              onClick={() => setCapturing("translate")}
+              className="vd-btn mono font-semibold min-w-[118px] justify-center"
+              style={
+                capturing === "translate"
+                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
+                  : undefined
+              }
+            >
+              {capturing === "translate"
+                ? t("general.press_keys")
+                : hotkey?.translate || "—"}
             </button>
           </SettingRow>
 
@@ -577,6 +617,14 @@ export function InputOutputTab({
               onToggle={() =>
                 saveAudio({ mute_while_recording: !(audio?.mute_while_recording ?? false) })
               }
+            />
+          </SettingRow>
+
+          <SettingRow label={t("general.hold_space_mute")} hint={t("general.hint_hold_space")}>
+            <Switch
+              label={t("general.hold_space_mute")}
+              checked={audio?.hold_space_mute ?? true}
+              onToggle={() => saveAudio({ hold_space_mute: !(audio?.hold_space_mute ?? true) })}
             />
           </SettingRow>
 

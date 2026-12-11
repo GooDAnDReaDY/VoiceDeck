@@ -410,6 +410,24 @@
     "minutes": "Minutos",
     "favorites": "Favoritos"
   },
+  "whatsnew": {
+    "title": "Novedades",
+    "body": "",
+    "highlights": [
+      {
+        "title": "Componentes estable de nuevo",
+        "desc": "El descubrimiento de GPU se ejecuta en un hilo dedicado con pila grande: abrir Componentes ya no se cuelga ni falla."
+      },
+      {
+        "title": "Traduce a cualquier idioma",
+        "desc": "Un par explícito de origen y destino, con el ruso ahora disponible como destino. OPUS-MT / M2M100 / NLLB eligen el mejor modelo local para tu par."
+      },
+      {
+        "title": "19 modelos locales de limpieza",
+        "desc": "Diez modelos nuevos de asistencia, desde las variantes 2B más ligeras hasta los mejores redactores por debajo de 5B, con recomendaciones según el hardware."
+      }
+    ]
+  },
   "assistant": {
     "title": "Asistente",
     "letter": "Como carta",
@@ -481,6 +499,7 @@
     "close": "Cerrar"
   },
   "local_llm": {
+    "heavyRam": "Requiere mucha RAM",
     "title": "Asistente local",
     "sub": "LLM local sin Ollama ni servidor externo.",
     "runtime_installed": "Runtime instalado",

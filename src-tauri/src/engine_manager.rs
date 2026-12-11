@@ -366,6 +366,7 @@ pub(crate) fn transcribe_samples(
     mgr: &EngineManager,
     samples: &[f32],
     force_postprocess: bool,
+    force_translate: bool,
 ) -> Result<String, String> {
     let mut path = {
         let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
@@ -593,7 +594,8 @@ pub(crate) fn transcribe_samples(
             );
             // Independent translation stage: a separate lightweight whisper
             // model translates the same audio; the ASR model stays untouched.
-            let translate_enabled = settings.translate_to_english.unwrap_or(false);
+            let translate_enabled =
+                settings.translate_to_english.unwrap_or(false) || force_translate;
             let target = settings.translate_to.clone().unwrap_or_else(|| "en".into());
             let mut final_text = text.clone();
             if translate_enabled {
@@ -774,6 +776,7 @@ pub(crate) fn transcribe_samples(
                     },
                 )
             };
+            let out_text = strip_stop_word(&out_text, settings.stop_word.as_deref());
             // External hook (#88): stdin JSON, stdout replacement. It runs on
             // the final text, before history and paste, so redaction/formatting
             // is what the user sees and what is stored.
@@ -799,7 +802,10 @@ pub(crate) fn transcribe_samples(
                 out_text
             };
             if out_text.trim().is_empty() {
-                crate::overlay::set_state(app, "done", Some(0), None);
+                // #264: tell the user nothing was recognized instead of
+                // silently finishing with an empty result.
+                log::info!("no speech detected in the recording");
+                crate::overlay::set_state(app, "no_speech", Some(0), None);
                 return Ok(String::new());
             }
             // History: translate-last updates the previous entry instead of
@@ -852,6 +858,20 @@ pub(crate) fn transcribe_samples(
             Ok(text)
         }
         Err(e) => {
+            // Keep the audio: a failed recognition should not lose the
+            // recording. The entry stays in History (empty text) and can
+            // be retried with "transcribe again".
+            if !samples.is_empty() {
+                let source = settings.source.clone().unwrap_or_else(|| "mic".into());
+                match crate::history::record(app, samples, "", None, &source, &path) {
+                    Ok(entry) => {
+                        crate::history::tag_failed(app, &entry.id);
+                        let _ = app.emit("history-updated", ());
+                        log::info!("dictation failed: audio kept for retry ({})", entry.id);
+                    }
+                    Err(rec) => log::warn!("failed dictation: salvage record failed: {rec}"),
+                }
+            }
             let _ = app.emit("transcribe-error", e.clone());
             crate::overlay::set_state(app, "error", None, Some(&e));
             Err(e)
@@ -1344,6 +1364,7 @@ impl Drop for TranscribeActiveGuard {
 pub(crate) fn transcribe_last_core(
     app: &tauri::AppHandle,
     force_postprocess: bool,
+    force_translate: bool,
 ) -> Result<String, String> {
     let _guard = TranscribeActiveGuard::new();
     let am = app.state::<crate::audio_manager::AudioManager>();
@@ -1353,7 +1374,7 @@ pub(crate) fn transcribe_last_core(
         return Err("captured clip is empty".into());
     }
     log::info!("auto-transcribe: clip of {} samples", clip.len());
-    transcribe_samples(app, &mgr, &clip, force_postprocess)
+    transcribe_samples(app, &mgr, &clip, force_postprocess, force_translate)
 }
 
 /// Kill the current worker so an in-flight request fails immediately.
@@ -1482,7 +1503,7 @@ pub async fn set_model(
 #[tauri::command]
 pub async fn transcribe_last(app: tauri::AppHandle) -> Result<String, String> {
     let app2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || transcribe_last_core(&app2, false))
+    tauri::async_runtime::spawn_blocking(move || transcribe_last_core(&app2, false, false))
         .await
         .map_err(|e| format!("join: {e}"))?
 }
@@ -1697,6 +1718,38 @@ fn norm_word(w: &str) -> String {
         .to_lowercase()
 }
 
+/// Remove a configured stop word from the end of the transcript.
+fn strip_stop_word(text: &str, word: Option<&str>) -> String {
+    let Some(word) = word.map(str::trim).filter(|w| !w.is_empty()) else {
+        return text.to_string();
+    };
+    let trimmed = text.trim_end();
+    let end = trimmed
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_alphanumeric())
+        .map(|(i, c)| i + c.len_utf8())
+        .unwrap_or(0);
+    let body = &trimmed[..end];
+    let lower_word = word.to_lowercase();
+    if !body.to_lowercase().ends_with(&lower_word) {
+        return text.to_string();
+    }
+    let keep = body
+        .chars()
+        .count()
+        .saturating_sub(lower_word.chars().count());
+    if keep == 0 {
+        return text.to_string();
+    }
+    let cut = body
+        .char_indices()
+        .nth(keep)
+        .map(|(i, _)| i)
+        .unwrap_or(body.len());
+    body[..cut].trim_end().to_string()
+}
+
 /// Spoken punctuation: "привет запятая мир" -> "привет, мир".
 fn apply_voice_commands(text: &str) -> String {
     let mut s = text.to_string();
@@ -1735,12 +1788,30 @@ fn apply_voice_commands(text: &str) -> String {
     ] {
         s = replace_ci(&s, from, to);
     }
+    let tokens: Vec<&str> = s.split_whitespace().collect();
     let mut out = String::new();
     let mut pending_space = false;
-    for tok in s.split_whitespace() {
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let tok = tokens[i];
         let core = tok
             .trim_matches(|c: char| !c.is_alphanumeric())
             .to_lowercase();
+        // Number words become digits when they clearly form a number:
+        // runs of two or more words, or tens/hundreds/thousands. A bare
+        // unit keeps its prose form ("пять причин" stays).
+        if let Some((value, used)) = number_run(&tokens, i) {
+            if value >= 20 || used >= 2 {
+                if !out.is_empty() && !out.ends_with('\n') && (pending_space || !out.ends_with(' '))
+                {
+                    out.push(' ');
+                }
+                out.push_str(&value.to_string());
+                pending_space = true;
+                i += used;
+                continue;
+            }
+        }
         let punct = match core.as_str() {
             "запятая" | "comma" => Some(","),
             "точка" | "period" => Some("."),
@@ -1754,6 +1825,7 @@ fn apply_voice_commands(text: &str) -> String {
         if let Some(p) = punct {
             out.push_str(p);
             pending_space = true;
+            i += 1;
             continue;
         }
         if !out.is_empty() && !out.ends_with('\n') && (pending_space || !out.ends_with(' ')) {
@@ -1761,8 +1833,90 @@ fn apply_voice_commands(text: &str) -> String {
         }
         out.push_str(tok);
         pending_space = false;
+        i += 1;
     }
     out
+}
+
+/// Value of one number word (lowercase core), if it is one.
+fn number_word(core: &str) -> Option<u32> {
+    Some(match core {
+        "ноль" | "нуль" | "zero" => 0,
+        "один" | "одна" | "одно" | "one" => 1,
+        "два" | "две" | "two" => 2,
+        "три" | "three" => 3,
+        "четыре" | "four" => 4,
+        "пять" | "five" => 5,
+        "шесть" | "six" => 6,
+        "семь" | "seven" => 7,
+        "восемь" | "eight" => 8,
+        "девять" | "nine" => 9,
+        "десять" | "ten" => 10,
+        "одиннадцать" | "eleven" => 11,
+        "двенадцать" | "twelve" => 12,
+        "тринадцать" | "thirteen" => 13,
+        "четырнадцать" | "fourteen" => 14,
+        "пятнадцать" | "fifteen" => 15,
+        "шестнадцать" | "sixteen" => 16,
+        "семнадцать" | "seventeen" => 17,
+        "восемнадцать" | "eighteen" => 18,
+        "девятнадцать" | "nineteen" => 19,
+        "двадцать" | "twenty" => 20,
+        "тридцать" | "thirty" => 30,
+        "сорок" | "forty" => 40,
+        "пятьдесят" | "fifty" => 50,
+        "шестьдесят" | "sixty" => 60,
+        "семьдесят" | "seventy" => 70,
+        "восемьдесят" | "eighty" => 80,
+        "девяносто" | "ninety" => 90,
+        "сто" => 100,
+        "двести" => 200,
+        "триста" => 300,
+        "четыреста" => 400,
+        "пятьсот" => 500,
+        "шестьсот" => 600,
+        "семьсот" => 700,
+        "восемьсот" => 800,
+        "девятьсот" => 900,
+        _ => return None,
+    })
+}
+
+/// Gather a consecutive run of number words from `start`.
+fn number_run(tokens: &[&str], start: usize) -> Option<(u32, usize)> {
+    let mut cur: u32 = 0;
+    let mut used = 0usize;
+    let mut i = start;
+    while i < tokens.len() {
+        let core = tokens[i]
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        if core == "hundred" {
+            cur = cur.max(1) * 100;
+            used += 1;
+            i += 1;
+            continue;
+        }
+        if matches!(core.as_str(), "тысяча" | "тысячи" | "тысяч" | "thousand") {
+            cur = cur.max(1) * 1000;
+            used += 1;
+            i += 1;
+            continue;
+        }
+        match number_word(&core) {
+            Some(v) => {
+                cur += v;
+                used += 1;
+                i += 1;
+            }
+            None => break,
+        }
+    }
+    if used == 0 {
+        None
+    } else {
+        Some((cur, used))
+    }
 }
 
 fn find_ci(hay: &str, needle: &str, from: usize) -> Option<(usize, usize)> {
@@ -1806,7 +1960,7 @@ fn replace_ci(hay: &str, needle: &str, to: &str) -> String {
 
 #[cfg(test)]
 mod replace_tests {
-    use super::replace_ci;
+    use super::{apply_voice_commands, replace_ci, strip_stop_word};
 
     #[test]
     fn replaces_ascii_words_case_insensitively() {
@@ -1836,6 +1990,30 @@ mod replace_tests {
             replace_ci("no punctuation here", "comma", ","),
             "no punctuation here"
         );
+    }
+
+    #[test]
+    fn voice_commands_number_runs() {
+        assert_eq!(apply_voice_commands("сто сорок два"), "142");
+        assert_eq!(apply_voice_commands("двадцать пять человек"), "25 человек");
+        assert_eq!(apply_voice_commands("две тысячи двадцать"), "2020");
+        assert_eq!(apply_voice_commands("twenty five"), "25");
+        assert_eq!(apply_voice_commands("one hundred twenty three"), "123");
+        assert_eq!(apply_voice_commands("пять причин"), "пять причин");
+    }
+
+    #[test]
+    fn stop_word_is_stripped_from_the_end() {
+        assert_eq!(
+            strip_stop_word("привет мир конец", Some("конец")),
+            "привет мир"
+        );
+        assert_eq!(
+            strip_stop_word("hello world over.", Some("over")),
+            "hello world"
+        );
+        assert_eq!(strip_stop_word("hello", Some("over")), "hello");
+        assert_eq!(strip_stop_word("hello", None), "hello");
     }
 }
 
