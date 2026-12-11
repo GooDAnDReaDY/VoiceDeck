@@ -224,6 +224,8 @@ pub fn init(app: &tauri::AppHandle) -> Result<(), String> {
     }
     hm.mouse_button
         .store(mouse_button_code(&cfg.mouse_button), Ordering::Relaxed);
+    #[cfg(windows)]
+    crate::mouse_hook::set_button(mouse_button_code(&cfg.mouse_button));
     register_main(app, &cfg)
 }
 

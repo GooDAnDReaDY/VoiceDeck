@@ -834,7 +834,12 @@ pub(crate) fn transcribe_samples(
                 // #264: tell the user nothing was recognized instead of
                 // silently finishing with an empty result.
                 log::info!("no speech detected in the recording");
-                crate::overlay::set_state(app, "no_speech", Some(0), None);
+                let msg = crate::overlay::localized_message(
+                    app,
+                    "Речь не обнаружена",
+                    "No speech detected",
+                );
+                crate::overlay::set_state(app, "no_speech", Some(0), Some(&msg));
                 return Ok(String::new());
             }
             // History: translate-last updates the previous entry instead of

@@ -239,6 +239,7 @@ mod imp {
             const CF_DSPMETAFILEPICT: u32 = 0x0083;
             const CF_DSPENHMETAFILE: u32 = 0x008E;
             let mut out = Vec::new();
+            let mut total = 0usize;
             let mut fmt = EnumClipboardFormats(0);
             while fmt != 0 {
                 let managed = matches!(
@@ -260,11 +261,15 @@ mod imp {
                         let size = GlobalSize(hg) as usize;
                         // A generous per-format ceiling keeps a hostile
                         // source from ballooning our memory.
-                        if size > 0 && size <= 64 * 1024 * 1024 {
+                        // A per-format ceiling plus a session-wide budget
+                        // keep a hostile source from ballooning memory.
+                        if size > 0 && size <= 64 * 1024 * 1024 && total + size <= 256 * 1024 * 1024
+                        {
                             let ptr = GlobalLock(hg) as *const u8;
                             if !ptr.is_null() {
                                 out.push((fmt, std::slice::from_raw_parts(ptr, size).to_vec()));
                                 let _ = GlobalUnlock(hg);
+                                total += size;
                             }
                         }
                     }
@@ -1516,13 +1521,13 @@ pub fn paste_transcript(app: &tauri::AppHandle, text: &str, expected_window: isi
         Err(e) if e == WINDOW_CHANGED => {
             log::warn!("paste: target window changed; the transcript goes to the clipboard");
             let _ = copy_to_clipboard(text);
-            crate::overlay::set_state(
+            let msg = crate::overlay::localized_message(
                 app,
-                "error",
-                None,
-                Some("Окно изменилось — текст в буфере обмена"),
+                "Окно изменилось — текст в буфере обмена",
+                "Window changed — the transcript is on the clipboard",
             );
-            let _ = app.emit("paste-error", "Окно изменилось — текст в буфере обмена");
+            crate::overlay::set_state(app, "error", None, Some(&msg));
+            let _ = app.emit("paste-error", msg);
             false
         }
         Err(e) => {

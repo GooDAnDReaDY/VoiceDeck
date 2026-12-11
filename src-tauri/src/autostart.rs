@@ -106,7 +106,7 @@ fn app_name(app: &AppHandle) -> String {
 pub fn status(app: &AppHandle) -> bool {
     #[cfg(windows)]
     {
-        return win::enabled(&app_name(app));
+        win::enabled(&app_name(app))
     }
     #[cfg(not(windows))]
     {

@@ -6,6 +6,25 @@
 use serde::Serialize;
 use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition};
 
+/// Localized island text for backend-driven states: the overlay window
+/// has no i18n runtime, so the backend resolves the language.
+pub fn localized_message(app: &tauri::AppHandle, ru: &str, en: &str) -> String {
+    let lang = crate::settings::load(app).ui_language.unwrap_or_else(|| {
+        sys_locale::get_locale()
+            .unwrap_or_else(|| "en".into())
+            .to_ascii_lowercase()
+            .split(['-', '_'])
+            .next()
+            .unwrap_or("en")
+            .to_string()
+    });
+    if lang == "ru" {
+        ru.to_string()
+    } else {
+        en.to_string()
+    }
+}
+
 #[derive(Serialize, Clone)]
 pub struct OverlayState {
     pub state: String,

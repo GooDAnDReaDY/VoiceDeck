@@ -38,7 +38,7 @@ i18n.use(initReactI18next).init({
   },
   lng: stored,
   fallbackLng: "en",
-  interpolation: { escapeValue: false },
+  interpolation: { escapeValue: true },
 });
 
 i18n.on("languageChanged", (lng) => localStorage.setItem("voicedeck.lang", lng));

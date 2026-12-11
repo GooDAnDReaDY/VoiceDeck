@@ -303,8 +303,10 @@ fn media_source(path: &Path) -> Result<MediaSourceStream<'_>, String> {
 #[tauri::command]
 pub async fn transcribe_file(
     app: tauri::AppHandle,
+    window: tauri::Window,
     path: String,
 ) -> Result<crate::history::HistoryEntry, String> {
+    crate::require_desktop(&window)?;
     let p = std::path::PathBuf::from(path);
     if !p.is_file() {
         return Err("file not found".into());

@@ -39,5 +39,6 @@ allow = [
 
 [sources]
 unknown-registry = "deny"
-unknown-git = "allow"
+unknown-git = "deny"
+allow-git = ["https://github.com/handy-computer/transcribe.cpp"]
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]

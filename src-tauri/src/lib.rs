@@ -70,6 +70,15 @@ pub(crate) fn require_studio(window: &tauri::Window) -> Result<(), String> {
     }
 }
 
+/// Trusted surfaces: the tray flyout ("main") and Studio. Commands that
+/// touch local files are allowed from both but nowhere else (audit M16).
+pub fn require_desktop(window: &tauri::Window) -> Result<(), String> {
+    match window.label() {
+        "main" | "studio" => Ok(()),
+        _ => Err("this command requires the flyout or Studio window".into()),
+    }
+}
+
 fn backend_module_present(name: &str) -> bool {
     if !cfg!(feature = "dynamic-backends") {
         return true;

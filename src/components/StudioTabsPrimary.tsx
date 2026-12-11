@@ -517,7 +517,9 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
           setAssistantIndex(0);
         } else {
           setAssistantResults((prev) => [...prev, res]);
-          setAssistantIndex(assistantResults.length);
+          // The variant lands at the end; a stale length closure would
+          // point at an older result.
+          setAssistantIndex((i) => i + 1);
         }
       })
       .catch((e) => setAssistantError(String(e)))
@@ -1318,7 +1320,7 @@ export function ModelsTab({ deck }: { deck: DeckState }) {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         {visible.map((m) => {
           const pct = m.downloading && m.size > 0 ? Math.min(100, Math.round((m.downloaded_bytes / m.size) * 100)) : 0;
-          const werEntries = Object.entries(m.quality_wer_pct).filter(([, v]) => v != null) as [
+          const werEntries = Object.entries(m.quality_wer_pct ?? {}).filter(([, v]) => v != null) as [
             string,
             number,
           ][];
