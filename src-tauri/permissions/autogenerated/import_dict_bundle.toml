@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-dict-bundle"
+description = "Enables the import_dict_bundle command without any pre-configured scope."
+commands.allow = ["import_dict_bundle"]
+
+[[permission]]
+identifier = "deny-import-dict-bundle"
+description = "Denies the import_dict_bundle command without any pre-configured scope."
+commands.deny = ["import_dict_bundle"]

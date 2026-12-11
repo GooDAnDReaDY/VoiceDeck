@@ -58,6 +58,8 @@
     "allow-search-history",
     "allow-set-history-tags",
     "allow-export-history",
+    "allow-export-dict-bundle",
+    "allow-import-dict-bundle",
     "allow-get-history-stats",
     "allow-transcribe-file",
     "allow-transcribe-file-bytes",

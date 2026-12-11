@@ -268,6 +268,10 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
           patch.mute_while_recording !== undefined
             ? patch.mute_while_recording
             : audio?.mute_while_recording ?? false,
+        hold_space_mute:
+          patch.hold_space_mute !== undefined
+            ? patch.hold_space_mute
+            : audio?.hold_space_mute ?? true,
         pause_media_while_recording:
           patch.pause_media_while_recording !== undefined
             ? patch.pause_media_while_recording
@@ -304,6 +308,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
         audio_feedback_theme: next.audio_feedback_theme,
         always_on_microphone: next.always_on_microphone,
         mute_while_recording: next.mute_while_recording,
+        hold_space_mute: next.hold_space_mute,
         pause_media_while_recording: next.pause_media_while_recording,
         output_device: next.output_device,
         extra_recording_buffer_ms: next.extra_recording_buffer_ms,
@@ -348,6 +353,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
       const base: WritingPrefs = writing ?? {
         custom_words: [],
         remove_fillers: true,
+        stop_word: "",
         custom_filler_words: [],
         word_correction_threshold: 0.18,
         long_form_chunking: true,
