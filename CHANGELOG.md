@@ -35,6 +35,13 @@ maintained in English and Russian; the public history starts at 0.2.0.
   suggestions, snippets and the prompt library travel as one JSON
   file; imports merge case-insensitively.
 - The flyout shows dictation volume for the last 24 hours.
+- Copy-only dictation: every transcript goes to the clipboard
+  instead of the cursor; live streaming falls back to phrase mode.
+- Command mode (Ctrl+Alt+C): a spoken phrase becomes an app action —
+  copy, paste, translate or fix the last dictation, open Studio,
+  search, or cancel.
+- The search hotkey (Ctrl+Alt+S) opens the flyout focused on the
+  dictation search field.
 - What's New cards: the update notice lists structured release
   highlights and can be reopened from About.
 - Failed recognition keeps the recording: the entry stays in History
@@ -83,6 +90,14 @@ maintained in English and Russian; the public history starts at 0.2.0.
   подсказки, сниппеты и библиотека промптов в одном JSON-файле;
   импорт объединяет записи без учёта регистра.
 - Пульт показывает объём диктовки за последние 24 часа.
+- Диктовка «только в буфер»: каждая расшифровка попадает в буфер
+  обмена вместо вставки в курсор; живой стриминг переходит в
+  фразовый режим.
+- Режим команд (Ctrl+Alt+C): произнесённая фраза становится
+  действием — скопировать, вставить, перевести или исправить
+  последнюю диктовку, открыть студию, поиск или отмена.
+- Хоткей поиска (Ctrl+Alt+S) открывает пульт с фокусом в поле
+  поиска по диктовкам.
 - Карточки «Что нового»: уведомление об обновлении показывает
   структурированные highlights, их можно открыть заново из «О
   программе».
