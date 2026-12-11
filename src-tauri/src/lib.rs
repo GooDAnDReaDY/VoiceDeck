@@ -1067,6 +1067,7 @@ pub fn run() {
             audio_manager::capture_stop,
             audio_manager::capture_cancel,
             audio_manager::capture_state,
+            audio_manager::toggle_capture_pause,
             engine_manager::set_model,
             engine_manager::transcribe_last,
             engine_manager::engine_state,

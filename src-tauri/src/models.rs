@@ -1454,6 +1454,11 @@ pub(crate) fn activate_model_path(
     Ok(())
 }
 
+/// Resolve a model file path by its catalog or custom ID.
+pub fn model_path_by_id(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
+    model_path(app, id).map(|(path, _, _)| path.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 pub async fn use_model(
     app: tauri::AppHandle,
