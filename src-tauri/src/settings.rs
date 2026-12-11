@@ -49,6 +49,9 @@ pub struct Settings {
     pub always_on_microphone: Option<bool>,
     /// Mute the default output while recording from the microphone (#136).
     pub mute_while_recording: Option<bool>,
+    /// App names (exe fragments) whose dictations are inserted but NOT
+    /// saved to history (privacy by default).
+    pub private_apps: Option<Vec<String>>,
     /// Lower volume to this percent during recording (0-100, 100 = off).
     pub duck_volume: Option<u8>,
     /// Hold Space during a recording to silence the microphone.
@@ -59,6 +62,8 @@ pub struct Settings {
     pub output_device: Option<String>,
     /// Extra audio captured after stop, ms (#136).
     pub extra_recording_buffer_ms: Option<u32>,
+    /// Auto-stop a recording after this much silence, ms (0 = off).
+    pub auto_stop_silence_ms: Option<u32>,
     /// Enable VAD segmentation/level detection (#136).
     pub vad_enabled: Option<bool>,
     /// VAD backend: "auto" | "silero" | "energy" (#136).
