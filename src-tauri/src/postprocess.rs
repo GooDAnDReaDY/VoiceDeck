@@ -201,7 +201,27 @@ pub fn run(text: &str, s: &Settings) -> Option<String> {
         .postprocess_style
         .clone()
         .unwrap_or_else(|| "clean".into());
-    run_forced(text, &style, s)
+    // Workflow chains (#302): a comma-separated style list applies each
+    // step sequentially. "clean,letter" = clean up, then format as letter.
+    let steps: Vec<&str> = style
+        .split(',')
+        .map(|st| st.trim())
+        .filter(|st| !st.is_empty())
+        .collect();
+    if steps.len() <= 1 {
+        return run_forced(text, &style, s);
+    }
+    let mut current = text.to_string();
+    for step in &steps {
+        match run_forced(&current, step, s) {
+            Some(res) if !res.trim().is_empty() => current = res,
+            _ => {
+                log::warn!("postprocess: workflow step '{step}' failed; stopping chain");
+                break;
+            }
+        }
+    }
+    Some(current)
 }
 
 /// Like run, but for an explicit user intent (a spoken preset): the

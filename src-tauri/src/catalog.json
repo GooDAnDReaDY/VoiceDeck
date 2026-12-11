@@ -3515,6 +3515,49 @@
         "size": 549012352,
         "sha256": "d2c12832ead59a37f4702cc36fdbbc748b44aa7dba6c6fd41899d2675068c409"
       }
+    },
+    {
+      "id": "sensevoice-small",
+      "name": "SenseVoice Small (Asian specialist)",
+      "description": "FunASR encoder+CTC: 20× realtime on CPU. Best for Chinese, Japanese, Korean. Includes emotion and event detection.",
+      "family": "sensevoice",
+      "license": "Apache-2.0",
+      "parameters": "~234M",
+      "languages": [
+        "zh",
+        "en",
+        "ja",
+        "ko",
+        "yue"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false
+      },
+      "quality_wer_pct": {
+        "en": 5.0,
+        "zh": 3.8,
+        "ja": 5.2
+      },
+      "quality_score": {
+        "en": 8,
+        "zh": 10,
+        "ja": 9,
+        "ko": 9
+      },
+      "recommended_for": [
+        "zh",
+        "ja",
+        "ko"
+      ],
+      "file": {
+        "repository": "FunAudioLLM/SenseVoiceSmall-GGUF",
+        "revision": "90c1c61912018b70ada0fcc024ea24aca62f2e63",
+        "filename": "sensevoice-small-q8.gguf",
+        "size": 254208320,
+        "sha256": "4ae45c94422de949b387e2e0fb10d7e14e4c42c69db30c3444ecc7d4b844b7c5"
+      }
     }
   ]
 }
