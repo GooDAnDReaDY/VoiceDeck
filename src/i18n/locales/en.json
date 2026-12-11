@@ -31,6 +31,7 @@
   },
   "flyout": {
     "recent": "Recent dictations",
+    "day_stats": "Last 24h: {{count}} dictations · {{minutes}} min",
     "pick_file": "File…",
     "no_model": "No model active",
     "translate_short": "Translate → {{lang}}",
@@ -186,6 +187,8 @@
     "inherit": "Default",
     "remove": "Remove",
     "voice_commands": "Voice commands (comma, new line)",
+    "stop_word": "Stop word",
+    "stop_word_hint": "e.g. over",
     "snippets": "Voice snippets",
     "snippet_trigger": "Spoken phrase",
     "snippet_replacement": "Replacement text",

@@ -551,6 +551,7 @@ fn clean_filler_words(items: Vec<String>) -> Vec<String> {
 pub struct WritingPrefs {
     pub custom_words: Vec<String>,
     pub remove_fillers: bool,
+    pub stop_word: String,
     pub custom_filler_words: Vec<String>,
     pub word_correction_threshold: f32,
     pub long_form_chunking: bool,
@@ -571,6 +572,7 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
     WritingPrefs {
         custom_words: s.custom_words.unwrap_or_default(),
         remove_fillers: s.remove_fillers.unwrap_or(false),
+        stop_word: s.stop_word.clone().unwrap_or_default(),
         custom_filler_words: s.custom_filler_words.unwrap_or_default(),
         word_correction_threshold: s
             .word_correction_threshold
@@ -598,6 +600,7 @@ pub fn set_writing_prefs(
     window: tauri::Window,
     custom_words: Vec<String>,
     remove_fillers: bool,
+    stop_word: String,
     custom_filler_words: Vec<String>,
     word_correction_threshold: f32,
     long_form_chunking: bool,
@@ -615,6 +618,8 @@ pub fn set_writing_prefs(
     crate::settings::update(&app, |s| {
         s.custom_words = Some(custom_words);
         s.remove_fillers = Some(remove_fillers);
+        let stop = stop_word.trim().chars().take(64).collect::<String>();
+        s.stop_word = if stop.is_empty() { None } else { Some(stop) };
         s.custom_filler_words = Some(clean_filler_words(custom_filler_words));
         s.word_correction_threshold = Some(word_correction_threshold.clamp(0.05, 0.5));
         s.long_form_chunking = Some(long_form_chunking);
