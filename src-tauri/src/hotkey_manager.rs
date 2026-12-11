@@ -38,6 +38,9 @@ pub struct HotkeyConfig {
     /// Optional second shortcut: transcribe and force LLM post-processing (#135).
     #[serde(default = "default_postprocess")]
     pub postprocess: String,
+    /// Re-paste the latest transcript (Hex-style Ctrl+Alt+V rescue).
+    #[serde(default = "default_paste_last")]
+    pub paste_last: String,
 }
 
 fn default_mouse_button() -> String {
@@ -46,6 +49,10 @@ fn default_mouse_button() -> String {
 
 fn default_postprocess() -> String {
     "ctrl+alt+space".into()
+}
+
+fn default_paste_last() -> String {
+    "ctrl+alt+v".into()
 }
 
 impl Default for HotkeyConfig {
@@ -57,6 +64,7 @@ impl Default for HotkeyConfig {
             hold_threshold_ms: 300,
             mouse_button: default_mouse_button(),
             postprocess: default_postprocess(),
+            paste_last: default_paste_last(),
         }
     }
 }
@@ -200,6 +208,30 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
         app.global_shortcut()
             .on_shortcut(post_shortcut, |app, _shortcut, event| {
                 handle_main(app, event, true);
+            })
+            .map_err(|e| e.to_string())?;
+    }
+
+    // Re-paste the latest transcript: rescue path when insertion failed.
+    let paste_last = cfg.paste_last.trim();
+    if !paste_last.is_empty() && paste_last != cfg.transcribe && paste_last != post {
+        let pl: Shortcut = paste_last
+            .parse()
+            .map_err(|e| format!("invalid paste-last hotkey '{paste_last}': {e}"))?;
+        app.global_shortcut()
+            .on_shortcut(pl, |app, _shortcut, event| {
+                if event.state() != ShortcutState::Pressed {
+                    return;
+                }
+                match crate::history::latest_text(app) {
+                    Some(text) => crate::paste::paste_transcript(app, &text),
+                    None => crate::overlay::set_state(
+                        app,
+                        "error",
+                        Some(0),
+                        Some("Нет недавних диктовок"),
+                    ),
+                }
             })
             .map_err(|e| e.to_string())?;
     }
