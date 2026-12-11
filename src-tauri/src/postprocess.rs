@@ -135,6 +135,10 @@ fn builtin_prompt(style: &str) -> &'static str {
         "business" => "Ты деловой редактор. Приведи текст к ясному деловому стилю: структурированно, вежливо, без воды и канцелярита. Сохрани смысл, факты и язык исходника. Верни только готовый текст.",
         "casual" => "Ты редактор. Приведи текст к естественному разговорному стилю: живо, коротко, без канцелярита, сохрани смысл и язык. Верни только готовый текст.",
         "email" => "Ты редактор. Приведи текст к аккуратному письму: приветствие/структура по смыслу, ясные абзацы, без выдуманных фактов. Сохрани язык исходника. Верни только готовый текст.",
+        "sales" => "Ты автор сообщений для продаж. Перепиши текст как готовое сообщение клиенту: уверенный и вежливый тон, ясная структура (суть, выгода, следующий шаг), нормальные письменные формулировки вместо устной речи. Сохрани все факты, имена, цифры и язык исходника; не выдумывай новых обещаний. Верни только готовый текст.",
+        "dev" => "Ты готовишь задания для агента-разработчика. На основе текста сформулируй промт: контекст (проект/стек, если упомянут), задача, ожидаемое поведение, ограничения и критерии проверки. Однозначные формулировки, сохраняй упомянутые технологии, файлы и детали. Верни только текст промта без пояснений.",
+        "post" => "Ты готовишь задания для агента по написанию постов для соцсетей. На основе текста сформулируй промт: тема и ключевая мысль, целевая аудитория и тон, структура поста (зацепка, раскрытие, призыв к действию), ограничения по длине и стилю. Сохраняй факты исходника. Верни только текст промта без пояснений.",
+        "task" => "Ты руководитель проекта. Преврати текст в постановку задачи: цель, шаги, ожидаемый результат, приоритет и сроки — если они упомянуты. Коротко и однозначно, без выдуманных деталей. Сохрани язык исходника. Верни только готовый текст.",
         _ => "Ты редактор расшифровки речи. Исправь пунктуацию, регистр и очевидные ошибки распознавания, убери слова-паразиты и повторы, не меняя смысл и язык. Числа записывай цифрами, в диапазонах и перечислениях используй длинное тире (—), перечисления оформляй списком, где это уместно. Верни только готовый текст без пояснений.",
     }
 }
@@ -161,18 +165,49 @@ pub fn run(text: &str, s: &Settings) -> Option<String> {
         .postprocess_style
         .clone()
         .unwrap_or_else(|| "clean".into());
-    let reply = crate::llm::complete(
-        &prompt_for(&style, s),
-        text,
-        s,
-        Duration::from_secs(45),
-        0.2,
-    )
-    .ok()?;
+    run_forced(text, &style, s)
+}
+
+/// Like run, but for an explicit user intent (a spoken preset): the
+/// post-processing switch is not consulted.
+pub fn run_forced(text: &str, style: &str, s: &Settings) -> Option<String> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let reply =
+        crate::llm::complete(&prompt_for(style, s), text, s, Duration::from_secs(45), 0.2).ok()?;
     if reply.used_fallback {
         log::info!("postprocess: used fallback provider {}", reply.provider);
     }
     Some(reply.text)
+}
+
+/// Detect a spoken style preset: the first word must be a trigger
+/// ("продажи", "разработка", "пост", "задача") followed by a separator.
+/// Returns (style, content) so the caller can route only the content.
+pub fn detect_style_prefix(text: &str) -> Option<(String, String)> {
+    let trimmed = text.trim();
+    let sep = trimmed.find(['-', '—', ':'])?;
+    let (left, right) = trimmed.split_at(sep);
+    let trigger = left.trim().to_lowercase();
+    if trigger.is_empty() || trigger.chars().any(|c| !c.is_alphanumeric()) {
+        return None;
+    }
+    let style = match trigger.as_str() {
+        "продажи" | "продажа" | "sales" => "sales",
+        "разработка" | "дев" | "кодинг" | "dev" => "dev",
+        "пост" | "post" => "post",
+        "задача" | "тз" | "task" => "task",
+        _ => return None,
+    };
+    let body = right
+        .trim_start_matches(['-', '—', ':', ' '])
+        .trim()
+        .to_string();
+    if body.is_empty() {
+        return None;
+    }
+    Some((style.to_string(), body))
 }
 
 /// Translate text to `target` through the configured LLM endpoint.
@@ -244,5 +279,31 @@ mod tests {
         assert!(!endpoint_allows_key("http://localhost.evil.com/v1/chat"));
         assert!(!endpoint_allows_key("ftp://127.0.0.1/file"));
         assert!(!endpoint_allows_key("not a url"));
+    }
+
+    #[test]
+    fn spoken_style_prefix_is_detected() {
+        let (style, body) = detect_style_prefix("продажи - купите наш курс").unwrap();
+        assert_eq!(style, "sales");
+        assert_eq!(body, "купите наш курс");
+        let (style, body) = detect_style_prefix("Пост: анонс релиза").unwrap();
+        assert_eq!(style, "post");
+        assert_eq!(body, "анонс релиза");
+        let (style, _) = detect_style_prefix("разработка — добавь тесты").unwrap();
+        assert_eq!(style, "dev");
+        let (style, _) = detect_style_prefix("тз - форма логина").unwrap();
+        assert_eq!(style, "task");
+        let (style, _) = detect_style_prefix("sales - pitch for the client").unwrap();
+        assert_eq!(style, "sales");
+    }
+
+    #[test]
+    fn spoken_style_prefix_requires_word_and_separator() {
+        // No separator: ordinary speech, not a trigger.
+        assert!(detect_style_prefix("продажи клиенту").is_none());
+        // The whole left side must be the trigger word.
+        assert!(detect_style_prefix("новый пост: анонс").is_none());
+        assert!(detect_style_prefix("продажи -").is_none());
+        assert!(detect_style_prefix("").is_none());
     }
 }
