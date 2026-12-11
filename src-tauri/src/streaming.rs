@@ -69,6 +69,18 @@ fn join_with_deadline(app: &AppHandle, session: Session, timeout: Duration) {
         log::warn!("streaming: stop timed out; killing the inference worker");
         let em = app.state::<crate::engine_manager::EngineManager>();
         crate::engine_manager::kill_worker(&em);
+        // Killing the engine does not break an in-flight remote request;
+        // never block the hotkey dispatcher on it. Dropping the handle
+        // detaches the thread and it finishes on its own.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !session.join.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if !session.join.is_finished() {
+            log::warn!("streaming: worker thread detached after stop timeout");
+            drop(session.join);
+            return;
+        }
     }
     let _ = session.join.join();
 }
@@ -308,6 +320,20 @@ fn finalize_segment(
     }
     if target_window != 0 && crate::paste::foreground_window() != target_window {
         log::warn!("streaming: foreground changed; phrase not inserted");
+        // The phrase was recognized, so it still belongs to the session
+        // history; only the insertion is skipped.
+        if !cleaned.trim().is_empty() {
+            if !source_all.is_empty() {
+                source_all.push(' ');
+            }
+            source_all.push_str(cleaned.trim());
+            if let Some(t) = translated {
+                if !translation_all.is_empty() {
+                    translation_all.push(' ');
+                }
+                translation_all.push_str(t.trim());
+            }
+        }
         return false;
     }
     let (outcome, typed) = type_phrase_reliable(&format!("{out} "));
@@ -437,6 +463,21 @@ fn append_history_audio(
     false
 }
 
+/// Reload the persisted active model into the (possibly respawned)
+/// worker so a streaming session survives an idle unload or a crash.
+fn reload_stream_model(
+    app: &AppHandle,
+    em: &crate::engine_manager::EngineManager,
+) -> Result<(), String> {
+    let path = crate::settings::load(app)
+        .active_model
+        .ok_or("no active model")?;
+    if !std::path::Path::new(&path).is_file() {
+        return Err("model file missing".into());
+    }
+    crate::engine_manager::ensure_model(app, em, path)
+}
+
 fn extend_history_audio(
     all_samples: &mut Vec<f32>,
     samples: &[f32],
@@ -515,8 +556,39 @@ fn run_stream(
                             }
                         }
                         Err(e) => {
-                            failure = Some(e);
-                            break;
+                            // A respawned worker starts without a model.
+                            // One transparent reload attempt keeps the
+                            // rest of the dictation from being lost.
+                            if reload_stream_model(app, &em).is_ok() {
+                                match crate::engine_manager::stream_feed(&em, &samples) {
+                                    Ok((text, tentative)) => {
+                                        let _ = app.emit("stream-preview", &tentative);
+                                        committed = text;
+                                        if cancel.load(Ordering::Relaxed) {
+                                            break;
+                                        }
+                                        if let Err(e2) = insert_committed(
+                                            &committed,
+                                            &mut typed_chars,
+                                            target_window,
+                                            &cancel,
+                                        ) {
+                                            failure = Some(e2);
+                                            break;
+                                        }
+                                        if cancel.load(Ordering::Relaxed) {
+                                            break;
+                                        }
+                                    }
+                                    Err(e2) => {
+                                        failure = Some(e2);
+                                        break;
+                                    }
+                                }
+                            } else {
+                                failure = Some(e);
+                                break;
+                            }
                         }
                     }
                 }
@@ -553,6 +625,12 @@ fn run_stream(
                     committed = text;
                 }
             }
+        }
+    }
+    if failure.is_some() {
+        // One transparent recovery shot before the final flush.
+        if reload_stream_model(app, &em).is_ok() {
+            failure = None;
         }
     }
     let _ = crate::audio_manager::stop_capture(app, &am);
