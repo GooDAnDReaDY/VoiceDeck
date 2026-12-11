@@ -145,7 +145,7 @@ fn builtin_prompt(style: &str) -> &'static str {
 
 /// Compose a prompt from typed parts (idea #318): tone + length + format.
 pub fn compose_prompt(tone: &str, length: &str, format: &str, language: &str) -> String {
-    let mut parts = Vec::new();
+    let mut parts: Vec<String> = Vec::new();
     parts.push(match tone {
         "formal" => "Используй формальный деловой тон.",
         "casual" => "Используй разговорный дружелюбный тон.",
@@ -169,7 +169,7 @@ pub fn compose_prompt(tone: &str, length: &str, format: &str, language: &str) ->
     if !language.is_empty() && language != "auto" {
         parts.push(format!("Пиши на языке: {language}."));
     }
-    let body: Vec<&str> = parts.iter().filter(|p| !p.is_empty()).map(|p| *p).collect();
+    let body: Vec<String> = parts.into_iter().filter(|p| !p.is_empty()).collect();
     if body.is_empty() {
         return String::new();
     }
