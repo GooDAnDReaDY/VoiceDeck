@@ -252,8 +252,7 @@ fn salvage_settings(raw: &str) -> Option<Settings> {
     let serde_json::Value::Object(obj) = serde_json::from_str(raw).ok()? else {
         return None;
     };
-    let serde_json::Value::Object(default_obj) =
-        serde_json::to_value(Settings::default()).ok()?
+    let serde_json::Value::Object(default_obj) = serde_json::to_value(Settings::default()).ok()?
     else {
         return None;
     };
