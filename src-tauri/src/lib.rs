@@ -23,6 +23,8 @@ mod file_transcribe;
 mod history;
 mod hooks;
 mod hotkey_manager;
+#[cfg(windows)]
+mod keyboard_hook;
 mod llm;
 mod local_llm;
 mod media_pause;
@@ -1140,6 +1142,8 @@ pub fn run() {
             app_commands::clear_llm_key,
             app_commands::get_writing_prefs,
             app_commands::set_writing_prefs,
+            app_commands::export_dict_bundle,
+            app_commands::import_dict_bundle,
             app_commands::get_language_prefs,
             app_commands::set_language_prefs,
             local_llm::list_local_llm,
@@ -1232,6 +1236,8 @@ pub fn run() {
             }
             #[cfg(windows)]
             mouse_hook::install(app.handle().clone());
+            #[cfg(windows)]
+            keyboard_hook::install(app.handle().clone());
             // Background checks run every three hours; automatic updates are
             // downloaded and verified now, then installed on the next launch.
             crate::update_worker::spawn(app.handle().clone());

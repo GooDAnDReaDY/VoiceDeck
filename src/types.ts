@@ -72,6 +72,7 @@ export interface AudioPrefs {
   audio_feedback_theme: string;
   always_on_microphone: boolean;
   mute_while_recording: boolean;
+  hold_space_mute: boolean;
   pause_media_while_recording: boolean;
   output_device: string | null;
   extra_recording_buffer_ms: number;
@@ -111,6 +112,7 @@ export interface OutputPrefs {
 export interface WritingPrefs {
   custom_words: string[];
   remove_fillers: boolean;
+  stop_word: string;
   custom_filler_words: string[];
   word_correction_threshold: number;
   long_form_chunking: boolean;
