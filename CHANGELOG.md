@@ -58,6 +58,17 @@ maintained in English and Russian; the public history starts at 0.2.0.
   stack, and the related commands are async.
 - A corrupted settings file no longer resets every preference: valid
   keys are salvaged one by one.
+- A dictation is never typed into a window that took focus while the
+  transcription was running: the transcript goes to the clipboard
+  and the island explains what happened.
+- The built-in cleanup server no longer overwrites the stored API
+  key of the custom provider, and the custom key survives stopping
+  the local server.
+- Sync envelopes expire after 48 hours, so a captured payload cannot
+  roll settings back; sync relay URLs are validated properly.
+- Streaming phrases are kept in History even when the focus moved
+  before insertion, and a respawned worker no longer loses the tail
+  of a live dictation.
 - The README gains a downloads badge, and the package metadata and
   lockfiles move to 0.2.3.
 
@@ -115,6 +126,16 @@ maintained in English and Russian; the public history starts at 0.2.0.
   worker-потоке с отдельным стеком, связанные команды асинхронны.
 - Повреждённый settings.json больше не сбрасывает все настройки:
   корректные ключи спасаются по одному.
+- Диктовка никогда не вставится в окно, получившее фокус во время
+  распознавания: текст отправляется в буфер обмена, а остров
+  объясняет, что произошло.
+- Встроенный сервер очистки больше не перезаписывает сохранённый
+  API-ключ custom-провайдера: ключ переживает остановку локального
+  сервера.
+- Синк-конверты живут 48 часов: перехваченный пакет не сможет
+  откатить настройки; адрес relay проверяется корректно.
+- Фразы стриминга остаются в истории даже при смене фокуса до
+  вставки, а респавн воркера больше не теряет хвост живой диктовки.
 - В README добавлен бейдж загрузок, версия пакета и lockfile
   обновлены до 0.2.3.
 
