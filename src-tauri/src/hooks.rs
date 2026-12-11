@@ -5,8 +5,13 @@
 //! the original transcript; the hook must never break dictation.
 
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Live hook processes: killed on app exit so an external command cannot
+/// outlive the session that started it (audit).
+static LIVE_HOOKS: Mutex<Vec<Arc<Mutex<Child>>>> = Mutex::new(Vec::new());
 
 const MAX_OUTPUT: u64 = 1024 * 1024;
 const DEFAULT_TIMEOUT_MS: u64 = 5_000;
@@ -31,6 +36,18 @@ fn stderr_log_line(stderr: &str, verbose: bool) -> String {
 pub struct HookOutput {
     pub text: String,
     pub source_text: Option<String>,
+}
+
+/// Kill every running hook process (app shutdown).
+pub fn kill_all() {
+    if let Ok(list) = LIVE_HOOKS.lock() {
+        for child in list.iter() {
+            if let Ok(mut c) = child.lock() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
 }
 
 pub fn apply(
@@ -71,8 +88,9 @@ pub fn apply(
             .unwrap_or(0),
     });
     let started = Instant::now();
-    let mut child = match Command::new(&program)
+    let child = match Command::new(&program)
         .args(&args)
+        .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -85,13 +103,21 @@ pub fn apply(
             return None;
         }
     };
+    let child = {
+        let shared = Arc::new(Mutex::new(child));
+        if let Ok(mut list) = LIVE_HOOKS.lock() {
+            list.push(Arc::clone(&shared));
+        }
+        shared
+    };
 
     // Write stdin from a separate thread: a hook that writes more than the
     // pipe buffer to stdout/stderr before reading stdin would otherwise
     // deadlock the dictation thread. The writer is detached; if the child is
     // killed, the pipe closes and the write fails safely.
     let input_bytes = input.to_string().into_bytes();
-    let _stdin_writer = child.stdin.take().map(|mut stdin| {
+    let stdin_pipe = child.lock().ok().and_then(|mut c| c.stdin.take());
+    let _stdin_writer = stdin_pipe.map(|mut stdin| {
         std::thread::spawn(move || {
             if let Err(e) = stdin.write_all(&input_bytes) {
                 log::warn!("hook: stdin: {e}");
@@ -99,8 +125,10 @@ pub fn apply(
         })
     });
 
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
+    let (mut stdout, mut stderr) = match child.lock() {
+        Ok(mut c) => (c.stdout.take(), c.stderr.take()),
+        Err(_) => (None, None),
+    };
     let (out_tx, out_rx) = std::sync::mpsc::channel();
     let (err_tx, err_rx) = std::sync::mpsc::channel();
     if let Some(pipe) = stdout.take() {
@@ -120,32 +148,49 @@ pub fn apply(
 
     let deadline = started + Duration::from_millis(timeout_ms);
     let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => {
+        let poll = child.lock().ok().map(|mut c| c.try_wait());
+        match poll {
+            Some(Ok(Some(status))) => break Some(status),
+            Some(Ok(None)) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(20));
             }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
+            Some(Ok(None)) => {
+                if let Ok(mut c) = child.lock() {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
                 log::warn!("hook: timed out after {timeout_ms} ms");
                 break None;
             }
-            Err(e) => {
+            Some(Err(e)) => {
+                if let Ok(mut c) = child.lock() {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
                 log::warn!("hook: wait: {e}");
-                let _ = child.kill();
-                let _ = child.wait();
+                break None;
+            }
+            None => {
+                log::warn!("hook: wait: state lock poisoned");
                 break None;
             }
         }
     };
+    if let Ok(mut list) = LIVE_HOOKS.lock() {
+        list.retain(|c| !Arc::ptr_eq(c, &child));
+    }
 
     // Do not join the reader threads unconditionally: a grandchild that
     // inherited stdout/stderr can keep the pipe open after the parent exits.
     let drain = Duration::from_millis(500);
     let out = out_rx.recv_timeout(drain).unwrap_or_default();
     let err = err_rx.recv_timeout(drain).unwrap_or_default();
-    let stderr = String::from_utf8_lossy(&err);
+    // Control characters must not reach the log (audit).
+    let stderr = String::from_utf8_lossy(&err)
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>();
+    let stderr = stderr.split_whitespace().collect::<Vec<_>>().join(" ");
     let stderr = stderr.trim();
     if !stderr.is_empty() {
         let verbose = std::env::var("VOICEDECK_HOOK_STDERR")

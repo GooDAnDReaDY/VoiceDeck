@@ -27,11 +27,40 @@ fn call_bounded<T: Send + 'static>(
     dur: Duration,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
+    call_bounded_late(dur, f).0
+}
+
+/// Like call_bounded, but the result channel stays readable: a platform
+/// call that finished after the deadline must not lose its outcome
+/// (audit M10), otherwise paused media can never be resumed.
+fn call_bounded_late<T: Send + 'static>(
+    dur: Duration,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> (Option<T>, std::sync::mpsc::Receiver<T>) {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let _ = tx.send(f());
     });
-    rx.recv_timeout(dur).ok()
+    let first = rx.recv_timeout(dur).ok();
+    (first, rx)
+}
+
+/// Merge the outcome of a pause call that finished after its deadline
+/// into the remembered session ids.
+fn collect_late_pauses(
+    paused: &mut Vec<String>,
+    late: Option<std::sync::mpsc::Receiver<Vec<String>>>,
+) {
+    let Some(rx) = late else {
+        return;
+    };
+    if let Ok(more) = rx.recv_timeout(Duration::from_secs(3)) {
+        for id in more {
+            if !paused.iter().any(|p| p == &id) {
+                paused.push(id);
+            }
+        }
+    }
 }
 
 impl MediaPause {
@@ -42,12 +71,16 @@ impl MediaPause {
             init_com();
             let mut active = false;
             let mut paused: Vec<String> = Vec::new();
+            let mut pause_result: Option<std::sync::mpsc::Receiver<Vec<String>>> = None;
             while let Ok(cmd) = rx.recv() {
                 match cmd {
                     MediaCmd::Pause if !active => {
                         active = true;
-                        paused = call_bounded(Duration::from_secs(3), platform_pause)
-                            .unwrap_or_default();
+                        let (res, late) = call_bounded_late(Duration::from_secs(3), platform_pause);
+                        // Keep the channel only when the call missed the
+                        // deadline; a drained channel would stall Resume.
+                        pause_result = if res.is_some() { None } else { Some(late) };
+                        paused = res.unwrap_or_default();
                         if paused.is_empty() {
                             log::debug!("media pause: no playing media session");
                         } else {
@@ -57,12 +90,14 @@ impl MediaPause {
                     MediaCmd::Pause => {}
                     MediaCmd::Resume if active => {
                         active = false;
+                        collect_late_pauses(&mut paused, pause_result.take());
                         let ids = std::mem::take(&mut paused);
                         let _ = call_bounded(Duration::from_secs(3), move || platform_resume(&ids));
                     }
                     MediaCmd::Resume => {}
                     MediaCmd::Shutdown(ack) => {
                         if active {
+                            collect_late_pauses(&mut paused, pause_result.take());
                             let ids = std::mem::take(&mut paused);
                             let _ =
                                 call_bounded(Duration::from_secs(3), move || platform_resume(&ids));

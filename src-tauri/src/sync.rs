@@ -235,6 +235,10 @@ struct SyncEnvelope {
     salt: String,
     nonce: String,
     data: String,
+    /// Unix seconds when the envelope was sealed; older envelopes are
+    /// rejected so a captured payload cannot roll settings back.
+    #[serde(default)]
+    ts: u64,
 }
 
 fn derive_key(code: &str, salt: &[u8]) -> Result<[u8; 32], String> {
@@ -260,12 +264,27 @@ fn seal(code: &str, plaintext: &[u8]) -> Result<SyncEnvelope, String> {
         salt: B64.encode(salt),
         nonce: B64.encode(nonce),
         data: B64.encode(ciphertext),
+        ts: now_secs(),
     })
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn open(code: &str, envelope: &SyncEnvelope) -> Result<Vec<u8>, String> {
     if envelope.v != 1 {
         return Err("sync: unsupported envelope version".into());
+    }
+    if envelope.ts == 0 {
+        return Err("sync: envelope without a timestamp; update both devices".into());
+    }
+    // Allow generous clock skew, but never accept months-old replays.
+    if now_secs().abs_diff(envelope.ts) > 48 * 3600 {
+        return Err("sync: envelope expired; check the device clocks".into());
     }
     let salt = B64
         .decode(&envelope.salt)
@@ -330,6 +349,8 @@ fn pull(s: &Settings, code: &str) -> Result<SyncPayload, String> {
         .map_err(|e| format!("код не найден или relay недоступен: {e}"))?;
     let raw = resp
         .body_mut()
+        .with_config()
+        .limit(256 * 1024)
         .read_to_string()
         .map_err(|e| e.to_string())?;
     let envelope: SyncEnvelope = serde_json::from_str(&raw).map_err(|_| {
@@ -371,15 +392,20 @@ pub fn set_sync_relay(
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
     let url = url.trim().trim_end_matches('/').to_string();
-    if !url.is_empty() && !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err("relay URL must start with http:// or https://".into());
-    }
-    if url.starts_with("http://")
-        && !url.contains("127.0.0.1")
-        && !url.contains("localhost")
-        && !url.contains("[::1]")
-    {
-        log::warn!("sync relay uses plain HTTP; the payload is sealed, but the relay sees traffic metadata");
+    if !url.is_empty() {
+        let parsed = url::Url::parse(&url).map_err(|_| "relay URL is not valid".to_string())?;
+        match parsed.scheme() {
+            "https" => {}
+            "http" => {
+                let loopback = matches!(parsed.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+                    || matches!(parsed.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback())
+                    || parsed.host_str() == Some("localhost");
+                if !loopback {
+                    log::warn!("sync relay uses plain HTTP; the payload is sealed, but the relay sees traffic metadata");
+                }
+            }
+            _ => return Err("relay URL must use http:// or https://".into()),
+        }
     }
     settings::update(&app, |st| st.sync_relay_url = Some(url))
 }

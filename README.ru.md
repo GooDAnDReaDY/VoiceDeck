@@ -12,7 +12,7 @@
   </p>
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GooDAnDReaDY/VoiceDeck/ci.yml?branch=main&style=for-the-badge&label=build&labelColor=27272a&color=52525b" alt="Build status" /></a>
-    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Модели-78%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="78 ASR-моделей" /></a>
+    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Модели-79%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="79 ASR-моделей" /></a>
     <a href="https://goodandready.app/"><img src="https://img.shields.io/badge/Все_проекты_автора-goodandready.app-ff4500?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e" alt="Все проекты автора" /></a>
   </p>
   <a id="readme-languages"></a>

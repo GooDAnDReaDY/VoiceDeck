@@ -197,6 +197,8 @@ fn request(
 
     let raw = resp
         .body_mut()
+        .with_config()
+        .limit(64 * 1024)
         .read_to_string()
         .map_err(|e| LlmError::Transient(format!("{}: ответ: {e}", target.provider)))?;
     if !(200..300).contains(&status) {

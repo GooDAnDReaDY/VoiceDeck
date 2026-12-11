@@ -892,6 +892,7 @@ pub(crate) fn shutdown_cleanup(app: &tauri::AppHandle) {
     }
     app.state::<media_pause::MediaPause>().shutdown();
     crate::audio_mute::restore(app);
+    crate::hooks::kill_all();
     crate::local_llm::stop_blocking(app);
     crate::translation_mt::shutdown();
 }

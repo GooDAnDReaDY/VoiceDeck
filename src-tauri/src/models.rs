@@ -783,7 +783,7 @@ pub fn download_model(
         // downloaded model is still being auto-activated.
         (|| {
             match res {
-                Ok((final_path, hash)) => {
+                Ok((final_path, _hash)) => {
                     let path_str = entry_path(&final_path).to_string_lossy().to_string();
                     if job.custom {
                         let actual = std::fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
@@ -792,9 +792,6 @@ pub fn download_model(
                             if let Some(list) = st.custom_models.as_mut() {
                                 if let Some(cm) = list.iter_mut().find(|m| m.id == job.id) {
                                     cm.size = actual;
-                                    if cm.sha256.as_deref().unwrap_or("").is_empty() {
-                                        cm.sha256 = Some(hash.clone());
-                                    }
                                     changed = true;
                                 }
                             }
@@ -980,6 +977,17 @@ fn run_download(
         file.write_all(&buf[..n])
             .map_err(|e| format!("write: {e}"))?;
         written += n as u64;
+        // A server that ignores Content-Length must not be able to fill
+        // the disk: curated downloads stop at the catalog size, custom
+        // ones at a generous ceiling.
+        let cap = job
+            .size
+            .map(|s| s.saturating_add(1024 * 1024))
+            .unwrap_or(128 * 1024 * 1024 * 1024);
+        if written > cap {
+            std::fs::remove_file(&partial).ok();
+            return Err("download exceeds the expected size".into());
+        }
         if written >= next_emit {
             next_emit = written.saturating_add(2_000_000);
             if let Ok(mut p) = app.state::<ModelsManager>().progress.lock() {
