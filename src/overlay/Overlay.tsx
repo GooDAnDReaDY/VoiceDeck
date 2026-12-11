@@ -9,7 +9,7 @@ interface MicLevel {
 }
 
 interface OverlayStatePayload {
-  state: "recording" | "transcribing" | "done" | "error" | "hidden";
+  state: "recording" | "transcribing" | "done" | "error" | "no_speech" | "hidden";
   chars: number | null;
   msg: string | null;
 }
@@ -75,6 +75,13 @@ export default function Overlay() {
           setState("hidden");
         }, 4000);
       }
+      if (p.state === "no_speech") {
+        errorTimer.current = window.setTimeout(() => {
+          errorTimer.current = null;
+          invoke("overlay_hide").catch(() => {});
+          setState("hidden");
+        }, 2500);
+      }
       setState(p.state);
     });
     const unPreview = listen<string>("stream-preview", (e) => setPreview(e.payload));
@@ -124,6 +131,9 @@ export default function Overlay() {
       )}
       {preview && state === "recording" && <span className="preview">{preview}</span>}
       {state === "error" && <span className="label label-error">{msg || "Ошибка"}</span>}
+      {state === "no_speech" && (
+        <span className="label">{msg || "Речь не обнаружена"}</span>
+      )}
     </div>
   );
 }
