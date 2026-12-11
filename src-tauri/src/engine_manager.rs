@@ -592,12 +592,29 @@ pub(crate) fn transcribe_samples(
                 text.chars().count(),
                 text.trim().is_empty()
             );
+            // Spoken style preset: "продажи - ..." routes this dictation
+            // through the matching built-in style regardless of the
+            // post-processing switch, keeping only the dictated content.
+            let mut spoken_style: Option<String> = None;
+            let mut preset_text: Option<String> = None;
+            if let Some((style, body)) = crate::postprocess::detect_style_prefix(&text) {
+                log::info!("spoken style preset: {style}");
+                let styled = crate::postprocess::run_forced(&body, &style, &settings)
+                    .filter(|res| !res.trim().is_empty());
+                // When the LLM is unavailable, keep the dictated content so
+                // the trigger prefix never reaches the target app.
+                preset_text = Some(styled.unwrap_or(body));
+                spoken_style = Some(style);
+            }
             // Independent translation stage: a separate lightweight whisper
             // model translates the same audio; the ASR model stays untouched.
-            let translate_enabled =
-                settings.translate_to_english.unwrap_or(false) || force_translate;
+            let translate_enabled = spoken_style.is_none()
+                && (settings.translate_to_english.unwrap_or(false) || force_translate);
             let target = settings.translate_to.clone().unwrap_or_else(|| "en".into());
             let mut final_text = text.clone();
+            if let Some(res) = preset_text {
+                final_text = res;
+            }
             if translate_enabled {
                 let mt_source = settings
                     .translate_from
@@ -673,11 +690,13 @@ pub(crate) fn transcribe_samples(
             }
             // Voice-triggered assistant: "перепиши как письмо", "сократи",
             // "переведи на немецкий" — the command is replaced by its result.
-            let mut assistant_applied = false;
+            // A preset already produced the final text: skip the assistant
+            // commands and the rule-based cleanup for this dictation.
+            let mut assistant_applied = spoken_style.is_some();
             let mut translated_last = false;
             let mut translation_source: Option<String> = None;
             let mut translation_target_id: Option<String> = None;
-            if settings.assistant_voice_commands.unwrap_or(true) {
+            if spoken_style.is_none() && settings.assistant_voice_commands.unwrap_or(true) {
                 if let Some((action, rest, target)) = crate::assistant::detect_command(&text)
                     .or_else(|| crate::assistant::detect_command(&final_text))
                 {
