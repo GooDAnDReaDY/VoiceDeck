@@ -1,5 +1,5 @@
 //! Energy VAD with percentile noise-floor tracking and hysteresis
-//! (voice-drop pattern: 30 ms frames, hangover, minimum speech run).
+//! (30 ms frames, hangover, minimum speech run).
 //!
 //! Silero VAD arrives with the transcribe.cpp engine milestone (#7);
 //! this detector gates levels and future chunking until then.

@@ -476,6 +476,12 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
     setNotice(null);
   }, [notice]);
 
+  const showWhatsNew = useCallback(() => {
+    invoke<OnboardingState>("get_onboarding_state")
+      .then((o) => setNotice({ kind: "whatsnew", version: o.version }))
+      .catch(() => {});
+  }, []);
+
   const installAvailableUpdate = useCallback(async () => {
     setUpdateInstalling(true);
     setUpdateError("");
@@ -541,6 +547,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
     appBehavior,
     saveAppBehavior,
     notice,
+    showWhatsNew,
     dismissNotice,
     version,
     availableUpdate,
