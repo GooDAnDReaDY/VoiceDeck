@@ -668,11 +668,11 @@ fn run_stream(
         let mgr = app.state::<crate::engine_manager::EngineManager>();
         if let Ok(batch_text) = crate::engine_manager::transcribe_clip_only(&mgr, &all_samples) {
             let batch = batch_text.trim();
-            if !batch.is_empty() && batch.len() > text.len() {
+            if !batch.is_empty() && batch.len() > committed.len() {
                 log::info!(
                     "streaming: salvage batch transcription, {} chars > streamed {}",
                     batch.len(),
-                    text.len()
+                    committed.len()
                 );
                 failure = None;
                 committed = batch.to_string();
