@@ -151,20 +151,20 @@ pub fn compose_prompt(tone: &str, length: &str, format: &str, language: &str) ->
         "casual" => "Используй разговорный дружелюбный тон.".to_string(),
         "neutral" => "Используй нейтральный тон.".to_string(),
         "persuasive" => "Используй убедительный тон с акцентом на выгоды.".to_string(),
-        _ => "",
+        _ => "".to_string(),
     });
     parts.push(match length {
         "short" => "Максимально коротко — 1-2 предложения.".to_string(),
         "medium" => "Средняя длина — один абзац.".to_string(),
         "long" => "Развёрнуто — несколько абзацев с деталями.".to_string(),
-        _ => "",
+        _ => "".to_string(),
     });
     parts.push(match format {
         "list" => "Оформи как маркированный список.".to_string(),
         "email" => "Оформи как email с приветствием и подписью.".to_string(),
         "paragraph" => "Оформи как связный текст без заголовков.".to_string(),
         "code" => "Если в тексте есть код — сохрани форматирование и блоки кода.".to_string(),
-        _ => "",
+        _ => "".to_string(),
     });
     if !language.is_empty() && language != "auto" {
         parts.push(format!("Пиши на языке: {language}."));
