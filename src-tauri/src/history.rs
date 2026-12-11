@@ -643,8 +643,12 @@ fn search_history_impl(
 /// Mark a salvaged entry (audio kept after a failed recognition).
 pub(crate) fn tag_failed(app: &tauri::AppHandle, id: &str) {
     let Ok(path) = index_path(app) else { return };
-    let Ok(_guard) = HISTORY_LOCK.lock() else { return };
-    let Ok(content) = std::fs::read_to_string(&path) else { return };
+    let Ok(_guard) = HISTORY_LOCK.lock() else {
+        return;
+    };
+    let Ok(content) = std::fs::read_to_string(&path) else {
+        return;
+    };
     let mut lines: Vec<String> = Vec::new();
     for line in content.lines() {
         let updated = match serde_json::from_str::<HistoryEntry>(line) {
