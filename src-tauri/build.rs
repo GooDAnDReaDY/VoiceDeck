@@ -90,6 +90,7 @@ const APP_COMMANDS: &[&str] = &[
     "get_postprocess_prefs",
     "set_postprocess_prefs",
     "postprocess_providers",
+    "compose_prompt",
     "clear_llm_key",
     "get_writing_prefs",
     "set_writing_prefs",

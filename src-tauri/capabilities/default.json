@@ -101,6 +101,7 @@
     "allow-get-postprocess-prefs",
     "allow-set-postprocess-prefs",
     "allow-postprocess-providers",
+    "allow-compose-prompt",
     "allow-clear-llm-key",
     "allow-get-writing-prefs",
     "allow-set-writing-prefs",
