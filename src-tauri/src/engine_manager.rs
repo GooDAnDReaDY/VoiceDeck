@@ -1864,7 +1864,7 @@ fn apply_voice_commands(text: &str) -> String {
         // runs of two or more words, or tens/hundreds/thousands. A bare
         // unit keeps its prose form ("пять причин" stays).
         if let Some((value, used)) = number_run(&tokens, i) {
-            if value >= 20 || used >= 2 {
+            if value >= 20 {
                 if !out.is_empty() && !out.ends_with('\n') && (pending_space || !out.ends_with(' '))
                 {
                     out.push(' ');
@@ -2063,6 +2063,18 @@ mod replace_tests {
         assert_eq!(apply_voice_commands("twenty five"), "25");
         assert_eq!(apply_voice_commands("one hundred twenty three"), "123");
         assert_eq!(apply_voice_commands("пять причин"), "пять причин");
+    }
+
+    #[test]
+    fn unit_sequences_stay_as_words() {
+        // Counting: bare units must NOT be summed into a garbage number.
+        assert_eq!(
+            apply_voice_commands("раз два три четыре пять"),
+            "раз два три четыре пять"
+        );
+        assert_eq!(apply_voice_commands("два три"), "два три");
+        // A tens+unit composite still converts.
+        assert_eq!(apply_voice_commands("тридцать три"), "33");
     }
 
     #[test]
