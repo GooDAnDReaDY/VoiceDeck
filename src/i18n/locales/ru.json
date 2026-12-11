@@ -34,6 +34,7 @@
     "search_empty": "Ничего не найдено",
     "day_stats": "За 24 ч: {{count}} диктовок · {{minutes}} мин",
     "pick_file": "Файл…",
+    "preset": "Пресет",
     "no_model": "Модель не выбрана",
     "translate_short": "Перевод → {{lang}}",
     "no_fillers": "Без паразитов",
