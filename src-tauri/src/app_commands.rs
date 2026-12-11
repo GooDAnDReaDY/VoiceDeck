@@ -1470,6 +1470,21 @@ pub fn dismiss_vocabulary_suggestion(app: tauri::AppHandle, word: String) -> Res
     })
 }
 
+/// Run the cleanup "fix" assistant over the latest dictation and store
+/// the corrected text back in History. Used by the tray menu.
+pub fn fix_last_dictation_impl(app: &tauri::AppHandle) -> Result<String, String> {
+    let Some((id, text)) = crate::history::latest_source_entry(app) else {
+        return Err("Нет недавних диктовок".into());
+    };
+    crate::local_llm::ensure_started(app)?;
+    let s = crate::settings::load(app);
+    let target = s.translate_to.clone().unwrap_or_else(|| "en".into());
+    let fixed = crate::assistant::transform(&text, "fix", &target, 0, &s)?;
+    crate::history::apply_assistant_text(app, &id, &fixed, "fix")?;
+    let _ = app.emit("history-updated", ());
+    Ok(fixed)
+}
+
 #[tauri::command]
 pub async fn assistant_transform(
     app: tauri::AppHandle,
