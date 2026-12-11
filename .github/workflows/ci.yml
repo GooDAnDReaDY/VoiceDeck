@@ -123,6 +123,8 @@ jobs:
         run: cargo install cargo-audit --locked
       - name: Audit Windows dependency graph
         run: cargo audit --file src-tauri/Cargo.lock --target-os windows
+      - name: Audit Linux dependency graph
+        run: cargo audit --file src-tauri/Cargo.lock
       - name: Audit translation worker
         run: cargo audit --file src-tauri/translate-worker/Cargo.lock
 

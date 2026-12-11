@@ -203,7 +203,12 @@ fn remove_files(dir: &Path, files: Vec<String>) {
 /// delete recordings older than `retention_days` while keeping their text.
 pub fn prune(app: &tauri::AppHandle, limit: Option<u32>, retention_days: Option<u32>) {
     let Ok(dir) = data_dir(app) else { return };
-    let _guard = HISTORY_LOCK.lock().ok();
+    // A poisoned lock means another thread corrupted the state: skip
+    // rather than racing the writer without the lock.
+    let Ok(_guard) = HISTORY_LOCK.lock() else {
+        log::warn!("history prune: lock poisoned; skipping");
+        return;
+    };
     let path = dir.join("history.jsonl");
     let mut entries = read_entries(&path);
     let plan = plan_prune(&mut entries, limit, retention_days);

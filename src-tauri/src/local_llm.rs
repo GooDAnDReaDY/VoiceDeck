@@ -812,7 +812,39 @@ pub fn status(app: &tauri::AppHandle) -> LocalLlmStatus {
     let mgr = app.state::<LocalLlmManager>();
     let root = root().ok();
     let runtime_installed = root.as_deref().and_then(server_path).is_some();
-    let running = mgr.child.lock().ok().map(|c| c.is_some()).unwrap_or(false);
+    // A crashed llama-server used to keep the "running" badge forever.
+    // Reap dead children on every status read (audit).
+    let mut reap = false;
+    let running = {
+        let mut dead_child = false;
+        let running = {
+            let mut guard = mgr.child.lock().ok();
+            match guard.as_mut().and_then(|c| c.as_mut()) {
+                Some(llm_child) => match llm_child.child.try_wait() {
+                    Ok(Some(_)) => {
+                        dead_child = true;
+                        false
+                    }
+                    _ => true,
+                },
+                None => false,
+            }
+        };
+        if dead_child {
+            if let Ok(mut c) = mgr.child.lock() {
+                c.take();
+                reap = true;
+            }
+        }
+        running
+    };
+    if reap {
+        if let Ok(mut e) = mgr.endpoint.lock() {
+            e.clear();
+        }
+        set_live_server(None);
+        let _ = app.emit("local-llm-refresh", ());
+    }
     let endpoint = mgr
         .endpoint
         .lock()
