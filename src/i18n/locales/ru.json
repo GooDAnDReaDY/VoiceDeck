@@ -146,6 +146,8 @@
     "ctrl_enter": "Ctrl+Enter",
     "translate_en": "Перевод речи",
     "translate_to": "Целевой язык",
+    "translate_pair": "Языковая пара",
+    "hint_translate_pair": "Источник определяется автоматически в режиме «Авто»; каждая расшифровка переводится на целевой язык.",
     "vocabulary": "Обработка речи",
     "custom_words": "Свои слова и имена",
     "custom_words_hint": "Новое слово или имя…",

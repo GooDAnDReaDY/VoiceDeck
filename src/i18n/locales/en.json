@@ -146,6 +146,8 @@
     "ctrl_enter": "Ctrl+Enter",
     "translate_en": "Translate speech",
     "translate_to": "Target language",
+    "translate_pair": "Language pair",
+    "hint_translate_pair": "The source is detected automatically when set to Auto; every transcript is translated into the target language.",
     "vocabulary": "Speech Processing",
     "custom_words": "Custom words & names",
     "custom_words_hint": "Add word or name…",

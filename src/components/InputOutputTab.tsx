@@ -20,7 +20,7 @@ import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
-const TARGET_LANGS = ["en", "de", "fr", "es", "it", "pt", "pl", "tr", "uk", "zh", "ja", "ko"];
+const TARGET_LANGS = ["en", "ru", "de", "fr", "es", "it", "pt", "pl", "tr", "uk", "zh", "ja", "ko"];
 const DICTATION_LANGS = ["ru", "en", "uk", "de", "fr", "es", "it", "pt", "pl", "tr", "zh", "ja", "ko"];
 
 function clampNumber(raw: string, min: number, max: number, fallback: number): number {
@@ -633,35 +633,35 @@ export function InputOutputTab({
             />
           </SettingRow>
 
-          <SettingRow label={t("general.translate_to")} hint={t("general.hint_translate_to")}>
-            <select
-              className="vd-input mono w-24"
-              disabled={!output?.translate_to_english}
-              value={output?.translate_to ?? "en"}
-              onChange={(e) => saveOutput({ translate_to: e.target.value })}
-            >
-              {TARGET_LANGS.map((l) => (
-                <option key={l} value={l}>
-                  {l.toUpperCase()}
-                </option>
-              ))}
-            </select>
-          </SettingRow>
-
-          <SettingRow label={t("general.translate_from")} hint={t("general.hint_translate_from")}>
-            <select
-              className="vd-input mono w-28"
-              disabled={!output?.translate_to_english}
-              value={output?.translate_from ?? "auto"}
-              onChange={(e) => saveOutput({ translate_from: e.target.value })}
-            >
-              <option value="auto">{t("general.auto")}</option>
-              {TARGET_LANGS.map((l) => (
-                <option key={l} value={l}>
-                  {l.toUpperCase()}
-                </option>
-              ))}
-            </select>
+          <SettingRow label={t("general.translate_pair")} hint={t("general.hint_translate_pair")}>
+            <div className="flex items-center gap-1.5">
+              <select
+                className="vd-input mono w-24"
+                disabled={!output?.translate_to_english}
+                value={output?.translate_from ?? "auto"}
+                onChange={(e) => saveOutput({ translate_from: e.target.value })}
+              >
+                <option value="auto">{t("general.auto")}</option>
+                {TARGET_LANGS.map((l) => (
+                  <option key={l} value={l}>
+                    {l.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+              <span style={{ color: "var(--vd-muted)" }}>→</span>
+              <select
+                className="vd-input mono w-24"
+                disabled={!output?.translate_to_english}
+                value={output?.translate_to ?? "en"}
+                onChange={(e) => saveOutput({ translate_to: e.target.value })}
+              >
+                {TARGET_LANGS.map((l) => (
+                  <option key={l} value={l}>
+                    {l.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+            </div>
           </SettingRow>
 
           <SettingRow
