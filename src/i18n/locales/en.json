@@ -31,6 +31,7 @@
   },
   "flyout": {
     "recent": "Recent dictations",
+    "search_empty": "No matching dictations",
     "day_stats": "Last 24h: {{count}} dictations · {{minutes}} min",
     "pick_file": "File…",
     "no_model": "No model active",

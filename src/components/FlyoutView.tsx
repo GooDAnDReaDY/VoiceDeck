@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Settings2, Upload, ArrowRight, Copy, Check, Download } from "lucide-react";
 import { LogoMark } from "./LogoMark";
 import { Segmented, StatusPill, Switch, WaveMeter } from "./UiControls";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
+import type { HistoryEntry } from "../types";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
@@ -15,6 +17,47 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
   const [assistantIndex, setAssistantIndex] = useState(0);
   const [assistantAction, setAssistantAction] = useState("");
   const [assistantError, setAssistantError] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<HistoryEntry[]>([]);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // The tray "Search dictations" item opens the flyout focused here.
+  useEffect(() => {
+    const un = listen("open-search", () => {
+      setSearchQuery("");
+      setSearchResults([]);
+      requestAnimationFrame(() => searchRef.current?.focus());
+    });
+    return () => {
+      void un.then((off) => off());
+    };
+  }, []);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchResults([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      invoke<HistoryEntry[]>("search_history", { query: q, limit: 8 })
+        .then((rows) => {
+          if (!cancelled) setSearchResults(rows);
+        })
+        .catch(() => {
+          if (!cancelled) setSearchResults([]);
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  const insertItem = (text: string) => {
+    invoke("assistant_insert", { text }).catch(() => {});
+  };
 
   // Dictation volume over the last 24 hours, derived from the loaded
   // history slice - no extra backend call.
@@ -222,6 +265,23 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
           </div>
         )}
 
+        <div className="space-y-1.5">
+          <input
+            ref={searchRef}
+            type="text"
+            className="vd-input w-full"
+            placeholder={t("history.search")}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setSearchQuery("");
+              if (e.key === "Enter" && searchQuery.trim() && searchResults[0]) {
+                insertItem(searchResults[0].text);
+              }
+            }}
+          />
+        </div>
+
         {/* Recent Dictations */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between px-0.5">
@@ -239,7 +299,40 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
             </button>
           </div>
 
-          {recent.length === 0 ? (
+          {searchQuery.trim() ? (
+            searchResults.length === 0 ? (
+              <div className="vd-card p-3 text-center text-xs" style={{ color: "var(--vd-muted)" }}>
+                {t("flyout.search_empty")}
+              </div>
+            ) : (
+              searchResults.map((item) => (
+                <div key={item.id} className="vd-card p-2.5 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                      {new Date(Number(item.created_at) * 1000).toLocaleString()}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => copyItem(item.id, item.text)}
+                        className="vd-btn px-2 py-0.5 text-[11px]"
+                      >
+                        {copiedId === item.id ? <Check size={11} /> : <Copy size={11} />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => insertItem(item.text)}
+                        className="vd-btn px-2 py-0.5 text-[11px]"
+                      >
+                        <span>{t("assistant.insert")}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-xs m-0 line-clamp-2">{item.text || "—"}</p>
+                </div>
+              ))
+            )
+          ) : recent.length === 0 ? (
             <div className="vd-card p-3 text-center text-xs" style={{ color: "var(--vd-muted)" }}>
               {t("history.emptyHint", { hotkey: hotkey?.transcribe ?? "Ctrl+Space" })}
             </div>

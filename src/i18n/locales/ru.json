@@ -31,6 +31,7 @@
   },
   "flyout": {
     "recent": "Недавние диктовки",
+    "search_empty": "Ничего не найдено",
     "day_stats": "За 24 ч: {{count}} диктовок · {{minutes}} мин",
     "pick_file": "Файл…",
     "no_model": "Модель не выбрана",
