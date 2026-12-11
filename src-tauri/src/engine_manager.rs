@@ -600,6 +600,7 @@ pub(crate) fn transcribe_samples(
                 crate::overlay::set_state(app, "hidden", None, None);
                 let _ = app.emit("capture-state", "idle");
                 return Ok(String::new());
+            }
 
             // Spoken style preset: "продажи - ..." routes this dictation
             // through the matching built-in style regardless of the
