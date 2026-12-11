@@ -236,7 +236,7 @@ mod tests {
         let line = stderr_log_line(sample, false);
         assert!(!line.contains(sample));
         assert!(line.contains("VOICEDECK_HOOK_STDERR=1"));
-        assert!(stderr_log_line(secret, true).contains(secret));
+        assert!(stderr_log_line(sample, true).contains(sample));
     }
 
     #[test]

@@ -106,6 +106,7 @@ export interface OutputPrefs {
 export interface WritingPrefs {
   custom_words: string[];
   remove_fillers: boolean;
+  stop_word: string;
   custom_filler_words: string[];
   word_correction_threshold: number;
   long_form_chunking: boolean;
