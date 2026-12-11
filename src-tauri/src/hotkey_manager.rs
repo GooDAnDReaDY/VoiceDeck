@@ -230,6 +230,9 @@ pub fn init(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), String> {
+    #[cfg(windows)]
+    crate::keyboard_hook::set_transcribe_is_space(cfg.transcribe.trim() == "space");
+
     let shortcut: Shortcut = cfg
         .transcribe
         .parse()
