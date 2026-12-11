@@ -26,6 +26,7 @@ export interface HotkeyConfig {
   paste_last?: string;
   command?: string;
   search?: string;
+  pause?: string;
 }
 
 export interface Capabilities {

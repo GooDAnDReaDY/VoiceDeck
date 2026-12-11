@@ -47,6 +47,9 @@ pub struct HotkeyConfig {
     /// Command Mode: dictate a short app action instead of text.
     #[serde(default = "default_command")]
     pub command: String,
+    /// Pause/resume the active recording.
+    #[serde(default = "default_pause")]
+    pub pause: String,
     /// Open the flyout focused on dictation search.
     #[serde(default = "default_search")]
     pub search: String,
@@ -68,6 +71,10 @@ fn default_command() -> String {
     "ctrl+alt+c".into()
 }
 
+fn default_pause() -> String {
+    "ctrl+alt+p".into()
+}
+
 fn default_search() -> String {
     "ctrl+alt+s".into()
 }
@@ -87,6 +94,7 @@ impl Default for HotkeyConfig {
             postprocess: default_postprocess(),
             translate: default_translate(),
             command: default_command(),
+            pause: default_pause(),
             search: default_search(),
             paste_last: default_paste_last(),
         }
@@ -332,6 +340,36 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
                 if event.state() == ShortcutState::Pressed {
                     crate::tray::show_main(app);
                     let _ = app.emit("open-search", ());
+                }
+            })
+            .map_err(|e| e.to_string())?;
+    }
+
+    // Pause/resume the active recording.
+    let pause = cfg.pause.trim();
+    if !pause.is_empty()
+        && pause != cfg.transcribe
+        && pause != post
+        && pause != cfg.translate
+        && pause != cfg.command
+        && pause != cfg.paste_last
+        && pause != cfg.search
+    {
+        let ps: Shortcut = pause
+            .parse()
+            .map_err(|e| format!("invalid pause hotkey '{pause}': {e}"))?;
+        app.global_shortcut()
+            .on_shortcut(ps, |app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    let am = app.state::<crate::audio_manager::AudioManager>();
+                    let inner = am.inner.lock();
+                    if inner.map(|i| i.recording).unwrap_or(false) {
+                        drop(inner);
+                        let new_state = !crate::audio_manager::is_capture_paused(&am);
+                        crate::audio_manager::set_capture_muted(app, new_state);
+                        let msg = if new_state { "Paused" } else { "Recording" };
+                        crate::overlay::set_state(app, "recording", None, Some(msg));
+                    }
                 }
             })
             .map_err(|e| e.to_string())?;
