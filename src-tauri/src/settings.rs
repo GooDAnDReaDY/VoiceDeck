@@ -49,6 +49,8 @@ pub struct Settings {
     pub always_on_microphone: Option<bool>,
     /// Mute the default output while recording from the microphone (#136).
     pub mute_while_recording: Option<bool>,
+    /// Hold Space during a recording to silence the microphone.
+    pub hold_space_mute: Option<bool>,
     /// Pause playing media while recording from the microphone.
     pub pause_media_while_recording: Option<bool>,
     /// Render device for the start/stop cue (None = system default) (#136).
@@ -125,6 +127,8 @@ pub struct Settings {
     pub island_margin_px: Option<u32>,
     /// Replace spoken punctuation commands ("запятая", "new line").
     pub voice_commands: Option<bool>,
+    /// Spoken stop word removed from the end of the transcript ("" = off).
+    pub stop_word: Option<String>,
     /// Download updates in the background and install them on the next launch.
     pub update_silent: Option<bool>,
     /// Delay before sending the paste chord, ms (#43).

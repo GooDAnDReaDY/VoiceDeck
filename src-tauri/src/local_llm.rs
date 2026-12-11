@@ -304,6 +304,22 @@ pub(crate) fn live_server() -> Option<(String, String)> {
     LIVE_SERVER.lock().ok().and_then(|g| g.clone())
 }
 
+/// Start the built-in cleanup server on demand (tray actions). Returns
+/// Ok when the configured provider does not use the local server.
+pub(crate) fn ensure_started(app: &tauri::AppHandle) -> Result<(), String> {
+    if live_server().is_some() {
+        return Ok(());
+    }
+    let s = crate::settings::load(app);
+    if s.postprocess_provider.as_deref() != Some("voicedeck-local") {
+        return Ok(());
+    }
+    let Some(id) = s.local_llm_model.clone() else {
+        return Err("Локальная модель очистки не выбрана в Студии".into());
+    };
+    start_blocking(app, &id).map(|_| ())
+}
+
 #[derive(Default)]
 pub struct LocalLlmManager {
     child: Mutex<Option<LlmChild>>,
@@ -958,7 +974,6 @@ fn clear_state(app: &tauri::AppHandle) {
     if let Ok(mut k) = mgr.api_key.lock() {
         k.take();
     }
-    let _ = crate::secrets::set_llm_key_for("custom", None);
     if let Ok(mut m) = mgr.active_model.lock() {
         *m = None;
     }
@@ -1185,10 +1200,6 @@ fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
     let model_id = server_model_id(port, &api_key).unwrap_or_else(|| "local".into());
     let endpoint = format!("http://127.0.0.1:{port}/v1/chat/completions");
     set_live_server(Some((endpoint.clone(), api_key.clone())));
-    if let Err(e) = crate::secrets::set_llm_key_for("custom", Some(&api_key)) {
-        stop_attempt(app, attempt);
-        return Err(format!("could not store the local LLM key: {e}"));
-    }
     // Stop/remove take the same lock, so ownership cannot change between the
     // final check and the published endpoint (audit L10).
     let _op = LOCAL_LLM_OP

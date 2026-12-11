@@ -899,6 +899,34 @@ fn epoch_date(secs: u64) -> String {
     format!("{:04}-{:02}-{:02}", y, mo, d)
 }
 
+/// Store an assistant result in History. Shared by the Studio command and
+/// tray actions; the original text is kept for "restore".
+pub(crate) fn apply_assistant_text(
+    app: &tauri::AppHandle,
+    id: &str,
+    text: &str,
+    action: &str,
+) -> Result<(), String> {
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let path = index_path(app)?;
+    let mut entries = read_entries(&path);
+    let mut found = false;
+    for entry in entries.iter_mut() {
+        if entry.id == id {
+            if entry.original_text.is_none() {
+                entry.original_text = Some(entry.text.clone());
+            }
+            entry.text = text.to_string();
+            entry.assistant_action = Some(action.to_string());
+            found = true;
+        }
+    }
+    if found {
+        write_entries(&path, &entries)?;
+    }
+    Ok(())
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub fn apply_assistant_result(
     app: tauri::AppHandle,
@@ -908,24 +936,7 @@ pub fn apply_assistant_result(
     action: String,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
-    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let path = index_path(&app)?;
-    let mut entries = read_entries(&path);
-    let mut found = false;
-    for entry in entries.iter_mut() {
-        if entry.id == id {
-            if entry.original_text.is_none() {
-                entry.original_text = Some(entry.text.clone());
-            }
-            entry.text = text.clone();
-            entry.assistant_action = Some(action.clone());
-            found = true;
-        }
-    }
-    if found {
-        write_entries(&path, &entries)?;
-    }
-    Ok(())
+    apply_assistant_text(&app, &id, &text, &action)
 }
 
 #[tauri::command]

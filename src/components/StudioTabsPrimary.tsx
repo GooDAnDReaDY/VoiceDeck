@@ -311,6 +311,15 @@ export function OverviewTab({
             />
           </div>
         </div>
+        <div className="mt-3 flex items-center justify-between gap-2 text-xs">
+          <span>{t("general.stop_word")}</span>
+          <input
+            className="vd-input mono w-32 text-right"
+            placeholder={t("general.stop_word_hint")}
+            value={writing?.stop_word ?? ""}
+            onChange={(e) => saveWriting({ stop_word: e.target.value })}
+          />
+        </div>
       </div>
     </div>
   );

@@ -410,6 +410,24 @@
     "minutes": "Minuten",
     "favorites": "Favoriten"
   },
+  "whatsnew": {
+    "title": "Was ist neu",
+    "body": "",
+    "highlights": [
+      {
+        "title": "Komponenten sind wieder stabil",
+        "desc": "Die GPU-Erkennung läuft in einem eigenen Thread mit großem Stack: das Öffnen der Komponenten hängt oder stürzt nicht mehr."
+      },
+      {
+        "title": "Übersetzung in jede Sprache",
+        "desc": "Ein explizites Quell-Ziel-Paar, Russisch ist jetzt als Ziel wählbar. OPUS-MT / M2M100 / NLLB wählen das beste lokale Modell für Ihr Paar."
+      },
+      {
+        "title": "19 lokale Bereinigungsmodelle",
+        "desc": "Zehn neue Assistentenmodelle, von den leichtesten 2B-Varianten bis zu den besten Textern unter 5B, mit hardwarebewussten Empfehlungen."
+      }
+    ]
+  },
   "assistant": {
     "title": "Assistent",
     "letter": "Als Brief",
@@ -481,6 +499,7 @@
     "close": "Schließen"
   },
   "local_llm": {
+    "heavyRam": "Benötigt viel RAM",
     "title": "Lokaler Assistent",
     "sub": "Lokale LLM ohne Ollama oder externen Server.",
     "runtime_installed": "Runtime installiert",

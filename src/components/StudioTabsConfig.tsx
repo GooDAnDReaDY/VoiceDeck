@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
-import { Plus, RefreshCw, FolderOpen, RotateCw, Trash2, X } from "lucide-react";
+import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Trash2, Upload, X } from "lucide-react";
 import { Segmented, Switch } from "./UiControls";
 import { HintLabel } from "./SettingsPrimitives";
 import type {
@@ -23,6 +23,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const { t, writing, saveWriting, appModes, saveAppModes, snippets, saveSnippets, postprocess, savePostprocess } =
     deck;
   const [newWord, setNewWord] = useState("");
+  const [dictStatus, setDictStatus] = useState("");
   const [newFiller, setNewFiller] = useState("");
   const [thresholdInput, setThresholdInput] = useState(
     String(writing?.word_correction_threshold ?? 0.18),
@@ -171,6 +172,43 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const removeWord = (w: string) => {
     const current = writing?.custom_words ?? [];
     saveWriting({ custom_words: current.filter((x) => x !== w) });
+  };
+
+  const exportDictionary = async () => {
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const path = await save({
+        defaultPath: "voicedeck-dictionary.json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (typeof path !== "string") return;
+      const count = await invoke<number>("export_dict_bundle", { path });
+      setDictStatus(t("general.dict_exported", { count }));
+    } catch {
+      setDictStatus(t("general.dict_failed"));
+    }
+  };
+
+  const importDictionary = async () => {
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const path = await open({
+        multiple: false,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (typeof path !== "string") return;
+      const added = await invoke<{
+        words: number;
+        fillers: number;
+        dismissed: number;
+        snippets: number;
+        prompts: number;
+      }>("import_dict_bundle", { path });
+      const total = added.words + added.fillers + added.dismissed + added.snippets + added.prompts;
+      setDictStatus(t("general.dict_imported", { count: total }));
+    } catch {
+      setDictStatus(t("general.dict_failed"));
+    }
   };
 
   const addFiller = () => {
@@ -358,6 +396,21 @@ export function RulesTab({ deck }: { deck: DeckState }) {
               <button type="button" onClick={addWord} className="vd-btn-cta px-3">
                 <Plus size={13} />
               </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button type="button" className="vd-btn text-[11px]" onClick={() => void exportDictionary()}>
+                <Download size={12} />
+                <span>{t("general.dict_export")}</span>
+              </button>
+              <button type="button" className="vd-btn text-[11px]" onClick={() => void importDictionary()}>
+                <Upload size={12} />
+                <span>{t("general.dict_import")}</span>
+              </button>
+              {dictStatus && (
+                <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                  {dictStatus}
+                </span>
+              )}
             </div>
             {suggestions.length > 0 && (
               <div className="pt-2 border-t space-y-1.5" style={{ borderColor: "var(--vd-border)" }}>
