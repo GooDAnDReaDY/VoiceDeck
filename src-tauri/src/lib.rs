@@ -238,6 +238,26 @@ pub(crate) fn init_backends_safe() {
     });
 }
 
+/// Enumerate the registered compute devices on a dedicated 64 MB-stack
+/// thread. Device enumeration (Vulkan/DXGI driver discovery) recurses
+/// deeply inside the GPU drivers — the same failure mode as backend init
+/// (0.1.106 worker, 0.1.116 GUI). Enumerations are also serialized:
+/// several Studio panels request machine info concurrently on mount, and
+/// concurrent registry walks raced (0.2.2 Components hang/crash).
+static DEVICES_ENUM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn enumerate_devices() -> Vec<transcribe_cpp::Device> {
+    init_backends_safe();
+    let _guard = DEVICES_ENUM_LOCK.lock();
+    std::thread::Builder::new()
+        .name("device-enum".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(transcribe_cpp::devices)
+        .ok()
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default()
+}
+
 /// Upper bound for one worker transcription request: 30 minutes at 16 kHz.
 const MAX_PCM_SAMPLES: usize = 16_000 * 60 * 30;
 
@@ -924,7 +944,7 @@ pub fn run() {
     log::info!("logger initialized (temp dir)");
     init_backends_safe();
     use transcribe_cpp::Backend;
-    let devices: Vec<String> = transcribe_cpp::devices()
+    let devices: Vec<String> = enumerate_devices()
         .into_iter()
         .map(|d| format!("{} [{:?}]", d.name, d.kind))
         .collect();

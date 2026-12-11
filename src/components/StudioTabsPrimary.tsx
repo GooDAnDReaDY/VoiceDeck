@@ -110,9 +110,25 @@ export function OverviewTab({
               </button>
             </div>
           </div>
-          <p className="text-xs whitespace-pre-line m-0" style={{ color: "var(--vd-muted)" }}>
-            {t(notice.kind === "welcome" ? "onboarding.body" : "whatsnew.body")}
-          </p>
+          {notice.kind === "whatsnew" ? (
+            <div className="space-y-2">
+              {(t("whatsnew.highlights", { returnObjects: true }) as unknown as Array<{
+                title: string;
+                desc: string;
+              }>).map((h) => (
+                <div key={h.title} className="vd-subcard p-2.5">
+                  <div className="text-[12px] font-semibold">{h.title}</div>
+                  <div className="text-[11px] mt-0.5" style={{ color: "var(--vd-muted)" }}>
+                    {h.desc}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs whitespace-pre-line m-0" style={{ color: "var(--vd-muted)" }}>
+              {t("onboarding.body")}
+            </p>
+          )}
         </div>
       )}
 

@@ -723,9 +723,7 @@ fn read_log_tail(path: &std::path::Path, max_bytes: u64) -> Result<String, Strin
 /// recommendation heuristics in the Studio model list.
 #[cfg(windows)]
 fn total_ram_bytes() -> Option<u64> {
-    use windows::Win32::System::SystemInformation::{
-        GlobalMemoryStatusEx, MEMORYSTATUSEX,
-    };
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     unsafe {
         let mut ms = MEMORYSTATUSEX::default();
         ms.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
@@ -801,10 +799,8 @@ fn disk_free_bytes(path: &std::path::Path) -> Option<u64> {
     }
 }
 
-#[tauri::command]
-pub fn machine_info(app: tauri::AppHandle) -> MachineInfo {
-    crate::init_backends_safe();
-    let gpus: Vec<GpuInfo> = transcribe_cpp::devices()
+pub(crate) fn machine_info_inner() -> MachineInfo {
+    let gpus: Vec<GpuInfo> = crate::enumerate_devices()
         .into_iter()
         .filter(|d| matches!(d.kind.as_str(), "cuda" | "vulkan" | "metal" | "rocm"))
         .map(|d| GpuInfo {
@@ -821,6 +817,18 @@ pub fn machine_info(app: tauri::AppHandle) -> MachineInfo {
         disk_free_bytes: disk_free,
         gpus,
     }
+}
+
+#[tauri::command]
+pub async fn machine_info() -> MachineInfo {
+    tauri::async_runtime::spawn_blocking(machine_info_inner)
+        .await
+        .unwrap_or(MachineInfo {
+            total_ram_bytes: None,
+            cpu_cores: None,
+            disk_free_bytes: None,
+            gpus: Vec::new(),
+        })
 }
 
 #[tauri::command]
@@ -1493,11 +1501,10 @@ pub async fn assistant_insert(app: tauri::AppHandle, text: String) -> Result<(),
 }
 
 #[tauri::command]
-pub fn get_compute_info(app: tauri::AppHandle) -> serde_json::Value {
-    crate::init_backends_safe();
+pub async fn get_compute_info(app: tauri::AppHandle) -> serde_json::Value {
     use transcribe_cpp::Backend;
     let s = crate::settings::load(&app);
-    let registered = transcribe_cpp::devices();
+    let registered = crate::enumerate_devices();
     let selected = s.compute_device.clone();
     let device_available = selected
         .as_deref()

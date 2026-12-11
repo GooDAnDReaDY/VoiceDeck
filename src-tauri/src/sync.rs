@@ -328,7 +328,10 @@ fn pull(s: &Settings, code: &str) -> Result<SyncPayload, String> {
         .get(&url)
         .call()
         .map_err(|e| format!("код не найден или relay недоступен: {e}"))?;
-    let raw = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    let raw = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
     let envelope: SyncEnvelope = serde_json::from_str(&raw).map_err(|_| {
         "sync: legacy plaintext payload is not accepted; update both devices".to_string()
     })?;
