@@ -6,6 +6,103 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.3 — 2026-12-11
+
+**English**
+
+### Added
+
+- Any-to-any translation: source and target languages are picked in
+  Input & Output, and every hint mirrors the selected pair instead of
+  the old fixed "Translate → EN" label.
+- Ten more curated cleanup models (19 in total): five 2–5B models and
+  five text-biased models, each with a short description, verified
+  SHA-256 and a pinned revision.
+- Spoken numbers after voice commands: runs of number words become
+  digits ("сто сорок два" → 142, "one hundred twenty three" → 123),
+  while standalone units keep their prose form.
+- Stop word: a configured word is stripped from the end of every
+  transcript before the hook, History and paste.
+- Hold Space during a recording to mute the microphone without
+  stopping the dictation (Windows).
+- Dictation search: a field in the flyout filters saved transcripts
+  with copy and insert actions, and the tray menu opens it directly.
+- A one-shot translate hotkey (Ctrl+Alt+T) and a re-paste hotkey
+  (Ctrl+Alt+V) for the last transcript.
+- Fix last dictation in the tray: the cleanup assistant rewrites the
+  most recent entry, stores the corrected text and copies it.
+- Dictionary export and import: custom words, filler words, dismissed
+  suggestions, snippets and the prompt library travel as one JSON
+  file; imports merge case-insensitively.
+- The flyout shows dictation volume for the last 24 hours.
+- What's New cards: the update notice lists structured release
+  highlights and can be reopened from About.
+- Failed recognition keeps the recording: the entry stays in History
+  tagged as failed and can be transcribed again.
+- The built-in cleanup model warms up while you speak, so cleanup
+  starts right after the key is released.
+- A dedicated "no speech detected" island state replaces the generic
+  error for silent recordings.
+
+### Fixed
+
+- Opening Components no longer hangs or crashes the app: GPU and
+  device enumeration runs on a guarded worker thread with a dedicated
+  stack, and the related commands are async.
+- A corrupted settings file no longer resets every preference: valid
+  keys are salvaged one by one.
+- The README gains a downloads badge, and the package metadata and
+  lockfiles move to 0.2.3.
+
+**Русский**
+
+### Добавлено
+
+- Перевод из любого языка в любой: исходный и целевой языки
+  выбираются в «Вводе и выводе», подсказки показывают выбранную пару
+  вместо прежнего жёсткого «Перевод → EN».
+- Ещё десять курируемых моделей очистки (всего 19): пять моделей
+  2–5B и пять текстовых, у каждой описание, проверенный SHA-256 и
+  закреплённая ревизия.
+- Числа словами после голосовых команд: серии числительных
+  превращаются в цифры («сто сорок два» → 142), одиночные единицы
+  остаются словами.
+- Стоп-слово: заданное слово удаляется с конца расшифровки до
+  внешнего hook, истории и вставки.
+- Удержание Space во время записи выключает микрофон, не прерывая
+  диктовку (Windows).
+- Поиск по диктовкам: поле в пульте фильтрует сохранённые
+  расшифровки с копированием и вставкой, пункт трея открывает его
+  сразу.
+- Хоткей одноразового перевода (Ctrl+Alt+T) и хоткей повторной
+  вставки последней расшифровки (Ctrl+Alt+V).
+- «Исправить последнюю диктовку» в трее: ассистент очистки
+  переписывает последнюю запись, сохраняет исправленный текст и
+  копирует его.
+- Экспорт и импорт словаря: свои слова, слова-паразиты, скрытые
+  подсказки, сниппеты и библиотека промптов в одном JSON-файле;
+  импорт объединяет записи без учёта регистра.
+- Пульт показывает объём диктовки за последние 24 часа.
+- Карточки «Что нового»: уведомление об обновлении показывает
+  структурированные highlights, их можно открыть заново из «О
+  программе».
+- Неудачное распознавание сохраняет запись: элемент остаётся в
+  истории с меткой failed и доступен для повторной транскрипции.
+- Встроенная модель очистки прогревается, пока вы говорите, поэтому
+  очистка стартует сразу после отпускания клавиши.
+- Отдельное состояние острова «Речь не обнаружена» вместо общей
+  ошибки для тихих записей.
+
+### Исправлено
+
+- Открытие «Компонентов» больше не подвешивает и не роняет
+  приложение: перечисление GPU и устройств идёт в защищённом
+  worker-потоке с отдельным стеком, связанные команды асинхронны.
+- Повреждённый settings.json больше не сбрасывает все настройки:
+  корректные ключи спасаются по одному.
+- В README добавлен бейдж загрузок, версия пакета и lockfile
+  обновлены до 0.2.3.
+
 ## 0.2.2 — 2026-12-10
 
 **English**
