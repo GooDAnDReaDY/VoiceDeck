@@ -49,6 +49,8 @@ pub struct Settings {
     pub always_on_microphone: Option<bool>,
     /// Mute the default output while recording from the microphone (#136).
     pub mute_while_recording: Option<bool>,
+    /// Hold Space during a recording to silence the microphone.
+    pub hold_space_mute: Option<bool>,
     /// Pause playing media while recording from the microphone.
     pub pause_media_while_recording: Option<bool>,
     /// Render device for the start/stop cue (None = system default) (#136).
