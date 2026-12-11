@@ -1,6 +1,10 @@
 //! Mute the default output while recording from the microphone (#136).
 //! Returns the previous mute state so the caller can restore it.
 
+// The callers are Windows-only; the macOS/Linux implementations are kept for
+// parity and must not trip -D warnings on Linux CI.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 #[cfg(windows)]
 pub fn set_mute(mute: bool) -> Option<bool> {
     use windows::Win32::Foundation::S_OK;
@@ -95,7 +99,7 @@ pub fn get_volume() -> Option<f32> {
     let pct = text
         .split('%')
         .next()?
-        .rsplit(|c: char| c == ' ' || c == '\t')
+        .rsplit([' ', '\t'])
         .next()?;
     pct.parse::<f32>().ok().map(|v| v / 100.0)
 }
