@@ -959,8 +959,10 @@ pub async fn machine_info() -> MachineInfo {
 #[tauri::command]
 pub fn get_diagnostics(
     app: tauri::AppHandle,
+    window: tauri::Window,
     em: tauri::State<'_, crate::engine_manager::EngineManager>,
-) -> Diagnostics {
+) -> Result<Diagnostics, String> {
+    crate::require_studio(&window)?;
     let (model, worker_alive) = em
         .inner
         .lock()
@@ -969,13 +971,13 @@ pub fn get_diagnostics(
     let dir = crate::logs_dir();
     let tail = read_log_tail(&dir.join("voice.log"), 64 * 1024)
         .unwrap_or_else(|e| format!("diagnostics: {e}"));
-    Diagnostics {
+    Ok(Diagnostics {
         version: app.package_info().version.to_string(),
         logs_dir: dir.to_string_lossy().to_string(),
         log_tail: tail,
         model,
         worker_alive,
-    }
+    })
 }
 
 #[tauri::command]
@@ -1060,7 +1062,8 @@ pub fn postprocess_providers() -> Vec<crate::postprocess::ProviderPreset> {
 #[tauri::command]
 pub fn get_postprocess_prefs(app: tauri::AppHandle) -> PostprocessPrefs {
     let s = crate::settings::load(&app);
-    let has_api_key = crate::secrets::llm_key(&s).is_some();
+    let has_api_key =
+        crate::secrets::llm_key(&s).is_some() || crate::local_llm::live_server().is_some();
     PostprocessPrefs {
         enabled: s.postprocess_enabled.unwrap_or(false),
         provider: s
@@ -1116,7 +1119,8 @@ pub fn set_postprocess_prefs(
         .as_ref()
         .map(|k| !k.trim().is_empty())
         .unwrap_or(false)
-        || crate::secrets::llm_key(&crate::settings::load(&app)).is_some();
+        || crate::secrets::llm_key(&crate::settings::load(&app)).is_some()
+        || crate::local_llm::live_server().is_some();
     if key_present && !url.is_empty() && !crate::postprocess::endpoint_allows_key(&url) {
         return Err(
             "API keys require HTTPS or a loopback endpoint; use https:// for remote providers"

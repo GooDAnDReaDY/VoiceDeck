@@ -1,0 +1,197 @@
+import type { Page } from "@playwright/test";
+
+const today = new Date().toISOString().slice(0, 10);
+
+/**
+ * Minimal IPC fixtures: every command the UI fires on mount, with sane
+ * defaults. Unknown commands resolve to null exactly like the runtime
+ * commands that return Option.
+ */
+export const fixtures: Record<string, unknown> = {
+  app_info: { version: "0.2.3" },
+  engine_state: { model_path: null, worker_alive: false },
+  list_mics: [],
+  list_output_devices: [],
+  list_models: [],
+  recommend_models: [],
+  list_runtime_packages: [],
+  list_history: [],
+  get_history_stats: {
+    entries: 42,
+    recordings_bytes: 0,
+    words: 1234,
+    duration_secs: 300,
+    favorites: 3,
+    models: {},
+    daily: [{ date: today, count: 5 }],
+  },
+  search_history: [
+    {
+      id: "e1",
+      created_at: String(Math.floor(Date.now() / 1000)),
+      duration_ms: 1500,
+      text: "hello from mock",
+      translation: null,
+      audio_file: null,
+      favorite: false,
+      tags: [],
+      model: "mock",
+      source: "mic",
+      language: "en",
+    },
+  ],
+  get_hotkey_config: {},
+  get_language_prefs: {
+    dictation_language: "auto",
+    policy: "when_needed",
+    window_secs: 2,
+    spoken_languages: [],
+    chinese_script: "simplified",
+    detector_installed: false,
+  },
+  get_audio_prefs: {
+    mic_device: null,
+    mic_priority: [],
+    channel: null,
+    source: "mic",
+    input_gain: 1,
+    vad_sensitivity: "normal",
+    audio_feedback: false,
+    audio_feedback_volume: 60,
+    audio_feedback_theme: "soft",
+    always_on_microphone: false,
+    mute_while_recording: false,
+    pause_media_while_recording: false,
+    output_device: null,
+    extra_recording_buffer_ms: 0,
+    vad_enabled: true,
+    vad_backend: "auto",
+    model_unload_timeout_secs: 300,
+    overlay_enabled: true,
+    hold_space_mute: true,
+  },
+  get_output_prefs: {
+    paste_method: "clipboard",
+    auto_submit: false,
+    auto_submit_key: "enter",
+    translate_to_english: false,
+    translate_to: "en",
+    translate_from: "auto",
+    translate_style: "neutral",
+    dictation_language: "auto",
+    allow_remote_translate_fallback: false,
+    paste_delay_ms: 0,
+    paste_delay_after_ms: 800,
+    clipboard_handling: "restore",
+    terminal_direct: true,
+    streaming_dictation: false,
+    copy_only: false,
+  },
+  get_writing_prefs: {
+    custom_words: [],
+    remove_fillers: true,
+    stop_word: "",
+    custom_filler_words: [],
+    word_correction_threshold: 0.18,
+    long_form_chunking: true,
+    chunk_overlap_secs: 1,
+    trailing_space: false,
+    auto_route: true,
+    island_position: "bottom",
+    island_margin_px: 52,
+    voice_commands: true,
+    assistant_voice_commands: true,
+    post_transcript_hook: "",
+    post_transcript_hook_timeout_ms: 5000,
+  },
+  get_app_behavior: {
+    show_tray_icon: true,
+    start_hidden: true,
+    log_level: "info",
+    status_file: "auto",
+    experimental_enabled: false,
+    lazy_stream_close: true,
+    stream_preview: false,
+    update_checks_enabled: true,
+    show_whats_new_on_update: false,
+  },
+  get_app_modes: [],
+  get_snippets: [],
+  get_postprocess_prefs: {
+    enabled: false,
+    provider: "voicedeck-local",
+    url: "",
+    model: "",
+    style: "clean",
+    profiles: [],
+    prompts: [],
+    api_key: "",
+    has_api_key: false,
+    fallback_enabled: false,
+    fallback_provider: "openai",
+    fallback_url: "",
+    fallback_model: "",
+    fallback_has_api_key: false,
+  },
+  get_sync_state: { relay: "", code: "", last_sync: "" },
+  get_compute_info: { gpus: [] },
+  get_vocabulary_suggestions: [],
+  get_onboarding_state: {
+    onboarded: true,
+    last_seen_version: "0.2.3",
+    version: "0.2.3",
+    show_whats_new: false,
+  },
+  get_diagnostics: {
+    version: "0.2.3",
+    logs_dir: "/tmp",
+    log_tail: "",
+    model: null,
+    worker_alive: false,
+  },
+  autostart_status: { registered: false, supported: true },
+  get_pending_update: null,
+  get_available_update: null,
+  get_update_silent: false,
+  get_theme: "dark",
+  get_ui_language: "en",
+  get_translation_display: null,
+};
+
+/**
+ * Stub window.__TAURI_INTERNALS__ before the app boots: the webview API
+ * reads the window label from metadata and routes every invoke through
+ * this object, so the whole app runs against fixtures.
+ */
+export async function installTauriMock(page: Page, label: "studio" | "main") {
+  await page.addInitScript(
+    ({ label, fixtures }) => {
+      const calls: { cmd: string; args?: unknown }[] = [];
+      (window as unknown as { __VD_CALLS__: unknown }).__VD_CALLS__ = calls;
+      (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+        metadata: {
+          currentWindow: { label },
+          currentWebview: { label },
+        },
+        transformCallback: () => 1,
+        invoke: (cmd: string, args?: unknown) => {
+          calls.push({ cmd, args });
+          if (cmd === "plugin:event|listen" || cmd === "plugin:event|unlisten") {
+            return Promise.resolve(() => {});
+          }
+          if (cmd in fixtures) {
+            return Promise.resolve(structuredClone(fixtures[cmd as string]));
+          }
+          return Promise.resolve(null);
+        },
+      };
+    },
+    { label, fixtures },
+  );
+}
+
+export function recordedCalls(page: Page) {
+  return page.evaluate(
+    () => (window as unknown as { __VD_CALLS__: { cmd: string; args?: Record<string, unknown> }[] }).__VD_CALLS__,
+  );
+}

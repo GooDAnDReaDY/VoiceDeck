@@ -622,6 +622,7 @@ export function InputOutputTab({
 
           <SettingRow label={t("general.hold_space_mute")} hint={t("general.hint_hold_space")}>
             <Switch
+              label={t("general.hold_space_mute")}
               checked={audio?.hold_space_mute ?? true}
               onToggle={() => saveAudio({ hold_space_mute: !(audio?.hold_space_mute ?? true) })}
             />
