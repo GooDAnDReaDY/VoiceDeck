@@ -856,6 +856,14 @@ pub(crate) fn transcribe_samples(
                 }
             } else if !samples.is_empty() {
                 let source = settings.source.clone().unwrap_or_else(|| "mic".into());
+                // Privacy: skip history for private apps (idea #305).
+                let (fg_exe, _) = crate::app_modes::foreground_app();
+                let fg_lower = fg_exe.to_lowercase();
+                let private_list = settings.private_apps.clone().unwrap_or_default();
+                let skip_history = private_list.iter().any(|p| fg_lower.contains(p.as_str()));
+                if skip_history {
+                    log::info!("history: skipping private app \"{fg_exe}\"");
+                }
                 let (hist_text, translation) = if assistant_applied {
                     (out_text.clone(), None)
                 } else if translate_enabled && final_text != text {
