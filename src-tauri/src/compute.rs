@@ -46,7 +46,7 @@ pub(crate) fn backend_name_for_kind(kind: &str) -> Option<&'static str> {
 
 /// Find the current process's instance of a persisted device key.
 pub(crate) fn resolve_device(key: &str) -> Option<Device> {
-    transcribe_cpp::devices()
+    crate::enumerate_devices()
         .into_iter()
         .find(|device| device_key(device) == key)
 }
