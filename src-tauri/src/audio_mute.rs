@@ -29,6 +29,97 @@ pub fn set_mute(mute: bool) -> Option<bool> {
     }
 }
 
+#[cfg(windows)]
+pub fn get_volume() -> Option<f32> {
+    use windows::Win32::Foundation::S_OK;
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{
+        eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let result = (|| {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+            let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
+            volume.GetMasterVolumeLevelScalar().ok()
+        })();
+        if hr == S_OK {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+#[cfg(windows)]
+pub fn set_volume(level: f32) -> Option<f32> {
+    use windows::Win32::Foundation::S_OK;
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{
+        eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let result = (|| {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+            let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
+            let previous = volume.GetMasterVolumeLevelScalar().ok()?;
+            volume
+                .SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null())
+                .ok()?;
+            Some(previous)
+        })();
+        if hr == S_OK {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn get_volume() -> Option<f32> {
+    let out = std::process::Command::new("pactl")
+        .args(["get-sink-volume", "@DEFAULT_SINK@"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let pct = text
+        .split('%')
+        .next()?
+        .rsplit(|c: char| c == ' ' || c == '\t')
+        .next()?;
+    pct.parse::<f32>().ok().map(|v| v / 100.0)
+}
+
+#[cfg(target_os = "linux")]
+pub fn set_volume(level: f32) -> Option<f32> {
+    let prev = get_volume()?;
+    let pct = (level * 100.0) as u32;
+    std::process::Command::new("pactl")
+        .args(["set-sink-volume", "@DEFAULT_SINK@", &format!("{pct}%")])
+        .output()
+        .ok()?;
+    Some(prev)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn get_volume() -> Option<f32> {
+    None
+}
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn set_volume(_level: f32) -> Option<f32> {
+    None
+}
+
 #[cfg(target_os = "linux")]
 pub fn set_mute(mute: bool) -> Option<bool> {
     let status = std::process::Command::new("pactl")
