@@ -101,7 +101,9 @@ enum HotkeyEvent {
         force: bool,
         translate: bool,
     },
-    Button { pressed: bool },
+    Button {
+        pressed: bool,
+    },
     Cancel,
     Toggle,
     Start,
@@ -219,10 +221,7 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
     }
 
     let translate = cfg.translate.trim();
-    if !translate.is_empty()
-        && translate != cfg.transcribe
-        && translate != post
-    {
+    if !translate.is_empty() && translate != cfg.transcribe && translate != post {
         let tr: Shortcut = translate
             .parse()
             .map_err(|e| format!("invalid translate hotkey '{translate}': {e}"))?;
