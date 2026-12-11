@@ -857,6 +857,20 @@ pub(crate) fn transcribe_samples(
             Ok(text)
         }
         Err(e) => {
+            // Keep the audio: a failed recognition should not lose the
+            // recording. The entry stays in History (empty text) and can
+            // be retried with "transcribe again".
+            if !samples.is_empty() {
+                let source = settings.source.clone().unwrap_or_else(|| "mic".into());
+                match crate::history::record(app, samples, "", None, &source, &path) {
+                    Ok(entry) => {
+                        crate::history::tag_failed(app, &entry.id);
+                        let _ = app.emit("history-updated", ());
+                        log::info!("dictation failed: audio kept for retry ({})", entry.id);
+                    }
+                    Err(rec) => log::warn!("failed dictation: salvage record failed: {rec}"),
+                }
+            }
             let _ = app.emit("transcribe-error", e.clone());
             crate::overlay::set_state(app, "error", None, Some(&e));
             Err(e)

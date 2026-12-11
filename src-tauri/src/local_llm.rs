@@ -772,6 +772,26 @@ pub fn autostart(app: tauri::AppHandle) {
     });
 }
 
+/// Best-effort start of the built-in llama.cpp server while a dictation
+/// is being recorded, so cleanup starts immediately after the release.
+/// The model was explicitly installed and selected by the user, so this
+/// path is not Studio-gated (same policy as autostart).
+pub(crate) fn warm_start(app: &tauri::AppHandle) {
+    let s = crate::settings::load(app);
+    let Some(id) = s.local_llm_model.clone() else {
+        return;
+    };
+    if live_server().is_some() {
+        return;
+    }
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = start_blocking(&app2, &id) {
+            log::debug!("cleanup warmup skipped: {e}");
+        }
+    });
+}
+
 pub fn status(app: &tauri::AppHandle) -> LocalLlmStatus {
     let mgr = app.state::<LocalLlmManager>();
     let root = root().ok();
