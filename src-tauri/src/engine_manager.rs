@@ -366,6 +366,7 @@ pub(crate) fn transcribe_samples(
     mgr: &EngineManager,
     samples: &[f32],
     force_postprocess: bool,
+    force_translate: bool,
 ) -> Result<String, String> {
     let mut path = {
         let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
@@ -593,7 +594,8 @@ pub(crate) fn transcribe_samples(
             );
             // Independent translation stage: a separate lightweight whisper
             // model translates the same audio; the ASR model stays untouched.
-            let translate_enabled = settings.translate_to_english.unwrap_or(false);
+            let translate_enabled =
+                settings.translate_to_english.unwrap_or(false) || force_translate;
             let target = settings.translate_to.clone().unwrap_or_else(|| "en".into());
             let mut final_text = text.clone();
             if translate_enabled {
@@ -1347,6 +1349,7 @@ impl Drop for TranscribeActiveGuard {
 pub(crate) fn transcribe_last_core(
     app: &tauri::AppHandle,
     force_postprocess: bool,
+    force_translate: bool,
 ) -> Result<String, String> {
     let _guard = TranscribeActiveGuard::new();
     let am = app.state::<crate::audio_manager::AudioManager>();
@@ -1356,7 +1359,7 @@ pub(crate) fn transcribe_last_core(
         return Err("captured clip is empty".into());
     }
     log::info!("auto-transcribe: clip of {} samples", clip.len());
-    transcribe_samples(app, &mgr, &clip, force_postprocess)
+    transcribe_samples(app, &mgr, &clip, force_postprocess, force_translate)
 }
 
 /// Kill the current worker so an in-flight request fails immediately.
@@ -1485,7 +1488,7 @@ pub async fn set_model(
 #[tauri::command]
 pub async fn transcribe_last(app: tauri::AppHandle) -> Result<String, String> {
     let app2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || transcribe_last_core(&app2, false))
+    tauri::async_runtime::spawn_blocking(move || transcribe_last_core(&app2, false, false))
         .await
         .map_err(|e| format!("join: {e}"))?
 }
