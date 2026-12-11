@@ -275,6 +275,10 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
           patch.hold_space_mute !== undefined
             ? patch.hold_space_mute
             : audio?.hold_space_mute ?? true,
+        private_apps:
+          patch.private_apps !== undefined
+            ? patch.private_apps
+            : audio?.private_apps ?? [],
         pause_media_while_recording:
           patch.pause_media_while_recording !== undefined
             ? patch.pause_media_while_recording
