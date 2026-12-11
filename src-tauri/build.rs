@@ -48,6 +48,8 @@ const APP_COMMANDS: &[&str] = &[
     "search_history",
     "set_history_tags",
     "export_history",
+    "export_dict_bundle",
+    "import_dict_bundle",
     "get_history_stats",
     "transcribe_file",
     "transcribe_file_bytes",
