@@ -296,6 +296,7 @@
     "hint_autostart": "Adds VoiceDeck to Windows login startup. If Windows removes the registry entry, VoiceDeck restores it on the next launch."
   },
   "models": {
+    "custom_no_sha_warn": "Warning: no SHA-256 checksum — file integrity is not verified during download.",
     "title": "STT Models",
     "sub": "100% local speech recognition via transcribe.cpp · ggml.",
     "cap_translate": "Translate",
@@ -362,6 +363,8 @@
     "play": "Play",
     "pause": "Pause",
     "retry": "Retry",
+    "retry_current": "Current model",
+    "retry_model_hint": "Pick a model for re-transcription — empty uses the current model",
     "retrying": "Retrying…",
     "audio_missing": "Audio file removed",
     "select_hint": "Select a dictation on the left to inspect or play it.",

@@ -14,7 +14,7 @@ export function Switch({
       type="button"
       className={`vd-switch${checked ? " on" : ""}`}
       aria-pressed={checked}
-      aria-label={label}
+      aria-label={label || (checked ? "On" : "Off")}
       onClick={onToggle}
     >
       <span className="knob" />
