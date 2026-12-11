@@ -379,6 +379,12 @@
     "tag_remove": "Remove tag",
     "limit_hint": "Entries and recordings beyond the limit are deleted automatically; favorites are kept. Estimated recordings size: {{size}}."
   },
+  "backup": {
+    "title": "Settings backup",
+    "hint": "Saves every setting to one JSON file (API keys and history are not included) so you can restore it on another PC.",
+    "export": "Export settings",
+    "import": "Import settings"
+  },
   "about": {
     "title": "System & Diagnostics",
     "app_section": "Application",

@@ -259,6 +259,115 @@ fn read_unlocked(app: &tauri::AppHandle) -> Result<Settings, String> {
     }
 }
 
+const BUNDLE_APP: &str = "voicedeck";
+const BUNDLE_VERSION: u64 = 1;
+const BUNDLE_MAX_BYTES: u64 = 1 << 20;
+
+/// Keys whose values are credentials and must never leave the device in a
+/// settings bundle. `hotkey`-style names are intentionally untouched.
+fn bundle_key_is_secret(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    key.ends_with("api_key")
+        || key.ends_with("_token")
+        || key.ends_with("_secret")
+        || key.ends_with("_password")
+        || key.contains("api_key")
+}
+
+fn strip_secret_fields(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.retain(|key, _| !bundle_key_is_secret(key));
+            for nested in map.values_mut() {
+                strip_secret_fields(nested);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                strip_secret_fields(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Write every non-secret setting into a single JSON bundle.
+pub fn export_bundle(settings: &Settings, path: &std::path::Path) -> Result<(), String> {
+    let mut value =
+        serde_json::to_value(settings).map_err(|e| format!("serialize settings: {e}"))?;
+    strip_secret_fields(&mut value);
+    let created_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let bundle = serde_json::json!({
+        "app": BUNDLE_APP,
+        "version": BUNDLE_VERSION,
+        "created_at": created_at,
+        "settings": value,
+    });
+    let json =
+        serde_json::to_string_pretty(&bundle).map_err(|e| format!("serialize bundle: {e}"))?;
+    crate::atomic_file::write_atomic(path, json.as_bytes())
+        .map_err(|e| format!("write bundle: {e}"))
+}
+
+/// Merge a bundle onto the current settings, keeping fields the bundle does
+/// not mention and ignoring credentials, unknown keys and mistyped values.
+pub fn import_bundle(app: &tauri::AppHandle, path: &std::path::Path) -> Result<usize, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("read bundle: {e}"))?;
+    if meta.len() > BUNDLE_MAX_BYTES {
+        return Err("settings bundle is too large".into());
+    }
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("read bundle: {e}"))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|_| "bundle is not valid JSON".to_string())?;
+    if value.get("app").and_then(|v| v.as_str()) != Some(BUNDLE_APP) {
+        return Err("not a VoiceDeck settings bundle".into());
+    }
+    if value.get("version").and_then(|v| v.as_u64()).unwrap_or(0) > BUNDLE_VERSION {
+        return Err("settings bundle was created by a newer VoiceDeck".into());
+    }
+    let Some(serde_json::Value::Object(imported)) = value.get("settings").cloned() else {
+        return Err("settings bundle has no settings object".into());
+    };
+
+    let _guard = SETTINGS_LOCK.lock().map_err(|_| "settings lock poisoned")?;
+    let current = read_unlocked(app)?;
+    let serde_json::Value::Object(mut merged) =
+        serde_json::to_value(&current).map_err(|e| format!("serialize settings: {e}"))?
+    else {
+        return Err("serialize settings: unexpected shape".into());
+    };
+    let mut applied = 0usize;
+    for (key, value) in imported {
+        if bundle_key_is_secret(&key) || !merged.contains_key(&key) {
+            continue;
+        }
+        let previous = merged.get(&key).cloned();
+        merged.insert(key.clone(), value);
+        if serde_json::from_value::<Settings>(serde_json::Value::Object(merged.clone())).is_err() {
+            match previous {
+                Some(prev) => {
+                    merged.insert(key, prev);
+                }
+                None => {
+                    merged.remove(&key);
+                }
+            }
+        } else {
+            applied += 1;
+        }
+    }
+    if applied == 0 {
+        return Err("settings bundle contains no applicable settings".into());
+    }
+    let next: Settings = serde_json::from_value(serde_json::Value::Object(merged))
+        .map_err(|e| format!("apply settings: {e}"))?;
+    write_unlocked(app, &next)?;
+    Ok(applied)
+}
+
 /// Merge keys from a partially valid JSON object onto defaults, keeping
 /// only the keys that still typecheck as part of the whole struct (#267).
 fn salvage_settings(raw: &str) -> Option<Settings> {
@@ -360,6 +469,35 @@ mod tests {
             "USB Mic".into(),
         ]);
         assert_eq!(got, vec!["USB Mic".to_string(), "Headset".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod bundle_tests {
+    use super::*;
+
+    #[test]
+    fn secret_keys_are_detected_but_hotkeys_are_not() {
+        assert!(bundle_key_is_secret("postprocess_api_key"));
+        assert!(bundle_key_is_secret("fallback_api_key"));
+        assert!(bundle_key_is_secret("sync_token"));
+        assert!(!bundle_key_is_secret("hotkey"));
+        assert!(!bundle_key_is_secret("hotkey_transcribe"));
+        assert!(!bundle_key_is_secret("auto_submit_key"));
+    }
+
+    #[test]
+    fn export_redacts_credentials() {
+        let dir = std::env::temp_dir().join(format!("vd-bundle-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("settings.json");
+        let mut settings = Settings::default();
+        settings.postprocess_api_key = Some("sk-test-secret".into());
+        export_bundle(&settings, &path).expect("export");
+        let raw = std::fs::read_to_string(&path).expect("read bundle");
+        assert!(!raw.contains("sk-test-secret"));
+        assert!(raw.contains("\"app\": \"voicedeck\""));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

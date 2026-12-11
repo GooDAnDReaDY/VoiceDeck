@@ -144,6 +144,29 @@ pub fn set_audio_prefs(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn export_settings_bundle(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    path: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let settings = crate::settings::load(&app);
+    crate::settings::export_bundle(&settings, std::path::Path::new(&path))
+}
+
+#[tauri::command]
+pub async fn import_settings_bundle(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    path: String,
+) -> Result<usize, String> {
+    crate::require_studio(&window)?;
+    let applied = crate::settings::import_bundle(&app, std::path::Path::new(&path))?;
+    let _ = app.emit("settings-changed", ());
+    Ok(applied)
+}
+
 #[derive(Serialize, Clone)]
 pub struct AppBehaviorPrefs {
     pub show_tray_icon: bool,
