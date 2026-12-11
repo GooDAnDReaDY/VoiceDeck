@@ -82,6 +82,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
+      - name: Command permission guard
+        run: python3 scripts/check-command-permissions.py
       - name: Tauri Linux dependencies
         run: |
           sudo apt-get update
@@ -94,6 +96,8 @@ jobs:
         run: cargo check --locked --manifest-path src-tauri/Cargo.toml --lib
       - name: Core DSP tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p vd-core
+      - name: Main crate tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p voicedeck --lib
       - name: Check translation worker
         run: cargo check --locked --manifest-path src-tauri/translate-worker/Cargo.toml
 
@@ -144,6 +148,11 @@ jobs:
           makensis -V2 -DVERSION=0.0.0-ci \
             -DBINARY=/tmp/vd-ci/voicedeck.exe \
             -DDLL_DIR=/tmp/vd-ci/dll voicedeck.nsi
+      - name: Installer smoke (build, install and uninstall under Wine)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wine64
+          bash scripts/ci-nsis-smoke.sh
 
   rustfmt:
     runs-on: ubuntu-latest

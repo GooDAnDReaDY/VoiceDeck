@@ -410,6 +410,24 @@
     "minutes": "分钟",
     "favorites": "收藏"
   },
+  "whatsnew": {
+    "title": "新功能",
+    "body": "",
+    "highlights": [
+      {
+        "title": "组件页恢复稳定",
+        "desc": "GPU 枚举在独立的大栈线程中运行：打开组件页不再卡死或崩溃。"
+      },
+      {
+        "title": "翻译到任意语言",
+        "desc": "显式的源语言-目标语言组合，俄语现在也可以作为目标。OPUS-MT / M2M100 / NLLB 会为你的语言组合选择最佳本地模型。"
+      },
+      {
+        "title": "19 个本地润色模型",
+        "desc": "新增十个助手模型，从最轻量的 2B 到 5B 以下最佳的文本表现，并附带硬件适配建议。"
+      }
+    ]
+  },
   "assistant": {
     "title": "助手",
     "letter": "写成信件",
@@ -481,6 +499,7 @@
     "close": "关闭"
   },
   "local_llm": {
+    "heavyRam": "需要较多内存",
     "title": "本地助手",
     "sub": "无需 Ollama 或外部服务器的本地 LLM。",
     "runtime_installed": "运行时已安装",

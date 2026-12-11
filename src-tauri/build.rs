@@ -12,6 +12,8 @@ const APP_COMMANDS: &[&str] = &[
     "get_hotkey_config",
     "set_hotkey_config",
     "list_models",
+    "machine_info",
+    "recommend_models",
     "download_model",
     "cancel_download",
     "delete_model",
