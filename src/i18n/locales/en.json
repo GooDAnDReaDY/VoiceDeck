@@ -407,7 +407,21 @@
   },
   "whatsnew": {
     "title": "What's new",
-    "body": "New Dual-Surface interface: quick tray flyout, full Studio workspace with Master-Detail history player, Dark/Light themes, LLM post-processing and any-language translation."
+    "body": "",
+    "highlights": [
+      {
+        "title": "Components is stable again",
+        "desc": "GPU discovery runs on a dedicated big-stack thread: opening Components no longer hangs or crashes."
+      },
+      {
+        "title": "Translate into any language",
+        "desc": "One explicit source to target pair, with Russian now selectable as a target. OPUS-MT / M2M100 / NLLB pick the best local model for your pair."
+      },
+      {
+        "title": "19 local cleanup models",
+        "desc": "Ten new assistant models, including text-tuned options from the lightest 2B edits to the best writer feel below 5B, with hardware-aware recommendations."
+      }
+    ]
   },
   "stats": {
     "title": "Statistics",
