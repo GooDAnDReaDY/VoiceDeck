@@ -59,6 +59,8 @@ pub struct Settings {
     pub output_device: Option<String>,
     /// Extra audio captured after stop, ms (#136).
     pub extra_recording_buffer_ms: Option<u32>,
+    /// Auto-stop a recording after this much silence, ms (0 = off).
+    pub auto_stop_silence_ms: Option<u32>,
     /// Enable VAD segmentation/level detection (#136).
     pub vad_enabled: Option<bool>,
     /// VAD backend: "auto" | "silero" | "energy" (#136).

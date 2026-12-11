@@ -77,6 +77,7 @@ export interface AudioPrefs {
   pause_media_while_recording: boolean;
   output_device: string | null;
   extra_recording_buffer_ms: number;
+  auto_stop_silence_ms: number;
   vad_enabled: boolean;
   vad_backend: string;
   model_unload_timeout_secs: number;

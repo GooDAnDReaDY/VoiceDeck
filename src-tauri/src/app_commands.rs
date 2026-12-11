@@ -75,6 +75,7 @@ pub fn set_audio_prefs(
     pause_media_while_recording: Option<bool>,
     output_device: Option<String>,
     extra_recording_buffer_ms: Option<u32>,
+    auto_stop_silence_ms: Option<u32>,
     vad_enabled: Option<bool>,
     vad_backend: Option<String>,
     model_unload_timeout_secs: Option<u64>,
@@ -122,6 +123,9 @@ pub fn set_audio_prefs(
         s.output_device = output_device.filter(|v| !v.trim().is_empty());
         if let Some(v) = extra_recording_buffer_ms {
             s.extra_recording_buffer_ms = Some(v.min(2000));
+        }
+        if let Some(v) = auto_stop_silence_ms {
+            s.auto_stop_silence_ms = Some(v.min(30_000));
         }
         if let Some(v) = vad_enabled {
             s.vad_enabled = Some(v);

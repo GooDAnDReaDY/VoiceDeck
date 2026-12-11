@@ -847,6 +847,23 @@ export function InputOutputTab({
           />
         </SettingRow>
 
+        <SettingRow
+          label={t("general.auto_stop_silence")}
+          hint={t("general.hint_auto_stop_silence")}
+        >
+          <input
+            type="number"
+            min={0}
+            max={30}
+            step={1}
+            className="vd-input mono w-24 text-right"
+            value={Math.round((audio?.auto_stop_silence_ms ?? 5000) / 1000)}
+            onChange={(e) =>
+              saveAudio({ auto_stop_silence_ms: clampNumber(e.target.value, 0, 30, 5) * 1000 })
+            }
+          />
+        </SettingRow>
+
         <SettingRow label={t("general.model_unload")} hint={t("general.hint_model_unload")}>
           <input
             type="number"
