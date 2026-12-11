@@ -1514,7 +1514,7 @@ pub async fn assistant_insert(app: tauri::AppHandle, text: String) -> Result<(),
             let _ = w.hide();
         }
         std::thread::sleep(std::time::Duration::from_millis(150));
-        crate::paste::paste_transcript(&app, &text);
+        crate::paste::paste_transcript(&app, &text, 0);
     })
     .await
     .map_err(|e| format!("join: {e}"))?;

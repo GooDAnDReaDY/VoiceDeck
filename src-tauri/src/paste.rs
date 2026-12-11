@@ -23,6 +23,10 @@ pub(crate) fn restore_clipboard_for(handling: &str) -> bool {
 /// Typing paths must not inject control characters: a newline presses Enter
 /// in terminals and chat apps, ESC hijacks shells. Windows and Linux typing
 /// sinks share this normalization.
+/// A paste was aborted because the foreground window changed between the
+/// recording start and the injection moment.
+pub(crate) const WINDOW_CHANGED: &str = "target window changed";
+
 pub(crate) fn flatten_control_chars(text: &str) -> String {
     text.chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
@@ -95,7 +99,13 @@ mod imp {
             // boundary, so opening the process proves nothing. Opening the
             // process token fails for elevated processes: that is the signal.
             let mut token = HANDLE::default();
-            let elevated = OpenProcessToken(handle, TOKEN_QUERY, &mut token).is_err();
+            let elevated = match OpenProcessToken(handle, TOKEN_QUERY, &mut token) {
+                Err(_) => true,
+                Ok(()) => {
+                    let _ = windows::Win32::Foundation::CloseHandle(token);
+                    false
+                }
+            };
             let _ = windows::Win32::Foundation::CloseHandle(handle);
             elevated
         }
@@ -160,11 +170,13 @@ mod imp {
             }
             let ptr = GlobalLock(h) as *mut u8;
             if ptr.is_null() {
+                let _ = windows::Win32::Foundation::GlobalFree(Some(h));
                 return false;
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
             let _ = GlobalUnlock(h);
             if SetClipboardData(fmt, Some(HANDLE(h.0))).is_err() {
+                let _ = windows::Win32::Foundation::GlobalFree(Some(h));
                 return false;
             }
             // Ownership transferred to the clipboard.
@@ -235,7 +247,14 @@ mod imp {
             key_input(VK_CONTROL, true),
         ];
         let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
-        sent as usize == inputs.len()
+        if sent as usize != inputs.len() {
+            // A partial injection must still release Ctrl, otherwise the
+            // modifier stays stuck for the target application.
+            let release = [key_input(VK_CONTROL, true)];
+            unsafe { SendInput(&release, std::mem::size_of::<INPUT>() as i32) };
+            return false;
+        }
+        true
     }
 
     /// Handy's send_return_key: Enter or Ctrl+Enter.
@@ -677,6 +696,7 @@ mod imp {
         submit: Option<&str>,
         paste_delay_ms: u64,
         restore: bool,
+        expected_window: isize,
     ) -> Result<(), String> {
         let tx = Arc::new(ReliableTx {
             state: Mutex::new(TxState::new()),
@@ -701,6 +721,12 @@ mod imp {
         if let Ok(mut st) = tx.state.lock() {
             st.injected_at = Some(Instant::now());
         }
+        if expected_window != 0 && super::foreground_window() != expected_window {
+            if let Ok(mut st) = tx.state.lock() {
+                st.injection_failed = true;
+            }
+            return Err(super::WINDOW_CHANGED.into());
+        }
         if !send_ctrl_v() {
             if let Ok(mut st) = tx.state.lock() {
                 st.injection_failed = true;
@@ -718,6 +744,7 @@ mod imp {
         paste_delay_after_ms: u64,
         restore_clipboard: bool,
         terminal_direct: bool,
+        expected_window: isize,
     ) -> Result<(), String> {
         if text.trim().is_empty() {
             return Err("nothing to paste".into());
@@ -727,6 +754,12 @@ mod imp {
         }
         if foreground_elevated() {
             return Err("Целевое окно запущено от администратора: вставка недоступна".into());
+        }
+        // The hotkey captured the insertion target when recording started;
+        // re-verify before any injection so a window switch during
+        // transcription cannot redirect the text.
+        if expected_window != 0 && super::foreground_window() != expected_window {
+            return Err(super::WINDOW_CHANGED.into());
         }
         let typed = flatten_control_chars(text);
         if method == "direct" {
@@ -739,31 +772,34 @@ mod imp {
         }
         // Terminals reject or mangle synthetic clipboard paste in some hosts;
         // typing is the reliable path there.
-        if method != "direct" && terminal_direct {
-            let (exe, _) = crate::app_modes::foreground_app();
-            let exe = exe.to_lowercase();
-            let is_terminal = [
-                "windowsterminal",
-                "windows terminal",
-                "conhost",
-                "cmd.exe",
-                "powershell",
-                "pwsh",
-                "openconsole",
-                "mintty",
-                "alacritty",
-                "wezterm",
-            ]
-            .iter()
-            .any(|n| exe.contains(n));
-            if is_terminal {
-                type_unicode(&typed, 2);
-                if let Some(key) = submit {
-                    std::thread::sleep(Duration::from_millis(50));
-                    send_submit(key);
-                }
-                return Ok(());
+        let (fg_exe, _) = crate::app_modes::foreground_app();
+        let fg_exe = fg_exe.to_lowercase();
+        let is_terminal = [
+            "windowsterminal",
+            "windows terminal",
+            "conhost",
+            "cmd.exe",
+            "powershell",
+            "pwsh",
+            "openconsole",
+            "mintty",
+            "alacritty",
+            "wezterm",
+            "kitty",
+            "foot",
+            "konsole",
+            "tabby",
+            "ghostty",
+        ]
+        .iter()
+        .any(|n| fg_exe.contains(n));
+        if method != "direct" && terminal_direct && is_terminal {
+            type_unicode(&typed, 2);
+            if let Some(key) = submit {
+                std::thread::sleep(Duration::from_millis(50));
+                send_submit(key);
             }
+            return Ok(());
         }
         // Restore mode: a non-text clipboard (images, files) cannot be
         // snapshotted, so typing keeps it intact. Leave mode may replace it.
@@ -774,9 +810,21 @@ mod imp {
         // Reliable path: delayed rendering + read receipt; auto-submit waits
         // until the target actually reads the transcript. The clipboard must
         // never carry control characters (hook output is untrusted text).
-        let clip = sanitize_clipboard_text(text);
-        match paste_via_clipboard_reliable(&clip, submit, paste_delay_ms, restore_clipboard) {
+        let clip = if is_terminal {
+            // A terminal executes every pasted line: never carry newlines.
+            sanitize_clipboard_text(&flatten_control_chars(text))
+        } else {
+            sanitize_clipboard_text(text)
+        };
+        match paste_via_clipboard_reliable(
+            &clip,
+            submit,
+            paste_delay_ms,
+            restore_clipboard,
+            expected_window,
+        ) {
             Ok(()) => return Ok(()),
+            Err(e) if e == super::WINDOW_CHANGED => return Err(e),
             Err(e) => log::warn!("paste: reliable path failed ({e}); falling back"),
         }
         let saved = if restore_clipboard {
@@ -791,6 +839,14 @@ mod imp {
         let our_seq = unsafe { GetClipboardSequenceNumber() };
         let delay = paste_delay_ms.max(60);
         std::thread::sleep(Duration::from_millis(delay));
+        if expected_window != 0 && super::foreground_window() != expected_window {
+            if restore_clipboard {
+                if let Some(prev) = saved {
+                    let _ = clipboard_set_private_text(&prev);
+                }
+            }
+            return Err(super::WINDOW_CHANGED.into());
+        }
         let _ = send_ctrl_v();
         // Give slow apps (browsers, Electron) time to consume the paste,
         // then restore only if nobody else touched the clipboard since.
@@ -1133,7 +1189,11 @@ mod linux_imp {
         paste_delay_after_ms: u64,
         restore_clipboard: bool,
         terminal_direct: bool,
+        expected_window: isize,
     ) -> Result<(), String> {
+        if expected_window != 0 && super::foreground_window() != expected_window {
+            return Err(super::WINDOW_CHANGED.into());
+        }
         if method == "none" {
             return Ok(());
         }
@@ -1247,6 +1307,7 @@ pub(crate) fn type_stream_text(_text: &str) -> (TypeOutcome, usize) {
 }
 
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 pub fn paste_text(
     text: &str,
     method: &str,
@@ -1255,6 +1316,7 @@ pub fn paste_text(
     paste_delay_after_ms: u64,
     restore_clipboard: bool,
     terminal_direct: bool,
+    expected_window: isize,
 ) -> Result<(), String> {
     imp::paste_text(
         text,
@@ -1264,10 +1326,12 @@ pub fn paste_text(
         paste_delay_after_ms,
         restore_clipboard,
         terminal_direct,
+        expected_window,
     )
 }
 
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 pub fn paste_text(
     text: &str,
     method: &str,
@@ -1276,6 +1340,7 @@ pub fn paste_text(
     paste_delay_after_ms: u64,
     restore_clipboard: bool,
     terminal_direct: bool,
+    expected_window: isize,
 ) -> Result<(), String> {
     linux_imp::paste_text(
         text,
@@ -1285,6 +1350,7 @@ pub fn paste_text(
         paste_delay_after_ms,
         restore_clipboard,
         terminal_direct,
+        expected_window,
     )
 }
 
@@ -1297,6 +1363,7 @@ pub fn paste_text(
     _paste_delay_after_ms: u64,
     _restore_clipboard: bool,
     _terminal_direct: bool,
+    _expected_window: isize,
 ) -> Result<(), String> {
     Err("paste is not implemented on this platform".into())
 }
@@ -1318,7 +1385,7 @@ pub fn copy_to_clipboard(_text: &str) -> Result<(), String> {
 }
 
 /// Paste the finished transcript according to the persisted output prefs.
-pub fn paste_transcript(app: &tauri::AppHandle, text: &str) {
+pub fn paste_transcript(app: &tauri::AppHandle, text: &str, expected_window: isize) -> bool {
     use tauri::Emitter;
     let mut settings = crate::settings::load(app);
     crate::app_modes::apply_overrides(app, &mut settings);
@@ -1349,14 +1416,29 @@ pub fn paste_transcript(app: &tauri::AppHandle, text: &str) {
         delay_after,
         restore_clipboard,
         terminal_direct,
+        expected_window,
     ) {
         Ok(()) => {
             log::info!("paste: ok via {method}");
             let _ = app.emit("paste-done", ());
+            true
+        }
+        Err(e) if e == WINDOW_CHANGED => {
+            log::warn!("paste: target window changed; the transcript goes to the clipboard");
+            let _ = copy_to_clipboard(text);
+            crate::overlay::set_state(
+                app,
+                "error",
+                None,
+                Some("Окно изменилось — текст в буфере обмена"),
+            );
+            let _ = app.emit("paste-error", "Окно изменилось — текст в буфере обмена");
+            false
         }
         Err(e) => {
             log::error!("paste failed: {e}");
             let _ = app.emit("paste-error", e);
+            false
         }
     }
 }
