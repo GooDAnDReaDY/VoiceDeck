@@ -304,6 +304,22 @@ pub(crate) fn live_server() -> Option<(String, String)> {
     LIVE_SERVER.lock().ok().and_then(|g| g.clone())
 }
 
+/// Start the built-in cleanup server on demand (tray actions). Returns
+/// Ok when the configured provider does not use the local server.
+pub(crate) fn ensure_started(app: &tauri::AppHandle) -> Result<(), String> {
+    if live_server().is_some() {
+        return Ok(());
+    }
+    let s = crate::settings::load(app);
+    if s.postprocess_provider.as_deref() != Some("voicedeck-local") {
+        return Ok(());
+    }
+    let Some(id) = s.local_llm_model.clone() else {
+        return Err("Локальная модель очистки не выбрана в Студии".into());
+    };
+    start_blocking(app, &id).map(|_| ())
+}
+
 #[derive(Default)]
 pub struct LocalLlmManager {
     child: Mutex<Option<LlmChild>>,
@@ -768,6 +784,26 @@ pub fn autostart(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         if let Err(e) = start_blocking(&app, &id) {
             log::warn!("local llm autostart failed: {e}");
+        }
+    });
+}
+
+/// Best-effort start of the built-in llama.cpp server while a dictation
+/// is being recorded, so cleanup starts immediately after the release.
+/// The model was explicitly installed and selected by the user, so this
+/// path is not Studio-gated (same policy as autostart).
+pub(crate) fn warm_start(app: &tauri::AppHandle) {
+    let s = crate::settings::load(app);
+    let Some(id) = s.local_llm_model.clone() else {
+        return;
+    };
+    if live_server().is_some() {
+        return;
+    }
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = start_blocking(&app2, &id) {
+            log::debug!("cleanup warmup skipped: {e}");
         }
     });
 }

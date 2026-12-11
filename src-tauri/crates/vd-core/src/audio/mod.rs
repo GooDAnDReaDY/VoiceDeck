@@ -92,6 +92,8 @@ pub struct AudioPipeline {
     last_level: LevelFrame,
     recording: bool,
     gain: f32,
+    /// Hold-Space mute: input is zeroed while set.
+    muted: bool,
 }
 
 impl AudioPipeline {
@@ -117,6 +119,7 @@ impl AudioPipeline {
             selection: cfg.channel,
             last_level: LevelFrame::default(),
             recording: false,
+            muted: false,
             gain: if cfg.input_gain.is_finite() {
                 cfg.input_gain.clamp(0.1, 8.0)
             } else {
@@ -145,6 +148,15 @@ impl AudioPipeline {
 
     pub fn is_recording(&self) -> bool {
         self.recording
+    }
+
+    /// Silence the captured signal without ending the session.
+    pub fn set_muted(&mut self, on: bool) {
+        self.muted = on;
+    }
+
+    pub fn is_muted(&self) -> bool {
+        self.muted
     }
 
     /// Push one interleaved device callback payload (f32 samples).
@@ -192,6 +204,9 @@ impl AudioPipeline {
             for s in &mut self.mono {
                 *s = (*s * self.gain).clamp(-1.0, 1.0);
             }
+        }
+        if self.muted {
+            self.mono.fill(0.0);
         }
         self.pending.clear();
         self.resampler.process(&self.mono, &mut self.pending);
@@ -245,6 +260,21 @@ impl AudioPipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn muted_pipeline_stores_silence() {
+        let cfg = CaptureConfig::default();
+        let mut p = AudioPipeline::new(&cfg, 48_000, 1);
+        p.set_recording(true);
+        p.set_muted(true);
+        let mono = tone(440.0, 48_000, 0.2, 0.9);
+        for chunk in mono.chunks(480) {
+            p.push_interleaved(chunk);
+        }
+        let stored = p.take_store().drain();
+        assert!(!stored.is_empty());
+        assert!(stored.iter().all(|s| *s == 0.0));
+    }
 
     fn tone(freq: f32, rate: u32, secs: f32, amp: f32) -> Vec<f32> {
         let n = (rate as f32 * secs) as usize;

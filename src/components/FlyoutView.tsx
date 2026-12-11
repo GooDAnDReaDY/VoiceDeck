@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Settings2, Upload, ArrowRight, Copy, Check, Download } from "lucide-react";
@@ -59,6 +59,22 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
     invoke("assistant_insert", { text }).catch(() => {});
   };
 
+  // Dictation volume over the last 24 hours, derived from the loaded
+  // history slice - no extra backend call.
+  const dayStats = useMemo(() => {
+    const since = Math.floor(Date.now() / 1000) - 86_400;
+    let count = 0;
+    let ms = 0;
+    for (const e of history) {
+      const ts = Number(e.created_at);
+      if (Number.isFinite(ts) && ts >= since) {
+        count += 1;
+        ms += e.duration_ms;
+      }
+    }
+    return { count, minutes: Math.round(ms / 60_000) };
+  }, [history]);
+
   const runAssistant = (action: string, variant = 0) => {
     if (!transcript || assistantBusy) return;
     setAssistantBusy(action);
@@ -115,6 +131,11 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
         </div>
         <StatusPill phase={phase} recording={recording} busy={transcribing || fileBusy} />
       </header>
+      {dayStats.count > 0 && (
+        <div className="px-4 pb-1.5 text-[10px] mono" style={{ color: "var(--vd-muted)" }}>
+          {t("flyout.day_stats", { count: dayStats.count, minutes: dayStats.minutes })}
+        </div>
+      )}
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
