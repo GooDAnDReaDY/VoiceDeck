@@ -1062,14 +1062,10 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                     speech_seen = true;
                     silent_since = None;
                 } else if level.rms < 0.0025 {
-                    let started = *silent_since
-                        .get_or_insert_with(std::time::Instant::now);
+                    let started = *silent_since.get_or_insert_with(std::time::Instant::now);
                     if speech_seen && started.elapsed().as_millis() as u32 >= auto_stop_ms {
                         auto_stop_done = true;
-                        log::info!(
-                            "capture: auto-stop after {} ms of silence",
-                            auto_stop_ms
-                        );
+                        log::info!("capture: auto-stop after {} ms of silence", auto_stop_ms);
                         let handled = crate::hotkey_manager::finish_from_limit(&app);
                         if !handled {
                             let am = app.state::<AudioManager>();
