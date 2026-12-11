@@ -73,6 +73,7 @@ export interface AudioPrefs {
   always_on_microphone: boolean;
   mute_while_recording: boolean;
   hold_space_mute: boolean;
+  private_apps: string[];
   pause_media_while_recording: boolean;
   output_device: string | null;
   extra_recording_buffer_ms: number;

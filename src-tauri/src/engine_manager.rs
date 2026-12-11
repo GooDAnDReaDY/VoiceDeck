@@ -863,7 +863,10 @@ pub(crate) fn transcribe_samples(
                 } else {
                     (out_text.clone(), None)
                 };
-                if let Err(e) = crate::history::record(
+                if skip_history {
+                    // Skip recording entirely: no entry, no audio file.
+                    log::info!("history: private app, not recorded");
+                } else if let Err(e) = crate::history::record(
                     app,
                     samples,
                     &hist_text,

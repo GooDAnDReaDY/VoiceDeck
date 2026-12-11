@@ -49,6 +49,13 @@ pub struct Settings {
     pub always_on_microphone: Option<bool>,
     /// Mute the default output while recording from the microphone (#136).
     pub mute_while_recording: Option<bool>,
+    /// App names (exe fragments) whose dictations are inserted but NOT
+    /// saved to history (idea #305: privacy by default).
+    pub private_apps: Option<Vec<String>>,
+    /// App names excluded from the private filter (allowlist).
+    pub history_excluded_apps: Option<Vec<String>>,
+    /// App names that always skip recording (audit #305).
+    pub always_private_apps: Option<Vec<String>>,
     /// Hold Space during a recording to silence the microphone.
     pub hold_space_mute: Option<bool>,
     /// Pause playing media while recording from the microphone.
