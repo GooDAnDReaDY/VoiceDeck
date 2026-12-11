@@ -1139,6 +1139,8 @@ pub fn run() {
             app_commands::clear_llm_key,
             app_commands::get_writing_prefs,
             app_commands::set_writing_prefs,
+            app_commands::export_dict_bundle,
+            app_commands::import_dict_bundle,
             app_commands::get_language_prefs,
             app_commands::set_language_prefs,
             local_llm::list_local_llm,
