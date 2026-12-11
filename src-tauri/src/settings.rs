@@ -329,8 +329,8 @@ pub fn import_bundle(app: &tauri::AppHandle, path: &std::path::Path) -> Result<u
 
     let _guard = SETTINGS_LOCK.lock().map_err(|_| "settings lock poisoned")?;
     let current = read_unlocked(app)?;
-    let serde_json::Value::Object(mut merged) = serde_json::to_value(&current)
-        .map_err(|e| format!("serialize settings: {e}"))?
+    let serde_json::Value::Object(mut merged) =
+        serde_json::to_value(&current).map_err(|e| format!("serialize settings: {e}"))?
     else {
         return Err("serialize settings: unexpected shape".into());
     };
