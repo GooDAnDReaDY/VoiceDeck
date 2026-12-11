@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
 import type {
   AppBehaviorPrefs,
@@ -460,6 +460,34 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
       .catch(() => {});
   }, [autostart]);
 
+  const exportSettings = useCallback(async () => {
+    try {
+      const path = await save({
+        defaultPath: "voicedeck-settings.json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (typeof path !== "string") return;
+      await invoke("export_settings_bundle", { path });
+      setError("");
+    } catch (err) {
+      setError(String(err));
+    }
+  }, []);
+
+  const importSettings = useCallback(async () => {
+    try {
+      const path = await open({
+        multiple: false,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (typeof path !== "string") return;
+      await invoke<number>("import_settings_bundle", { path });
+      refreshSettings();
+    } catch (err) {
+      setError(String(err));
+    }
+  }, [refreshSettings]);
+
   const pickAudioFile = useCallback(async () => {
     try {
       const path = await open({
@@ -566,5 +594,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
     updateError,
     installAvailableUpdate,
     pickAudioFile,
+    exportSettings,
+    importSettings,
   };
 }
