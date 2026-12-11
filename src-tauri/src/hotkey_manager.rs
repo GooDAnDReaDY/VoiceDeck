@@ -47,6 +47,9 @@ pub struct HotkeyConfig {
     /// Command Mode: dictate a short app action instead of text.
     #[serde(default = "default_command")]
     pub command: String,
+    /// Open the flyout focused on dictation search.
+    #[serde(default = "default_search")]
+    pub search: String,
 }
 
 fn default_mouse_button() -> String {
@@ -65,6 +68,10 @@ fn default_command() -> String {
     "ctrl+alt+c".into()
 }
 
+fn default_search() -> String {
+    "ctrl+alt+s".into()
+}
+
 fn default_paste_last() -> String {
     "ctrl+alt+v".into()
 }
@@ -80,6 +87,7 @@ impl Default for HotkeyConfig {
             postprocess: default_postprocess(),
             translate: default_translate(),
             command: default_command(),
+            search: default_search(),
             paste_last: default_paste_last(),
         }
     }
@@ -292,6 +300,28 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
                         Some(0),
                         Some("Нет недавних диктовок"),
                     ),
+                }
+            })
+            .map_err(|e| e.to_string())?;
+    }
+
+    // Search dictations: open the flyout with the search field focused.
+    let search = cfg.search.trim();
+    if !search.is_empty()
+        && search != cfg.transcribe
+        && search != post
+        && search != cfg.translate
+        && search != cfg.command
+        && search != cfg.paste_last
+    {
+        let se: Shortcut = search
+            .parse()
+            .map_err(|e| format!("invalid search hotkey '{search}': {e}"))?;
+        app.global_shortcut()
+            .on_shortcut(se, |app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    crate::tray::show_main(app);
+                    let _ = app.emit("open-search", ());
                 }
             })
             .map_err(|e| e.to_string())?;

@@ -25,6 +25,7 @@ export interface HotkeyConfig {
   translate?: string;
   paste_last?: string;
   command?: string;
+  search?: string;
 }
 
 export interface Capabilities {

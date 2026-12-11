@@ -38,7 +38,7 @@ export function InputOutputTab({
 }) {
   const { t, hotkey, saveHotkey, mics, audio, saveAudio, output, saveOutput, writing, saveWriting } = deck;
   const [capturing, setCapturing] = useState<
-    null | "transcribe" | "postprocess" | "paste_last" | "translate" | "command"
+    null | "transcribe" | "postprocess" | "paste_last" | "translate" | "command" | "search"
   >(null);
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
   const [detectorBusy, setDetectorBusy] = useState(false);
@@ -143,6 +143,8 @@ export function InputOutputTab({
         saveHotkey({ ...hotkey, translate: combo });
       } else if (target === "command") {
         saveHotkey({ ...hotkey, command: combo });
+      } else if (target === "search") {
+        saveHotkey({ ...hotkey, search: combo });
       } else {
         saveHotkey({ ...hotkey, transcribe: combo });
       }
@@ -262,6 +264,23 @@ export function InputOutputTab({
               {capturing === "command"
                 ? t("general.press_keys")
                 : hotkey?.command || "—"}
+            </button>
+          </SettingRow>
+
+          <SettingRow label={t("general.search_hotkey")} hint={t("general.hint_search_hotkey")}>
+            <button
+              type="button"
+              onClick={() => setCapturing("search")}
+              className="vd-btn mono font-semibold min-w-[118px] justify-center"
+              style={
+                capturing === "search"
+                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
+                  : undefined
+              }
+            >
+              {capturing === "search"
+                ? t("general.press_keys")
+                : hotkey?.search || "—"}
             </button>
           </SettingRow>
 
