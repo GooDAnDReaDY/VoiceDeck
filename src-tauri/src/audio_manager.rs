@@ -28,14 +28,12 @@ pub(crate) static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// from settings so the hook never reads the settings file.
 pub(crate) static HOLD_SPACE_MUTE: AtomicBool = AtomicBool::new(true);
 
-#[cfg(windows)]
 pub(crate) fn capture_active() -> bool {
     CAPTURE_ACTIVE.load(Ordering::Relaxed)
 }
 
 /// Silence the capture input without stopping the session (hold-Space
 /// mute). Called from the keyboard-hook worker, never from the hook.
-#[cfg(windows)]
 pub(crate) fn set_capture_muted(app: &AppHandle, muted: bool) {
     let Some(am) = app.try_state::<AudioManager>() else {
         return;
@@ -928,6 +926,31 @@ pub(crate) fn drain_stream(manager: &AudioManager) -> Result<(Vec<f32>, bool), S
         result
     };
     Ok((samples, silero_speech.unwrap_or(energy_speech)))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn toggle_capture_pause(app: tauri::AppHandle, window: tauri::Window) -> Result<bool, String> {
+    crate::require_studio(&window)?;
+    let am = app.state::<AudioManager>();
+    if !am.inner.lock().map(|i| i.recording).unwrap_or(false) {
+        return Err("no active recording".into());
+    }
+    let new_state = !is_capture_paused(&am);
+    set_capture_muted(&app, new_state);
+    let msg = if new_state { "Paused" } else { "Recording" };
+    crate::overlay::set_state(&app, "recording", None, Some(msg));
+    log::info!("capture pause: {new_state}");
+    Ok(new_state)
+}
+
+pub(crate) fn is_capture_paused(manager: &AudioManager) -> bool {
+    manager
+        .inner
+        .lock()
+        .ok()
+        .and_then(|inner| inner.pipeline.clone())
+        .and_then(|p| p.lock().ok().map(|pl| pl.is_muted()))
+        .unwrap_or(false)
 }
 
 #[tauri::command]
