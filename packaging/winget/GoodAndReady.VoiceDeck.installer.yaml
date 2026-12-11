@@ -1,5 +1,5 @@
 PackageIdentifier: GoodAndReady.VoiceDeck
-PackageVersion: 0.1.113
+PackageVersion: 0.2.3
 InstallerType: nullsoft
 Scope: user
 InstallModes:
@@ -10,7 +10,7 @@ InstallerSwitches:
   SilentWithProgress: /S
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/goodandready/voicedeck/releases/download/v0.1.113/VoiceDeck_0.1.113_x64-setup.exe
+    InstallerUrl: https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v0.2.3/VoiceDeck_0.2.3_x64-setup.exe
     InstallerSha256: 4a8fbde93356b6c2ab5322d899d84d39c8fb419a7c2e5fe9f4d707f05e75b994
     InstallerLocale: en-US
 ManifestType: installer

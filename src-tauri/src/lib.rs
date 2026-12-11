@@ -18,6 +18,7 @@ mod autostart;
 mod chunking;
 mod command_mode;
 mod compute;
+mod doctor;
 mod engine_manager;
 mod file_transcribe;
 mod history;
@@ -917,6 +918,10 @@ pub fn run() {
     }
     if argv.iter().any(|a| a == "--version" || a == "-V") {
         println!("VoiceDeck {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if argv.iter().any(|a| a == "--doctor") {
+        crate::doctor::run();
         return;
     }
     let cli_debug = argv.iter().any(|a| a == "--debug");
