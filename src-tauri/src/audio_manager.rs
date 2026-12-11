@@ -1057,8 +1057,11 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                 silent_since = None;
                 auto_stop_done = false;
             }
-            if recording && auto_stop_ms > 0 && !auto_stop_done && !muted {
-                if level.speech || level.rms > 0.01 {
+            if recording && auto_stop_ms > 0 && !auto_stop_done {
+                if muted {
+                    // A pause must not count towards the silence timeout.
+                    silent_since = None;
+                } else if level.speech || level.rms > 0.01 {
                     speech_seen = true;
                     silent_since = None;
                 } else if level.rms < 0.0025 {
