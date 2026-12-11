@@ -23,6 +23,7 @@ export interface HotkeyConfig {
   mouse_button?: string;
   postprocess?: string;
   translate?: string;
+  paste_last?: string;
 }
 
 export interface Capabilities {

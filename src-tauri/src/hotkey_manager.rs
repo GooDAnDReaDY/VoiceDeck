@@ -41,6 +41,9 @@ pub struct HotkeyConfig {
     /// One-shot translation: dictate and paste translated text once.
     #[serde(default = "default_translate")]
     pub translate: String,
+    /// Re-paste the latest transcript (Ctrl+Alt+V rescue).
+    #[serde(default = "default_paste_last")]
+    pub paste_last: String,
 }
 
 fn default_mouse_button() -> String {
@@ -55,6 +58,10 @@ fn default_translate() -> String {
     "ctrl+alt+t".into()
 }
 
+fn default_paste_last() -> String {
+    "ctrl+alt+v".into()
+}
+
 impl Default for HotkeyConfig {
     fn default() -> Self {
         Self {
@@ -65,6 +72,7 @@ impl Default for HotkeyConfig {
             mouse_button: default_mouse_button(),
             postprocess: default_postprocess(),
             translate: default_translate(),
+            paste_last: default_paste_last(),
         }
     }
 }
@@ -228,6 +236,30 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
         app.global_shortcut()
             .on_shortcut(tr, |app, _shortcut, event| {
                 handle_main(app, event, false, true);
+            })
+            .map_err(|e| e.to_string())?;
+    }
+
+    // Re-paste the latest transcript: rescue path when insertion failed.
+    let paste_last = cfg.paste_last.trim();
+    if !paste_last.is_empty() && paste_last != cfg.transcribe && paste_last != post {
+        let pl: Shortcut = paste_last
+            .parse()
+            .map_err(|e| format!("invalid paste-last hotkey '{paste_last}': {e}"))?;
+        app.global_shortcut()
+            .on_shortcut(pl, |app, _shortcut, event| {
+                if event.state() != ShortcutState::Pressed {
+                    return;
+                }
+                match crate::history::latest_text(app) {
+                    Some(text) => crate::paste::paste_transcript(app, &text),
+                    None => crate::overlay::set_state(
+                        app,
+                        "error",
+                        Some(0),
+                        Some("Нет недавних диктовок"),
+                    ),
+                }
             })
             .map_err(|e| e.to_string())?;
     }

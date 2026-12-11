@@ -801,7 +801,10 @@ pub(crate) fn transcribe_samples(
                 out_text
             };
             if out_text.trim().is_empty() {
-                crate::overlay::set_state(app, "done", Some(0), None);
+                // #264: tell the user nothing was recognized instead of
+                // silently finishing with an empty result.
+                log::info!("no speech detected in the recording");
+                crate::overlay::set_state(app, "no_speech", Some(0), None);
                 return Ok(String::new());
             }
             // History: translate-last updates the previous entry instead of
