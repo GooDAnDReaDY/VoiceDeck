@@ -144,6 +144,8 @@ pub(crate) struct HotkeyInner {
     pub force_postprocess: bool,
     pub force_translate: bool,
     pub command: bool,
+    /// Foreground window captured at the session start (audit H2).
+    pub target_window: isize,
 }
 
 impl Default for HotkeyManager {
@@ -158,6 +160,7 @@ impl Default for HotkeyManager {
                 force_postprocess: false,
                 force_translate: false,
                 command: false,
+                target_window: 0,
             }),
             events: Mutex::new(None),
             mouse_button: AtomicU8::new(0),
@@ -293,7 +296,9 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
                     return;
                 }
                 match crate::history::latest_text(app) {
-                    Some(text) => crate::paste::paste_transcript(app, &text),
+                    Some(text) => {
+                        crate::paste::paste_transcript(app, &text, 0);
+                    }
                     None => crate::overlay::set_state(
                         app,
                         "error",
@@ -612,6 +617,7 @@ fn begin(
     // Capture the insertion target before the island is shown; showing the
     // overlay may briefly change the foreground window on Windows.
     let target_window = crate::paste::foreground_window();
+    inner.target_window = target_window;
     inner.streaming = false;
     let is_mic = cfg.source == vd_core::audio::Source::Mic;
     let am = app.state::<AudioManager>();
@@ -757,6 +763,7 @@ fn end(app: &tauri::AppHandle, inner: &mut HotkeyInner, mode: EndMode) {
     let force_postprocess = inner.force_postprocess;
     let force_translate = inner.force_translate;
     let command = inner.command;
+    let target_window = inner.target_window;
     inner.recording = false;
     inner.force_postprocess = false;
     inner.force_translate = false;
@@ -775,6 +782,7 @@ fn end(app: &tauri::AppHandle, inner: &mut HotkeyInner, mode: EndMode) {
             force_postprocess,
             force_translate,
             command,
+            target_window,
         ) {
             log::info!("auto-transcribe skipped: {e}");
             crate::overlay::set_state(&app2, "error", None, Some(&e));

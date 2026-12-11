@@ -368,6 +368,7 @@ pub(crate) fn transcribe_samples(
     force_postprocess: bool,
     force_translate: bool,
     command_mode: bool,
+    target_window: isize,
 ) -> Result<String, String> {
     let mut path = {
         let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
@@ -866,11 +867,20 @@ pub(crate) fn transcribe_samples(
                     Err(e) => log::warn!("copy-only: clipboard write failed: {e}"),
                 }
             } else {
-                crate::paste::paste_transcript(app, &out_text);
+                let pasted = crate::paste::paste_transcript(app, &out_text, target_window);
+                if pasted {
+                    // Close the island session: without this the island
+                    // stays on "transcribing" forever even though the text
+                    // was pasted. A window change already switched the
+                    // island to an error with the text in the clipboard.
+                    crate::overlay::set_state(
+                        app,
+                        "done",
+                        Some(out_text.chars().count() as u64),
+                        None,
+                    );
+                }
             }
-            // Close the island session: without this the island stays on
-            // "transcribing" forever even though the text was pasted.
-            crate::overlay::set_state(app, "done", Some(out_text.chars().count() as u64), None);
             Ok(text)
         }
         Err(e) => {
@@ -1382,6 +1392,7 @@ pub(crate) fn transcribe_last_core(
     force_postprocess: bool,
     force_translate: bool,
     command_mode: bool,
+    target_window: isize,
 ) -> Result<String, String> {
     let _guard = TranscribeActiveGuard::new();
     let am = app.state::<crate::audio_manager::AudioManager>();
@@ -1398,6 +1409,7 @@ pub(crate) fn transcribe_last_core(
         force_postprocess,
         force_translate,
         command_mode,
+        target_window,
     )
 }
 
@@ -1527,9 +1539,11 @@ pub async fn set_model(
 #[tauri::command]
 pub async fn transcribe_last(app: tauri::AppHandle) -> Result<String, String> {
     let app2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || transcribe_last_core(&app2, false, false, false))
-        .await
-        .map_err(|e| format!("join: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        transcribe_last_core(&app2, false, false, false, 0)
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
 }
 
 pub(crate) fn restart_worker(mgr: &EngineManager) -> Result<(), String> {
