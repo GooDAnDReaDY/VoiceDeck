@@ -503,9 +503,10 @@ pub struct RecommendedModel {
 }
 
 #[tauri::command]
-pub fn recommend_models(app: tauri::AppHandle) -> Result<Vec<RecommendedModel>, String> {
-    crate::init_backends_safe();
-    let mi = crate::app_commands::machine_info();
+pub async fn recommend_models(app: tauri::AppHandle) -> Result<Vec<RecommendedModel>, String> {
+    let mi = tauri::async_runtime::spawn_blocking(crate::app_commands::machine_info_inner)
+        .await
+        .map_err(|e| format!("machine info: {e}"))?;
     let s = crate::settings::load(&app);
     let lang = s
         .model_language
