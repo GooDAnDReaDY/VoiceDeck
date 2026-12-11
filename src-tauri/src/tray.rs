@@ -95,6 +95,7 @@ struct TrayLabels {
     open: &'static str,
     studio: &'static str,
     copy_last: &'static str,
+    fix_last: &'static str,
     recordings: &'static str,
     language: &'static str,
     auto: &'static str,
@@ -109,6 +110,7 @@ fn labels(lang: &str) -> TrayLabels {
             open: "Открыть пульт",
             studio: "Открыть студию VoiceDeck",
             copy_last: "Копировать последнюю расшифровку",
+            fix_last: "Исправить последнюю диктовку",
             recordings: "Открыть папку записей",
             language: "Язык интерфейса",
             auto: "Автоматически",
@@ -120,6 +122,7 @@ fn labels(lang: &str) -> TrayLabels {
             open: "Pult öffnen",
             studio: "VoiceDeck Studio öffnen",
             copy_last: "Letztes Transkript kopieren",
+            fix_last: "Letzte Diktat korrigieren",
             recordings: "Aufnahmeordner öffnen",
             language: "Sprache",
             auto: "Automatisch",
@@ -131,6 +134,7 @@ fn labels(lang: &str) -> TrayLabels {
             open: "Abrir panel",
             studio: "Abrir VoiceDeck Studio",
             copy_last: "Copiar última transcripción",
+            fix_last: "Corregir última dictación",
             recordings: "Abrir carpeta de grabaciones",
             language: "Idioma",
             auto: "Automático",
@@ -142,6 +146,7 @@ fn labels(lang: &str) -> TrayLabels {
             open: "Ouvrir le panneau",
             studio: "Ouvrir VoiceDeck Studio",
             copy_last: "Copier la dernière transcription",
+            fix_last: "Corriger la dernière dictée",
             recordings: "Ouvrir le dossier des enregistrements",
             language: "Langue",
             auto: "Automatique",
@@ -153,6 +158,7 @@ fn labels(lang: &str) -> TrayLabels {
             open: "打开面板",
             studio: "打开 VoiceDeck 工作室",
             copy_last: "复制上次转写",
+            fix_last: "修正上次听写",
             recordings: "打开录音文件夹",
             language: "语言",
             auto: "自动",
@@ -164,6 +170,7 @@ fn labels(lang: &str) -> TrayLabels {
             open: "パネルを開く",
             studio: "VoiceDeck Studio を開く",
             copy_last: "最後の文字起こしをコピー",
+            fix_last: "最後のディクテーションを修正",
             recordings: "録音フォルダーを開く",
             language: "言語",
             auto: "自動",
@@ -175,6 +182,7 @@ fn labels(lang: &str) -> TrayLabels {
             open: "Open deck",
             studio: "Open VoiceDeck Studio",
             copy_last: "Copy last transcript",
+            fix_last: "Fix last dictation",
             recordings: "Open recordings folder",
             language: "Language",
             auto: "Automatic",
@@ -209,6 +217,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let open = MenuItem::with_id(app, "open", l.open, true, None::<&str>)?;
     let studio = MenuItem::with_id(app, "open_studio", l.studio, true, None::<&str>)?;
     let copy_last = MenuItem::with_id(app, "copy_last", l.copy_last, true, None::<&str>)?;
+    let fix_last = MenuItem::with_id(app, "fix_last", l.fix_last, true, None::<&str>)?;
     let recordings = MenuItem::with_id(app, "open_recordings", l.recordings, true, None::<&str>)?;
     let updates_label = if crate::update_worker::available_version(app).is_some() {
         l.update_available
@@ -261,6 +270,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &open,
             &studio,
             &copy_last,
+            &fix_last,
             &recordings,
             &sep1,
             &language,
@@ -303,6 +313,24 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                 },
                 None => log::info!("tray: no transcript to copy yet"),
             },
+            "fix_last" => {
+                let app2 = app.clone();
+                std::thread::spawn(move || {
+                    match crate::app_commands::fix_last_dictation_impl(&app2) {
+                        Ok(text) => match crate::paste::copy_to_clipboard(&text) {
+                            Ok(()) => log::info!(
+                                "tray: fixed the last transcript ({} chars)",
+                                text.chars().count()
+                            ),
+                            Err(e) => log::warn!("tray: fix-last copy failed: {e}"),
+                        },
+                        Err(e) => {
+                            log::warn!("tray: fix-last failed: {e}");
+                            crate::overlay::set_state(&app2, "error", None, Some(&e));
+                        }
+                    }
+                });
+            }
             "open_recordings" => open_recordings(app),
             "check_updates" => {
                 if crate::update_worker::available_version(app).is_some() {
