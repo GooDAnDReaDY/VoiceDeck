@@ -104,6 +104,7 @@ const APP_COMMANDS: &[&str] = &[
     "remove_local_llm_model",
     "start_local_llm",
     "stop_local_llm",
+    "toggle_capture_pause",
 ];
 
 fn main() {

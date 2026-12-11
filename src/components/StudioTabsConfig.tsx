@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Trash2, Upload, X } from "lucide-react";
 import { Segmented, Switch } from "./UiControls";
+import { BUILTIN_STYLES } from "../lib/styles";
 import { HintLabel } from "./SettingsPrimitives";
 import type {
   AppMode,
@@ -76,20 +77,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const provider = postprocess?.provider ?? "custom";
   const profiles = postprocess?.profiles ?? [];
   const prompts = postprocess?.prompts ?? [];
-  const builtinStyles = [
-    "clean",
-    "letter",
-    "note",
-    "chat",
-    "technical",
-    "business",
-    "casual",
-    "email",
-    "sales",
-    "dev",
-    "post",
-    "task",
-  ];
+  const builtinStyles = BUILTIN_STYLES;
   const applyProvider = (id: string) => {
     const preset = presets.find((p) => p.id === id);
     const saved = profiles.find((p) => p.id === id);

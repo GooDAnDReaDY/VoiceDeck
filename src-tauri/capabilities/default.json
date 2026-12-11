@@ -16,6 +16,7 @@
     "allow-capture-stop",
     "allow-capture-cancel",
     "allow-capture-state",
+    "allow-toggle-capture-pause",
     "allow-set-model",
     "allow-transcribe-last",
     "allow-engine-state",
