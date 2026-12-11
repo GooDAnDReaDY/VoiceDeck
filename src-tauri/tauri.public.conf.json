@@ -6,7 +6,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/goodandready/voicedeck/releases/latest/download/latest.json"
+        "https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest/download/latest.json"
       ],
       "dangerousInsecureTransportProtocol": false,
       "requireSignedVersion": true,

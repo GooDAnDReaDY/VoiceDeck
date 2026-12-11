@@ -65,11 +65,9 @@ fn normalize_code(raw: &str) -> Option<String> {
     if normalized.len() == SYNC_CODE_LEN && normalized.bytes().all(|b| SYNC_ALPHABET.contains(&b)) {
         return Some(normalized);
     }
-    // Legacy releases used a 9-digit numeric code. Keep pull compatibility so
-    // an existing pairing keeps working after the update.
-    if normalized.len() == 9 && normalized.bytes().all(|b| b.is_ascii_digit()) {
-        return Some(normalized);
-    }
+    // The legacy 9-digit numeric code (about 2^30 variants) is no longer
+    // accepted: it is brute-forceable offline against a captured relay
+    // envelope. Devices paired before 0.2.3 simply generate a new code.
     None
 }
 
@@ -103,8 +101,8 @@ fn lookup_id(code: &str) -> String {
 }
 
 fn sync_path(code: &str) -> String {
-    // Even legacy 9-digit codes use the hashed lookup id: the raw pairing
-    // code must never appear in a relay URL (audit 0.1.113).
+    // The raw pairing code must never appear in a relay URL
+    // (audit 0.1.113).
     format!("/sync/{}", lookup_id(code))
 }
 
@@ -488,13 +486,11 @@ mod tests {
     }
 
     #[test]
-    fn keeps_legacy_numeric_pull_compatibility() {
-        assert_eq!(normalize_code("123456789").as_deref(), Some("123456789"));
-        // Legacy codes still resolve, but only through the hashed lookup id:
-        // the raw code must never appear in a relay URL (audit 0.1.113).
+    fn legacy_numeric_codes_are_rejected() {
+        assert!(normalize_code("123456789").is_none());
         assert_eq!(
-            sync_path("123456789"),
-            format!("/sync/{}", lookup_id("123456789"))
+            sync_path("ABCDEFGHJKL2"),
+            format!("/sync/{}", lookup_id("ABCDEFGHJKL2"))
         );
     }
 

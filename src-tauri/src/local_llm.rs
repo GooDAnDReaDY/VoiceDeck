@@ -1048,6 +1048,37 @@ fn server_model_id(port: u16, api_key: &str) -> Option<String> {
     value["data"][0]["id"].as_str().map(str::to_string)
 }
 
+/// Whether the bundled llama.cpp server can read the bearer key from a
+/// file instead of the command line (command lines are readable by other
+/// local processes). Detected once per runtime install; without it the
+/// argv token is a documented limitation (audit M1).
+fn server_supports_api_key_file(server: &std::path::Path) -> bool {
+    static SUPPORTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTS.get_or_init(|| {
+        let mut cmd = Command::new(server);
+        cmd.arg("--help");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        matches!(
+            cmd.output(),
+            Ok(out) if String::from_utf8_lossy(&out.stdout).contains("--api-key-file")
+        )
+    })
+}
+
+/// Deletes the temporary key file when the start attempt ends.
+struct KeyFileGuard(std::path::PathBuf);
+
+impl Drop for KeyFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
     let def = model(id).ok_or_else(|| "unknown local LLM model".to_string())?;
     let root = root()?;
@@ -1072,6 +1103,19 @@ fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
         rand::thread_rng().fill_bytes(&mut bytes);
         bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
     };
+    let key_file = if server_supports_api_key_file(&server) {
+        let path = std::env::temp_dir().join(format!("voicedeck-llm-key-{attempt}"));
+        let _ = std::fs::write(&path, &api_key);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+        Some(path)
+    } else {
+        None
+    };
+    let _key_guard = key_file.as_ref().map(|p| KeyFileGuard(p.clone()));
     if let Some(mut owned) = take_child(app) {
         let _ = owned.child.kill();
         let _ = owned.child.wait();
@@ -1104,13 +1148,16 @@ fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
         .arg("4096")
         .arg("-ngl")
         .arg("0")
-        .arg("--api-key")
-        .arg(&api_key)
         .arg("--no-webui")
         .current_dir(server.parent().unwrap_or(Path::new(".")))
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(err));
+    if let Some(path) = &key_file {
+        cmd.arg("--api-key-file").arg(path);
+    } else {
+        cmd.arg("--api-key").arg(&api_key);
+    }
     // llama-server is a console executable. Without CREATE_NO_WINDOW Windows
     // opens a visible console window when the GUI app auto-starts it.
     #[cfg(windows)]

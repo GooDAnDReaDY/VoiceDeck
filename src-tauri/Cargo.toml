@@ -5,7 +5,7 @@ description = "VoiceDeck - local voice-to-text for desktop"
 edition = "2021"
 license = "MIT"
 authors = ["goodandready"]
-repository = "https://github.com/goodandready/voicedeck"
+repository = "https://github.com/GooDAnDReaDY/VoiceDeck"
 
 [workspace]
 members = [".", "crates/vd-core"]
