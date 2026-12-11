@@ -55,6 +55,12 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Audio is properly low-pass filtered on the way to the 16 kHz ASR
   band (48/96 kHz devices): high-frequency energy no longer aliases
   into recognition.
+- Process presets for dictations: four new LLM styles — sales
+  message, dev agent prompt, social post agent prompt and task
+  brief. Say «продажи - …», «разработка - …», «пост - …» or
+  «задача - …» before the text and this dictation is formatted by
+  the matching prompt even with post-processing off; picking a
+  style in settings formats every dictation.
 
 ### Fixed
 
@@ -135,6 +141,13 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Звук корректно фильтруется перед приведением к 16 кГц (микрофоны
   48/96 кГц): высокочастотная энергия больше не алиасится в полосу
   распознавания.
+- Пресеты процессов для диктовки: четыре новых LLM-стиля —
+  сообщение клиенту, промт разработчику, промт для поста и
+  постановка задачи. Скажите «продажи - …», «разработка - …»,
+  «пост - …» или «задача - …» перед текстом — эта диктовка будет
+  отформатирована соответствующим промтом даже при выключенной
+  постобработке; выбранный в настройках стиль форматирует каждую
+  диктовку.
 
 ### Исправлено
 
