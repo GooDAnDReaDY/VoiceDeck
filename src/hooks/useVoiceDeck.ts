@@ -339,6 +339,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
         clipboard_handling: "restore",
         terminal_direct: true,
         streaming_dictation: false,
+        copy_only: false,
       };
       const next = { ...base, ...patch };
       setOutput(next);
