@@ -81,7 +81,10 @@ pub fn migrate_legacy_key(app: &tauri::AppHandle) {
     if get_llm_key_for(&provider).is_none() {
         if let Some(key) = get_legacy_key() {
             match set_llm_key_for(&provider, Some(&key)) {
-                Ok(()) => log::info!("secrets: pre-#135 credential migrated to provider scope"),
+                Ok(()) => {
+                    log::info!("secrets: pre-#135 credential migrated to provider scope");
+                    clear_plaintext = true;
+                }
                 Err(e) => log::error!("secrets: pre-#135 credential migration failed: {e}"),
             }
         }

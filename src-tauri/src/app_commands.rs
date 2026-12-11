@@ -205,6 +205,7 @@ pub fn get_app_behavior(app: tauri::AppHandle) -> AppBehaviorPrefs {
 #[tauri::command(rename_all = "snake_case")]
 pub fn set_app_behavior(
     app: tauri::AppHandle,
+    window: tauri::Window,
     show_tray_icon: bool,
     start_hidden: bool,
     log_level: String,
@@ -215,6 +216,7 @@ pub fn set_app_behavior(
     update_checks_enabled: bool,
     show_whats_new_on_update: bool,
 ) -> Result<(), String> {
+    crate::require_studio(&window)?;
     let level = normalize_log_level(&log_level).to_string();
     let status_file = {
         let value = status_file.trim();

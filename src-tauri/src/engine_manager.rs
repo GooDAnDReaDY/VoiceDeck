@@ -588,8 +588,15 @@ pub(crate) fn transcribe_samples(
     })();
     match res {
         Ok(text) => {
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let audio_ms = (samples.len() as u64) * 1000 / 16_000;
+            let rtf = if audio_ms > 0 {
+                elapsed_ms as f64 / audio_ms as f64
+            } else {
+                0.0
+            };
             log::info!(
-                "transcribe: done in {:?}, {} chars (empty={})",
+                "transcribe: done in {:?}, {} chars (empty={}), rtf={rtf:.3}",
                 started.elapsed(),
                 text.chars().count(),
                 text.trim().is_empty()
@@ -1541,6 +1548,15 @@ pub async fn set_model(
     path: String,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
+    let data_dir = tauri::Manager::path(&app)
+        .app_data_dir()
+        .map_err(|e| format!("data dir: {e}"))?;
+    let canonical = std::path::Path::new(&path)
+        .canonicalize()
+        .unwrap_or(std::path::PathBuf::from(&path));
+    if !canonical.starts_with(&data_dir) {
+        return Err("model path must be inside the app data directory".into());
+    }
     let model_path = std::path::Path::new(&path);
     let extension = model_path
         .extension()
