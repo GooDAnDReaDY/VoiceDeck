@@ -640,6 +640,32 @@ fn search_history_impl(
     Ok(entries)
 }
 
+/// Mark a salvaged entry (audio kept after a failed recognition).
+pub(crate) fn tag_failed(app: &tauri::AppHandle, id: &str) {
+    let Ok(path) = index_path(app) else { return };
+    let Ok(_guard) = HISTORY_LOCK.lock() else {
+        return;
+    };
+    let Ok(content) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let mut lines: Vec<String> = Vec::new();
+    for line in content.lines() {
+        let updated = match serde_json::from_str::<HistoryEntry>(line) {
+            Ok(mut entry) if entry.id == id => {
+                if !entry.tags.iter().any(|t| t == "failed") {
+                    entry.tags.push("failed".into());
+                }
+                serde_json::to_string(&entry).unwrap_or_else(|_| line.to_string())
+            }
+            _ => line.to_string(),
+        };
+        lines.push(updated);
+    }
+    let body = format!("{}\n", lines.join("\n"));
+    let _ = crate::atomic_file::write_atomic(&path, body.as_bytes());
+}
+
 #[tauri::command]
 pub async fn set_history_tags(
     app: tauri::AppHandle,

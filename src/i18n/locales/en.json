@@ -31,6 +31,7 @@
   },
   "flyout": {
     "recent": "Recent dictations",
+    "day_stats": "Last 24h: {{count}} dictations · {{minutes}} min",
     "pick_file": "File…",
     "no_model": "No model active",
     "translate_short": "Translate → {{lang}}",
