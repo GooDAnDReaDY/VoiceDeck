@@ -469,6 +469,13 @@ fn begin(app: &tauri::AppHandle, inner: &mut HotkeyInner, force_postprocess: boo
                     }
                 }
             }
+            // Warm the built-in cleanup model while the user speaks so
+            // post-processing does not wait for the server on release.
+            if settings.postprocess_enabled.unwrap_or(false)
+                && settings.postprocess_provider.as_deref() == Some("voicedeck-local")
+            {
+                crate::local_llm::warm_start(app);
+            }
             log::info!(
                 "streaming setting: {}",
                 settings.streaming_dictation.unwrap_or(false)
