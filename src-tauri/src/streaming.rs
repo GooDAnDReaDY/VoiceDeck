@@ -662,6 +662,23 @@ fn run_stream(
         }
     }
 
+    // Salvage: if streaming failed but audio was captured, fall back to
+    // batch transcription of the whole session (idea #306).
+    if failure.is_some() && !all_samples.is_empty() {
+        let mgr = app.state::<crate::engine_manager::EngineManager>();
+        if let Ok(batch_text) = crate::engine_manager::transcribe_clip_only(&mgr, &all_samples) {
+            let batch = batch_text.trim();
+            if !batch.is_empty() && batch.len() > text.len() {
+                log::info!(
+                    "streaming: salvage batch transcription, {} chars > streamed {}",
+                    batch.len(),
+                    text.len()
+                );
+                failure = None;
+                committed = batch.to_string();
+            }
+        }
+    }
     let text = strip_trailing_hallucination(committed.trim());
     if !text.is_empty() && !all_samples.is_empty() {
         let source = settings.source.clone().unwrap_or_else(|| "mic".into());
