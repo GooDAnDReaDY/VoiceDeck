@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-VoiceDeck is early software. Security fixes are applied to the latest `0.1.x`
+VoiceDeck is early software. Security fixes are applied to the latest `0.2.x`
 release; older builds are not maintained. The project is pre-1.0 and does not
 yet have a formal LTS policy.
 
