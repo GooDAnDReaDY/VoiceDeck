@@ -22,6 +22,7 @@ export interface HotkeyConfig {
   hold_threshold_ms: number;
   mouse_button?: string;
   postprocess?: string;
+  paste_last?: string;
 }
 
 export interface Capabilities {
