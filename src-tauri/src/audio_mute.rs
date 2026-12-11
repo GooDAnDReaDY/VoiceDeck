@@ -96,11 +96,7 @@ pub fn get_volume() -> Option<f32> {
         .output()
         .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let pct = text
-        .split('%')
-        .next()?
-        .rsplit([' ', '\t'])
-        .next()?;
+    let pct = text.split('%').next()?.rsplit([' ', '\t']).next()?;
     pct.parse::<f32>().ok().map(|v| v / 100.0)
 }
 
