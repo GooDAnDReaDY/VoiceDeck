@@ -143,6 +143,42 @@ fn builtin_prompt(style: &str) -> &'static str {
     }
 }
 
+/// Compose a prompt from typed parts (idea #318): tone + length + format.
+pub fn compose_prompt(tone: &str, length: &str, format: &str, language: &str) -> String {
+    let mut parts = Vec::new();
+    parts.push(match tone {
+        "formal" => "Используй формальный деловой тон.",
+        "casual" => "Используй разговорный дружелюбный тон.",
+        "neutral" => "Используй нейтральный тон.",
+        "persuasive" => "Используй убедительный тон с акцентом на выгоды.",
+        _ => "",
+    });
+    parts.push(match length {
+        "short" => "Максимально коротко — 1-2 предложения.",
+        "medium" => "Средняя длина — один абзац.",
+        "long" => "Развёрнуто — несколько абзацев с деталями.",
+        _ => "",
+    });
+    parts.push(match format {
+        "list" => "Оформи как маркированный список.",
+        "email" => "Оформи как email с приветствием и подписью.",
+        "paragraph" => "Оформи как связный текст без заголовков.",
+        "code" => "Если в тексте есть код — сохрани форматирование и блоки кода.",
+        _ => "",
+    });
+    if !language.is_empty() && language != "auto" {
+        parts.push(format!("Пиши на языке: {language}."));
+    }
+    let body: Vec<&str> = parts.iter().filter(|p| !p.is_empty()).map(|p| *p).collect();
+    if body.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Ты редактор расшифровки речи. {} Не меняй смысл и факты. Верни только готовый текст без пояснений.",
+        body.join(" ")
+    )
+}
+
 pub fn prompt_for(style: &str, s: &Settings) -> String {
     if let Some(custom) = s
         .postprocess_prompts

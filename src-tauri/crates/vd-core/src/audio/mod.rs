@@ -64,7 +64,7 @@ impl Default for CaptureConfig {
             channel: ChannelSelection::Mix,
             always_on: false,
             lazy_close_secs: 30,
-            tail_ms: 200,
+            tail_ms: 500,
             input_gain: 1.0,
             vad_margin_db: 8.0,
         }

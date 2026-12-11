@@ -76,6 +76,9 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const provider = postprocess?.provider ?? "custom";
   const profiles = postprocess?.profiles ?? [];
   const prompts = postprocess?.prompts ?? [];
+  const [composerTone, setComposerTone] = useState("neutral");
+  const [composerLength, setComposerLength] = useState("medium");
+  const [composerFormat, setComposerFormat] = useState("paragraph");
   const builtinStyles = [
     "clean",
     "letter",
