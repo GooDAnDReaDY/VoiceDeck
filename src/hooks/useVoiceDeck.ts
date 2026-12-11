@@ -353,6 +353,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
       const base: WritingPrefs = writing ?? {
         custom_words: [],
         remove_fillers: true,
+        stop_word: "",
         custom_filler_words: [],
         word_correction_threshold: 0.18,
         long_form_chunking: true,

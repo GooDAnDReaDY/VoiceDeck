@@ -127,6 +127,8 @@ pub struct Settings {
     pub island_margin_px: Option<u32>,
     /// Replace spoken punctuation commands ("запятая", "new line").
     pub voice_commands: Option<bool>,
+    /// Spoken stop word removed from the end of the transcript ("" = off).
+    pub stop_word: Option<String>,
     /// Download updates in the background and install them on the next launch.
     pub update_silent: Option<bool>,
     /// Delay before sending the paste chord, ms (#43).

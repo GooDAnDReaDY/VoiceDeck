@@ -558,6 +558,7 @@ fn clean_filler_words(items: Vec<String>) -> Vec<String> {
 pub struct WritingPrefs {
     pub custom_words: Vec<String>,
     pub remove_fillers: bool,
+    pub stop_word: String,
     pub custom_filler_words: Vec<String>,
     pub word_correction_threshold: f32,
     pub long_form_chunking: bool,
@@ -578,6 +579,7 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
     WritingPrefs {
         custom_words: s.custom_words.unwrap_or_default(),
         remove_fillers: s.remove_fillers.unwrap_or(false),
+        stop_word: s.stop_word.clone().unwrap_or_default(),
         custom_filler_words: s.custom_filler_words.unwrap_or_default(),
         word_correction_threshold: s
             .word_correction_threshold
@@ -599,12 +601,126 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
     }
 }
 
+/// User vocabulary and prompt assets in one portable JSON file.
+#[derive(serde::Deserialize, Default)]
+struct DictBundle {
+    #[serde(default)]
+    custom_words: Vec<String>,
+    #[serde(default)]
+    custom_filler_words: Vec<String>,
+    #[serde(default)]
+    dismissed_words: Vec<String>,
+    #[serde(default)]
+    snippets: Vec<crate::snippets::Snippet>,
+    #[serde(default)]
+    postprocess_prompts: Vec<crate::settings::PostprocessPrompt>,
+}
+
+#[derive(Serialize, Default)]
+pub struct DictImportSummary {
+    pub words: usize,
+    pub fillers: usize,
+    pub dismissed: usize,
+    pub snippets: usize,
+    pub prompts: usize,
+}
+
+#[tauri::command]
+pub fn export_dict_bundle(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    path: String,
+) -> Result<usize, String> {
+    crate::require_studio(&window)?;
+    let s = crate::settings::load(&app);
+    let words = s.custom_words.clone().unwrap_or_default();
+    let fillers = s.custom_filler_words.clone().unwrap_or_default();
+    let dismissed = s.dismissed_words.clone().unwrap_or_default();
+    let snippets = s.snippets.clone().unwrap_or_default();
+    let prompts = s.postprocess_prompts.clone().unwrap_or_default();
+    let total = words.len() + fillers.len() + dismissed.len() + snippets.len() + prompts.len();
+    let bundle = serde_json::json!({
+        "app": "VoiceDeck",
+        "version": 1,
+        "custom_words": words,
+        "custom_filler_words": fillers,
+        "dismissed_words": dismissed,
+        "snippets": snippets,
+        "postprocess_prompts": prompts,
+    });
+    let body = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())?;
+    std::fs::write(&path, body).map_err(|e| e.to_string())?;
+    Ok(total)
+}
+
+/// Merge a dictionary bundle into the current settings. Existing entries
+/// win; incoming duplicates (case-insensitive) are skipped.
+#[tauri::command]
+pub fn import_dict_bundle(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    path: String,
+) -> Result<DictImportSummary, String> {
+    crate::require_studio(&window)?;
+    let raw =
+        std::fs::read_to_string(&path).map_err(|e| format!("не удалось прочитать файл: {e}"))?;
+    let bundle: DictBundle =
+        serde_json::from_str(&raw).map_err(|_| "это не файл словаря VoiceDeck".to_string())?;
+    let mut summary = DictImportSummary::default();
+    crate::settings::update(&app, |s| {
+        fn merge_words(current: &mut Option<Vec<String>>, incoming: Vec<String>) -> usize {
+            let list = current.get_or_insert_with(Vec::new);
+            let mut added = 0;
+            for item in incoming {
+                let word = item.trim();
+                if word.is_empty() || word.chars().count() > 80 {
+                    continue;
+                }
+                let lower = word.to_lowercase();
+                if !list.iter().any(|x| x.to_lowercase() == lower) {
+                    list.push(word.to_string());
+                    added += 1;
+                }
+            }
+            added
+        }
+        summary.words = merge_words(&mut s.custom_words, bundle.custom_words);
+        summary.fillers = merge_words(&mut s.custom_filler_words, bundle.custom_filler_words);
+        summary.dismissed = merge_words(&mut s.dismissed_words, bundle.dismissed_words);
+        let list = s.snippets.get_or_insert_with(Vec::new);
+        for snippet in bundle.snippets {
+            let trigger = snippet.trigger.trim();
+            if trigger.is_empty() || snippet.replacement.trim().is_empty() {
+                continue;
+            }
+            let lower = trigger.to_lowercase();
+            if !list.iter().any(|x| x.trigger.to_lowercase() == lower) {
+                list.push(snippet);
+                summary.snippets += 1;
+            }
+        }
+        let prompts = s.postprocess_prompts.get_or_insert_with(Vec::new);
+        for prompt in bundle.postprocess_prompts {
+            if prompt.id.trim().is_empty() || prompt.prompt.trim().is_empty() {
+                continue;
+            }
+            if !prompts.iter().any(|x| x.id == prompt.id) {
+                prompts.push(prompt);
+                summary.prompts += 1;
+            }
+        }
+    })?;
+    let _ = app.emit("settings-changed", ());
+    Ok(summary)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub fn set_writing_prefs(
     app: tauri::AppHandle,
     window: tauri::Window,
     custom_words: Vec<String>,
     remove_fillers: bool,
+    stop_word: String,
     custom_filler_words: Vec<String>,
     word_correction_threshold: f32,
     long_form_chunking: bool,
@@ -622,6 +738,8 @@ pub fn set_writing_prefs(
     crate::settings::update(&app, |s| {
         s.custom_words = Some(custom_words);
         s.remove_fillers = Some(remove_fillers);
+        let stop = stop_word.trim().chars().take(64).collect::<String>();
+        s.stop_word = if stop.is_empty() { None } else { Some(stop) };
         s.custom_filler_words = Some(clean_filler_words(custom_filler_words));
         s.word_correction_threshold = Some(word_correction_threshold.clamp(0.05, 0.5));
         s.long_form_chunking = Some(long_form_chunking);
@@ -1470,6 +1588,21 @@ pub fn dismiss_vocabulary_suggestion(app: tauri::AppHandle, word: String) -> Res
         }
         s.dismissed_words = Some(list);
     })
+}
+
+/// Run the cleanup "fix" assistant over the latest dictation and store
+/// the corrected text back in History. Used by the tray menu.
+pub fn fix_last_dictation_impl(app: &tauri::AppHandle) -> Result<String, String> {
+    let Some((id, text)) = crate::history::latest_source_entry(app) else {
+        return Err("Нет недавних диктовок".into());
+    };
+    crate::local_llm::ensure_started(app)?;
+    let s = crate::settings::load(app);
+    let target = s.translate_to.clone().unwrap_or_else(|| "en".into());
+    let fixed = crate::assistant::transform(&text, "fix", &target, 0, &s)?;
+    crate::history::apply_assistant_text(app, &id, &fixed, "fix")?;
+    let _ = app.emit("history-updated", ());
+    Ok(fixed)
 }
 
 #[tauri::command]
