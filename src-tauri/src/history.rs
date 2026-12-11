@@ -572,6 +572,7 @@ pub async fn retranscribe_history(
     app: tauri::AppHandle,
     window: tauri::Window,
     id: String,
+    model_id: Option<String>,
 ) -> Result<HistoryEntry, String> {
     crate::require_studio(&window)?;
     let entry = {
