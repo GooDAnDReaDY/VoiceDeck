@@ -638,6 +638,7 @@ fn begin(
         0
     };
     cfg.tail_ms = 200 + settings.extra_recording_buffer_ms.unwrap_or(0).min(2_000);
+    cfg.auto_stop_silence_ms = settings.auto_stop_silence_ms.unwrap_or(5_000).min(30_000);
     cfg.vad_margin_db = match settings.vad_sensitivity.as_deref() {
         Some("low") => 12.0,
         Some("high") => 5.0,
