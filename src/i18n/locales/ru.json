@@ -187,6 +187,8 @@
     "inherit": "Как в настройках",
     "remove": "Удалить",
     "voice_commands": "Голосовые команды («запятая», «новая строка»)",
+    "stop_word": "Стоп-слово",
+    "stop_word_hint": "напр. конец",
     "snippets": "Голосовые сниппеты",
     "snippet_trigger": "Произносимая фраза",
     "snippet_replacement": "Текст замены",

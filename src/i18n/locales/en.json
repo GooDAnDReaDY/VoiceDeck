@@ -187,6 +187,8 @@
     "inherit": "Default",
     "remove": "Remove",
     "voice_commands": "Voice commands (comma, new line)",
+    "stop_word": "Stop word",
+    "stop_word_hint": "e.g. over",
     "snippets": "Voice snippets",
     "snippet_trigger": "Spoken phrase",
     "snippet_replacement": "Replacement text",
