@@ -132,7 +132,7 @@ export default function Overlay() {
       {preview && state === "recording" && <span className="preview">{preview}</span>}
       {state === "error" && <span className="label label-error">{msg || "Ошибка"}</span>}
       {state === "no_speech" && (
-        <span className="label">{msg || "Речь не обнаружена"}</span>
+        <span className="label">{msg || "No speech detected"}</span>
       )}
     </div>
   );

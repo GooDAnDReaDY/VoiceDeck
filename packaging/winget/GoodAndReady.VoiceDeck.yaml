@@ -1,10 +1,10 @@
 # Winget manifest templates for VoiceDeck.
 #
 # The URLs point at the public GitHub release. Replace the SHA-256 placeholders
-# after the 0.1.113 installer has been built, then submit the three YAML files to
+# after the 0.2.3 installer has been built, then submit the three YAML files to
 # microsoft/winget-pkgs under manifests/g/GoodAndReady/VoiceDeck/0.1.113/.
 PackageIdentifier: GoodAndReady.VoiceDeck
-PackageVersion: 0.1.113
+PackageVersion: 0.2.3
 DefaultLocale: en-US
 ManifestType: version
 ManifestVersion: 1.10.0

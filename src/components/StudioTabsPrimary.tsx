@@ -354,8 +354,9 @@ export function OverviewTab({
 }
 
 export function HistoryTab({ deck }: { deck: DeckState }) {
-  const { t, history, refreshHistory, historyPrefs, saveHistoryPrefs, hotkey, output } = deck;
+  const { t, history, refreshHistory, historyPrefs, saveHistoryPrefs, hotkey, output, models } = deck;
   const [historyStats, setHistoryStats] = useState<HistoryStats | null>(null);
+  const [rtModel, setRtModel] = useState<string>("");
   useEffect(() => {
     invoke<HistoryStats>("get_history_stats")
       .then(setHistoryStats)
@@ -549,7 +550,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
 
   const retryEntry = (entry: HistoryEntry) => {
     setRetryingId(entry.id);
-    invoke<HistoryEntry>("retranscribe_history", { id: entry.id })
+    invoke<HistoryEntry>("retranscribe_history", { id: entry.id, model_id: rtModel || null })
       .then(refreshHistory)
       .catch(() => {})
       .finally(() => setRetryingId(null));
@@ -954,6 +955,17 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                     <span>{t("history.delete")}</span>
                   </button>
                   <div className="flex gap-2">
+                    <select
+                      className="vd-input text-[11px] w-36"
+                      value={rtModel}
+                      onChange={(e) => setRtModel(e.target.value)}
+                      title={t("history.retry_model_hint")}
+                    >
+                      <option value="">{t("history.retry_current")}</option>
+                      {models.map((m) => (
+                        <option key={m.id} value={m.id}>{m.name}</option>
+                      ))}
+                    </select>
                     <button
                       type="button"
                       disabled={retryingId === activeEntry.id}

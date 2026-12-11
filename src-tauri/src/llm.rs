@@ -216,17 +216,9 @@ fn request(
         .read_to_string()
         .map_err(|e| LlmError::Transient(format!("{}: ответ: {e}", target.provider)))?;
     if !(200..300).contains(&status) {
-        let detail = raw.trim();
-        let detail = detail.chars().take(300).collect::<String>();
-        let msg = format!(
-            "{} ответил HTTP {status}{}",
-            target.provider,
-            if detail.is_empty() {
-                String::new()
-            } else {
-                format!(": {detail}")
-            }
-        );
+        // The provider error body may contain the dictated text:
+        // never log it (audit M14).
+        let msg = format!("{} ответил HTTP {status}", target.provider);
         return if status == 429 || status >= 500 {
             Err(LlmError::Transient(msg))
         } else {

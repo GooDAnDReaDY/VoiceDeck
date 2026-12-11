@@ -572,6 +572,7 @@ pub async fn retranscribe_history(
     app: tauri::AppHandle,
     window: tauri::Window,
     id: String,
+    model_id: Option<String>,
 ) -> Result<HistoryEntry, String> {
     crate::require_studio(&window)?;
     let entry = {
@@ -590,7 +591,22 @@ pub async fn retranscribe_history(
         return Err("recording is empty".into());
     }
     let mgr = app.state::<crate::engine_manager::EngineManager>();
+    // Switch to the requested model if provided (#309).
+    let original_model = {
+        let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+        g.model_path.clone()
+    };
+    if let Some(ref mid) = model_id {
+        let model = crate::models::model_path_by_id(&app, mid)?;
+        crate::engine_manager::ensure_model(&app, &mgr, model)?;
+    }
     let text = crate::engine_manager::transcribe_clip_only(&mgr, &samples)?;
+    // Restore the original model after re-transcription.
+    if model_id.is_some() {
+        if let Some(orig) = original_model {
+            let _ = crate::engine_manager::ensure_model(&app, &mgr, orig);
+        }
+    }
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let path = index_path(&app)?;
     let mut entries = read_entries(&path);

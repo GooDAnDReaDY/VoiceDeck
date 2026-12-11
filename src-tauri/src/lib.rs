@@ -18,6 +18,7 @@ mod autostart;
 mod chunking;
 mod command_mode;
 mod compute;
+mod doctor;
 mod engine_manager;
 mod file_transcribe;
 mod history;
@@ -919,6 +920,10 @@ pub fn run() {
         println!("VoiceDeck {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    if argv.iter().any(|a| a == "--doctor") {
+        crate::doctor::run();
+        return;
+    }
     let cli_debug = argv.iter().any(|a| a == "--debug");
     let cli_start_hidden = argv.iter().any(|a| a == "--start-hidden");
     let cli_no_tray = argv.iter().any(|a| a == "--no-tray");
@@ -1067,6 +1072,7 @@ pub fn run() {
             audio_manager::capture_stop,
             audio_manager::capture_cancel,
             audio_manager::capture_state,
+            audio_manager::toggle_capture_pause,
             engine_manager::set_model,
             engine_manager::transcribe_last,
             engine_manager::engine_state,
