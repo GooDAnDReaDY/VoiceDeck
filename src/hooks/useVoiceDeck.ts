@@ -12,6 +12,7 @@ import type {
   Diagnostics,
   HistoryEntry,
   HistoryPrefs,
+  HistoryStats,
   HotkeyConfig,
   MicLevel,
   ModelStatus,
@@ -48,6 +49,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
   const [postprocess, setPostprocess] = useState<PostprocessPrefs | null>(null);
   const [models, setModels] = useState<ModelStatus[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [stats, setStats] = useState<HistoryStats | null>(null);
   const [historyPrefs, setHistoryPrefs] = useState<HistoryPrefs | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
   const [silentUpdate, setSilentUpdate] = useState(false);
@@ -95,6 +97,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
         }
       })
       .catch(() => {});
+    invoke<HistoryStats>("get_history_stats").then(setStats).catch(() => {});
   }, []);
 
   const refreshDiagnostics = useCallback(() => {
@@ -544,6 +547,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
     activeModel,
     refreshModels,
     history,
+    stats,
     refreshHistory,
     historyPrefs,
     saveHistoryPrefs,

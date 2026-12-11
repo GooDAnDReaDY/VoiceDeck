@@ -982,7 +982,7 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
             if recording {
                 let reached = pipeline
                     .lock()
-                    .map(|pipeline| pipeline.limit_reached())
+                    .map(|pipeline| pipeline.truncated())
                     .unwrap_or(false);
                 let notify = reached
                     && inner

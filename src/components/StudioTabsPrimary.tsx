@@ -64,6 +64,7 @@ export function OverviewTab({
     recording,
     level,
     hotkey,
+    stats,
     fileBusy,
     pickAudioFile,
     availableUpdate,
@@ -72,6 +73,8 @@ export function OverviewTab({
     installAvailableUpdate,
   } = deck;
   const [copied, setCopied] = useState(false);
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const todayCount = stats?.daily.find((d) => d.date === todayKey)?.count ?? 0;
   useEffect(() => {
     // Opening Overview refreshes availability; the shared deck state updates
     // the Studio badge and the Flyout banner.
@@ -213,6 +216,31 @@ export function OverviewTab({
           </div>
         </button>
       </div>
+
+      {stats && stats.entries > 0 && (
+        <div className="vd-card p-3.5 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+          <div className="space-y-1">
+            <div style={{ color: "var(--vd-muted)" }}>{t("stats.today")}</div>
+            <div className="text-sm font-bold">{todayCount}</div>
+          </div>
+          <div className="space-y-1">
+            <div style={{ color: "var(--vd-muted)" }}>{t("stats.entries")}</div>
+            <div className="text-sm font-bold">{stats.entries}</div>
+          </div>
+          <div className="space-y-1">
+            <div style={{ color: "var(--vd-muted)" }}>{t("stats.words")}</div>
+            <div className="text-sm font-bold">{stats.words}</div>
+          </div>
+          <div className="space-y-1">
+            <div style={{ color: "var(--vd-muted)" }}>{t("stats.minutes")}</div>
+            <div className="text-sm font-bold">{Math.round(stats.duration_secs / 60)}</div>
+          </div>
+          <div className="space-y-1">
+            <div style={{ color: "var(--vd-muted)" }}>{t("stats.favorites")}</div>
+            <div className="text-sm font-bold">{stats.favorites}</div>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
         <div

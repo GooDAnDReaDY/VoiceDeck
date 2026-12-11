@@ -444,6 +444,7 @@
   },
   "stats": {
     "title": "Statistics",
+    "today": "Today",
     "entries": "Dictations",
     "words": "Words",
     "minutes": "Minutes",
