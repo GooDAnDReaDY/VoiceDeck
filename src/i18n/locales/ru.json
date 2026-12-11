@@ -221,6 +221,7 @@
     "prompt_name": "Название промпта",
     "prompt_text": "Системный промпт",
     "style_clean": "Чистка",
+    "workflow_hint": "Совет: комбинируйте стили через запятую — \"clean,letter\" = чистка, потом письмо.",
     "style_letter": "Письмо",
     "style_note": "Конспект",
     "style_chat": "Чат",
