@@ -38,6 +38,12 @@ pub struct HotkeyConfig {
     /// Optional second shortcut: transcribe and force LLM post-processing (#135).
     #[serde(default = "default_postprocess")]
     pub postprocess: String,
+    /// One-shot translation: dictate and paste translated text once.
+    #[serde(default = "default_translate")]
+    pub translate: String,
+    /// Re-paste the latest transcript (Ctrl+Alt+V rescue).
+    #[serde(default = "default_paste_last")]
+    pub paste_last: String,
 }
 
 fn default_mouse_button() -> String {
@@ -46,6 +52,14 @@ fn default_mouse_button() -> String {
 
 fn default_postprocess() -> String {
     "ctrl+alt+space".into()
+}
+
+fn default_translate() -> String {
+    "ctrl+alt+t".into()
+}
+
+fn default_paste_last() -> String {
+    "ctrl+alt+v".into()
 }
 
 impl Default for HotkeyConfig {
@@ -57,6 +71,8 @@ impl Default for HotkeyConfig {
             hold_threshold_ms: 300,
             mouse_button: default_mouse_button(),
             postprocess: default_postprocess(),
+            translate: default_translate(),
+            paste_last: default_paste_last(),
         }
     }
 }
@@ -88,8 +104,14 @@ pub(crate) fn mouse_button_name(code: u8) -> Option<&'static str> {
 
 #[derive(Clone, Copy, Debug)]
 enum HotkeyEvent {
-    Key { pressed: bool, force: bool },
-    Button { pressed: bool },
+    Key {
+        pressed: bool,
+        force: bool,
+        translate: bool,
+    },
+    Button {
+        pressed: bool,
+    },
     Cancel,
     Toggle,
     Start,
@@ -103,6 +125,7 @@ pub(crate) struct HotkeyInner {
     pub streaming: bool,
     pub cancel_active: bool,
     pub force_postprocess: bool,
+    pub force_translate: bool,
 }
 
 impl Default for HotkeyManager {
@@ -115,6 +138,7 @@ impl Default for HotkeyManager {
                 streaming: false,
                 cancel_active: false,
                 force_postprocess: false,
+                force_translate: false,
             }),
             events: Mutex::new(None),
             mouse_button: AtomicU8::new(0),
@@ -188,7 +212,7 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
         .map_err(|e| format!("invalid hotkey '{}': {e}", cfg.transcribe))?;
     app.global_shortcut()
         .on_shortcut(shortcut, |app, _shortcut, event| {
-            handle_main(app, event, false);
+            handle_main(app, event, false, false);
         })
         .map_err(|e| e.to_string())?;
 
@@ -199,7 +223,43 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
             .map_err(|e| format!("invalid post-process hotkey '{post}': {e}"))?;
         app.global_shortcut()
             .on_shortcut(post_shortcut, |app, _shortcut, event| {
-                handle_main(app, event, true);
+                handle_main(app, event, true, false);
+            })
+            .map_err(|e| e.to_string())?;
+    }
+
+    let translate = cfg.translate.trim();
+    if !translate.is_empty() && translate != cfg.transcribe && translate != post {
+        let tr: Shortcut = translate
+            .parse()
+            .map_err(|e| format!("invalid translate hotkey '{translate}': {e}"))?;
+        app.global_shortcut()
+            .on_shortcut(tr, |app, _shortcut, event| {
+                handle_main(app, event, false, true);
+            })
+            .map_err(|e| e.to_string())?;
+    }
+
+    // Re-paste the latest transcript: rescue path when insertion failed.
+    let paste_last = cfg.paste_last.trim();
+    if !paste_last.is_empty() && paste_last != cfg.transcribe && paste_last != post {
+        let pl: Shortcut = paste_last
+            .parse()
+            .map_err(|e| format!("invalid paste-last hotkey '{paste_last}': {e}"))?;
+        app.global_shortcut()
+            .on_shortcut(pl, |app, _shortcut, event| {
+                if event.state() != ShortcutState::Pressed {
+                    return;
+                }
+                match crate::history::latest_text(app) {
+                    Some(text) => crate::paste::paste_transcript(app, &text),
+                    None => crate::overlay::set_state(
+                        app,
+                        "error",
+                        Some(0),
+                        Some("Нет недавних диктовок"),
+                    ),
+                }
             })
             .map_err(|e| e.to_string())?;
     }
@@ -244,8 +304,12 @@ fn enqueue(app: &tauri::AppHandle, event: HotkeyEvent) {
 
 fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
     match event {
-        HotkeyEvent::Key { pressed, force } => handle_main_worker(app, pressed, force),
-        HotkeyEvent::Button { pressed } => handle_main_worker(app, pressed, false),
+        HotkeyEvent::Key {
+            pressed,
+            force,
+            translate,
+        } => handle_main_worker(app, pressed, force, translate),
+        HotkeyEvent::Button { pressed } => handle_main_worker(app, pressed, false, false),
         HotkeyEvent::Cancel => {
             let hm = app.state::<HotkeyManager>();
             if let Ok(mut inner) = hm.inner.lock() {
@@ -258,7 +322,7 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
                 if inner.recording {
                     end(app, &mut inner, EndMode::Finish);
                 } else {
-                    begin(app, &mut inner, false);
+                    begin(app, &mut inner, false, false);
                 }
             };
         }
@@ -266,7 +330,7 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
             let hm = app.state::<HotkeyManager>();
             if let Ok(mut inner) = hm.inner.lock() {
                 if !inner.recording && !inner.streaming {
-                    begin(app, &mut inner, false);
+                    begin(app, &mut inner, false, false);
                 }
             };
         }
@@ -281,7 +345,12 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
     }
 }
 
-fn handle_main(app: &tauri::AppHandle, event: ShortcutEvent, force_postprocess: bool) {
+fn handle_main(
+    app: &tauri::AppHandle,
+    event: ShortcutEvent,
+    force_postprocess: bool,
+    force_translate: bool,
+) {
     // The shortcut handler fires on the MAIN thread. Queue the event so
     // press and release are processed in order on one dispatcher thread.
     enqueue(
@@ -289,6 +358,7 @@ fn handle_main(app: &tauri::AppHandle, event: ShortcutEvent, force_postprocess: 
         HotkeyEvent::Key {
             pressed: event.state() == ShortcutState::Pressed,
             force: force_postprocess,
+            translate: force_translate,
         },
     );
 }
@@ -351,7 +421,12 @@ pub(crate) fn cancel_from_cli(app: &tauri::AppHandle) {
     enqueue(app, HotkeyEvent::Cancel);
 }
 
-fn handle_main_worker(app: &tauri::AppHandle, pressed: bool, force_postprocess: bool) {
+fn handle_main_worker(
+    app: &tauri::AppHandle,
+    pressed: bool,
+    force_postprocess: bool,
+    force_translate: bool,
+) {
     let hm = app.state::<HotkeyManager>();
     let mut inner = match hm.inner.lock() {
         Ok(g) => g,
@@ -360,7 +435,7 @@ fn handle_main_worker(app: &tauri::AppHandle, pressed: bool, force_postprocess: 
     match inner.cfg.mode {
         HotkeyMode::PushToTalk => {
             if pressed {
-                begin(app, &mut inner, force_postprocess);
+                begin(app, &mut inner, force_postprocess, force_translate);
             } else {
                 end(app, &mut inner, EndMode::Finish);
             }
@@ -372,9 +447,12 @@ fn handle_main_worker(app: &tauri::AppHandle, pressed: bool, force_postprocess: 
                     if force_postprocess {
                         inner.force_postprocess = true;
                     }
+                    if force_translate {
+                        inner.force_translate = true;
+                    }
                     end(app, &mut inner, EndMode::Finish);
                 } else {
-                    begin(app, &mut inner, force_postprocess);
+                    begin(app, &mut inner, force_postprocess, force_translate);
                 }
             }
         }
@@ -385,11 +463,14 @@ fn handle_main_worker(app: &tauri::AppHandle, pressed: bool, force_postprocess: 
                     if force_postprocess {
                         inner.force_postprocess = true;
                     }
+                    if force_translate {
+                        inner.force_translate = true;
+                    }
                     end(app, &mut inner, EndMode::Finish);
                     inner.press_at = None;
                 } else {
                     inner.press_at = Some(Instant::now());
-                    begin(app, &mut inner, force_postprocess);
+                    begin(app, &mut inner, force_postprocess, force_translate);
                 }
             } else if inner.recording {
                 // Release after a hold: that was push-to-talk, stop.
@@ -407,11 +488,17 @@ fn handle_main_worker(app: &tauri::AppHandle, pressed: bool, force_postprocess: 
     }
 }
 
-fn begin(app: &tauri::AppHandle, inner: &mut HotkeyInner, force_postprocess: bool) {
+fn begin(
+    app: &tauri::AppHandle,
+    inner: &mut HotkeyInner,
+    force_postprocess: bool,
+    force_translate: bool,
+) {
     if inner.recording {
         return;
     }
     inner.force_postprocess = force_postprocess;
+    inner.force_translate = force_translate;
     // Honor persisted audio preferences (device/channel) from settings.
     let settings = crate::settings::load(app);
     let mut cfg = CaptureConfig::default();
@@ -586,8 +673,10 @@ fn end(app: &tauri::AppHandle, inner: &mut HotkeyInner, mode: EndMode) {
         crate::audio_cue::play(app, false);
     }
     let force_postprocess = inner.force_postprocess;
+    let force_translate = inner.force_translate;
     inner.recording = false;
     inner.force_postprocess = false;
+    inner.force_translate = false;
     release_cancel(app, inner);
     if mode != EndMode::Finish {
         return;
@@ -597,7 +686,9 @@ fn end(app: &tauri::AppHandle, inner: &mut HotkeyInner, mode: EndMode) {
     // Fire-and-forget: transcribe the finished clip if a model is loaded.
     let app2 = app.clone();
     std::thread::spawn(move || {
-        if let Err(e) = crate::engine_manager::transcribe_last_core(&app2, force_postprocess) {
+        if let Err(e) =
+            crate::engine_manager::transcribe_last_core(&app2, force_postprocess, force_translate)
+        {
             log::info!("auto-transcribe skipped: {e}");
             crate::overlay::set_state(&app2, "error", None, Some(&e));
         }
