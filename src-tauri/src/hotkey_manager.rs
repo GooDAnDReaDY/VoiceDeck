@@ -38,7 +38,7 @@ pub struct HotkeyConfig {
     /// Optional second shortcut: transcribe and force LLM post-processing (#135).
     #[serde(default = "default_postprocess")]
     pub postprocess: String,
-    /// Re-paste the latest transcript (Hex-style Ctrl+Alt+V rescue).
+    /// Re-paste the latest transcript (Ctrl+Alt+V rescue).
     #[serde(default = "default_paste_last")]
     pub paste_last: String,
 }
