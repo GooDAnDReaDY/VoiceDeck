@@ -16,6 +16,7 @@ mod audio_manager;
 mod audio_mute;
 mod autostart;
 mod chunking;
+mod command_mode;
 mod compute;
 mod engine_manager;
 mod file_transcribe;

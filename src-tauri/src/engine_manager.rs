@@ -367,6 +367,7 @@ pub(crate) fn transcribe_samples(
     samples: &[f32],
     force_postprocess: bool,
     force_translate: bool,
+    command_mode: bool,
 ) -> Result<String, String> {
     let mut path = {
         let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
@@ -592,6 +593,13 @@ pub(crate) fn transcribe_samples(
                 text.chars().count(),
                 text.trim().is_empty()
             );
+            // Command Mode parses the raw ASR text, before translation,
+            // assistant commands and post-processing can rewrite it.
+            if command_mode && crate::command_mode::run(app, &text)? {
+                crate::overlay::set_state(app, "hidden", None, None);
+                let _ = app.emit("capture-state", "idle");
+                return Ok(String::new());
+            }
             // Independent translation stage: a separate lightweight whisper
             // model translates the same audio; the ASR model stays untouched.
             let translate_enabled =
@@ -849,8 +857,16 @@ pub(crate) fn transcribe_samples(
                 crate::translation::show(app, &source_text, &out_text);
             }
             let _ = app.emit("transcript-ready", serde_json::json!({"text": out_text}));
-            // The whole point of the app: put the text at the cursor.
-            crate::paste::paste_transcript(app, &out_text);
+            // The whole point of the app: put the text at the cursor, or
+            // copy it when the user prefers to insert manually.
+            if settings.copy_only.unwrap_or(false) {
+                match crate::paste::copy_to_clipboard(&out_text) {
+                    Ok(()) => log::info!("copy-only: transcript placed on the clipboard"),
+                    Err(e) => log::warn!("copy-only: clipboard write failed: {e}"),
+                }
+            } else {
+                crate::paste::paste_transcript(app, &out_text);
+            }
             // Close the island session: without this the island stays on
             // "transcribing" forever even though the text was pasted.
             crate::overlay::set_state(app, "done", Some(out_text.chars().count() as u64), None);
@@ -1350,6 +1366,7 @@ pub(crate) fn transcribe_last_core(
     app: &tauri::AppHandle,
     force_postprocess: bool,
     force_translate: bool,
+    command_mode: bool,
 ) -> Result<String, String> {
     let _guard = TranscribeActiveGuard::new();
     let am = app.state::<crate::audio_manager::AudioManager>();
@@ -1359,7 +1376,14 @@ pub(crate) fn transcribe_last_core(
         return Err("captured clip is empty".into());
     }
     log::info!("auto-transcribe: clip of {} samples", clip.len());
-    transcribe_samples(app, &mgr, &clip, force_postprocess, force_translate)
+    transcribe_samples(
+        app,
+        &mgr,
+        &clip,
+        force_postprocess,
+        force_translate,
+        command_mode,
+    )
 }
 
 /// Kill the current worker so an in-flight request fails immediately.
@@ -1488,7 +1512,7 @@ pub async fn set_model(
 #[tauri::command]
 pub async fn transcribe_last(app: tauri::AppHandle) -> Result<String, String> {
     let app2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || transcribe_last_core(&app2, false, false))
+    tauri::async_runtime::spawn_blocking(move || transcribe_last_core(&app2, false, false, false))
         .await
         .map_err(|e| format!("join: {e}"))?
 }

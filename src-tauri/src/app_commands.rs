@@ -279,6 +279,7 @@ pub struct OutputPrefs {
     pub clipboard_handling: String,
     pub terminal_direct: bool,
     pub streaming_dictation: bool,
+    pub copy_only: bool,
 }
 
 #[tauri::command]
@@ -302,6 +303,7 @@ pub fn get_output_prefs(app: tauri::AppHandle) -> OutputPrefs {
         },
         terminal_direct: s.terminal_direct.unwrap_or(true),
         streaming_dictation: s.streaming_dictation.unwrap_or(false),
+        copy_only: s.copy_only.unwrap_or(false),
     }
 }
 
@@ -322,6 +324,7 @@ pub fn set_output_prefs(
     clipboard_handling: Option<String>,
     terminal_direct: Option<bool>,
     streaming_dictation: Option<bool>,
+    copy_only: Option<bool>,
 ) -> Result<(), String> {
     crate::settings::update(&app, |s| {
         s.paste_method = Some(paste_method);
@@ -356,6 +359,9 @@ pub fn set_output_prefs(
         }
         if let Some(v) = terminal_direct {
             s.terminal_direct = Some(v);
+        }
+        if let Some(v) = copy_only {
+            s.copy_only = Some(v);
         }
         if let Some(v) = streaming_dictation {
             s.streaming_dictation = Some(v);

@@ -38,7 +38,7 @@ export function InputOutputTab({
 }) {
   const { t, hotkey, saveHotkey, mics, audio, saveAudio, output, saveOutput, writing, saveWriting } = deck;
   const [capturing, setCapturing] = useState<
-    null | "transcribe" | "postprocess" | "paste_last" | "translate"
+    null | "transcribe" | "postprocess" | "paste_last" | "translate" | "command"
   >(null);
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
   const [detectorBusy, setDetectorBusy] = useState(false);
@@ -141,6 +141,8 @@ export function InputOutputTab({
         saveHotkey({ ...hotkey, paste_last: combo });
       } else if (target === "translate") {
         saveHotkey({ ...hotkey, translate: combo });
+      } else if (target === "command") {
+        saveHotkey({ ...hotkey, command: combo });
       } else {
         saveHotkey({ ...hotkey, transcribe: combo });
       }
@@ -243,6 +245,23 @@ export function InputOutputTab({
               {capturing === "translate"
                 ? t("general.press_keys")
                 : hotkey?.translate || "—"}
+            </button>
+          </SettingRow>
+
+          <SettingRow label={t("general.command_mode")} hint={t("general.hint_command_mode")}>
+            <button
+              type="button"
+              onClick={() => setCapturing("command")}
+              className="vd-btn mono font-semibold min-w-[118px] justify-center"
+              style={
+                capturing === "command"
+                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
+                  : undefined
+              }
+            >
+              {capturing === "command"
+                ? t("general.press_keys")
+                : hotkey?.command || "—"}
             </button>
           </SettingRow>
 
@@ -426,6 +445,13 @@ export function InputOutputTab({
                 { value: "direct", label: t("general.paste_direct") },
               ]}
               onChange={(paste_method) => saveOutput({ paste_method })}
+            />
+          </SettingRow>
+
+          <SettingRow label={t("general.copy_only")} hint={t("general.hint_copy_only")}>
+            <Switch
+              checked={!!output?.copy_only}
+              onToggle={() => saveOutput({ copy_only: !output?.copy_only })}
             />
           </SettingRow>
 

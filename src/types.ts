@@ -24,6 +24,7 @@ export interface HotkeyConfig {
   postprocess?: string;
   translate?: string;
   paste_last?: string;
+  command?: string;
 }
 
 export interface Capabilities {
@@ -103,6 +104,7 @@ export interface OutputPrefs {
   clipboard_handling: string;
   terminal_direct: boolean;
   streaming_dictation: boolean;
+  copy_only: boolean;
 }
 
 export interface WritingPrefs {

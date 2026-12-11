@@ -133,6 +133,8 @@ pub struct Settings {
     pub paste_delay_after_ms: Option<u32>,
     /// Clipboard handling: "restore" previous content or "leave" transcript (#143).
     pub clipboard_handling: Option<String>,
+    /// Copy the transcript to the clipboard instead of inserting it.
+    pub copy_only: Option<bool>,
     /// Type terminal targets instead of pasting (#43).
     pub terminal_direct: Option<bool>,
     /// Linear input gain (#44).
