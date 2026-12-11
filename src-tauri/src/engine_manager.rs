@@ -349,7 +349,33 @@ pub(crate) fn ensure_model(
         Duration::from_secs(120),
     );
     let _ = app;
-    match res {
+    // Retry with backoff: a transient worker error must not kill the
+    // session (idea #307). Three attempts: 1 s, 2 s, 4 s.
+    let mut final_res = res;
+    for delay in [
+        Duration::from_secs(1),
+        Duration::from_secs(2),
+        Duration::from_secs(4),
+    ] {
+        if final_res.is_ok() {
+            break;
+        }
+        log::warn!("model load failed; retrying in {delay:?}");
+        std::thread::sleep(delay);
+        let retry_id = {
+            let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+            g.next_id += 1;
+            g.next_id
+        };
+        final_res = request(
+            &mgr.inner,
+            retry_id,
+            serde_json::json!({"cmd":"load","path":path,"backend":compute_backend(app),"device":compute_device(app)}),
+            None,
+            Duration::from_secs(120),
+        );
+    }
+    match final_res {
         Ok(_) => {
             log::info!("model loaded into worker");
             let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
