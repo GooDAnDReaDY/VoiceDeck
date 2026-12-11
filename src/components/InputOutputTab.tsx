@@ -673,6 +673,23 @@ export function InputOutputTab({
             />
           </SettingRow>
 
+          <SettingRow label={t("general.private_apps")} hint={t("general.hint_private_apps")}>
+            <input
+              type="text"
+              className="vd-input w-52 text-[11px]"
+              placeholder="bank.exe, 1password, ..."
+              value={(audio?.private_apps ?? []).join(", ")}
+              onChange={(e) =>
+                saveAudio({
+                  private_apps: e.target.value
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </SettingRow>
+
           <SettingRow label={t("general.overlay_enabled")} hint={t("general.hint_overlay")}>
             <Switch
               checked={audio?.overlay_enabled ?? true}

@@ -28,6 +28,7 @@ pub(crate) static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// from settings so the hook never reads the settings file.
 pub(crate) static HOLD_SPACE_MUTE: AtomicBool = AtomicBool::new(true);
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn capture_active() -> bool {
     CAPTURE_ACTIVE.load(Ordering::Relaxed)
 }

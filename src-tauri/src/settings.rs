@@ -49,6 +49,9 @@ pub struct Settings {
     pub always_on_microphone: Option<bool>,
     /// Mute the default output while recording from the microphone (#136).
     pub mute_while_recording: Option<bool>,
+    /// App names (exe fragments) whose dictations are inserted but NOT
+    /// saved to history (privacy by default).
+    pub private_apps: Option<Vec<String>>,
     /// Lower volume to this percent during recording (0-100, 100 = off).
     pub duck_volume: Option<u8>,
     /// Hold Space during a recording to silence the microphone.
