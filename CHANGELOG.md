@@ -32,7 +32,8 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - A private-apps list: dictations made in listed applications are
   inserted but never saved to History.
 - Workflow chains: several cleanup styles can be applied in order.
-- Transient model-load failures are retried with 1/2/4 s backoff.
+- Transient model-load failures are retried with 1/2/4 s backoff inside
+  one 120 s deadline; permanent errors stop immediately.
 - A 500 ms pre-buffer keeps the first word from being clipped.
 - Prompt composer: tone, length, format and language are combined into
   one cleanup prompt.
@@ -56,6 +57,41 @@ maintained in English and Russian; the public history starts at 0.2.0.
   plaintext secrets cleared after migration, English fallback in the
   overlay, accessible names on every switch, and a warning when a
   custom model has no SHA-256.
+- The Components tab no longer crashes with a stack overflow when a
+  component is installed: file hashing moved to the heap and off the
+  UI thread.
+- Pressing the pause hotkey during a recording no longer freezes the
+  app.
+- The private-apps list keeps more than one entry, and the app the
+  session was started in decides about History on every path — batch
+  success, batch failure and both streaming modes.
+- Re-transcribing a History record no longer changes the model used by
+  a running or next dictation: the worker is owned exclusively for the
+  swap and restored on every path.
+- A streaming salvage no longer reports success without the text being
+  inserted; a failed insertion puts the transcript on the clipboard and
+  marks the History entry as failed.
+- `voicedeck --doctor` checks the real capture inputs and the app's
+  own settings and runtime paths.
+- The LAN sync pairing code stays out of settings bundles, and an
+  import cannot overwrite it.
+- A settings import cannot switch on the post-transcription hook; the
+  skipped executable settings are reported.
+- A settings import applies the same live effects as a save (log
+  level, tray icon, status file, theme, interface language, autostart)
+  and reports what needs a restart.
+- Re-binding any hotkey updates the OS registration atomically, with a
+  rollback to the previous set on failure.
+- The silence auto-stop timeout survives a reload and saves of other
+  audio settings.
+- `--stop` is processed in order with `--start`; the recording-limit
+  and auto-stop signals are bound to the session they were armed for.
+- A stopped local-server start can no longer publish a stale endpoint.
+- Selecting a local model file works with Windows paths.
+- Release hygiene: `SHA256SUMS` covers the complete published set and
+  is verified after upload, winget manifests are generated from the
+  published installer with a hash check in CI, and CodeQL runs on
+  Action v4.
 - CI is green again: the workflow no longer contains an empty `with:`
   block that invalidated every run, application commands are registered
   in the permission lists, and Linux clippy/rustfmt warnings are fixed.
@@ -110,6 +146,42 @@ maintained in English and Russian; the public history starts at 0.2.0.
   очистка legacy-секретов после миграции, английский fallback в
   оверлее, доступные имена у всех переключателей и предупреждение
   для своей модели без SHA-256.
+- Вкладка «Компоненты» больше не падает с переполнением стека при
+  установленном компоненте: хеширование файлов перенесено в кучу и
+  с главного потока.
+- Хоткей паузы во время записи больше не зависает приложение.
+- Список приватных приложений сохраняет несколько записей, а решение
+  об истории принимает приложение, в котором началась сессия, на всех
+  путях — успешная и неудачная пакетная диктовка и оба режима
+  стриминга.
+- Повторная транскрипция записи больше не меняет модель рабочей или
+  следующей диктовки: воркер занят целиком на время подмены и
+  восстанавливается на любом пути.
+- Восстановление стриминга больше не сообщает об успехе без вставки
+  текста; неудачная вставка кладёт транскрипт в буфер обмена и помечает
+  запись в истории как неудачную.
+- `voicedeck --doctor` проверяет реальные устройства захвата и
+  собственные пути настроек и runtime приложения.
+- Код сопряжения синхронизации не попадает в бэкап настроек, и импорт
+  не может его перезаписать.
+- Импорт настроек не может включить внешний хук после расшифровки;
+  пропущенные исполняемые настройки сообщаются пользователю.
+- Импорт настроек применяет те же живые эффекты, что и сохранение
+  (уровень лога, иконка трея, status-файл, тема, язык интерфейса,
+  автозапуск) и сообщает, что требует перезапуска.
+- Переназначение любого хоткея обновляет регистрацию в системе
+  атомарно, с откатом к прежнему набору при ошибке.
+- Таймаут авто-стопа по тишине переживает перезапуск и сохранение
+  других аудионастроек.
+- `--stop` обрабатывается в порядке очереди с `--start`; сигналы
+  лимита записи и авто-стопа привязаны к своей сессии.
+- Остановленный запуск локального сервера больше не публикует
+  устаревший endpoint.
+- Выбор локального файла модели работает с путями Windows.
+- Гигиена релиза: `SHA256SUMS` покрывает весь публикуемый набор и
+  проверяется после загрузки, манифесты winget генерируются из
+  опубликованного установщика с проверкой хеша в CI, CodeQL работает
+  на Action v4.
 - CI снова зелёный: в workflow больше нет пустого блока `with:`,
   который ломал каждый запуск, команды приложения зарегистрированы в
   списках разрешений, исправлены предупреждения clippy и rustfmt на
