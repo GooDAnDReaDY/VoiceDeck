@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 
+use crate::hash::sha256_file;
+
 #[derive(Deserialize)]
 pub struct Catalog {
     pub models: Vec<CatalogModel>,
@@ -1033,25 +1035,6 @@ fn run_download(
     }
     std::fs::rename(&partial, &final_path).map_err(|e| format!("finalize: {e}"))?;
     Ok((final_path, hash))
-}
-
-fn sha256_file(path: &std::path::Path) -> Result<String, String> {
-    use std::io::Read;
-    let mut f = std::fs::File::open(path).map_err(|e| format!("open: {e}"))?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 1024 * 1024];
-    loop {
-        let n = f.read(&mut buf).map_err(|e| format!("read: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
 }
 
 #[tauri::command]

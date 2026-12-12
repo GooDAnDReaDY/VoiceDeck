@@ -77,6 +77,10 @@ export function InputOutputTab({
     return () => window.clearInterval(id);
   }, [detectorBusy]);
 
+  // The private-apps field edits a draft: splitting on every keystroke
+  // would swallow the comma before the next entry is typed.
+  const [appsDraft, setAppsDraft] = useState<string | null>(null);
+
   const lang = language ?? {
     dictation_language: output?.dictation_language ?? "auto",
     policy: "when_needed" as const,
@@ -665,6 +669,23 @@ export function InputOutputTab({
             />
           </SettingRow>
 
+          <SettingRow
+            label={t("general.duck_volume")}
+            hint={t("general.hint_duck_volume")}
+          >
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step={5}
+              className="vd-input mono w-24 text-right"
+              value={audio?.duck_volume ?? 100}
+              onChange={(e) =>
+                saveAudio({ duck_volume: clampNumber(e.target.value, 0, 100, 100) })
+              }
+            />
+          </SettingRow>
+
           <SettingRow label={t("general.hold_space_mute")} hint={t("general.hint_hold_space")}>
             <Switch
               label={t("general.hold_space_mute")}
@@ -678,15 +699,18 @@ export function InputOutputTab({
               type="text"
               className="vd-input w-52 text-[11px]"
               placeholder="bank.exe, 1password, ..."
-              value={(audio?.private_apps ?? []).join(", ")}
-              onChange={(e) =>
+              value={appsDraft ?? (audio?.private_apps ?? []).join(", ")}
+              onChange={(e) => setAppsDraft(e.target.value)}
+              onBlur={() => {
+                if (appsDraft === null) return;
                 saveAudio({
-                  private_apps: e.target.value
+                  private_apps: appsDraft
                     .split(",")
                     .map((s) => s.trim())
                     .filter(Boolean),
-                })
-              }
+                });
+                setAppsDraft(null);
+              }}
             />
           </SettingRow>
 

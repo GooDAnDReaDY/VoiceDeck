@@ -962,9 +962,13 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                       title={t("history.retry_model_hint")}
                     >
                       <option value="">{t("history.retry_current")}</option>
-                      {models.map((m) => (
-                        <option key={m.id} value={m.id}>{m.name}</option>
-                      ))}
+                      {models
+                        .filter((m) => m.installed)
+                        .map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
                     </select>
                     <button
                       type="button"

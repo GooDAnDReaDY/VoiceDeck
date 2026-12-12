@@ -48,3 +48,34 @@ test("settings import says which executable settings a file cannot set", async (
   await expect(status).toContainText("Imported 2 settings");
   await expect(status).toContainText("post-transcription hook");
 });
+
+test("private apps are shown as the stored list", async ({ page }) => {
+  await installTauriMock(page, "studio", {
+    get_audio_prefs: { private_apps: ["bank.exe", "1password"] },
+  });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Input & Output" }).click();
+  await expect(page.getByPlaceholder("bank.exe, 1password, ...")).toHaveValue(
+    "bank.exe, 1password",
+  );
+});
+
+test("private apps reach the backend with every entry", async ({ page }) => {
+  await installTauriMock(page, "studio");
+  await page.goto(root);
+  await page.getByRole("button", { name: "Input & Output" }).click();
+  const field = page.getByPlaceholder("bank.exe, 1password, ...");
+  await field.fill("bank.exe, 1password");
+  // Typing keeps the comma: the field becomes a list only when it is left.
+  await expect(field).toHaveValue("bank.exe, 1password");
+  await field.blur();
+  const calls = await recordedCalls(page);
+  expect(
+    calls.some(
+      (c) =>
+        c.cmd === "set_audio_prefs" &&
+        JSON.stringify(c.args?.["private_apps"]) ===
+          JSON.stringify(["bank.exe", "1password"]),
+    ),
+  ).toBeTruthy();
+});

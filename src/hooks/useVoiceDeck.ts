@@ -272,6 +272,10 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
           patch.mute_while_recording !== undefined
             ? patch.mute_while_recording
             : audio?.mute_while_recording ?? false,
+        duck_volume:
+          patch.duck_volume !== undefined
+            ? patch.duck_volume
+            : audio?.duck_volume ?? 100,
         hold_space_mute:
           patch.hold_space_mute !== undefined
             ? patch.hold_space_mute
@@ -320,6 +324,8 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
         audio_feedback_theme: next.audio_feedback_theme,
         always_on_microphone: next.always_on_microphone,
         mute_while_recording: next.mute_while_recording,
+        duck_volume: next.duck_volume,
+        private_apps: next.private_apps,
         hold_space_mute: next.hold_space_mute,
         pause_media_while_recording: next.pause_media_while_recording,
         output_device: next.output_device,

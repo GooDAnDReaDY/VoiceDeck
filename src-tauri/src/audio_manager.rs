@@ -72,6 +72,8 @@ pub(crate) struct Inner {
     pub last_callback_ms: Arc<AtomicU64>,
     pub last_stop_ms: Arc<AtomicU64>,
     pub muted: Option<bool>,
+    /// Output volume before this session ducked it; restored on stop.
+    pub duck_prev: Option<f32>,
     /// Media was paused by this session and must be resumed on stop.
     pub media_paused: bool,
     /// The 30-minute capture cap has already ended this session.
@@ -104,6 +106,7 @@ impl Inner {
             last_callback_ms: Arc::new(AtomicU64::new(0)),
             last_stop_ms: Arc::new(AtomicU64::new(0)),
             muted: None,
+            duck_prev: None,
             session: 0,
             media_paused: false,
             limit_notified: false,
@@ -930,19 +933,33 @@ pub(crate) fn drain_stream(manager: &AudioManager) -> Result<(Vec<f32>, bool), S
     Ok((samples, silero_speech.unwrap_or(energy_speech)))
 }
 
+/// Flip pause for the active recording and return the new state, or `None`
+/// when nothing is recording. The audio lock is taken only for the state
+/// read: `is_capture_paused` and `set_capture_muted` lock it themselves, so
+/// a caller must never hold the guard across this call (the pause hotkey
+/// handler did, and froze the app).
+pub(crate) fn toggle_pause(app: &AppHandle) -> Option<bool> {
+    let am = app.try_state::<AudioManager>()?;
+    let recording = am.inner.lock().map(|i| i.recording).unwrap_or(false);
+    if !recording {
+        return None;
+    }
+    let paused = !is_capture_paused(&am);
+    set_capture_muted(app, paused);
+    let msg = if paused {
+        crate::overlay::localized_message(app, "Пауза", "Paused")
+    } else {
+        crate::overlay::localized_message(app, "Запись", "Recording")
+    };
+    crate::overlay::set_state(app, "recording", None, Some(&msg));
+    log::info!("capture pause: {paused}");
+    Some(paused)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub fn toggle_capture_pause(app: tauri::AppHandle, window: tauri::Window) -> Result<bool, String> {
     crate::require_studio(&window)?;
-    let am = app.state::<AudioManager>();
-    if !am.inner.lock().map(|i| i.recording).unwrap_or(false) {
-        return Err("no active recording".into());
-    }
-    let new_state = !is_capture_paused(&am);
-    set_capture_muted(&app, new_state);
-    let msg = if new_state { "Paused" } else { "Recording" };
-    crate::overlay::set_state(&app, "recording", None, Some(msg));
-    log::info!("capture pause: {new_state}");
-    Ok(new_state)
+    toggle_pause(&app).ok_or_else(|| "no active recording".to_string())
 }
 
 pub(crate) fn is_capture_paused(manager: &AudioManager) -> bool {
