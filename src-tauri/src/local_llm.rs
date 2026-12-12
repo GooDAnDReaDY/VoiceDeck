@@ -1084,6 +1084,12 @@ pub fn stop_local_llm(app: tauri::AppHandle, window: tauri::Window) -> Result<()
 
 /// Whether the start with `attempt` still owns the launch and may publish
 /// its endpoint. Shared by the final owner check and the readiness loop.
+/// Whether this start may kill the child in the slot: only a launch with
+/// an older attempt number. A newer start owns the slot and its process.
+fn may_replace_child(slot_attempt: Option<u64>, attempt: u64) -> bool {
+    slot_attempt.map(|a| a < attempt).unwrap_or(true)
+}
+
 fn start_may_publish(slot_attempt: Option<u64>, attempt_counter: u64, attempt: u64) -> bool {
     slot_attempt == Some(attempt) && attempt_counter == attempt
 }
@@ -1180,11 +1186,31 @@ fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
         None
     };
     let _key_guard = key_file.as_ref().map(|p| KeyFileGuard(p.clone()));
-    if let Some(mut owned) = take_child(app) {
-        let _ = owned.child.kill();
-        let _ = owned.child.wait();
+    // Replacing the previous launch is an ownership transition and shares
+    // the operation lock with the attempt bump and the endpoint
+    // publication: a start that lost the race aborts here instead of
+    // killing the newer launch's process or clearing its published
+    // endpoint.
+    let _op = LOCAL_LLM_OP
+        .lock()
+        .map_err(|_| "local LLM operation lock poisoned")?;
+    {
+        let mgr = app.state::<LocalLlmManager>();
+        if mgr.attempt.load(Ordering::SeqCst) != attempt {
+            return Err("local LLM start superseded".into());
+        }
+        let slot = mgr.child.lock().map_err(|_| "llm state poisoned")?;
+        if !may_replace_child(slot.as_ref().map(|c| c.attempt), attempt) {
+            return Err("local LLM start superseded".into());
+        }
+        drop(slot);
+        if let Some(mut owned) = take_child(app) {
+            let _ = owned.child.kill();
+            let _ = owned.child.wait();
+        }
+        clear_state(app);
     }
-    clear_state(app);
+    drop(_op);
     let listener =
         std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("find local port: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -1370,6 +1396,16 @@ pub async fn start_local_llm(
 #[cfg(test)]
 mod start_owner_tests {
     use super::start_may_publish;
+
+    #[test]
+    fn only_an_older_launch_may_be_replaced() {
+        assert!(may_replace_child(None, 7));
+        assert!(may_replace_child(Some(5), 7));
+        // A newer start owns the slot: killing its process would strand the
+        // endpoint it published.
+        assert!(!may_replace_child(Some(7), 7));
+        assert!(!may_replace_child(Some(8), 7));
+    }
 
     #[test]
     fn a_start_publishes_only_while_it_owns_the_launch() {
