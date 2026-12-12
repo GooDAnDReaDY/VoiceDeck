@@ -143,10 +143,26 @@ enum HotkeyEvent {
     Cancel,
     Toggle,
     Start,
-    Stop,
+    /// End a session. `session` binds the stop to the session it was armed
+    /// for (a capture limit or auto-stop): it dies with that session. An
+    /// unbound stop (a user's key release) ends whatever is recording.
+    Stop {
+        session: Option<u64>,
+    },
 }
 
-pub(crate) struct HotkeyInner {
+/// Whether a Stop event still applies when the dispatcher reaches it: a
+/// stop bound to a session is dropped once that session is over (a newer
+/// one must keep running); an unbound stop applies whenever something is
+/// active and is a no-op while idle.
+fn stop_applies(session: Option<u64>, inner_session: u64, active: bool) -> bool {
+    match session {
+        Some(expected) => active && expected == inner_session,
+        None => active,
+    }
+}
+
+pub struct HotkeyInner {
     pub cfg: HotkeyConfig,
     pub press_at: Option<Instant>,
     pub recording: bool,
@@ -157,6 +173,9 @@ pub(crate) struct HotkeyInner {
     pub command: bool,
     /// Foreground window captured at the session start (audit H2).
     pub target_window: isize,
+    /// Monotonic id of the current session, bumped by every begin. Stops
+    /// armed for one session never end the next one.
+    pub session: u64,
 }
 
 impl Default for HotkeyManager {
@@ -172,6 +191,7 @@ impl Default for HotkeyManager {
                 force_translate: false,
                 command: false,
                 target_window: 0,
+                session: 0,
             }),
             events: Mutex::new(None),
             mouse_button: AtomicU8::new(0),
@@ -441,10 +461,14 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
                 }
             };
         }
-        HotkeyEvent::Stop => {
+        HotkeyEvent::Stop { session } => {
             let hm = app.state::<HotkeyManager>();
             if let Ok(mut inner) = hm.inner.lock() {
-                if inner.recording || inner.streaming {
+                let active = inner.recording || inner.streaming;
+                // Events are handled in order: a Stop that was queued before
+                // the session it belongs to ended is a no-op, and a Stop
+                // queued behind a not-yet-started session still ends it.
+                if stop_applies(session, inner.session, active) {
                     end(app, &mut inner, EndMode::Finish);
                 }
             };
@@ -506,23 +530,33 @@ pub(crate) fn start_from_cli(app: &tauri::AppHandle) {
     enqueue(app, HotkeyEvent::Start);
 }
 
-/// Stop the active dictation session (hotkey or compositor shortcut).
+/// Stop the active dictation session from the capture watchdog (the
+/// recording limit or auto-stop). The stop is bound to the session that is
+/// running when it fires, so it cannot end a session started later.
 pub(crate) fn finish_from_limit(app: &tauri::AppHandle) -> bool {
     let hm = app.state::<HotkeyManager>();
-    let active = hm
+    let session = hm
         .inner
         .lock()
-        .map(|inner| inner.recording || inner.streaming)
-        .unwrap_or(false);
-    if active {
-        enqueue(app, HotkeyEvent::Stop);
+        .map(|inner| (inner.recording || inner.streaming, inner.session))
+        .unwrap_or((false, 0));
+    if session.0 {
+        enqueue(
+            app,
+            HotkeyEvent::Stop {
+                session: Some(session.1),
+            },
+        );
     }
-    active
+    session.0
 }
 
-/// Stop dictation from a compositor shortcut (Wayland key release).
+/// Stop dictation from a compositor shortcut (Wayland key release). Always
+/// queued, so press and release are processed in the order they arrived: a
+/// release that overtakes a queued press still ends that session, and a
+/// release while idle is a no-op.
 pub(crate) fn stop_from_cli(app: &tauri::AppHandle) {
-    let _ = finish_from_limit(app);
+    enqueue(app, HotkeyEvent::Stop { session: None });
 }
 
 /// Cancel the active session from a launcher (`voicedeck --cancel`).
@@ -625,6 +659,7 @@ fn begin(
     if inner.recording {
         return;
     }
+    inner.session += 1;
     inner.force_postprocess = force_postprocess;
     inner.force_translate = force_translate;
     inner.command = command;
@@ -933,6 +968,27 @@ pub fn set_hotkey_config(
         .mouse_button
         .store(mouse_code, Ordering::Relaxed);
     Ok(())
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::stop_applies;
+
+    #[test]
+    fn a_stop_bound_to_a_session_dies_with_it() {
+        // The watchdog armed a stop for session 3, but session 4 is running.
+        assert!(!stop_applies(Some(3), 4, true));
+        // Still the session it was armed for.
+        assert!(stop_applies(Some(3), 3, true));
+        // Nothing active any more.
+        assert!(!stop_applies(Some(3), 3, false));
+    }
+
+    #[test]
+    fn a_user_stop_applies_whenever_something_records() {
+        assert!(stop_applies(None, 5, true));
+        assert!(!stop_applies(None, 5, false));
+    }
 }
 
 #[cfg(test)]
