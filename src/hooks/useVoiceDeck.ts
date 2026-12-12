@@ -498,16 +498,20 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
       if (typeof path !== "string") return;
-      const result = await invoke<{ applied: number; skipped: string[] }>(
-        "import_settings_bundle",
-        { path },
-      );
+      const result = await invoke<{
+        applied: number;
+        skipped: string[];
+        needs_restart: boolean;
+        restart_reason: string[];
+      }>("import_settings_bundle", { path });
       refreshSettings();
-      setBackupStatus(
-        result.skipped.length > 0
-          ? t("backup.imported_skipped", { count: result.applied })
-          : t("backup.imported", { count: result.applied }),
-      );
+      let status = result.needs_restart
+        ? t("backup.imported_restart", { count: result.applied })
+        : t("backup.imported", { count: result.applied });
+      if (result.skipped.length > 0) {
+        status += " " + t("backup.imported_skipped_hook");
+      }
+      setBackupStatus(status);
     } catch (err) {
       setError(String(err));
     }
