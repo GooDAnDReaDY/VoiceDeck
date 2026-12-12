@@ -392,13 +392,16 @@ pub struct LocalLlmStatus {
     pub models: Vec<LocalLlmModelStatus>,
 }
 
-fn root() -> Result<PathBuf, String> {
+/// Root of the local LLM data (`runtime/llm`). Also resolved by `doctor`,
+/// which runs before Tauri and has no app handle.
+pub(crate) fn root() -> Result<PathBuf, String> {
     crate::paths::runtime_dir()
         .map(|p| p.join("llm"))
         .ok_or_else(|| "platform data directory is not available".to_string())
 }
 
-fn runtime_dir(root: &Path) -> PathBuf {
+/// The llama.cpp runtime directory inside `root`.
+pub(crate) fn runtime_dir(root: &Path) -> PathBuf {
     root.join("runtime")
 }
 
