@@ -79,3 +79,24 @@ test("private apps reach the backend with every entry", async ({ page }) => {
     ),
   ).toBeTruthy();
 });
+
+
+test("the silence auto-stop timeout survives a reload and other saves", async ({ page }) => {
+  // Stored value is 0 (off): the UI shows 0, and saving another setting
+  // must not send the 5 s default.
+  await installTauriMock(page, "studio", {
+    get_audio_prefs: { auto_stop_silence_ms: 0 },
+  });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Input & Output" }).click();
+  // The auto-stop field is the only number input capped at 30 s.
+  const autoStop = page.locator('input[type="number"][max="30"][step="1"]');
+  await expect(autoStop).toHaveValue("0");
+  await page.getByRole("button", { name: /Hold Space/i }).click();
+  const calls = await recordedCalls(page);
+  expect(
+    calls.some(
+      (c) => c.cmd === "set_audio_prefs" && c.args?.["auto_stop_silence_ms"] === 0,
+    ),
+  ).toBeTruthy();
+});
