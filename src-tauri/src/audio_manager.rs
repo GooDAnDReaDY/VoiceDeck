@@ -328,6 +328,7 @@ fn validate_capture_config(mut config: CaptureConfig) -> Result<CaptureConfig, S
     }
     config.tail_ms = config.tail_ms.min(2_000);
     config.auto_stop_silence_ms = config.auto_stop_silence_ms.min(30_000);
+    config.pre_roll_ms = config.pre_roll_ms.min(1_000);
     config.lazy_close_secs = config.lazy_close_secs.min(3_600);
     config.input_gain = config.input_gain.clamp(0.1, 8.0);
     config.vad_margin_db = config.vad_margin_db.clamp(1.0, 30.0);
