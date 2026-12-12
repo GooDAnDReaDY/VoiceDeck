@@ -72,6 +72,8 @@ pub(crate) struct Inner {
     pub last_callback_ms: Arc<AtomicU64>,
     pub last_stop_ms: Arc<AtomicU64>,
     pub muted: Option<bool>,
+    /// Output volume before this session ducked it; restored on stop.
+    pub duck_prev: Option<f32>,
     /// Media was paused by this session and must be resumed on stop.
     pub media_paused: bool,
     /// The 30-minute capture cap has already ended this session.
@@ -104,6 +106,7 @@ impl Inner {
             last_callback_ms: Arc::new(AtomicU64::new(0)),
             last_stop_ms: Arc::new(AtomicU64::new(0)),
             muted: None,
+            duck_prev: None,
             session: 0,
             media_paused: false,
             limit_notified: false,

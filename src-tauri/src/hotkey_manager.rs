@@ -681,6 +681,18 @@ fn begin(
                     }
                 }
             }
+            if is_mic {
+                let duck = settings.duck_volume.unwrap_or(100).min(100);
+                if duck < 100 {
+                    if let Ok(mut audio) = am.inner.lock() {
+                        audio.duck_prev = crate::audio_mute::set_volume(duck as f32 / 100.0);
+                        if let Some(previous) = audio.duck_prev {
+                            crate::audio_mute::persist_previous_volume(previous);
+                            log::info!("audio output ducked to {duck}% for recording");
+                        }
+                    }
+                }
+            }
             // Warm the built-in cleanup model while the user speaks so
             // post-processing does not wait for the server on release.
             if settings.postprocess_enabled.unwrap_or(false)

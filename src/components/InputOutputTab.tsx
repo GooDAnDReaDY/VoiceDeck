@@ -665,6 +665,23 @@ export function InputOutputTab({
             />
           </SettingRow>
 
+          <SettingRow
+            label={t("general.duck_volume")}
+            hint={t("general.hint_duck_volume")}
+          >
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step={5}
+              className="vd-input mono w-24 text-right"
+              value={audio?.duck_volume ?? 100}
+              onChange={(e) =>
+                saveAudio({ duck_volume: clampNumber(e.target.value, 0, 100, 100) })
+              }
+            />
+          </SettingRow>
+
           <SettingRow label={t("general.hold_space_mute")} hint={t("general.hint_hold_space")}>
             <Switch
               label={t("general.hold_space_mute")}
