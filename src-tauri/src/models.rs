@@ -371,7 +371,7 @@ fn model_extension_ok(path: &std::path::Path) -> bool {
     allowed(path) || allowed(&canonical_path(path))
 }
 
-fn is_allowed_local_model(app: &tauri::AppHandle, path: &std::path::Path) -> bool {
+pub(crate) fn is_allowed_local_model(app: &tauri::AppHandle, path: &std::path::Path) -> bool {
     if !model_extension_ok(path) {
         return false;
     }
