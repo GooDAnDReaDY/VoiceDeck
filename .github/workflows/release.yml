@@ -387,7 +387,11 @@ jobs:
           path: .
           format: spdx-json
           output-file: voicedeck.spdx.json
-          artifact-name: voicedeck-sbom
+          # The SBOM goes to the release through the checksummed publish/
+          # set; the action's own attachment paths are off, so nothing
+          # bypasses SHA256SUMS.
+          upload-release-assets: false
+          upload-artifact: false
       - name: Checksums of the complete release set
         run: |
           set -euo pipefail
@@ -421,12 +425,17 @@ jobs:
           # in SHA256SUMS and match it, and nothing may be published without
           # a checksum.
           rm -rf verify && mkdir verify
+          # Earlier runs let the SBOM action attach its own file; it is not
+          # part of the checksummed set, so remove the leftover.
+          gh release delete-asset "$TAG" voicedeck-sbom --yes 2>/dev/null || true
           gh release download "$TAG" --dir verify --pattern '*'
           (cd verify && sha256sum --check --strict SHA256SUMS)
           gh release view "$TAG" --json assets --jq '.assets[].name' \
             | LC_ALL=C sort > published.txt
           awk '{ print $2 }' verify/SHA256SUMS | LC_ALL=C sort > listed.txt
-          diff published.txt listed.txt
+          # The checksum manifest cannot list itself; everything else on the
+          # release must be listed and match.
+          grep -vx SHA256SUMS published.txt | diff - listed.txt
           # The winget manifests published with the release must carry the
           # hash of the installer that is really on the release.
           windows_asset="$(find verify -name 'VoiceDeck_*_x64-setup.exe' | head -1)"
