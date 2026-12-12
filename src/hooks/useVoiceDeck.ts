@@ -324,6 +324,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
         always_on_microphone: next.always_on_microphone,
         mute_while_recording: next.mute_while_recording,
         duck_volume: next.duck_volume,
+        private_apps: next.private_apps,
         hold_space_mute: next.hold_space_mute,
         pause_media_while_recording: next.pause_media_while_recording,
         output_device: next.output_device,

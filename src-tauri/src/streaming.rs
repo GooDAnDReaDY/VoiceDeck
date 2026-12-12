@@ -502,6 +502,8 @@ fn run_stream(
     let am = app.state::<crate::audio_manager::AudioManager>();
     let settings = crate::settings::load(app);
     let em = app.state::<crate::engine_manager::EngineManager>();
+    // The app the session was started in decides about History.
+    let target_exe = crate::app_modes::target_exe(target_window);
     let vocabulary = settings.custom_words.clone().unwrap_or_default();
     let language = settings
         .dictation_language
@@ -688,7 +690,10 @@ fn run_stream(
         } else {
             Vec::new()
         };
-        if let Err(e) = crate::history::record_with_duration(
+        if crate::app_modes::is_private_app(&settings, &target_exe) {
+            // Private app: no entry and no audio file.
+            log::info!("history: private app, streaming dictation not recorded");
+        } else if let Err(e) = crate::history::record_with_duration(
             app,
             &all_samples,
             duration_ms,
@@ -743,6 +748,7 @@ fn run_phrases(
     let am = app.state::<crate::audio_manager::AudioManager>();
     let settings = crate::settings::load(&app);
     let target = settings.translate_to.clone().unwrap_or_else(|| "en".into());
+    let target_exe = crate::app_modes::target_exe(target_window);
     let mut pending: Vec<f32> = Vec::new();
     let mut all_samples: Vec<f32> = Vec::new();
     let mut total_samples = 0u64;
@@ -833,7 +839,9 @@ fn run_phrases(
         } else {
             Vec::new()
         };
-        if let Err(e) = crate::history::record_with_duration(
+        if crate::app_modes::is_private_app(&settings, &target_exe) {
+            log::info!("history: private app, streaming translation not recorded");
+        } else if let Err(e) = crate::history::record_with_duration(
             &app,
             &all_samples,
             duration_ms,
