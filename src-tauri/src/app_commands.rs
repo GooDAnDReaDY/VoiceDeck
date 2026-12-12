@@ -18,6 +18,7 @@ pub struct AudioPrefs {
     pub audio_feedback_theme: String,
     pub always_on_microphone: bool,
     pub mute_while_recording: bool,
+    pub private_apps: Vec<String>,
     pub duck_volume: u8,
     pub hold_space_mute: bool,
     pub pause_media_while_recording: bool,
@@ -44,6 +45,7 @@ pub fn get_audio_prefs(app: tauri::AppHandle) -> AudioPrefs {
         audio_feedback_theme: s.audio_feedback_theme.unwrap_or_else(|| "soft".into()),
         always_on_microphone: s.always_on_microphone.unwrap_or(false),
         mute_while_recording: s.mute_while_recording.unwrap_or(false),
+        private_apps: s.private_apps.clone().unwrap_or_default(),
         duck_volume: s.duck_volume.unwrap_or(100).min(100),
         hold_space_mute: s.hold_space_mute.unwrap_or(true),
         pause_media_while_recording: s.pause_media_while_recording.unwrap_or(false),
@@ -70,6 +72,7 @@ pub fn set_audio_prefs(
     audio_feedback_theme: Option<String>,
     always_on_microphone: Option<bool>,
     mute_while_recording: Option<bool>,
+    private_apps: Option<Vec<String>>,
     duck_volume: Option<u8>,
     hold_space_mute: Option<bool>,
     pause_media_while_recording: Option<bool>,
@@ -109,6 +112,10 @@ pub fn set_audio_prefs(
         }
         if let Some(v) = mute_while_recording {
             s.mute_while_recording = Some(v);
+        }
+        if let Some(v) = private_apps {
+            let list = crate::settings::normalize_private_apps(v);
+            s.private_apps = (!list.is_empty()).then_some(list);
         }
         if let Some(v) = duck_volume {
             s.duck_volume = Some(v.min(100));
@@ -191,7 +198,7 @@ pub(crate) fn apply_log_level(level: &str) {
     log::set_max_level(filter);
 }
 
-fn normalize_log_level(level: &str) -> &'static str {
+pub(crate) fn normalize_log_level(level: &str) -> &'static str {
     match level {
         "debug" => "debug",
         "warn" => "warn",
@@ -1101,8 +1108,14 @@ pub fn postprocess_providers() -> Vec<crate::postprocess::ProviderPreset> {
 }
 
 #[tauri::command]
-pub fn compose_prompt(tone: String, length: String, format: String, language: String) -> String {
-    crate::postprocess::compose_prompt(&tone, &length, &format, &language)
+pub fn compose_prompt(
+    tone: String,
+    length: String,
+    format: String,
+    language: String,
+    ui: String,
+) -> String {
+    crate::postprocess::compose_prompt(&tone, &length, &format, &language, &ui)
 }
 
 #[tauri::command]
@@ -1247,7 +1260,7 @@ pub fn set_theme(app: tauri::AppHandle, theme: String) -> Result<String, String>
 /// Interface locales shipped with the app (#137).
 pub(crate) const UI_LANGUAGES: &[&str] = &["en", "ru", "de", "es", "fr", "zh", "ja"];
 
-fn normalize_ui_language(code: &str) -> Option<String> {
+pub(crate) fn normalize_ui_language(code: &str) -> Option<String> {
     let lower = code.trim().to_ascii_lowercase();
     let base = lower.split(['-', '_']).next().unwrap_or_default();
     UI_LANGUAGES.contains(&base).then(|| base.to_string())

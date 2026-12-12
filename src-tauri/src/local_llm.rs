@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -14,8 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
+
+use crate::hash::sha256_file;
 
 const RUNTIME_TAG: &str = "b13047";
 
@@ -392,13 +393,16 @@ pub struct LocalLlmStatus {
     pub models: Vec<LocalLlmModelStatus>,
 }
 
-fn root() -> Result<PathBuf, String> {
+/// Root of the local LLM data (`runtime/llm`). Also resolved by `doctor`,
+/// which runs before Tauri and has no app handle.
+pub(crate) fn root() -> Result<PathBuf, String> {
     crate::paths::runtime_dir()
         .map(|p| p.join("llm"))
         .ok_or_else(|| "platform data directory is not available".to_string())
 }
 
-fn runtime_dir(root: &Path) -> PathBuf {
+/// The llama.cpp runtime directory inside `root`.
+pub(crate) fn runtime_dir(root: &Path) -> PathBuf {
     root.join("runtime")
 }
 
@@ -549,24 +553,6 @@ fn unique_sibling(dest: &Path, prefix: &str) -> PathBuf {
 
 fn model_path(root: &Path, def: &ModelDef) -> PathBuf {
     models_dir(root).join(def.filename)
-}
-
-fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut file = File::open(path).map_err(|e| format!("open: {e}"))?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 1024 * 1024];
-    loop {
-        let n = file.read(&mut buf).map_err(|e| format!("read: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
 }
 
 fn set_progress(app: &tauri::AppHandle, id: &str, done: u64, total: u64) {

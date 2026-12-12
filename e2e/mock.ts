@@ -163,7 +163,11 @@ export const fixtures: Record<string, unknown> = {
  * reads the window label from metadata and routes every invoke through
  * this object, so the whole app runs against fixtures.
  */
-export async function installTauriMock(page: Page, label: "studio" | "main") {
+export async function installTauriMock(
+  page: Page,
+  label: "studio" | "main",
+  overrides: Record<string, unknown> = {},
+) {
   await page.addInitScript(
     ({ label, fixtures }) => {
       const calls: { cmd: string; args?: unknown }[] = [];
@@ -186,7 +190,7 @@ export async function installTauriMock(page: Page, label: "studio" | "main") {
         },
       };
     },
-    { label, fixtures },
+    { label, fixtures: { ...fixtures, ...overrides } },
   );
 }
 

@@ -6,6 +6,115 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.4 — 2026-12-12
+
+**English**
+
+### Added
+
+- Auto-stop after silence: a toggle recording ends by itself after a
+  configurable pause (5 s by default, 0 disables) once speech has been
+  detected, so dictation can run hands-free.
+- Settings backup: every non-secret setting is exported to one JSON
+  file and merged back on another PC; API keys, tokens and history are
+  not included.
+- A preset selector in the flyout switches the cleanup style without
+  opening Studio.
+- Re-transcribe a History entry with a different model while keeping
+  the original recording and text.
+- Pause and resume an active recording (Studio button and hotkey).
+- If a live streaming session fails, the captured audio is salvaged
+  through batch transcription instead of being dropped.
+- `voicedeck --doctor` checks input devices, the log directory,
+  settings, the active model file and the local LLM runtime, and exits
+  non-zero on problems.
+- Output volume ducking while recording from the microphone.
+- A private-apps list: dictations made in listed applications are
+  inserted but never saved to History.
+- Workflow chains: several cleanup styles can be applied in order.
+- Transient model-load failures are retried with 1/2/4 s backoff.
+- A 500 ms pre-buffer keeps the first word from being clipped.
+- Prompt composer: tone, length, format and language are combined into
+  one cleanup prompt.
+- Curated cleanup models: GRMR-2B-Instruct (grammar specialist),
+  Falcon3-3B-Instruct and LFM2-8B-A1B (8B total / 1.5B active MoE).
+- SenseVoice Small joins the ASR catalog for Chinese, Japanese and
+  Korean dictation.
+- Transcription speed (RTF) is written to the log.
+
+### Changed
+
+- Spoken number runs: only composite values from 20 convert to digits,
+  so counting sequences such as "one two three" stay words.
+
+### Fixed
+
+- Security and stability batch from the 0.2.4 audit: runtime
+  `--api-key-file` detection, translate-worker path containment,
+  provider error bodies kept out of the log, window-gated
+  `set_app_behavior`, `CoTaskMemFree` on the clipboard path, legacy
+  plaintext secrets cleared after migration, English fallback in the
+  overlay, accessible names on every switch, and a warning when a
+  custom model has no SHA-256.
+- CI is green again: the workflow no longer contains an empty `with:`
+  block that invalidated every run, application commands are registered
+  in the permission lists, and Linux clippy/rustfmt warnings are fixed.
+
+**Русский**
+
+### Добавлено
+
+- Авто-стоп по тишине: запись в режиме переключения завершается сама
+  после настраиваемой паузы (по умолчанию 5 с, 0 — выключено), как
+  только была распознана речь — диктовка работает без клавиатуры.
+- Бэкап настроек: все настройки без секретов экспортируются в один
+  JSON-файл и восстанавливаются на другом ПК; API-ключи, токены и
+  история в файл не попадают.
+- Переключатель пресетов в пульте меняет стиль очистки без открытия
+  студии.
+- Повторная транскрипция записи из истории другой моделью с
+  сохранением исходного аудио и текста.
+- Пауза и продолжение активной записи (кнопка в студии и хоткей).
+- Если живая streaming-сессия срывается, захваченный звук спасается
+  пакетной транскрипцией, а не теряется.
+- `voicedeck --doctor` проверяет устройства ввода, каталог логов,
+  настройки, файл активной модели и runtime локальной LLM и
+  завершается с ошибкой при проблемах.
+- Приглушение громкости вывода во время записи с микрофона.
+- Список приватных приложений: диктовки в них вставляются, но не
+  сохраняются в историю.
+- Цепочки стилей: несколько пресетов очистки применяются по порядку.
+- Повтор загрузки модели при временных сбоях с паузами 1/2/4 с.
+- Предбуфер 500 мс, чтобы не обрезалось первое слово.
+- Конструктор промпта: тон, длина, формат и язык собираются в один
+  промпт очистки.
+- Курируемые модели очистки: GRMR-2B-Instruct (специалист по
+  грамматике), Falcon3-3B-Instruct и LFM2-8B-A1B (MoE, 8 млрд всего /
+  1,5 млрд активных).
+- SenseVoice Small в каталоге ASR для диктовки на китайском, японском
+  и корейском.
+- Скорость распознавания (RTF) пишется в лог.
+
+### Изменено
+
+- Серии числительных: в цифры переводятся только составные значения
+  от 20, поэтому последовательности вроде «раз два три» остаются
+  словами.
+
+### Исправлено
+
+- Пакет безопасности и стабильности аудита 0.2.4: определение
+  `--api-key-file` во время работы, containment пути
+  translate-worker, тела ошибок провайдеров не попадают в лог,
+  `set_app_behavior` только из окна, `CoTaskMemFree` на пути буфера,
+  очистка legacy-секретов после миграции, английский fallback в
+  оверлее, доступные имена у всех переключателей и предупреждение
+  для своей модели без SHA-256.
+- CI снова зелёный: в workflow больше нет пустого блока `with:`,
+  который ломал каждый запуск, команды приложения зарегистрированы в
+  списках разрешений, исправлены предупреждения clippy и rustfmt на
+  Linux.
+
 ## 0.2.3 — 2026-12-11
 
 **English**

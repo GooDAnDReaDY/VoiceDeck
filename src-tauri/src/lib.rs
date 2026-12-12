@@ -21,6 +21,7 @@ mod compute;
 mod doctor;
 mod engine_manager;
 mod file_transcribe;
+mod hash;
 mod history;
 mod hooks;
 mod hotkey_manager;
