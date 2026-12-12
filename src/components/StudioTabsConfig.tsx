@@ -504,6 +504,159 @@ export function RulesTab({ deck }: { deck: DeckState }) {
             </div>
           </div>
 
+        </div>
+
+        <div className="space-y-4">
+          <div className="vd-card p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+                {t("general.app_modes")}
+              </span>
+              <button
+                type="button"
+                onClick={() => saveAppModes([...appModes, { match: "" }])}
+                className="vd-btn text-[11px]"
+              >
+                <Plus size={12} />
+                <span>{t("general.add_app")}</span>
+              </button>
+            </div>
+            {appModes.map((m, i) => (
+              <div key={i} className="vd-subcard p-3 space-y-2.5">
+                <div className="flex gap-2">
+                  <input
+                    className="vd-input flex-1 mono text-xs"
+                    placeholder={t("general.app_match")}
+                    value={m.match}
+                    onChange={(e) => updateMode(i, { match: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className="vd-btn-danger px-2.5"
+                    onClick={() => saveAppModes(appModes.filter((_, j) => j !== i))}
+                    title={t("general.remove")}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Segmented
+                    value={(m.paste_method ?? "inherit") as "inherit" | "clipboard" | "direct"}
+                    options={[
+                      { value: "inherit", label: t("general.inherit") },
+                      { value: "clipboard", label: "Ctrl+V" },
+                      { value: "direct", label: t("general.paste_direct") },
+                    ]}
+                    onChange={(v) => updateMode(i, { paste_method: v === "inherit" ? null : v })}
+                  />
+                  <div className="flex items-center gap-2">
+                    <span>{t("general.translate_en")}</span>
+                    <Switch
+                      checked={m.translate_to_english === true}
+                      onToggle={() =>
+                        updateMode(i, { translate_to_english: !(m.translate_to_english === true) })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                    {t("general.formatting")}
+                  </span>
+                  <select
+                    className="vd-input text-xs"
+                    value={
+                      m.formatting_enabled === true
+                        ? "on"
+                        : m.formatting_enabled === false
+                          ? "off"
+                          : "inherit"
+                    }
+                    onChange={(e) =>
+                      updateMode(i, {
+                        formatting_enabled:
+                          e.target.value === "inherit" ? null : e.target.value === "on",
+                      })
+                    }
+                  >
+                    <option value="inherit">{t("general.inherit")}</option>
+                    <option value="on">{t("general.on")}</option>
+                    <option value="off">{t("general.off")}</option>
+                  </select>
+                  <select
+                    className="vd-input text-xs flex-1 min-w-[110px]"
+                    value={m.prompt_id || m.style || "inherit"}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      updateMode(
+                        i,
+                        v === "inherit"
+                          ? { prompt_id: null, style: null }
+                          : builtinStyles.includes(v)
+                            ? { style: v, prompt_id: null }
+                            : { prompt_id: v, style: null },
+                      );
+                    }}
+                  >
+                    <option value="inherit">{t("general.inherit")}</option>
+                    {builtinStyles.map((id) => (
+                      <option key={id} value={id}>
+                        {t(`general.style_${id}`)}
+                      </option>
+                    ))}
+                    {prompts.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="vd-card p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+                {t("general.snippets")}
+              </span>
+              <button
+                type="button"
+                onClick={() => saveSnippets([...snippets, { trigger: "", replacement: "" }])}
+                className="vd-btn text-[11px]"
+              >
+                <Plus size={12} />
+                <span>{t("general.add_snippet")}</span>
+              </button>
+            </div>
+            {snippets.map((sn, i) => (
+              <div key={i} className="vd-subcard p-3 space-y-2">
+                <div className="flex gap-2">
+                  <input
+                    className="vd-input flex-1"
+                    placeholder={t("general.snippet_trigger")}
+                    value={sn.trigger}
+                    onChange={(e) => updateSnippet(i, { trigger: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className="vd-btn-danger px-2.5"
+                    onClick={() => saveSnippets(snippets.filter((_, j) => j !== i))}
+                    title={t("general.remove")}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+                <textarea
+                  className="vd-input w-full"
+                  rows={2}
+                  placeholder={t("general.snippet_replacement")}
+                  value={sn.replacement}
+                  onChange={(e) => updateSnippet(i, { replacement: e.target.value })}
+                />
+              </div>
+            ))}
+          </div>
           <div className="vd-card p-4 space-y-3 text-xs">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
@@ -762,159 +915,6 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 </>
               )}
             </div>
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          <div className="vd-card p-4 space-y-3 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
-                {t("general.app_modes")}
-              </span>
-              <button
-                type="button"
-                onClick={() => saveAppModes([...appModes, { match: "" }])}
-                className="vd-btn text-[11px]"
-              >
-                <Plus size={12} />
-                <span>{t("general.add_app")}</span>
-              </button>
-            </div>
-            {appModes.map((m, i) => (
-              <div key={i} className="vd-subcard p-3 space-y-2.5">
-                <div className="flex gap-2">
-                  <input
-                    className="vd-input flex-1 mono text-xs"
-                    placeholder={t("general.app_match")}
-                    value={m.match}
-                    onChange={(e) => updateMode(i, { match: e.target.value })}
-                  />
-                  <button
-                    type="button"
-                    className="vd-btn-danger px-2.5"
-                    onClick={() => saveAppModes(appModes.filter((_, j) => j !== i))}
-                    title={t("general.remove")}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Segmented
-                    value={(m.paste_method ?? "inherit") as "inherit" | "clipboard" | "direct"}
-                    options={[
-                      { value: "inherit", label: t("general.inherit") },
-                      { value: "clipboard", label: "Ctrl+V" },
-                      { value: "direct", label: t("general.paste_direct") },
-                    ]}
-                    onChange={(v) => updateMode(i, { paste_method: v === "inherit" ? null : v })}
-                  />
-                  <div className="flex items-center gap-2">
-                    <span>{t("general.translate_en")}</span>
-                    <Switch
-                      checked={m.translate_to_english === true}
-                      onToggle={() =>
-                        updateMode(i, { translate_to_english: !(m.translate_to_english === true) })
-                      }
-                    />
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
-                    {t("general.formatting")}
-                  </span>
-                  <select
-                    className="vd-input text-xs"
-                    value={
-                      m.formatting_enabled === true
-                        ? "on"
-                        : m.formatting_enabled === false
-                          ? "off"
-                          : "inherit"
-                    }
-                    onChange={(e) =>
-                      updateMode(i, {
-                        formatting_enabled:
-                          e.target.value === "inherit" ? null : e.target.value === "on",
-                      })
-                    }
-                  >
-                    <option value="inherit">{t("general.inherit")}</option>
-                    <option value="on">{t("general.on")}</option>
-                    <option value="off">{t("general.off")}</option>
-                  </select>
-                  <select
-                    className="vd-input text-xs flex-1 min-w-[110px]"
-                    value={m.prompt_id || m.style || "inherit"}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      updateMode(
-                        i,
-                        v === "inherit"
-                          ? { prompt_id: null, style: null }
-                          : builtinStyles.includes(v)
-                            ? { style: v, prompt_id: null }
-                            : { prompt_id: v, style: null },
-                      );
-                    }}
-                  >
-                    <option value="inherit">{t("general.inherit")}</option>
-                    {builtinStyles.map((id) => (
-                      <option key={id} value={id}>
-                        {t(`general.style_${id}`)}
-                      </option>
-                    ))}
-                    {prompts.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="vd-card p-4 space-y-3 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
-                {t("general.snippets")}
-              </span>
-              <button
-                type="button"
-                onClick={() => saveSnippets([...snippets, { trigger: "", replacement: "" }])}
-                className="vd-btn text-[11px]"
-              >
-                <Plus size={12} />
-                <span>{t("general.add_snippet")}</span>
-              </button>
-            </div>
-            {snippets.map((sn, i) => (
-              <div key={i} className="vd-subcard p-3 space-y-2">
-                <div className="flex gap-2">
-                  <input
-                    className="vd-input flex-1"
-                    placeholder={t("general.snippet_trigger")}
-                    value={sn.trigger}
-                    onChange={(e) => updateSnippet(i, { trigger: e.target.value })}
-                  />
-                  <button
-                    type="button"
-                    className="vd-btn-danger px-2.5"
-                    onClick={() => saveSnippets(snippets.filter((_, j) => j !== i))}
-                    title={t("general.remove")}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-                <textarea
-                  className="vd-input w-full"
-                  rows={2}
-                  placeholder={t("general.snippet_replacement")}
-                  value={sn.replacement}
-                  onChange={(e) => updateSnippet(i, { replacement: e.target.value })}
-                />
-              </div>
-            ))}
           </div>
         </div>
       </div>
