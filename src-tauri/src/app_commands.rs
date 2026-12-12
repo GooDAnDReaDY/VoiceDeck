@@ -1101,6 +1101,11 @@ pub fn postprocess_providers() -> Vec<crate::postprocess::ProviderPreset> {
 }
 
 #[tauri::command]
+pub fn compose_prompt(tone: String, length: String, format: String, language: String) -> String {
+    crate::postprocess::compose_prompt(&tone, &length, &format, &language)
+}
+
+#[tauri::command]
 pub fn get_postprocess_prefs(app: tauri::AppHandle) -> PostprocessPrefs {
     let s = crate::settings::load(&app);
     let has_api_key =

@@ -103,6 +103,7 @@
     "allow-export-settings-bundle",
     "allow-import-settings-bundle",
     "allow-postprocess-providers",
+    "allow-compose-prompt",
     "allow-clear-llm-key",
     "allow-get-writing-prefs",
     "allow-set-writing-prefs",

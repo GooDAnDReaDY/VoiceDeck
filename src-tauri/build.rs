@@ -92,6 +92,7 @@ const APP_COMMANDS: &[&str] = &[
     "export_settings_bundle",
     "import_settings_bundle",
     "postprocess_providers",
+    "compose_prompt",
     "clear_llm_key",
     "get_writing_prefs",
     "set_writing_prefs",
