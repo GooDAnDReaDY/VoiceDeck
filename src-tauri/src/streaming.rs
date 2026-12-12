@@ -27,7 +27,7 @@ pub struct StreamingManager {
     session: Mutex<Option<Session>>,
 }
 
-pub fn start(app: &AppHandle, target_window: isize) -> Result<(), String> {
+pub fn start(app: &AppHandle, target_window: isize, target_exe: &str) -> Result<(), String> {
     log::info!("streaming: start requested");
     let mgr = app.state::<StreamingManager>();
     {
@@ -46,7 +46,8 @@ pub fn start(app: &AppHandle, target_window: isize) -> Result<(), String> {
     let app2 = app.clone();
     let stop2 = Arc::clone(&stop);
     let cancel2 = Arc::clone(&cancel);
-    let join = std::thread::spawn(move || run(app2, stop2, cancel2, target_window));
+    let target_exe = target_exe.to_string();
+    let join = std::thread::spawn(move || run(app2, stop2, cancel2, target_window, target_exe));
     let mut guard = mgr.session.lock().map_err(|_| "streaming state poisoned")?;
     *guard = Some(Session { stop, cancel, join });
     Ok(())
@@ -552,12 +553,19 @@ fn run_stream(
     stop: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
     target_window: isize,
+    target_exe: &str,
 ) -> Result<(), String> {
     let am = app.state::<crate::audio_manager::AudioManager>();
     let settings = crate::settings::load(app);
     let em = app.state::<crate::engine_manager::EngineManager>();
     // The app the session was started in decides about History.
-    let target_exe = crate::app_modes::target_exe(target_window);
+    // The app captured when the session started; only a session without a
+    // captured target falls back to the current foreground app.
+    let target_exe = if target_exe.is_empty() {
+        crate::app_modes::target_exe(target_window)
+    } else {
+        target_exe.to_string()
+    };
     let vocabulary = settings.custom_words.clone().unwrap_or_default();
     let language = settings
         .dictation_language
@@ -831,7 +839,13 @@ fn run_stream(
     Ok(())
 }
 
-fn run(app: AppHandle, stop: Arc<AtomicBool>, cancel: Arc<AtomicBool>, target_window: isize) {
+fn run(
+    app: AppHandle,
+    stop: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+    target_window: isize,
+    target_exe: String,
+) {
     log::info!("streaming: run enter");
     // The streaming session owns the worker until it is done; a History
     // re-transcription waits instead of swapping the model underneath it.
@@ -841,7 +855,13 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>, cancel: Arc<AtomicBool>, target_wi
     let active = crate::settings::load(&app).active_model.unwrap_or_default();
     if !active.is_empty() && crate::engine_manager::model_supports_streaming(&active) {
         log::info!("streaming: native stream path for {active}");
-        match run_stream(&app, Arc::clone(&stop), Arc::clone(&cancel), target_window) {
+        match run_stream(
+            &app,
+            Arc::clone(&stop),
+            Arc::clone(&cancel),
+            target_window,
+            &target_exe,
+        ) {
             Ok(()) => return,
             Err(e) => {
                 log::warn!("streaming: native stream failed ({e})");
@@ -853,7 +873,7 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>, cancel: Arc<AtomicBool>, target_wi
         }
     }
     log::info!("streaming: phrase fallback path");
-    run_phrases(app, stop, cancel, target_window);
+    run_phrases(app, stop, cancel, target_window, &target_exe);
 }
 
 fn run_phrases(
@@ -861,12 +881,19 @@ fn run_phrases(
     stop: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
     target_window: isize,
+    target_exe: &str,
 ) {
     log::info!("streaming: session started");
     let am = app.state::<crate::audio_manager::AudioManager>();
     let settings = crate::settings::load(&app);
     let target = settings.translate_to.clone().unwrap_or_else(|| "en".into());
-    let target_exe = crate::app_modes::target_exe(target_window);
+    // The app captured when the session started; only a session without a
+    // captured target falls back to the current foreground app.
+    let target_exe = if target_exe.is_empty() {
+        crate::app_modes::target_exe(target_window)
+    } else {
+        target_exe.to_string()
+    };
     let mut pending: Vec<f32> = Vec::new();
     let mut all_samples: Vec<f32> = Vec::new();
     let mut total_samples = 0u64;
