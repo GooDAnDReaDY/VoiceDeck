@@ -1064,6 +1064,7 @@ mod rebind_tests {
     }
 }
 
+#[cfg(test)]
 mod stop_tests {
     use super::stop_applies;
 
