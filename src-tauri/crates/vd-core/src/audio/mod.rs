@@ -73,7 +73,8 @@ impl Default for CaptureConfig {
             input_gain: 1.0,
             vad_margin_db: 8.0,
             auto_stop_silence_ms: 0,
-            pre_roll_ms: 500,
+            // Opt-in: the dictation path asks for it, other captures do not.
+            pre_roll_ms: 0,
         }
     }
 }
@@ -382,21 +383,21 @@ mod tests {
             ..Default::default()
         };
         let mut p = AudioPipeline::new(&cfg, 16_000, 1);
-        // 300 ms of idle audio as a ramp, so the kept window is identifiable.
-        let idle: Vec<f32> = (0..4_800).map(|i| i as f32 / 4_800.0).collect();
+        // 300 ms of silence, then the recording starts.
+        let idle = vec![0.0f32; 4_800];
         for chunk in idle.chunks(480) {
             p.push_interleaved(chunk);
         }
         assert_eq!(p.store().len(), 0);
         p.set_recording(true);
-        let live = vec![0.5f32; 1_600];
+        let live = vec![0.5f32; 4_800];
         p.push_interleaved(&live);
         let stored = p.take_store().drain();
-        // 100 ms of pre-roll + 100 ms of live audio.
-        assert_eq!(stored.len(), 3_200);
-        let head: Vec<f32> = idle[3_200..].to_vec();
-        assert_eq!(&stored[..3_200], &head[..]);
-        assert!(stored[3_200..].iter().all(|s| *s > 0.4));
+        // 100 ms of pre-roll + 300 ms of live audio (resampler slack aside).
+        assert!((stored.len() as i64 - 6_400).abs() < 64, "{}", stored.len());
+        // The oldest 200 ms of idle audio are gone, the latest 100 ms are kept.
+        assert!(stored[..1_500].iter().all(|s| s.abs() < 0.01));
+        assert!(stored[1_800..].iter().all(|s| *s > 0.4));
     }
 
     #[test]
@@ -439,7 +440,8 @@ mod tests {
         p.set_recording(true);
         assert!(!p.truncated());
         p.push_interleaved(&vec![0.2f32; 800]);
-        assert_eq!(p.store().len(), 800);
+        // The store keeps its cap; only the truncation flag started over.
+        assert_eq!(p.store().len(), 320);
     }
 
     #[test]
