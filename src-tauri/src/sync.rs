@@ -382,29 +382,39 @@ pub fn get_sync_state(app: tauri::AppHandle) -> SyncState {
     }
 }
 
-#[tauri::command(rename_all = "snake_case")]
+/// Validate and normalise a relay URL. `None` when it is not an http(s)
+/// address; an empty string (no relay) is valid. Shared by the setter and
+/// the settings importer.
+pub(crate) fn relay_url_ok(raw: &str) -> Option<String> {
+    let url = raw.trim().trim_end_matches('/');
+    if url.is_empty() {
+        return Some(String::new());
+    }
+    let parsed = url::Url::parse(url).ok()?;
+    match parsed.scheme() {
+        "https" => {}
+        "http" => {
+            let loopback = matches!(parsed.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+                || matches!(parsed.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback())
+                || parsed.host_str() == Some("localhost");
+            if !loopback {
+                log::warn!("sync relay uses plain HTTP; the payload is sealed, but the relay sees traffic metadata");
+            }
+        }
+        _ => return None,
+    }
+    Some(url.to_string())
+}
+
+#[tauri::command]
 pub fn set_sync_relay(
     app: tauri::AppHandle,
     window: tauri::Window,
     url: String,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
-    let url = url.trim().trim_end_matches('/').to_string();
-    if !url.is_empty() {
-        let parsed = url::Url::parse(&url).map_err(|_| "relay URL is not valid".to_string())?;
-        match parsed.scheme() {
-            "https" => {}
-            "http" => {
-                let loopback = matches!(parsed.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
-                    || matches!(parsed.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback())
-                    || parsed.host_str() == Some("localhost");
-                if !loopback {
-                    log::warn!("sync relay uses plain HTTP; the payload is sealed, but the relay sees traffic metadata");
-                }
-            }
-            _ => return Err("relay URL must use http:// or https://".into()),
-        }
-    }
+    let url = relay_url_ok(&url)
+        .ok_or_else(|| "relay URL must be a valid http:// or https:// address".to_string())?;
     settings::update(&app, |st| st.sync_relay_url = Some(url))
 }
 

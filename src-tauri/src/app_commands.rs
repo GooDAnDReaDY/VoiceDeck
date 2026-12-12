@@ -191,7 +191,7 @@ pub(crate) fn apply_log_level(level: &str) {
     log::set_max_level(filter);
 }
 
-fn normalize_log_level(level: &str) -> &'static str {
+pub(crate) fn normalize_log_level(level: &str) -> &'static str {
     match level {
         "debug" => "debug",
         "warn" => "warn",
@@ -1247,7 +1247,7 @@ pub fn set_theme(app: tauri::AppHandle, theme: String) -> Result<String, String>
 /// Interface locales shipped with the app (#137).
 pub(crate) const UI_LANGUAGES: &[&str] = &["en", "ru", "de", "es", "fr", "zh", "ja"];
 
-fn normalize_ui_language(code: &str) -> Option<String> {
+pub(crate) fn normalize_ui_language(code: &str) -> Option<String> {
     let lower = code.trim().to_ascii_lowercase();
     let base = lower.split(['-', '_']).next().unwrap_or_default();
     UI_LANGUAGES.contains(&base).then(|| base.to_string())
