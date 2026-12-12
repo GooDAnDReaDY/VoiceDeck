@@ -399,7 +399,10 @@
     "title": "Settings backup",
     "hint": "Saves every setting to one JSON file (API keys and history are not included) so you can restore it on another PC.",
     "export": "Export settings",
-    "import": "Import settings"
+    "import": "Import settings",
+    "exported": "Settings exported.",
+    "imported": "Imported {{count}} settings.",
+    "imported_skipped": "Imported {{count}} settings. Not imported from a file: the post-transcription hook. Set it yourself in Input & Output."
   },
   "about": {
     "title": "System & Diagnostics",

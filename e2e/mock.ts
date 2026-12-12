@@ -134,7 +134,13 @@ export const fixtures: Record<string, unknown> = {
     fallback_has_api_key: false,
   },
   get_sync_state: { relay: "", code: "", last_sync: "" },
-  get_compute_info: { gpus: [] },
+  get_compute_info: {
+    backend: "cpu",
+    device: null,
+    device_available: false,
+    devices: [],
+    available: { cpu: true, vulkan: false, cuda: false, metal: false, rocm: false },
+  },
   get_vocabulary_suggestions: [],
   get_onboarding_state: {
     onboarded: true,

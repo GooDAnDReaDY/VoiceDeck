@@ -167,11 +167,11 @@ pub async fn import_settings_bundle(
     app: tauri::AppHandle,
     window: tauri::Window,
     path: String,
-) -> Result<usize, String> {
+) -> Result<crate::settings::BundleImport, String> {
     crate::require_studio(&window)?;
-    let applied = crate::settings::import_bundle(&app, std::path::Path::new(&path))?;
+    let result = crate::settings::import_bundle(&app, std::path::Path::new(&path))?;
     let _ = app.emit("settings-changed", ());
-    Ok(applied)
+    Ok(result)
 }
 
 #[derive(Serialize, Clone)]
