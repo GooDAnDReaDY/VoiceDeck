@@ -1157,6 +1157,7 @@ pub fn run() {
             app_commands::get_postprocess_prefs,
             app_commands::set_postprocess_prefs,
             app_commands::postprocess_providers,
+            app_commands::compose_prompt,
             app_commands::clear_llm_key,
             app_commands::get_writing_prefs,
             app_commands::set_writing_prefs,
