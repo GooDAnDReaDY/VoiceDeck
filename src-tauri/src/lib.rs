@@ -1096,6 +1096,8 @@ pub fn run() {
             overlay::overlay_hide,
             app_commands::get_audio_prefs,
             app_commands::set_audio_prefs,
+            app_commands::export_settings_bundle,
+            app_commands::import_settings_bundle,
             app_commands::get_app_behavior,
             app_commands::set_app_behavior,
             app_commands::autostart_status,
