@@ -32,3 +32,19 @@ test("flyout surface renders", async ({ page }) => {
   await expect(page.getByText("Recent dictations")).toBeVisible();
   await expect(page.getByText(/Translate/i)).toBeVisible();
 });
+
+test("settings import says which executable settings a file cannot set", async ({ page }) => {
+  await installTauriMock(page, "studio", {
+    "plugin:dialog|open": "C:/tmp/voicedeck-settings.json",
+    import_settings_bundle: {
+      applied: 2,
+      skipped: ["post_transcript_hook", "post_transcript_hook_timeout_ms"],
+    },
+  });
+  await page.goto(root);
+  await page.getByRole("button", { name: "System & Logs" }).click();
+  await page.getByRole("button", { name: "Import settings" }).click();
+  const status = page.getByRole("status");
+  await expect(status).toContainText("Imported 2 settings");
+  await expect(status).toContainText("post-transcription hook");
+});

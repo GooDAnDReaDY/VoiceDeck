@@ -1076,6 +1076,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     version,
     exportSettings,
     importSettings,
+    backupStatus,
   } = deck;
 
   const [stats, setStats] = useState<HistoryStats | null>(null);
@@ -1416,6 +1417,11 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             {t("backup.import")}
           </button>
         </div>
+        {backupStatus && (
+          <p role="status" className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+            {backupStatus}
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">

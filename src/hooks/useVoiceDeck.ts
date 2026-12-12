@@ -36,6 +36,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
   const [transcript, setTranscript] = useState("");
   const [error, setError] = useState("");
   const [statusFileError, setStatusFileError] = useState("");
+  const [backupStatus, setBackupStatus] = useState("");
   const [level, setLevel] = useState<MicLevel | null>(null);
 
   const [mics, setMics] = useState<DeviceInfo[]>([]);
@@ -478,6 +479,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
       if (typeof path !== "string") return;
       await invoke("export_settings_bundle", { path });
       setError("");
+      setBackupStatus(t("backup.exported"));
     } catch (err) {
       setError(String(err));
     }
@@ -490,8 +492,16 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
       if (typeof path !== "string") return;
-      await invoke<number>("import_settings_bundle", { path });
+      const result = await invoke<{ applied: number; skipped: string[] }>(
+        "import_settings_bundle",
+        { path },
+      );
       refreshSettings();
+      setBackupStatus(
+        result.skipped.length > 0
+          ? t("backup.imported_skipped", { count: result.applied })
+          : t("backup.imported", { count: result.applied }),
+      );
     } catch (err) {
       setError(String(err));
     }
@@ -605,5 +615,6 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
     pickAudioFile,
     exportSettings,
     importSettings,
+    backupStatus,
   };
 }
