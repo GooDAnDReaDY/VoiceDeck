@@ -337,6 +337,11 @@ fn blocked_bundle_keys(imported: &serde_json::Map<String, serde_json::Value>) ->
 pub struct BundleImport {
     pub applied: usize,
     pub skipped: Vec<String>,
+    /// Imported settings that cannot take effect until the app restarts.
+    #[serde(default)]
+    pub needs_restart: bool,
+    #[serde(default)]
+    pub restart_reason: Vec<String>,
 }
 
 /// Merge a bundle onto the current settings, keeping fields the bundle does
@@ -409,10 +414,20 @@ pub fn import_bundle(
             return Err("settings bundle contains no applicable settings".into());
         }
         // Nothing to store: the bundle only offered executable settings.
-        return Ok(BundleImport { applied, skipped });
+        return Ok(BundleImport {
+            applied,
+            skipped,
+            needs_restart: false,
+            restart_reason: Vec::new(),
+        });
     }
     write_unlocked(app, &next)?;
-    Ok(BundleImport { applied, skipped })
+    Ok(BundleImport {
+        applied,
+        skipped,
+        needs_restart: false,
+        restart_reason: Vec::new(),
+    })
 }
 
 /// A bundle is just a file, so every field that a command validates before
@@ -664,6 +679,24 @@ mod bundle_tests {
         assert!(!bundle_key_is_secret("hotkey"));
         assert!(!bundle_key_is_secret("hotkey_transcribe"));
         assert!(!bundle_key_is_secret("auto_submit_key"));
+    }
+
+    #[test]
+    fn the_import_result_can_carry_a_restart_hint() {
+        let result = BundleImport {
+            applied: 2,
+            skipped: Vec::new(),
+            needs_restart: true,
+            restart_reason: vec!["autostart".into()],
+        };
+        assert!(result.needs_restart);
+        let result = BundleImport {
+            applied: 0,
+            skipped: Vec::new(),
+            needs_restart: false,
+            restart_reason: Vec::new(),
+        };
+        assert!(!result.needs_restart);
     }
 
     #[test]
