@@ -77,6 +77,9 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const provider = postprocess?.provider ?? "custom";
   const profiles = postprocess?.profiles ?? [];
   const prompts = postprocess?.prompts ?? [];
+  const [composerTone, setComposerTone] = useState("neutral");
+  const [composerLength, setComposerLength] = useState("medium");
+  const [composerFormat, setComposerFormat] = useState("paragraph");
   const builtinStyles = BUILTIN_STYLES;
   const applyProvider = (id: string) => {
     const preset = presets.find((p) => p.id === id);
@@ -133,6 +136,22 @@ export function RulesTab({ deck }: { deck: DeckState }) {
       prompts: [...prompts, { id, name: "My prompt", prompt: "" }],
       style: id,
     });
+  };
+  const addComposedPrompt = () => {
+    invoke<string>("compose_prompt", {
+      tone: composerTone,
+      length: composerLength,
+      format: composerFormat,
+      language: "auto",
+    })
+      .then((prompt) => {
+        const id = `custom-${Date.now()}`;
+        savePostprocess({
+          prompts: [...prompts, { id, name: t("general.composed_prompt_name"), prompt }],
+          style: id,
+        });
+      })
+      .catch(() => {});
   };
   const removePrompt = (id: string) => {
     savePostprocess({
@@ -515,6 +534,51 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 ))}
               </select>
             </div>
+            <div className="vd-subcard p-2 space-y-2">
+              <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                {t("general.prompt_composer")}
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <select
+                  className="vd-input text-[11px]"
+                  value={composerTone}
+                  onChange={(e) => setComposerTone(e.target.value)}
+                >
+                  {["neutral", "formal", "casual", "persuasive"].map((v) => (
+                    <option key={v} value={v}>
+                      {t(`general.tone_${v}`)}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="vd-input text-[11px]"
+                  value={composerLength}
+                  onChange={(e) => setComposerLength(e.target.value)}
+                >
+                  {["short", "medium", "long"].map((v) => (
+                    <option key={v} value={v}>
+                      {t(`general.length_${v}`)}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="vd-input text-[11px]"
+                  value={composerFormat}
+                  onChange={(e) => setComposerFormat(e.target.value)}
+                >
+                  {["paragraph", "list", "email", "code"].map((v) => (
+                    <option key={v} value={v}>
+                      {t(`general.format_${v}`)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button type="button" className="vd-btn text-[10px]" onClick={addComposedPrompt}>
+                <Plus size={11} />
+                {t("general.compose_add")}
+              </button>
+            </div>
+
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
