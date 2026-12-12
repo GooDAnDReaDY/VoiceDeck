@@ -410,7 +410,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh release upload "$TAG" publish/latest.json publish/SHA256SUMS             publish/voicedeck.spdx.json --clobber
+          gh release upload "$TAG" publish/latest.json publish/SHA256SUMS \
+            publish/voicedeck.spdx.json publish/winget-manifests.zip --clobber
       - name: Verify the published files against the checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
