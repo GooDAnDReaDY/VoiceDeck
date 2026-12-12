@@ -411,9 +411,6 @@ pub fn import_bundle(
         // Nothing to store: the bundle only offered executable settings.
         return Ok(BundleImport { applied, skipped });
     }
-
-        return Err("settings bundle contains no applicable settings".into());
-    }
     write_unlocked(app, &next)?;
     Ok(BundleImport { applied, skipped })
 }
@@ -766,7 +763,6 @@ mod bundle_tests {
     }
 
     #[test]
-<<<<<<< HEAD
     fn a_bundle_cannot_switch_on_an_external_hook() {
         let imported = serde_json::json!({
             "theme": "light",
@@ -783,7 +779,8 @@ mod bundle_tests {
         );
         let plain = serde_json::json!({ "theme": "light" });
         assert!(blocked_bundle_keys(plain.as_object().expect("object")).is_empty());
-=======
+    }
+
     fn the_sync_pairing_code_never_leaves_the_device() {
         let dir = std::env::temp_dir().join(format!("vd-bundle-sync-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
@@ -820,7 +817,6 @@ mod bundle_tests {
         assert!(value["postprocess_profiles"][0].get("api_key").is_none());
         assert!(value["nested"]["deeper"].get("sync_code").is_none());
         assert!(value["nested"]["deeper"].get("auth_token").is_none());
->>>>>>> origin/release/0.2.4
     }
 
     #[test]
