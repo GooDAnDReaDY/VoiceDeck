@@ -24,6 +24,9 @@ pub struct AudioPrefs {
     pub pause_media_while_recording: bool,
     pub output_device: Option<String>,
     pub extra_recording_buffer_ms: u32,
+    /// Silence auto-stop timeout in ms (0 = off); returned so the UI
+    /// round-trips the stored value instead of the default.
+    pub auto_stop_silence_ms: u32,
     pub vad_enabled: bool,
     pub vad_backend: String,
     pub model_unload_timeout_secs: u64,
@@ -51,6 +54,7 @@ pub fn get_audio_prefs(app: tauri::AppHandle) -> AudioPrefs {
         pause_media_while_recording: s.pause_media_while_recording.unwrap_or(false),
         output_device: s.output_device,
         extra_recording_buffer_ms: s.extra_recording_buffer_ms.unwrap_or(0).min(2000),
+        auto_stop_silence_ms: s.auto_stop_silence_ms.unwrap_or(5_000),
         vad_enabled: s.vad_enabled.unwrap_or(true),
         vad_backend: s.vad_backend.unwrap_or_else(|| "auto".into()),
         model_unload_timeout_secs: s.model_unload_timeout_secs.unwrap_or(300).clamp(30, 3600),

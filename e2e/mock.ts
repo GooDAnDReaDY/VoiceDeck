@@ -64,6 +64,7 @@ export const fixtures: Record<string, unknown> = {
     pause_media_while_recording: false,
     output_device: null,
     extra_recording_buffer_ms: 0,
+    auto_stop_silence_ms: 5000,
     vad_enabled: true,
     vad_backend: "auto",
     model_unload_timeout_secs: 300,
