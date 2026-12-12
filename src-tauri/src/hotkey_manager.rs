@@ -753,7 +753,7 @@ fn begin(
                 && !command;
             log::info!("streaming setting: {stream_ok}");
             if stream_ok {
-                match crate::streaming::start(app, target_window) {
+                match crate::streaming::start(app, target_window, &inner.target_exe) {
                     Ok(()) => inner.streaming = true,
                     Err(e) => log::warn!("streaming dictation unavailable: {e}"),
                 }
