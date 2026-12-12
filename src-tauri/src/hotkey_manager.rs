@@ -609,6 +609,17 @@ fn handle_main_worker(
     }
 }
 
+/// Auto-stop is a dictation aid: only microphone sessions may end on a
+/// pause. System audio (a meeting, a video) stays silent for long stretches
+/// on purpose and must keep running until the user stops it.
+fn auto_stop_for(source: vd_core::audio::Source, configured: Option<u32>) -> u32 {
+    if source == vd_core::audio::Source::Mic {
+        configured.unwrap_or(5_000).min(30_000)
+    } else {
+        0
+    }
+}
+
 fn begin(
     app: &tauri::AppHandle,
     inner: &mut HotkeyInner,
@@ -638,7 +649,7 @@ fn begin(
         0
     };
     cfg.tail_ms = 200 + settings.extra_recording_buffer_ms.unwrap_or(0).min(2_000);
-    cfg.auto_stop_silence_ms = settings.auto_stop_silence_ms.unwrap_or(5_000).min(30_000);
+    cfg.auto_stop_silence_ms = auto_stop_for(cfg.source, settings.auto_stop_silence_ms);
     cfg.vad_margin_db = match settings.vad_sensitivity.as_deref() {
         Some("low") => 12.0,
         Some("high") => 5.0,
@@ -938,5 +949,20 @@ mod tests {
         }
         assert_eq!(mouse_button_code("none"), 0);
         assert_eq!(mouse_button_name(0), None);
+    }
+}
+
+#[cfg(test)]
+mod auto_stop_tests {
+    use super::auto_stop_for;
+    use vd_core::audio::Source;
+
+    #[test]
+    fn auto_stop_applies_to_the_microphone_only() {
+        assert_eq!(auto_stop_for(Source::Mic, None), 5_000);
+        assert_eq!(auto_stop_for(Source::Mic, Some(12_000)), 12_000);
+        assert_eq!(auto_stop_for(Source::Mic, Some(u32::MAX)), 30_000);
+        assert_eq!(auto_stop_for(Source::System, None), 0);
+        assert_eq!(auto_stop_for(Source::System, Some(5_000)), 0);
     }
 }
