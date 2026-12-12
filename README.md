@@ -12,7 +12,7 @@
   </p>
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GooDAnDReaDY/VoiceDeck/ci.yml?branch=main&style=for-the-badge&label=build&labelColor=27272a&color=52525b" alt="Build status" /></a>
-    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Models-79%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="79 ASR models" /></a>
+    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Models-80%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="80 ASR models" /></a>
     <a href="https://goodandready.app/"><img src="https://img.shields.io/badge/GooDAnDReaDY-projects-ff4500?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e" alt="GooDAnDReaDY projects" /></a>
   </p>
   <a id="readme-languages"></a>
@@ -40,16 +40,18 @@
   </td></tr>
 </table>
 
-VoiceDeck is a local-first voice-to-text desktop application for Windows and Linux. Press or hold a global shortcut, dictate from your microphone or capture system audio, and VoiceDeck transcribes speech on your machine and inserts text at the cursor in the active application. By default, audio and transcripts stay local, with no user accounts and no telemetry.
+**VoiceDeck — an open-source, offline alternative to Wispr Flow for Windows and Linux.** Dictate into any app, transcribe system audio, translate and refine text with local AI. No subscription. No mandatory account. Your hardware, your data.
 
-Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml), release 0.2.0 ships after five security-hardening updates covering IPC permissions, runtime checksum verification, and signed update manifests. Windows is the primary platform, Linux X11 is a working preview, Wayland depends on compositor key bindings, and macOS builds are not currently released. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing).
+Press or hold a global shortcut and speak — the finished text lands at the cursor in Codex, Claude Code, Cursor, Telegram, or any text editor. Recognition, translation and text refinement run on your machine: audio and transcripts never leave it, and there are no accounts or telemetry.
+
+Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The current release ships after repeated security audits covering IPC permissions, runtime checksum verification, and signed, downgrade-protected update manifests. Windows is the primary platform, Linux X11 is a working preview, Wayland depends on compositor key bindings, and macOS builds are not currently released. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing).
 
 ## What you can do
 
 | Feature | What it gives you |
 |---|---|
 | Local recognition on transcribe.cpp (ggml) | Speech and text stay on your computer by default, no mandatory cloud accounts |
-| Catalog of 79 entries + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
+| Catalog of 80 ASR models + a language-ID detector + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
 | Native live streaming (7 models) + phrase segmentation | Tentative text appears during dictation where the model supports it, other models return finished phrases |
 | Microphone and system audio capture + media pause and mute | Dictate notes or transcribe audio from a window without interrupting background music or video |
 | Silero VAD and long-form chunking with overlap | Long recordings and audio files are split at pauses without losing words at fragment boundaries |
@@ -125,7 +127,7 @@ VoiceDeck does not bundle speech-model weights. Models are downloaded from the U
 
 | Document | Contents |
 |---|---|
-| [Model catalog](src-tauri/src/catalog.json) | All 79 catalog entries with language ratings and Live / translate / language-ID badges |
+| [Model catalog](src-tauri/src/catalog.json) | All 80 catalog entries with language ratings and Live / translate / language-ID badges |
 | [CHANGELOG](CHANGELOG.md) | Release history in English and Russian |
 | [THIRD_PARTY](THIRD_PARTY.md) | Third-party components and licenses |
 | [CONTRIBUTING](CONTRIBUTING.md) | How to build, test and contribute |
