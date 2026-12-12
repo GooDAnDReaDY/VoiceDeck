@@ -173,6 +173,9 @@ pub struct HotkeyInner {
     pub command: bool,
     /// Foreground window captured at the session start (audit H2).
     pub target_window: isize,
+    /// Executable of the target app, resolved at the session start: the
+    /// window may be gone by the time transcription finishes.
+    pub target_exe: String,
     /// Monotonic id of the current session, bumped by every begin. Stops
     /// armed for one session never end the next one.
     pub session: u64,
@@ -191,6 +194,7 @@ impl Default for HotkeyManager {
                 force_translate: false,
                 command: false,
                 target_window: 0,
+                target_exe: String::new(),
                 session: 0,
             }),
             events: Mutex::new(None),
@@ -705,6 +709,7 @@ fn begin(
     // overlay may briefly change the foreground window on Windows.
     let target_window = crate::paste::foreground_window();
     inner.target_window = target_window;
+    inner.target_exe = crate::app_modes::target_exe(target_window);
     inner.streaming = false;
     let is_mic = cfg.source == vd_core::audio::Source::Mic;
     let am = app.state::<AudioManager>();
@@ -892,6 +897,7 @@ fn end(app: &tauri::AppHandle, inner: &mut HotkeyInner, mode: EndMode) {
     let force_translate = inner.force_translate;
     let command = inner.command;
     let target_window = inner.target_window;
+    let target_exe = inner.target_exe.clone();
     inner.recording = false;
     inner.force_postprocess = false;
     inner.force_translate = false;
@@ -911,6 +917,7 @@ fn end(app: &tauri::AppHandle, inner: &mut HotkeyInner, mode: EndMode) {
             force_translate,
             command,
             target_window,
+            &target_exe,
         ) {
             log::info!("auto-transcribe skipped: {e}");
             crate::overlay::set_state(&app2, "error", None, Some(&e));

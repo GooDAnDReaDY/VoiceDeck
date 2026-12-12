@@ -573,6 +573,17 @@ pub(crate) fn restore_worker(app: &tauri::AppHandle, mgr: &EngineManager, plan: 
     }
 }
 
+/// The app a dictation goes to: the one captured when the session
+/// started, or — when the session carried no target (a capture started
+/// from Studio or the CLI) — the foreground app of this moment.
+fn session_app_exe(session_exe: &str, target_window: isize) -> String {
+    if !session_exe.is_empty() {
+        session_exe.to_lowercase()
+    } else {
+        crate::app_modes::target_exe(target_window)
+    }
+}
+
 pub(crate) fn transcribe_samples(
     app: &tauri::AppHandle,
     mgr: &EngineManager,
@@ -581,6 +592,7 @@ pub(crate) fn transcribe_samples(
     force_translate: bool,
     command_mode: bool,
     target_window: isize,
+    target_exe: &str,
 ) -> Result<String, String> {
     // One live session at a time uses the worker gate; a History
     // re-transcription holding the exclusive side is waited out here.
@@ -1080,7 +1092,7 @@ pub(crate) fn transcribe_samples(
                 let source = settings.source.clone().unwrap_or_else(|| "mic".into());
                 // Privacy: the app the session was started in decides, not
                 // the one that has the focus by now.
-                let session_app = crate::app_modes::target_exe(target_window);
+                let session_app = session_app_exe(target_exe, target_window);
                 let skip_history = crate::app_modes::is_private_app(&settings, &session_app);
                 let (hist_text, translation) = if assistant_applied {
                     (out_text.clone(), None)
@@ -1145,7 +1157,7 @@ pub(crate) fn transcribe_samples(
             // well: no entry and no audio file.
             let private = crate::app_modes::is_private_app(
                 &settings,
-                &crate::app_modes::target_exe(target_window),
+                &session_app_exe(target_exe, target_window),
             );
             if !samples.is_empty() && !private {
                 let source = settings.source.clone().unwrap_or_else(|| "mic".into());
@@ -1653,6 +1665,7 @@ pub(crate) fn transcribe_last_core(
     force_translate: bool,
     command_mode: bool,
     target_window: isize,
+    target_exe: &str,
 ) -> Result<String, String> {
     let _guard = TranscribeActiveGuard::new();
     let am = app.state::<crate::audio_manager::AudioManager>();
@@ -1670,6 +1683,7 @@ pub(crate) fn transcribe_last_core(
         force_translate,
         command_mode,
         target_window,
+        target_exe,
     )
 }
 
@@ -1808,7 +1822,7 @@ pub async fn set_model(
 pub async fn transcribe_last(app: tauri::AppHandle) -> Result<String, String> {
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        transcribe_last_core(&app2, false, false, false, 0)
+        transcribe_last_core(&app2, false, false, false, 0, "")
     })
     .await
     .map_err(|e| format!("join: {e}"))?
@@ -2825,6 +2839,22 @@ mod cleanup_tests {
         assert_eq!(apply_vocabulary("cot", &short, 0.5), "cot");
         // Exact case-insensitive matches still apply.
         assert_eq!(apply_vocabulary("айфон", &ru, 0.05), "Айфон");
+    }
+}
+
+#[cfg(test)]
+mod session_app_tests {
+    use super::session_app_exe;
+
+    #[test]
+    fn a_session_captured_app_wins_over_the_current_foreground() {
+        assert_eq!(
+            session_app_exe(r"C:\Apps\Telegram.EXE", 0),
+            r"c:\apps\telegram.exe"
+        );
+        // No captured app: the caller asked for the current foreground app,
+        // which on a headless test machine resolves to nothing.
+        assert_eq!(session_app_exe("", 0), "");
     }
 }
 
