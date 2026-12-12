@@ -64,6 +64,7 @@ export const fixtures: Record<string, unknown> = {
     pause_media_while_recording: false,
     output_device: null,
     extra_recording_buffer_ms: 0,
+    auto_stop_silence_ms: 5000,
     vad_enabled: true,
     vad_backend: "auto",
     model_unload_timeout_secs: 300,
@@ -134,7 +135,13 @@ export const fixtures: Record<string, unknown> = {
     fallback_has_api_key: false,
   },
   get_sync_state: { relay: "", code: "", last_sync: "" },
-  get_compute_info: { gpus: [] },
+  get_compute_info: {
+    backend: "cpu",
+    device: null,
+    device_available: false,
+    devices: [],
+    available: { cpu: true, vulkan: false, cuda: false, metal: false, rocm: false },
+  },
   get_vocabulary_suggestions: [],
   get_onboarding_state: {
     onboarded: true,
@@ -163,7 +170,11 @@ export const fixtures: Record<string, unknown> = {
  * reads the window label from metadata and routes every invoke through
  * this object, so the whole app runs against fixtures.
  */
-export async function installTauriMock(page: Page, label: "studio" | "main") {
+export async function installTauriMock(
+  page: Page,
+  label: "studio" | "main",
+  overrides: Record<string, unknown> = {},
+) {
   await page.addInitScript(
     ({ label, fixtures }) => {
       const calls: { cmd: string; args?: unknown }[] = [];
@@ -186,7 +197,7 @@ export async function installTauriMock(page: Page, label: "studio" | "main") {
         },
       };
     },
-    { label, fixtures },
+    { label, fixtures: { ...fixtures, ...overrides } },
   );
 }
 

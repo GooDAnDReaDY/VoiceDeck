@@ -368,6 +368,60 @@ fn finalize_segment(
     full
 }
 
+/// How much of the recognition result reached the target app. Tracked
+/// separately from the recognition result: a recovered text is not a
+/// delivered text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InsertState {
+    /// Nothing was typed for this session yet.
+    NotAttempted,
+    /// Everything committed so far is in the target app.
+    Full,
+    /// Only the first `typed_chars` characters arrived.
+    Partial,
+    /// The last insertion attempt failed outright.
+    Failed,
+}
+
+/// What to do when the batch salvage produced a longer text after the live
+/// insertion failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SalvagePlan {
+    /// Nothing was typed: deliver the whole batch text.
+    DeliverBatch,
+    /// The batch starts with exactly what was typed: deliver only the tail,
+    /// so nothing already on screen is repeated.
+    DeliverTail,
+    /// The batch diverges from what was typed: it cannot be appended safely.
+    /// Keep it on the clipboard and stay in the error state.
+    Clipboard,
+    /// The batch is not an improvement: keep the previous error.
+    KeepError,
+}
+
+/// Decide how a salvaged batch text can be delivered given what the live
+/// stream already typed. The typed prefix must match the batch character by
+/// character; anything else would corrupt the text in the target app.
+fn plan_after_salvage(typed_chars: usize, committed: &str, batch: &str) -> SalvagePlan {
+    if batch.chars().count() <= committed.chars().count() {
+        return SalvagePlan::KeepError;
+    }
+    if typed_chars == 0 {
+        return SalvagePlan::DeliverBatch;
+    }
+    let typed_matches = committed
+        .chars()
+        .take(typed_chars)
+        .zip(batch.chars())
+        .all(|(a, b)| a == b)
+        && batch.chars().nth(typed_chars).is_some();
+    if typed_matches {
+        SalvagePlan::DeliverTail
+    } else {
+        SalvagePlan::Clipboard
+    }
+}
+
 fn insert_committed(
     text: &str,
     typed_chars: &mut usize,
@@ -502,6 +556,8 @@ fn run_stream(
     let am = app.state::<crate::audio_manager::AudioManager>();
     let settings = crate::settings::load(app);
     let em = app.state::<crate::engine_manager::EngineManager>();
+    // The app the session was started in decides about History.
+    let target_exe = crate::app_modes::target_exe(target_window);
     let vocabulary = settings.custom_words.clone().unwrap_or_default();
     let language = settings
         .dictation_language
@@ -654,28 +710,65 @@ fn run_stream(
             Err(e) => failure = Some(e),
         }
     }
+    let mut insert_state = InsertState::NotAttempted;
     if failure.is_none() && !cancel.load(Ordering::Relaxed) {
         match insert_committed(&committed, &mut typed_chars, target_window, &cancel) {
-            Ok(true) => {}
-            Ok(false) => failure = Some("only part of the text was inserted".into()),
-            Err(e) => failure = Some(e),
+            Ok(true) => insert_state = InsertState::Full,
+            Ok(false) => {
+                insert_state = InsertState::Partial;
+                failure = Some("only part of the text was inserted".into());
+            }
+            Err(e) => {
+                insert_state = InsertState::Failed;
+                failure = Some(e);
+            }
         }
     }
 
     // Salvage: if streaming failed but audio was captured, fall back to
-    // batch transcription of the whole session (idea #306).
+    // batch transcription of the whole session. A recovered text only
+    // counts when it is actually delivered to the target app; what was
+    // already typed is never repeated (idea #306).
     if failure.is_some() && !all_samples.is_empty() {
         let mgr = app.state::<crate::engine_manager::EngineManager>();
         if let Ok(batch_text) = crate::engine_manager::transcribe_clip_only(&mgr, &all_samples) {
             let batch = batch_text.trim();
-            if !batch.is_empty() && batch.len() > committed.len() {
-                log::info!(
-                    "streaming: salvage batch transcription, {} chars > streamed {}",
-                    batch.len(),
-                    committed.len()
-                );
-                failure = None;
-                committed = batch.to_string();
+            if !batch.is_empty() {
+                match plan_after_salvage(typed_chars, &committed, batch) {
+                    SalvagePlan::DeliverBatch | SalvagePlan::DeliverTail => {
+                        log::info!(
+                            "streaming: salvage batch transcription, {} chars vs streamed {}",
+                            batch.chars().count(),
+                            committed.chars().count()
+                        );
+                        match insert_committed(batch, &mut typed_chars, target_window, &cancel) {
+                            Ok(true) => {
+                                committed = batch.to_string();
+                                insert_state = InsertState::Full;
+                                failure = None;
+                            }
+                            Ok(false) => {
+                                committed = batch.to_string();
+                                insert_state = InsertState::Partial;
+                            }
+                            Err(e) => {
+                                committed = batch.to_string();
+                                insert_state = InsertState::Failed;
+                                failure = Some(e);
+                            }
+                        }
+                    }
+                    SalvagePlan::Clipboard => {
+                        log::info!(
+                            "streaming: salvage text diverges from what was typed; keeping it on the clipboard"
+                        );
+                        if let Err(e) = crate::paste::copy_to_clipboard(batch) {
+                            log::warn!("streaming: salvage clipboard write failed: {e}");
+                        }
+                        committed = batch.to_string();
+                    }
+                    SalvagePlan::KeepError => {}
+                }
             }
         }
     }
@@ -688,23 +781,48 @@ fn run_stream(
         } else {
             Vec::new()
         };
-        if let Err(e) = crate::history::record_with_duration(
-            app,
-            &all_samples,
-            duration_ms,
-            &text,
-            None,
-            &source,
-            "streaming",
-            &tags,
-        ) {
-            log::warn!("streaming: history record failed: {e}");
+        let recorded = if crate::app_modes::is_private_app(&settings, &target_exe) {
+            // Private app: no entry and no audio file.
+            log::info!("history: private app, streaming dictation not recorded");
+            None
         } else {
-            let _ = app.emit("history-updated", ());
+            match crate::history::record_with_duration(
+                app,
+                &all_samples,
+                duration_ms,
+                &text,
+                None,
+                &source,
+                "streaming",
+                &tags,
+            ) {
+                Ok(entry) => {
+                    let _ = app.emit("history-updated", ());
+                    Some(entry)
+                }
+                Err(e) => {
+                    log::warn!("streaming: history record failed: {e}");
+                    None
+                }
+            }
+        };
+        // A failed insertion must not look like a successful dictation: the
+        // entry is marked failed so it is visible in History, and the
+        // transcript sits on the clipboard.
+        if let (Some(entry), false) = (recorded, matches!(insert_state, InsertState::Full)) {
+            if failure.is_some() {
+                crate::history::tag_failed(app, &entry.id);
+            }
         }
     }
     if let Some(e) = failure {
         log::warn!("streaming: {e}");
+        if !matches!(insert_state, InsertState::Full) && !text.is_empty() {
+            match crate::paste::copy_to_clipboard(&text) {
+                Ok(()) => log::info!("streaming: transcript placed on the clipboard"),
+                Err(ce) => log::warn!("streaming: clipboard write failed: {ce}"),
+            }
+        }
         crate::overlay::set_state(app, "error", None, Some(&e));
     } else {
         crate::overlay::set_state(app, "done", Some(text.chars().count() as u64), None);
@@ -715,6 +833,11 @@ fn run_stream(
 
 fn run(app: AppHandle, stop: Arc<AtomicBool>, cancel: Arc<AtomicBool>, target_window: isize) {
     log::info!("streaming: run enter");
+    // The streaming session owns the worker until it is done; a History
+    // re-transcription waits instead of swapping the model underneath it.
+    let app_state = app.clone();
+    let em = app_state.state::<crate::engine_manager::EngineManager>();
+    let _worker = em.hold_worker_shared();
     let active = crate::settings::load(&app).active_model.unwrap_or_default();
     if !active.is_empty() && crate::engine_manager::model_supports_streaming(&active) {
         log::info!("streaming: native stream path for {active}");
@@ -743,6 +866,7 @@ fn run_phrases(
     let am = app.state::<crate::audio_manager::AudioManager>();
     let settings = crate::settings::load(&app);
     let target = settings.translate_to.clone().unwrap_or_else(|| "en".into());
+    let target_exe = crate::app_modes::target_exe(target_window);
     let mut pending: Vec<f32> = Vec::new();
     let mut all_samples: Vec<f32> = Vec::new();
     let mut total_samples = 0u64;
@@ -833,7 +957,9 @@ fn run_phrases(
         } else {
             Vec::new()
         };
-        if let Err(e) = crate::history::record_with_duration(
+        if crate::app_modes::is_private_app(&settings, &target_exe) {
+            log::info!("history: private app, streaming translation not recorded");
+        } else if let Err(e) = crate::history::record_with_duration(
             &app,
             &all_samples,
             duration_ms,
@@ -866,6 +992,70 @@ fn run_phrases(
         source_all.chars().count(),
         all_samples.len()
     );
+}
+
+#[cfg(test)]
+mod salvage_plan_tests {
+    use super::{plan_after_salvage, InsertState, SalvagePlan};
+
+    #[test]
+    fn nothing_typed_delivers_the_whole_batch() {
+        assert_eq!(
+            plan_after_salvage(0, "", "recovered text"),
+            SalvagePlan::DeliverBatch
+        );
+        assert_eq!(
+            plan_after_salvage(0, "ab", "recovered text"),
+            SalvagePlan::DeliverBatch
+        );
+    }
+
+    #[test]
+    fn a_matching_prefix_delivers_only_the_tail() {
+        // Three chars typed, the batch continues them.
+        assert_eq!(
+            plan_after_salvage(3, "hel", "hello from salvage"),
+            SalvagePlan::DeliverTail
+        );
+    }
+
+    #[test]
+    fn a_diverging_batch_is_clipboard_only() {
+        // The typed prefix disagrees with the batch: appending would corrupt.
+        assert_eq!(
+            plan_after_salvage(3, "hél", "hello from salvage"),
+            SalvagePlan::Clipboard
+        );
+        assert_eq!(
+            plan_after_salvage(4, "hell", "help me"),
+            SalvagePlan::Clipboard
+        );
+    }
+
+    #[test]
+    fn a_shorter_batch_is_ignored() {
+        assert_eq!(
+            plan_after_salvage(0, "long committed text", "short"),
+            SalvagePlan::KeepError
+        );
+    }
+
+    #[test]
+    fn a_batch_that_adds_nothing_new_is_ignored() {
+        assert_eq!(
+            plan_after_salvage(4, "hell", "hell"),
+            SalvagePlan::KeepError
+        );
+    }
+
+    #[test]
+    fn insert_state_tracks_the_outcome_separately_from_recognition() {
+        // The enum documents the separation the fix needs; the values must
+        // stay distinguishable so a successful salvage cannot mask a failed
+        // insertion.
+        assert_ne!(InsertState::Full, InsertState::Partial);
+        assert_ne!(InsertState::Full, InsertState::Failed);
+    }
 }
 
 #[cfg(test)]

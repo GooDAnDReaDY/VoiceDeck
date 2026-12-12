@@ -79,6 +79,9 @@ fn default_search() -> String {
     "ctrl+alt+s".into()
 }
 
+/// Audio kept from just before the hotkey press (ms).
+const PRE_ROLL_MS: u32 = 500;
+
 fn default_paste_last() -> String {
     "ctrl+alt+v".into()
 }
@@ -140,10 +143,26 @@ enum HotkeyEvent {
     Cancel,
     Toggle,
     Start,
-    Stop,
+    /// End a session. `session` binds the stop to the session it was armed
+    /// for (a capture limit or auto-stop): it dies with that session. An
+    /// unbound stop (a user's key release) ends whatever is recording.
+    Stop {
+        session: Option<u64>,
+    },
 }
 
-pub(crate) struct HotkeyInner {
+/// Whether a Stop event still applies when the dispatcher reaches it: a
+/// stop bound to a session is dropped once that session is over (a newer
+/// one must keep running); an unbound stop applies whenever something is
+/// active and is a no-op while idle.
+fn stop_applies(session: Option<u64>, inner_session: u64, active: bool) -> bool {
+    match session {
+        Some(expected) => active && expected == inner_session,
+        None => active,
+    }
+}
+
+pub struct HotkeyInner {
     pub cfg: HotkeyConfig,
     pub press_at: Option<Instant>,
     pub recording: bool,
@@ -154,6 +173,9 @@ pub(crate) struct HotkeyInner {
     pub command: bool,
     /// Foreground window captured at the session start (audit H2).
     pub target_window: isize,
+    /// Monotonic id of the current session, bumped by every begin. Stops
+    /// armed for one session never end the next one.
+    pub session: u64,
 }
 
 impl Default for HotkeyManager {
@@ -169,6 +191,7 @@ impl Default for HotkeyManager {
                 force_translate: false,
                 command: false,
                 target_window: 0,
+                session: 0,
             }),
             events: Mutex::new(None),
             mouse_button: AtomicU8::new(0),
@@ -361,15 +384,7 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
         app.global_shortcut()
             .on_shortcut(ps, |app, _shortcut, event| {
                 if event.state() == ShortcutState::Pressed {
-                    let am = app.state::<crate::audio_manager::AudioManager>();
-                    let inner = am.inner.lock();
-                    let is_rec = inner.as_ref().map(|i| i.recording).unwrap_or(false);
-                    if is_rec {
-                        let new_state = !crate::audio_manager::is_capture_paused(&am);
-                        crate::audio_manager::set_capture_muted(app, new_state);
-                        let msg = if new_state { "Paused" } else { "Recording" };
-                        crate::overlay::set_state(app, "recording", None, Some(msg));
-                    }
+                    crate::audio_manager::toggle_pause(app);
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -446,10 +461,14 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
                 }
             };
         }
-        HotkeyEvent::Stop => {
+        HotkeyEvent::Stop { session } => {
             let hm = app.state::<HotkeyManager>();
             if let Ok(mut inner) = hm.inner.lock() {
-                if inner.recording || inner.streaming {
+                let active = inner.recording || inner.streaming;
+                // Events are handled in order: a Stop that was queued before
+                // the session it belongs to ended is a no-op, and a Stop
+                // queued behind a not-yet-started session still ends it.
+                if stop_applies(session, inner.session, active) {
                     end(app, &mut inner, EndMode::Finish);
                 }
             };
@@ -511,23 +530,33 @@ pub(crate) fn start_from_cli(app: &tauri::AppHandle) {
     enqueue(app, HotkeyEvent::Start);
 }
 
-/// Stop the active dictation session (hotkey or compositor shortcut).
+/// Stop the active dictation session from the capture watchdog (the
+/// recording limit or auto-stop). The stop is bound to the session that is
+/// running when it fires, so it cannot end a session started later.
 pub(crate) fn finish_from_limit(app: &tauri::AppHandle) -> bool {
     let hm = app.state::<HotkeyManager>();
-    let active = hm
+    let session = hm
         .inner
         .lock()
-        .map(|inner| inner.recording || inner.streaming)
-        .unwrap_or(false);
-    if active {
-        enqueue(app, HotkeyEvent::Stop);
+        .map(|inner| (inner.recording || inner.streaming, inner.session))
+        .unwrap_or((false, 0));
+    if session.0 {
+        enqueue(
+            app,
+            HotkeyEvent::Stop {
+                session: Some(session.1),
+            },
+        );
     }
-    active
+    session.0
 }
 
-/// Stop dictation from a compositor shortcut (Wayland key release).
+/// Stop dictation from a compositor shortcut (Wayland key release). Always
+/// queued, so press and release are processed in the order they arrived: a
+/// release that overtakes a queued press still ends that session, and a
+/// release while idle is a no-op.
 pub(crate) fn stop_from_cli(app: &tauri::AppHandle) {
-    let _ = finish_from_limit(app);
+    enqueue(app, HotkeyEvent::Stop { session: None });
 }
 
 /// Cancel the active session from a launcher (`voicedeck --cancel`).
@@ -609,6 +638,17 @@ fn handle_main_worker(
     }
 }
 
+/// Auto-stop is a dictation aid: only microphone sessions may end on a
+/// pause. System audio (a meeting, a video) stays silent for long stretches
+/// on purpose and must keep running until the user stops it.
+fn auto_stop_for(source: vd_core::audio::Source, configured: Option<u32>) -> u32 {
+    if source == vd_core::audio::Source::Mic {
+        configured.unwrap_or(5_000).min(30_000)
+    } else {
+        0
+    }
+}
+
 fn begin(
     app: &tauri::AppHandle,
     inner: &mut HotkeyInner,
@@ -619,6 +659,7 @@ fn begin(
     if inner.recording {
         return;
     }
+    inner.session += 1;
     inner.force_postprocess = force_postprocess;
     inner.force_translate = force_translate;
     inner.command = command;
@@ -630,6 +671,8 @@ fn begin(
         _ => vd_core::audio::Source::Mic,
     };
     cfg.device = settings.mic_device.clone();
+    // Keeps the first word when the input stream was already open.
+    cfg.pre_roll_ms = PRE_ROLL_MS;
     cfg.input_gain = settings.input_gain.unwrap_or(1.0);
     cfg.always_on = settings.always_on_microphone.unwrap_or(false);
     cfg.lazy_close_secs = if settings.lazy_stream_close.unwrap_or(true) {
@@ -638,7 +681,7 @@ fn begin(
         0
     };
     cfg.tail_ms = 200 + settings.extra_recording_buffer_ms.unwrap_or(0).min(2_000);
-    cfg.auto_stop_silence_ms = settings.auto_stop_silence_ms.unwrap_or(5_000).min(30_000);
+    cfg.auto_stop_silence_ms = auto_stop_for(cfg.source, settings.auto_stop_silence_ms);
     cfg.vad_margin_db = match settings.vad_sensitivity.as_deref() {
         Some("low") => 12.0,
         Some("high") => 5.0,
@@ -710,32 +753,61 @@ fn begin(
                     Err(e) => log::warn!("streaming dictation unavailable: {e}"),
                 }
             }
-            // Session-scoped cancel key: registered only while recording
-            // so Escape keeps working system-wide outside sessions.
-            if !inner.cancel_active {
-                let cancel: Shortcut = inner
-                    .cfg
-                    .cancel
-                    .parse()
-                    .unwrap_or_else(|_| "escape".parse().unwrap());
-                let started = app.global_shortcut().on_shortcut(cancel, |app, _s, ev| {
-                    if ev.state() == ShortcutState::Pressed {
-                        // The UI labels Escape as cancel: discard the clip and
-                        // do not transcribe/paste it. Queue it so the main
-                        // thread never waits on the hotkey state lock.
-                        enqueue(app, HotkeyEvent::Cancel);
-                    }
-                });
-                if started.is_ok() {
-                    inner.cancel_active = true;
-                }
-            }
+            register_session_cancel(app, inner);
         }
         Err(e) => {
             log::error!("hotkey capture start failed: {e}");
             let _ = app.emit("capture-error", e);
         }
     }
+}
+
+/// Register the session-scoped cancel key (Escape by default). Only while
+/// recording, so Escape keeps working system-wide outside sessions.
+fn register_session_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
+    if inner.cancel_active {
+        return;
+    }
+    let cancel: Shortcut = inner
+        .cfg
+        .cancel
+        .parse()
+        .unwrap_or_else(|_| "escape".parse().unwrap());
+    let started = app.global_shortcut().on_shortcut(cancel, |app, _s, ev| {
+        if ev.state() == ShortcutState::Pressed {
+            // The UI labels Escape as cancel: discard the clip and
+            // do not transcribe/paste it. Queue it so the main
+            // thread never waits on the hotkey state lock.
+            enqueue(app, HotkeyEvent::Cancel);
+        }
+    });
+    if started.is_ok() {
+        inner.cancel_active = true;
+    }
+}
+
+/// The shortcut roles whose combination changed between two configurations.
+/// An empty list means the registrations are untouched (a pure mode change)
+/// and must not be re-registered at all.
+fn changed_shortcut_roles(old: &HotkeyConfig, new: &HotkeyConfig) -> Vec<&'static str> {
+    let roles = [
+        ("transcribe", old.transcribe.trim(), new.transcribe.trim()),
+        (
+            "postprocess",
+            old.postprocess.trim(),
+            new.postprocess.trim(),
+        ),
+        ("translate", old.translate.trim(), new.translate.trim()),
+        ("command", old.command.trim(), new.command.trim()),
+        ("paste_last", old.paste_last.trim(), new.paste_last.trim()),
+        ("search", old.search.trim(), new.search.trim()),
+        ("pause", old.pause.trim(), new.pause.trim()),
+    ];
+    roles
+        .iter()
+        .filter(|(_, a, b)| a != b)
+        .map(|(role, _, _)| *role)
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -891,29 +963,34 @@ pub fn set_hotkey_config(
     // Mode/threshold changes do not touch the registered shortcuts. Re-
     // registering unconditionally made a transient "already registered" error
     // (or a second instance) reject a simple mode switch.
-    let shortcuts_changed =
-        old.transcribe != config.transcribe || old.postprocess != config.postprocess;
-    if shortcuts_changed {
-        let old_main: Shortcut = old
-            .transcribe
-            .parse()
-            .map_err(|_| "previous hotkey unparseable")?;
-        let old_post: Option<Shortcut> = old.postprocess.trim().parse().ok();
-        let _ = app.global_shortcut().unregister(old_main);
-        if let Some(sc) = old_post {
-            let _ = app.global_shortcut().unregister(sc);
+    let changed = changed_shortcut_roles(&old, &config);
+    if !changed.is_empty() {
+        // One atomic swap: everything is released, then the new set is
+        // registered, so no combination survives from a half-applied set.
+        if let Err(e) = app.global_shortcut().unregister_all() {
+            log::warn!("hotkey unregister failed: {e}");
         }
         if let Err(e) = register_main(&app, &config) {
-            // Registering may have succeeded for the first shortcut before the
-            // second failed; remove the partial set before restoring old.
-            if let Ok(shortcut) = config.transcribe.parse::<Shortcut>() {
-                let _ = app.global_shortcut().unregister(shortcut);
+            log::warn!("hotkey re-registration failed ({e}); restoring the previous set");
+            // The failed try may have registered part of the new set; clear
+            // everything before the rollback.
+            if let Err(e) = app.global_shortcut().unregister_all() {
+                log::warn!("hotkey unregister failed: {e}");
             }
-            if let Ok(shortcut) = config.postprocess.trim().parse::<Shortcut>() {
-                let _ = app.global_shortcut().unregister(shortcut);
+            if let Err(rollback) = register_main(&app, &old) {
+                log::error!("hotkey rollback failed: {rollback}");
             }
-            let _ = register_main(&app, &old);
             return Err(e);
+        }
+        // A session that is recording right now lost its session-scoped
+        // cancel key in the swap; put it back.
+        let hm = app.state::<HotkeyManager>();
+        let inner = hm.inner.lock();
+        if let Ok(mut inner) = inner {
+            if inner.cancel_active {
+                inner.cancel_active = false;
+                register_session_cancel(&app, &mut inner);
+            }
         }
     }
     save_cfg(&app, &config);
@@ -928,6 +1005,87 @@ pub fn set_hotkey_config(
 }
 
 #[cfg(test)]
+mod rebind_tests {
+    use super::{changed_shortcut_roles, HotkeyConfig};
+
+    fn cfg(overrides: &[(&str, &str)]) -> HotkeyConfig {
+        let mut cfg = HotkeyConfig::default();
+        for &(field, value) in overrides {
+            match field {
+                "transcribe" => cfg.transcribe = value.to_string(),
+                "postprocess" => cfg.postprocess = value.to_string(),
+                "translate" => cfg.translate = value.to_string(),
+                "command" => cfg.command = value.to_string(),
+                "paste_last" => cfg.paste_last = value.to_string(),
+                "search" => cfg.search = value.to_string(),
+                "pause" => cfg.pause = value.to_string(),
+                other => panic!("unknown field {other}"),
+            }
+        }
+        cfg
+    }
+
+    #[test]
+    fn a_changed_secondary_role_is_re_registered() {
+        let old = cfg(&[]);
+        let new = cfg(&[("translate", "ctrl+alt+y")]);
+        assert_eq!(changed_shortcut_roles(&old, &new), vec!["translate"]);
+    }
+
+    #[test]
+    fn a_pure_mode_change_touches_no_registration() {
+        let mut old = cfg(&[]);
+        let mut new = cfg(&[]);
+        old.mode = super::HotkeyMode::Toggle;
+        new.mode = super::HotkeyMode::HoldOrToggle;
+        assert!(changed_shortcut_roles(&old, &new).is_empty());
+        // Trimming only must not count as a change either.
+        let mut spaced = cfg(&[]);
+        spaced.transcribe = " ctrl+space ".into();
+        assert!(changed_shortcut_roles(&cfg(&[]), &spaced).is_empty());
+    }
+
+    #[test]
+    fn every_edited_role_is_listed() {
+        let old = cfg(&[]);
+        let new = cfg(&[
+            ("transcribe", "ctrl+shift+1"),
+            ("postprocess", "ctrl+shift+2"),
+            ("command", "ctrl+shift+3"),
+            ("paste_last", "ctrl+shift+4"),
+            ("search", "ctrl+shift+5"),
+            ("pause", "ctrl+shift+6"),
+        ]);
+        let changed = changed_shortcut_roles(&old, &new);
+        assert_eq!(changed.len(), 6, "{changed:?}");
+        assert!(changed.contains(&"pause"));
+        assert!(changed.contains(&"search"));
+        assert!(changed.contains(&"command"));
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::stop_applies;
+
+    #[test]
+    fn a_stop_bound_to_a_session_dies_with_it() {
+        // The watchdog armed a stop for session 3, but session 4 is running.
+        assert!(!stop_applies(Some(3), 4, true));
+        // Still the session it was armed for.
+        assert!(stop_applies(Some(3), 3, true));
+        // Nothing active any more.
+        assert!(!stop_applies(Some(3), 3, false));
+    }
+
+    #[test]
+    fn a_user_stop_applies_whenever_something_records() {
+        assert!(stop_applies(None, 5, true));
+        assert!(!stop_applies(None, 5, false));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::{mouse_button_code, mouse_button_name};
 
@@ -938,5 +1096,20 @@ mod tests {
         }
         assert_eq!(mouse_button_code("none"), 0);
         assert_eq!(mouse_button_name(0), None);
+    }
+}
+
+#[cfg(test)]
+mod auto_stop_tests {
+    use super::auto_stop_for;
+    use vd_core::audio::Source;
+
+    #[test]
+    fn auto_stop_applies_to_the_microphone_only() {
+        assert_eq!(auto_stop_for(Source::Mic, None), 5_000);
+        assert_eq!(auto_stop_for(Source::Mic, Some(12_000)), 12_000);
+        assert_eq!(auto_stop_for(Source::Mic, Some(u32::MAX)), 30_000);
+        assert_eq!(auto_stop_for(Source::System, None), 0);
+        assert_eq!(auto_stop_for(Source::System, Some(5_000)), 0);
     }
 }

@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 
+use crate::hash::sha256_file;
+
 #[derive(Deserialize)]
 pub struct Catalog {
     pub models: Vec<CatalogModel>,
@@ -371,7 +373,7 @@ fn model_extension_ok(path: &std::path::Path) -> bool {
     allowed(path) || allowed(&canonical_path(path))
 }
 
-fn is_allowed_local_model(app: &tauri::AppHandle, path: &std::path::Path) -> bool {
+pub(crate) fn is_allowed_local_model(app: &tauri::AppHandle, path: &std::path::Path) -> bool {
     if !model_extension_ok(path) {
         return false;
     }
@@ -1035,25 +1037,6 @@ fn run_download(
     Ok((final_path, hash))
 }
 
-fn sha256_file(path: &std::path::Path) -> Result<String, String> {
-    use std::io::Read;
-    let mut f = std::fs::File::open(path).map_err(|e| format!("open: {e}"))?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 1024 * 1024];
-    loop {
-        let n = f.read(&mut buf).map_err(|e| format!("read: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
-}
-
 #[tauri::command]
 pub fn cancel_download(mgr: tauri::State<'_, ModelsManager>, id: String) -> Result<(), String> {
     let cancels = mgr.cancels.lock().map_err(|_| "cancels poisoned")?;
@@ -1064,6 +1047,22 @@ pub fn cancel_download(mgr: tauri::State<'_, ModelsManager>, id: String) -> Resu
         }
         None => Err("no active download for this id".into()),
     }
+}
+
+/// Whether a stored custom-model record is still what the add command
+/// would have accepted: an https direct link and the plain file name that
+/// link yields. Used when settings arrive from a file.
+pub(crate) fn custom_model_ok(model: &CustomModel) -> bool {
+    let Ok(url) = normalize_custom_url(&model.url) else {
+        return false;
+    };
+    if custom_filename(&url).ok().as_deref() != Some(model.filename.as_str()) {
+        return false;
+    }
+    model
+        .sha256
+        .as_deref()
+        .is_none_or(|h| h.is_empty() || normalize_sha256(Some(h.to_string())).is_ok())
 }
 
 fn normalize_custom_url(raw: &str) -> Result<String, String> {

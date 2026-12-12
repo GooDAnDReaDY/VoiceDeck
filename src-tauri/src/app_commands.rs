@@ -18,11 +18,15 @@ pub struct AudioPrefs {
     pub audio_feedback_theme: String,
     pub always_on_microphone: bool,
     pub mute_while_recording: bool,
+    pub private_apps: Vec<String>,
     pub duck_volume: u8,
     pub hold_space_mute: bool,
     pub pause_media_while_recording: bool,
     pub output_device: Option<String>,
     pub extra_recording_buffer_ms: u32,
+    /// Silence auto-stop timeout in ms (0 = off); returned so the UI
+    /// round-trips the stored value instead of the default.
+    pub auto_stop_silence_ms: u32,
     pub vad_enabled: bool,
     pub vad_backend: String,
     pub model_unload_timeout_secs: u64,
@@ -44,11 +48,13 @@ pub fn get_audio_prefs(app: tauri::AppHandle) -> AudioPrefs {
         audio_feedback_theme: s.audio_feedback_theme.unwrap_or_else(|| "soft".into()),
         always_on_microphone: s.always_on_microphone.unwrap_or(false),
         mute_while_recording: s.mute_while_recording.unwrap_or(false),
+        private_apps: s.private_apps.clone().unwrap_or_default(),
         duck_volume: s.duck_volume.unwrap_or(100).min(100),
         hold_space_mute: s.hold_space_mute.unwrap_or(true),
         pause_media_while_recording: s.pause_media_while_recording.unwrap_or(false),
         output_device: s.output_device,
         extra_recording_buffer_ms: s.extra_recording_buffer_ms.unwrap_or(0).min(2000),
+        auto_stop_silence_ms: s.auto_stop_silence_ms.unwrap_or(5_000),
         vad_enabled: s.vad_enabled.unwrap_or(true),
         vad_backend: s.vad_backend.unwrap_or_else(|| "auto".into()),
         model_unload_timeout_secs: s.model_unload_timeout_secs.unwrap_or(300).clamp(30, 3600),
@@ -70,6 +76,7 @@ pub fn set_audio_prefs(
     audio_feedback_theme: Option<String>,
     always_on_microphone: Option<bool>,
     mute_while_recording: Option<bool>,
+    private_apps: Option<Vec<String>>,
     duck_volume: Option<u8>,
     hold_space_mute: Option<bool>,
     pause_media_while_recording: Option<bool>,
@@ -109,6 +116,10 @@ pub fn set_audio_prefs(
         }
         if let Some(v) = mute_while_recording {
             s.mute_while_recording = Some(v);
+        }
+        if let Some(v) = private_apps {
+            let list = crate::settings::normalize_private_apps(v);
+            s.private_apps = (!list.is_empty()).then_some(list);
         }
         if let Some(v) = duck_volume {
             s.duck_volume = Some(v.min(100));
@@ -160,11 +171,71 @@ pub async fn import_settings_bundle(
     app: tauri::AppHandle,
     window: tauri::Window,
     path: String,
-) -> Result<usize, String> {
+) -> Result<crate::settings::BundleImport, String> {
     crate::require_studio(&window)?;
-    let applied = crate::settings::import_bundle(&app, std::path::Path::new(&path))?;
+    let before = crate::settings::load(&app);
+    let result = crate::settings::import_bundle(&app, std::path::Path::new(&path))?;
+    let skipped_live = apply_live_settings(&app, &before);
     let _ = app.emit("settings-changed", ());
-    Ok(applied)
+    Ok(crate::settings::BundleImport {
+        applied: result.applied,
+        skipped: result.skipped,
+        needs_restart: !skipped_live.is_empty(),
+        restart_reason: skipped_live,
+    })
+}
+
+/// Live side effects a settings command performs at save time; the import
+/// replays them for every group that actually changed. Returns the names of
+/// imported settings that cannot take effect until the app restarts.
+fn apply_live_settings(app: &tauri::AppHandle, before: &crate::settings::Settings) -> Vec<String> {
+    let after = crate::settings::load(app);
+    let mut restart: Vec<String> = Vec::new();
+
+    // App behaviour: log level, tray icon, status file.
+    if before.log_level != after.log_level {
+        apply_log_level(after.log_level.as_deref().unwrap_or("info"));
+    }
+    if before.show_tray_icon != after.show_tray_icon {
+        crate::tray::apply_visibility(app);
+    }
+    if before.status_file != after.status_file {
+        let previous = before
+            .status_file
+            .clone()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "auto".into());
+        if previous != after.status_file.as_deref().unwrap_or("auto") {
+            crate::status_file::retire(app, &previous);
+        }
+        crate::status_file::refresh(app);
+    }
+
+    // Appearance: theme and interface language reach the windows live.
+    if before.theme != after.theme {
+        crate::apply_titlebar_theme(app, after.theme.as_deref() != Some("light"));
+        let _ = app.emit("theme-changed", after.theme.as_deref().unwrap_or("dark"));
+    }
+    if before.ui_language != after.ui_language {
+        let effective = after
+            .ui_language
+            .and_then(|code| normalize_ui_language(&code))
+            .unwrap_or_else(|| "auto".into());
+        let _ = app.emit("ui-language-changed", &effective);
+        crate::tray::refresh_menu(app);
+    }
+
+    // Hotkeys live in their own file and are not part of a settings bundle,
+    // so no re-registration is needed here.
+    // Autostart is registered with the OS, outside the bundle; the import
+    // applies it right away. If the OS refuses, only a restart will do it.
+    if before.autostart != after.autostart {
+        if let Err(e) = crate::autostart::set(app, after.autostart.unwrap_or(false)) {
+            log::warn!("settings import: autostart not applied ({e}); restart to apply it");
+            restart.push("autostart".into());
+        }
+    }
+    restart
 }
 
 #[derive(Serialize, Clone)]
@@ -191,7 +262,7 @@ pub(crate) fn apply_log_level(level: &str) {
     log::set_max_level(filter);
 }
 
-fn normalize_log_level(level: &str) -> &'static str {
+pub(crate) fn normalize_log_level(level: &str) -> &'static str {
     match level {
         "debug" => "debug",
         "warn" => "warn",
@@ -1101,8 +1172,14 @@ pub fn postprocess_providers() -> Vec<crate::postprocess::ProviderPreset> {
 }
 
 #[tauri::command]
-pub fn compose_prompt(tone: String, length: String, format: String, language: String) -> String {
-    crate::postprocess::compose_prompt(&tone, &length, &format, &language)
+pub fn compose_prompt(
+    tone: String,
+    length: String,
+    format: String,
+    language: String,
+    ui: String,
+) -> String {
+    crate::postprocess::compose_prompt(&tone, &length, &format, &language, &ui)
 }
 
 #[tauri::command]
@@ -1247,7 +1324,7 @@ pub fn set_theme(app: tauri::AppHandle, theme: String) -> Result<String, String>
 /// Interface locales shipped with the app (#137).
 pub(crate) const UI_LANGUAGES: &[&str] = &["en", "ru", "de", "es", "fr", "zh", "ja"];
 
-fn normalize_ui_language(code: &str) -> Option<String> {
+pub(crate) fn normalize_ui_language(code: &str) -> Option<String> {
     let lower = code.trim().to_ascii_lowercase();
     let base = lower.split(['-', '_']).next().unwrap_or_default();
     UI_LANGUAGES.contains(&base).then(|| base.to_string())

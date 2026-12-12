@@ -36,6 +36,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
   const [transcript, setTranscript] = useState("");
   const [error, setError] = useState("");
   const [statusFileError, setStatusFileError] = useState("");
+  const [backupStatus, setBackupStatus] = useState("");
   const [level, setLevel] = useState<MicLevel | null>(null);
 
   const [mics, setMics] = useState<DeviceInfo[]>([]);
@@ -324,6 +325,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
         always_on_microphone: next.always_on_microphone,
         mute_while_recording: next.mute_while_recording,
         duck_volume: next.duck_volume,
+        private_apps: next.private_apps,
         hold_space_mute: next.hold_space_mute,
         pause_media_while_recording: next.pause_media_while_recording,
         output_device: next.output_device,
@@ -483,6 +485,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
       if (typeof path !== "string") return;
       await invoke("export_settings_bundle", { path });
       setError("");
+      setBackupStatus(t("backup.exported"));
     } catch (err) {
       setError(String(err));
     }
@@ -495,8 +498,20 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
       if (typeof path !== "string") return;
-      await invoke<number>("import_settings_bundle", { path });
+      const result = await invoke<{
+        applied: number;
+        skipped: string[];
+        needs_restart: boolean;
+        restart_reason: string[];
+      }>("import_settings_bundle", { path });
       refreshSettings();
+      let status = result.needs_restart
+        ? t("backup.imported_restart", { count: result.applied })
+        : t("backup.imported", { count: result.applied });
+      if (result.skipped.length > 0) {
+        status += " " + t("backup.imported_skipped_hook");
+      }
+      setBackupStatus(status);
     } catch (err) {
       setError(String(err));
     }
@@ -610,5 +625,6 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
     pickAudioFile,
     exportSettings,
     importSettings,
+    backupStatus,
   };
 }

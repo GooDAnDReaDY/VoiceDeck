@@ -6,6 +6,187 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.4 — 2026-12-12
+
+**English**
+
+### Added
+
+- Auto-stop after silence: a toggle recording ends by itself after a
+  configurable pause (5 s by default, 0 disables) once speech has been
+  detected, so dictation can run hands-free.
+- Settings backup: every non-secret setting is exported to one JSON
+  file and merged back on another PC; API keys, tokens and history are
+  not included.
+- A preset selector in the flyout switches the cleanup style without
+  opening Studio.
+- Re-transcribe a History entry with a different model while keeping
+  the original recording and text.
+- Pause and resume an active recording (Studio button and hotkey).
+- If a live streaming session fails, the captured audio is salvaged
+  through batch transcription instead of being dropped.
+- `voicedeck --doctor` checks input devices, the log directory,
+  settings, the active model file and the local LLM runtime, and exits
+  non-zero on problems.
+- Output volume ducking while recording from the microphone.
+- A private-apps list: dictations made in listed applications are
+  inserted but never saved to History.
+- Workflow chains: several cleanup styles can be applied in order.
+- Transient model-load failures are retried with 1/2/4 s backoff inside
+  one 120 s deadline; permanent errors stop immediately.
+- A 500 ms pre-buffer keeps the first word from being clipped.
+- Prompt composer: tone, length, format and language are combined into
+  one cleanup prompt.
+- Curated cleanup models: GRMR-2B-Instruct (grammar specialist),
+  Falcon3-3B-Instruct and LFM2-8B-A1B (8B total / 1.5B active MoE).
+- SenseVoice Small joins the ASR catalog for Chinese, Japanese and
+  Korean dictation.
+- Transcription speed (RTF) is written to the log.
+
+### Changed
+
+- Spoken number runs: only composite values from 20 convert to digits,
+  so counting sequences such as "one two three" stay words.
+
+### Fixed
+
+- Security and stability batch from the 0.2.4 audit: runtime
+  `--api-key-file` detection, translate-worker path containment,
+  provider error bodies kept out of the log, window-gated
+  `set_app_behavior`, `CoTaskMemFree` on the clipboard path, legacy
+  plaintext secrets cleared after migration, English fallback in the
+  overlay, accessible names on every switch, and a warning when a
+  custom model has no SHA-256.
+- The Components tab no longer crashes with a stack overflow when a
+  component is installed: file hashing moved to the heap and off the
+  UI thread.
+- Pressing the pause hotkey during a recording no longer freezes the
+  app.
+- The private-apps list keeps more than one entry, and the app the
+  session was started in decides about History on every path — batch
+  success, batch failure and both streaming modes.
+- Re-transcribing a History record no longer changes the model used by
+  a running or next dictation: the worker is owned exclusively for the
+  swap and restored on every path.
+- A streaming salvage no longer reports success without the text being
+  inserted; a failed insertion puts the transcript on the clipboard and
+  marks the History entry as failed.
+- `voicedeck --doctor` checks the real capture inputs and the app's
+  own settings and runtime paths.
+- The LAN sync pairing code stays out of settings bundles, and an
+  import cannot overwrite it.
+- A settings import cannot switch on the post-transcription hook; the
+  skipped executable settings are reported.
+- A settings import applies the same live effects as a save (log
+  level, tray icon, status file, theme, interface language, autostart)
+  and reports what needs a restart.
+- Re-binding any hotkey updates the OS registration atomically, with a
+  rollback to the previous set on failure.
+- The silence auto-stop timeout survives a reload and saves of other
+  audio settings.
+- `--stop` is processed in order with `--start`; the recording-limit
+  and auto-stop signals are bound to the session they were armed for.
+- A stopped local-server start can no longer publish a stale endpoint.
+- Selecting a local model file works with Windows paths.
+- Release hygiene: `SHA256SUMS` covers the complete published set and
+  is verified after upload, winget manifests are generated from the
+  published installer with a hash check in CI, and CodeQL runs on
+  Action v4.
+- CI is green again: the workflow no longer contains an empty `with:`
+  block that invalidated every run, application commands are registered
+  in the permission lists, and Linux clippy/rustfmt warnings are fixed.
+
+**Русский**
+
+### Добавлено
+
+- Авто-стоп по тишине: запись в режиме переключения завершается сама
+  после настраиваемой паузы (по умолчанию 5 с, 0 — выключено), как
+  только была распознана речь — диктовка работает без клавиатуры.
+- Бэкап настроек: все настройки без секретов экспортируются в один
+  JSON-файл и восстанавливаются на другом ПК; API-ключи, токены и
+  история в файл не попадают.
+- Переключатель пресетов в пульте меняет стиль очистки без открытия
+  студии.
+- Повторная транскрипция записи из истории другой моделью с
+  сохранением исходного аудио и текста.
+- Пауза и продолжение активной записи (кнопка в студии и хоткей).
+- Если живая streaming-сессия срывается, захваченный звук спасается
+  пакетной транскрипцией, а не теряется.
+- `voicedeck --doctor` проверяет устройства ввода, каталог логов,
+  настройки, файл активной модели и runtime локальной LLM и
+  завершается с ошибкой при проблемах.
+- Приглушение громкости вывода во время записи с микрофона.
+- Список приватных приложений: диктовки в них вставляются, но не
+  сохраняются в историю.
+- Цепочки стилей: несколько пресетов очистки применяются по порядку.
+- Повтор загрузки модели при временных сбоях с паузами 1/2/4 с.
+- Предбуфер 500 мс, чтобы не обрезалось первое слово.
+- Конструктор промпта: тон, длина, формат и язык собираются в один
+  промпт очистки.
+- Курируемые модели очистки: GRMR-2B-Instruct (специалист по
+  грамматике), Falcon3-3B-Instruct и LFM2-8B-A1B (MoE, 8 млрд всего /
+  1,5 млрд активных).
+- SenseVoice Small в каталоге ASR для диктовки на китайском, японском
+  и корейском.
+- Скорость распознавания (RTF) пишется в лог.
+
+### Изменено
+
+- Серии числительных: в цифры переводятся только составные значения
+  от 20, поэтому последовательности вроде «раз два три» остаются
+  словами.
+
+### Исправлено
+
+- Пакет безопасности и стабильности аудита 0.2.4: определение
+  `--api-key-file` во время работы, containment пути
+  translate-worker, тела ошибок провайдеров не попадают в лог,
+  `set_app_behavior` только из окна, `CoTaskMemFree` на пути буфера,
+  очистка legacy-секретов после миграции, английский fallback в
+  оверлее, доступные имена у всех переключателей и предупреждение
+  для своей модели без SHA-256.
+- Вкладка «Компоненты» больше не падает с переполнением стека при
+  установленном компоненте: хеширование файлов перенесено в кучу и
+  с главного потока.
+- Хоткей паузы во время записи больше не зависает приложение.
+- Список приватных приложений сохраняет несколько записей, а решение
+  об истории принимает приложение, в котором началась сессия, на всех
+  путях — успешная и неудачная пакетная диктовка и оба режима
+  стриминга.
+- Повторная транскрипция записи больше не меняет модель рабочей или
+  следующей диктовки: воркер занят целиком на время подмены и
+  восстанавливается на любом пути.
+- Восстановление стриминга больше не сообщает об успехе без вставки
+  текста; неудачная вставка кладёт транскрипт в буфер обмена и помечает
+  запись в истории как неудачную.
+- `voicedeck --doctor` проверяет реальные устройства захвата и
+  собственные пути настроек и runtime приложения.
+- Код сопряжения синхронизации не попадает в бэкап настроек, и импорт
+  не может его перезаписать.
+- Импорт настроек не может включить внешний хук после расшифровки;
+  пропущенные исполняемые настройки сообщаются пользователю.
+- Импорт настроек применяет те же живые эффекты, что и сохранение
+  (уровень лога, иконка трея, status-файл, тема, язык интерфейса,
+  автозапуск) и сообщает, что требует перезапуска.
+- Переназначение любого хоткея обновляет регистрацию в системе
+  атомарно, с откатом к прежнему набору при ошибке.
+- Таймаут авто-стопа по тишине переживает перезапуск и сохранение
+  других аудионастроек.
+- `--stop` обрабатывается в порядке очереди с `--start`; сигналы
+  лимита записи и авто-стопа привязаны к своей сессии.
+- Остановленный запуск локального сервера больше не публикует
+  устаревший endpoint.
+- Выбор локального файла модели работает с путями Windows.
+- Гигиена релиза: `SHA256SUMS` покрывает весь публикуемый набор и
+  проверяется после загрузки, манифесты winget генерируются из
+  опубликованного установщика с проверкой хеша в CI, CodeQL работает
+  на Action v4.
+- CI снова зелёный: в workflow больше нет пустого блока `with:`,
+  который ломал каждый запуск, команды приложения зарегистрированы в
+  списках разрешений, исправлены предупреждения clippy и rustfmt на
+  Linux.
+
 ## 0.2.3 — 2026-12-11
 
 **English**

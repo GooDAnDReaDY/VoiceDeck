@@ -144,39 +144,76 @@ fn builtin_prompt(style: &str) -> &'static str {
 }
 
 /// Compose a prompt from typed parts (idea #318): tone + length + format.
-pub fn compose_prompt(tone: &str, length: &str, format: &str, language: &str) -> String {
+/// `ui` is the interface language the instruction text is written in
+/// (Russian for `ru`, English otherwise); `language` is the language the
+/// model is asked to write in.
+pub fn compose_prompt(tone: &str, length: &str, format: &str, language: &str, ui: &str) -> String {
+    let ru = ui.trim().to_ascii_lowercase().starts_with("ru");
     let mut parts: Vec<String> = Vec::new();
-    parts.push(match tone {
-        "formal" => "Используй формальный деловой тон.".to_string(),
-        "casual" => "Используй разговорный дружелюбный тон.".to_string(),
-        "neutral" => "Используй нейтральный тон.".to_string(),
-        "persuasive" => "Используй убедительный тон с акцентом на выгоды.".to_string(),
-        _ => "".to_string(),
-    });
-    parts.push(match length {
-        "short" => "Максимально коротко — 1-2 предложения.".to_string(),
-        "medium" => "Средняя длина — один абзац.".to_string(),
-        "long" => "Развёрнуто — несколько абзацев с деталями.".to_string(),
-        _ => "".to_string(),
-    });
-    parts.push(match format {
-        "list" => "Оформи как маркированный список.".to_string(),
-        "email" => "Оформи как email с приветствием и подписью.".to_string(),
-        "paragraph" => "Оформи как связный текст без заголовков.".to_string(),
-        "code" => "Если в тексте есть код — сохрани форматирование и блоки кода.".to_string(),
-        _ => "".to_string(),
-    });
+    let tone_line = match (tone, ru) {
+        ("formal", true) => "Используй формальный деловой тон.",
+        ("formal", false) => "Use a formal, businesslike tone.",
+        ("casual", true) => "Используй разговорный дружелюбный тон.",
+        ("casual", false) => "Use a casual, friendly tone.",
+        ("neutral", true) => "Используй нейтральный тон.",
+        ("neutral", false) => "Use a neutral tone.",
+        ("persuasive", true) => "Используй убедительный тон с акцентом на выгоды.",
+        ("persuasive", false) => "Use a persuasive tone that emphasizes the benefits.",
+        _ => "",
+    };
+    parts.push(tone_line.to_string());
+    let length_line = match (length, ru) {
+        ("short", true) => "Максимально коротко — 1-2 предложения.",
+        ("short", false) => "Keep it as short as possible: one or two sentences.",
+        ("medium", true) => "Средняя длина — один абзац.",
+        ("medium", false) => "Medium length: one paragraph.",
+        ("long", true) => "Развёрнуто — несколько абзацев с деталями.",
+        ("long", false) => "Detailed: several paragraphs with specifics.",
+        _ => "",
+    };
+    parts.push(length_line.to_string());
+    let format_line = match (format, ru) {
+        ("list", true) => "Оформи как маркированный список.",
+        ("list", false) => "Format it as a bulleted list.",
+        ("email", true) => "Оформи как email с приветствием и подписью.",
+        ("email", false) => "Format it as an email with a greeting and a signature.",
+        ("paragraph", true) => "Оформи как связный текст без заголовков.",
+        ("paragraph", false) => "Format it as flowing text without headings.",
+        ("code", true) => "Если в тексте есть код — сохрани форматирование и блоки кода.",
+        ("code", false) => "If the text contains code, keep its formatting and code blocks.",
+        _ => "",
+    };
+    parts.push(format_line.to_string());
+    // The language is free text from the client: keep it short and plain so
+    // it cannot smuggle a long instruction into the system prompt.
+    let language: String = language
+        .trim()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-')
+        .take(32)
+        .collect();
     if !language.is_empty() && language != "auto" {
-        parts.push(format!("Пиши на языке: {language}."));
+        parts.push(if ru {
+            format!("Пиши на языке: {language}.")
+        } else {
+            format!("Write in {language}.")
+        });
     }
     let body: Vec<String> = parts.into_iter().filter(|p| !p.is_empty()).collect();
     if body.is_empty() {
         return String::new();
     }
-    format!(
-        "Ты редактор расшифровки речи. {} Не меняй смысл и факты. Верни только готовый текст без пояснений.",
-        body.join(" ")
-    )
+    if ru {
+        format!(
+            "Ты редактор расшифровки речи. {} Не меняй смысл и факты. Верни только готовый текст без пояснений.",
+            body.join(" ")
+        )
+    } else {
+        format!(
+            "You are an editor of speech transcripts. {} Do not change the meaning or the facts. Return only the finished text, without explanations.",
+            body.join(" ")
+        )
+    }
 }
 
 pub fn prompt_for(style: &str, s: &Settings) -> String {
@@ -212,16 +249,37 @@ pub fn run(text: &str, s: &Settings) -> Option<String> {
         return run_forced(text, &style, s);
     }
     let mut current = text.to_string();
+    let mut results: Vec<Option<String>> = Vec::new();
     for step in &steps {
-        match run_forced(&current, step, s) {
-            Some(res) if !res.trim().is_empty() => current = res,
-            _ => {
-                log::warn!("postprocess: workflow step '{step}' failed; stopping chain");
-                break;
-            }
+        let res = run_forced(&current, step, s);
+        let ok = matches!(&res, Some(r) if !r.trim().is_empty());
+        results.push(res);
+        if !ok {
+            log::warn!("postprocess: workflow step '{step}' failed; stopping chain");
+            break;
+        }
+        if let Some(res) = results.last().and_then(|r| r.clone()) {
+            current = res;
         }
     }
-    Some(current)
+    fold_chain(text.to_string(), results)
+}
+
+/// Fold chained style steps: each successful step feeds the next one. The
+/// chain yields `None` when no step produced text, so the caller treats the
+/// transcript as raw instead of marking a rewrite that never happened.
+fn fold_chain(mut current: String, results: Vec<Option<String>>) -> Option<String> {
+    let mut applied = false;
+    for res in results {
+        match res {
+            Some(res) if !res.trim().is_empty() => {
+                current = res;
+                applied = true;
+            }
+            _ => break,
+        }
+    }
+    applied.then_some(current)
 }
 
 /// Like run, but for an explicit user intent (a spoken preset): the
@@ -296,6 +354,16 @@ pub fn translate(text: &str, target: &str, s: &Settings) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workflow_chain_folds_steps_and_stops_at_the_first_failure() {
+        let folded = fold_chain("raw".into(), vec![Some("a".into()), Some("b".into())]);
+        assert_eq!(folded.as_deref(), Some("b"));
+        let partial = fold_chain("raw".into(), vec![Some("a".into()), None, Some("c".into())]);
+        assert_eq!(partial.as_deref(), Some("a"));
+        assert_eq!(fold_chain("raw".into(), vec![None, Some("b".into())]), None);
+        assert_eq!(fold_chain("raw".into(), vec![Some("   ".into())]), None);
+    }
 
     #[test]
     fn prompt_library_overrides_builtin() {

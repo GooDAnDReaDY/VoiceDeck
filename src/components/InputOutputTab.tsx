@@ -77,6 +77,10 @@ export function InputOutputTab({
     return () => window.clearInterval(id);
   }, [detectorBusy]);
 
+  // The private-apps field edits a draft: splitting on every keystroke
+  // would swallow the comma before the next entry is typed.
+  const [appsDraft, setAppsDraft] = useState<string | null>(null);
+
   const lang = language ?? {
     dictation_language: output?.dictation_language ?? "auto",
     policy: "when_needed" as const,
@@ -695,15 +699,18 @@ export function InputOutputTab({
               type="text"
               className="vd-input w-52 text-[11px]"
               placeholder="bank.exe, 1password, ..."
-              value={(audio?.private_apps ?? []).join(", ")}
-              onChange={(e) =>
+              value={appsDraft ?? (audio?.private_apps ?? []).join(", ")}
+              onChange={(e) => setAppsDraft(e.target.value)}
+              onBlur={() => {
+                if (appsDraft === null) return;
                 saveAudio({
-                  private_apps: e.target.value
+                  private_apps: appsDraft
                     .split(",")
                     .map((s) => s.trim())
                     .filter(Boolean),
-                })
-              }
+                });
+                setAppsDraft(null);
+              }}
             />
           </SettingRow>
 

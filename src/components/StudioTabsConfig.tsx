@@ -21,6 +21,7 @@ type DeckState = ReturnType<typeof useVoiceDeck>;
 export { InputOutputTab } from "./InputOutputTab";
 
 export function RulesTab({ deck }: { deck: DeckState }) {
+  const { i18n } = useTranslation();
   const { t, writing, saveWriting, appModes, saveAppModes, snippets, saveSnippets, postprocess, savePostprocess } =
     deck;
   const [newWord, setNewWord] = useState("");
@@ -143,6 +144,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
       length: composerLength,
       format: composerFormat,
       language: "auto",
+      ui: i18n.language,
     })
       .then((prompt) => {
         const id = `custom-${Date.now()}`;
@@ -534,6 +536,10 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 ))}
               </select>
             </div>
+            <div className="text-[10.5px]" style={{ color: "var(--vd-muted)" }}>
+              {t("general.workflow_hint")}
+            </div>
+
             <div className="vd-subcard p-2 space-y-2">
               <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
                 {t("general.prompt_composer")}
@@ -1076,6 +1082,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     version,
     exportSettings,
     importSettings,
+    backupStatus,
   } = deck;
 
   const [stats, setStats] = useState<HistoryStats | null>(null);
@@ -1416,6 +1423,11 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             {t("backup.import")}
           </button>
         </div>
+        {backupStatus && (
+          <p role="status" className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+            {backupStatus}
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">

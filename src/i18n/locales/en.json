@@ -123,7 +123,7 @@
     "hint_translate_from": "Source language. Auto detects it from the transcript.",
     "hint_remote_translate": "Allows sending text to the configured LLM when local MT models are unavailable. Off by default.",
     "hint_channel": "For stereo system audio: mix both channels to mono, or record only the left or right channel.",
-    "hint_auto_stop_silence": "Finish the recording after this many seconds of silence (0 = off). Starts counting only after speech was detected.",
+    "hint_auto_stop_silence": "Finish the recording after this many seconds of silence (0 = off). Starts counting only after speech was detected. Microphone dictation only.",
     "hint_extra_buffer": "Adds audio before and after the detected speech. Helps when the first or last word is cut off.",
     "hint_model_unload": "Unloads the speech model after this many seconds of inactivity to free RAM. It reloads on the next dictation.",
     "hotkey": "Hotkeys & Capture",
@@ -399,7 +399,11 @@
     "title": "Settings backup",
     "hint": "Saves every setting to one JSON file (API keys and history are not included) so you can restore it on another PC.",
     "export": "Export settings",
-    "import": "Import settings"
+    "import": "Import settings",
+    "exported": "Settings exported.",
+    "imported": "Imported {{count}} settings.",
+    "imported_restart": "Imported {{count}} settings. Restart VoiceDeck so everything takes effect.",
+    "imported_skipped_hook": "Not imported from a file: the post-transcription hook. Set it yourself in Input & Output."
   },
   "about": {
     "title": "System & Diagnostics",

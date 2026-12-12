@@ -32,3 +32,71 @@ test("flyout surface renders", async ({ page }) => {
   await expect(page.getByText("Recent dictations")).toBeVisible();
   await expect(page.getByText(/Translate/i)).toBeVisible();
 });
+
+test("settings import says which executable settings a file cannot set", async ({ page }) => {
+  await installTauriMock(page, "studio", {
+    "plugin:dialog|open": "C:/tmp/voicedeck-settings.json",
+    import_settings_bundle: {
+      applied: 2,
+      skipped: ["post_transcript_hook", "post_transcript_hook_timeout_ms"],
+    },
+  });
+  await page.goto(root);
+  await page.getByRole("button", { name: "System & Logs" }).click();
+  await page.getByRole("button", { name: "Import settings" }).click();
+  const status = page.getByRole("status");
+  await expect(status).toContainText("Imported 2 settings");
+  await expect(status).toContainText("post-transcription hook");
+});
+
+test("private apps are shown as the stored list", async ({ page }) => {
+  await installTauriMock(page, "studio", {
+    get_audio_prefs: { private_apps: ["bank.exe", "1password"] },
+  });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Input & Output" }).click();
+  await expect(page.getByPlaceholder("bank.exe, 1password, ...")).toHaveValue(
+    "bank.exe, 1password",
+  );
+});
+
+test("private apps reach the backend with every entry", async ({ page }) => {
+  await installTauriMock(page, "studio");
+  await page.goto(root);
+  await page.getByRole("button", { name: "Input & Output" }).click();
+  const field = page.getByPlaceholder("bank.exe, 1password, ...");
+  await field.fill("bank.exe, 1password");
+  // Typing keeps the comma: the field becomes a list only when it is left.
+  await expect(field).toHaveValue("bank.exe, 1password");
+  await field.blur();
+  const calls = await recordedCalls(page);
+  expect(
+    calls.some(
+      (c) =>
+        c.cmd === "set_audio_prefs" &&
+        JSON.stringify(c.args?.["private_apps"]) ===
+          JSON.stringify(["bank.exe", "1password"]),
+    ),
+  ).toBeTruthy();
+});
+
+
+test("the silence auto-stop timeout survives a reload and other saves", async ({ page }) => {
+  // Stored value is 0 (off): the UI shows 0, and saving another setting
+  // must not send the 5 s default.
+  await installTauriMock(page, "studio", {
+    get_audio_prefs: { auto_stop_silence_ms: 0 },
+  });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Input & Output" }).click();
+  // The auto-stop field is the only number input capped at 30 s.
+  const autoStop = page.locator('input[type="number"][max="30"][step="1"]');
+  await expect(autoStop).toHaveValue("0");
+  await page.getByRole("button", { name: /Hold Space/i }).click();
+  const calls = await recordedCalls(page);
+  expect(
+    calls.some(
+      (c) => c.cmd === "set_audio_prefs" && c.args?.["auto_stop_silence_ms"] === 0,
+    ),
+  ).toBeTruthy();
+});
