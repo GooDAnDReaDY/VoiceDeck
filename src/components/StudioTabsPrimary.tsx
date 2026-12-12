@@ -309,40 +309,45 @@ export function OverviewTab({
           <WaveMeter recording={recording} level={level} bars={12} />
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span>{t("general.translate_en")}</span>
+        {/* Two columns so the switches line up regardless of label length. */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <span className="truncate">{t("general.translate_en")}</span>
             <Switch
               checked={!!output?.translate_to_english}
               onToggle={() => saveOutput({ translate_to_english: !output?.translate_to_english })}
+              label={t("general.translate_en")}
             />
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <span>{t("flyout.no_fillers")}</span>
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <span className="truncate">{t("flyout.no_fillers")}</span>
             <Switch
               checked={!!writing?.remove_fillers}
               onToggle={() => saveWriting({ remove_fillers: !writing?.remove_fillers })}
+              label={t("general.remove_fillers")}
             />
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <span>{t("general.voice_commands").split(" (")[0]}</span>
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <span className="truncate">{t("general.voice_commands").split(" (")[0]}</span>
             <Switch
               checked={writing?.voice_commands ?? true}
               onToggle={() => saveWriting({ voice_commands: !(writing?.voice_commands ?? true) })}
+              label={t("general.voice_commands")}
             />
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <span>{t("overview.auto_model")}</span>
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <span className="truncate">{t("overview.auto_model")}</span>
             <Switch
               checked={writing?.auto_route ?? true}
               onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? true) })}
+              label={t("overview.auto_model")}
             />
           </div>
         </div>
         <div className="mt-3 flex items-center justify-between gap-2 text-xs">
-          <span>{t("general.stop_word")}</span>
+          <span className="truncate">{t("general.stop_word")}</span>
           <input
-            className="vd-input mono w-32 text-right"
+            className="vd-input mono w-32 text-right shrink-0"
             placeholder={t("general.stop_word_hint")}
             value={writing?.stop_word ?? ""}
             onChange={(e) => saveWriting({ stop_word: e.target.value })}
