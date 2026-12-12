@@ -34,6 +34,10 @@ pub(crate) struct EngineInner {
     pub translator_generation: u64,
     pub langid_path: Option<String>,
     pub langid_generation: u64,
+    /// Newest model load that was started and the model it asks for. A
+    /// load for another model that started earlier is superseded by it.
+    pub load_seq: u64,
+    pub load_target: Option<String>,
 }
 
 impl Default for EngineManager {
@@ -53,6 +57,8 @@ impl Default for EngineManager {
                 translator_generation: 0,
                 langid_path: None,
                 langid_generation: 0,
+                load_seq: 0,
+                load_target: None,
             })),
         }
     }
@@ -324,67 +330,185 @@ fn request(
     }
 }
 
+/// Total budget of one model load: the first attempt, every retry and every
+/// pause between them together never run past it.
+const MODEL_LOAD_DEADLINE: Duration = Duration::from_secs(120);
+/// Longest single attempt: three quarters of the deadline. A load that is
+/// still not done by then counts as a hung worker, and the quarter that
+/// remains is enough for a fresh worker to load the model again.
+const MODEL_LOAD_ATTEMPT_CAP: Duration = Duration::from_secs(90);
+/// Pause before the first, second and third retry.
+const MODEL_LOAD_RETRY_PAUSES: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+/// Error text of a load abandoned because a newer load for another model
+/// was started.
+const MODEL_LOAD_CANCELLED: &str = "model load cancelled: another model was selected";
+
+/// Why a load attempt failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoadFailure {
+    /// The worker stayed silent or died: a fresh worker may still succeed.
+    Transient,
+    /// The worker answered with an error (missing or unsupported file, no
+    /// runtime for the backend, ...): the same request cannot succeed.
+    Permanent,
+}
+
+/// Classify the error text `request()` returned for a `load` request. The
+/// texts below are what it reports when no live worker answered; anything
+/// else, including every error reply from the worker, is final.
+fn classify_load_failure(err: &str) -> LoadFailure {
+    const NO_WORKER_REPLY: [&str; 3] = [
+        "engine request timed out",
+        "worker stdin closed",
+        "worker writer thread stopped",
+    ];
+    if NO_WORKER_REPLY.contains(&err) || err.starts_with("engine worker exited; see ") {
+        LoadFailure::Transient
+    } else {
+        LoadFailure::Permanent
+    }
+}
+
+/// True when `path` is the model of the live worker.
+fn model_in_worker(g: &EngineInner, path: &str) -> bool {
+    g.model_path.as_deref() == Some(path) && g.child.is_some() && g.model_generation == g.generation
+}
+
+/// Register `path` as the newest model load and return the ticket that
+/// stands for this load until it ends.
+fn begin_model_load(g: &mut EngineInner, path: &str) -> u64 {
+    g.load_seq += 1;
+    g.load_target = Some(path.to_string());
+    g.load_seq
+}
+
+/// True once a newer load for another model has started, which makes the
+/// load holding `ticket` obsolete.
+fn load_superseded(g: &EngineInner, ticket: u64, path: &str) -> bool {
+    g.load_seq != ticket && g.load_target.as_deref() != Some(path)
+}
+
+/// Time an attempt may take once the load has already spent `elapsed` of
+/// the deadline; `None` once the deadline is reached.
+fn load_attempt_budget(elapsed: Duration) -> Option<Duration> {
+    MODEL_LOAD_DEADLINE
+        .checked_sub(elapsed)
+        .filter(|left| !left.is_zero())
+        .map(|left| left.min(MODEL_LOAD_ATTEMPT_CAP))
+}
+
+/// Pause before retry number `retry` (counting from zero), or `None` when
+/// every retry was used or no request fits after the pause.
+fn load_retry_pause(elapsed: Duration, retry: usize) -> Option<Duration> {
+    let pause = *MODEL_LOAD_RETRY_PAUSES.get(retry)?;
+    (load_attempt_budget(elapsed)? > pause).then_some(pause)
+}
+
+/// End the load holding `ticket` when a newer load for another model has
+/// superseded it.
+fn ensure_load_current(inner: &Mutex<EngineInner>, path: &str, ticket: u64) -> Result<(), String> {
+    let g = inner.lock().map_err(|_| "engine state poisoned")?;
+    if load_superseded(&g, ticket, path) {
+        log::info!("model load of {path} superseded by a newer load");
+        return Err(MODEL_LOAD_CANCELLED.into());
+    }
+    Ok(())
+}
+
+/// Make the model that has just answered `load` the loaded one.
+fn publish_model_load(inner: &Mutex<EngineInner>, path: &str, ticket: u64) -> Result<(), String> {
+    // The check and the update share one lock hold, so a newer load cannot
+    // start between them.
+    let mut g = inner.lock().map_err(|_| "engine state poisoned")?;
+    if load_superseded(&g, ticket, path) {
+        log::info!("model {path} loaded, but a newer load superseded this one");
+        return Err(MODEL_LOAD_CANCELLED.into());
+    }
+    log::info!("model loaded into worker");
+    g.model_path = Some(path.to_string());
+    g.model_generation = g.generation;
+    Ok(())
+}
+
+/// Load `path` into the worker without holding a lock across a request.
+/// Only a silent or dead worker is retried, and only inside one deadline;
+/// the load ends as soon as a newer load for another model starts. `send`
+/// performs one `load` request with the given timeout, `sleep` waits
+/// between attempts and `elapsed` reports how much of the deadline the load
+/// has spent.
+fn run_model_load(
+    inner: &Mutex<EngineInner>,
+    path: &str,
+    send: &mut impl FnMut(Duration) -> Result<(), String>,
+    sleep: &mut impl FnMut(Duration),
+    elapsed: &mut impl FnMut() -> Duration,
+) -> Result<(), String> {
+    let ticket = {
+        let mut g = inner.lock().map_err(|_| "engine state poisoned")?;
+        if model_in_worker(&g, path) {
+            return Ok(());
+        }
+        begin_model_load(&mut g, path)
+    };
+    let mut timeout = MODEL_LOAD_ATTEMPT_CAP;
+    let mut retry = 0usize;
+    loop {
+        match send(timeout) {
+            Ok(()) => return publish_model_load(inner, path, ticket),
+            Err(e) => match classify_load_failure(&e) {
+                LoadFailure::Permanent => return Err(e),
+                LoadFailure::Transient => {
+                    // The selection may have changed while the attempt ran
+                    // or, further down, while this load waited for its retry.
+                    ensure_load_current(inner, path, ticket)?;
+                    let Some(pause) = load_retry_pause(elapsed(), retry) else {
+                        return Err(e);
+                    };
+                    log::warn!("model load failed ({e}); retrying in {pause:?}");
+                    sleep(pause);
+                    ensure_load_current(inner, path, ticket)?;
+                    let Some(left) = load_attempt_budget(elapsed()) else {
+                        return Err(e);
+                    };
+                    timeout = left;
+                    retry += 1;
+                }
+            },
+        }
+    }
+}
+
+/// Load `path` into the worker unless it is loaded already. See
+/// `run_model_load` for the retries and the deadline.
 pub(crate) fn ensure_model(
     app: &tauri::AppHandle,
     mgr: &EngineManager,
     path: String,
 ) -> Result<(), String> {
     log::info!("ensure_model: {path}");
-    let id = {
-        let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
-        if g.model_path.as_deref() == Some(path.as_str())
-            && g.child.is_some()
-            && g.model_generation == g.generation
-        {
-            return Ok(());
-        }
-        g.next_id += 1;
-        g.next_id
-    };
-    let res = request(
-        &mgr.inner,
-        id,
-        serde_json::json!({"cmd":"load","path":path,"backend":compute_backend(app),"device":compute_device(app)}),
-        None,
-        Duration::from_secs(120),
-    );
-    let _ = app;
-    // Retry with backoff: a transient worker error must not kill the
-    // session (idea #307). Three attempts: 1 s, 2 s, 4 s.
-    let mut final_res = res;
-    for delay in [
-        Duration::from_secs(1),
-        Duration::from_secs(2),
-        Duration::from_secs(4),
-    ] {
-        if final_res.is_ok() {
-            break;
-        }
-        log::warn!("model load failed; retrying in {delay:?}");
-        std::thread::sleep(delay);
-        let retry_id = {
-            let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
-            g.next_id += 1;
-            g.next_id
-        };
-        final_res = request(
+    let started = Instant::now();
+    let mut send = |timeout: Duration| -> Result<(), String> {
+        let id = next_request_id(mgr)?;
+        request(
             &mgr.inner,
-            retry_id,
+            id,
             serde_json::json!({"cmd":"load","path":path,"backend":compute_backend(app),"device":compute_device(app)}),
             None,
-            Duration::from_secs(120),
-        );
-    }
-    match final_res {
-        Ok(_) => {
-            log::info!("model loaded into worker");
-            let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
-            g.model_path = Some(path);
-            g.model_generation = g.generation;
-            Ok(())
-        }
-        Err(e) => Err(e),
-    }
+            timeout,
+        )
+        .map(|_| ())
+    };
+    run_model_load(
+        &mgr.inner,
+        &path,
+        &mut send,
+        &mut |pause| std::thread::sleep(pause),
+        &mut || started.elapsed(),
+    )
 }
 
 pub(crate) fn transcribe_samples(
@@ -2143,6 +2267,365 @@ mod replace_tests {
         );
         assert_eq!(strip_stop_word("hello", Some("over")), "hello");
         assert_eq!(strip_stop_word("hello", None), "hello");
+    }
+}
+
+#[cfg(test)]
+mod model_load_tests {
+    use super::{
+        begin_model_load, classify_load_failure, load_attempt_budget, load_retry_pause,
+        run_model_load, EngineInner, EngineManager, LoadFailure, MODEL_LOAD_ATTEMPT_CAP,
+        MODEL_LOAD_CANCELLED, MODEL_LOAD_DEADLINE,
+    };
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    const SEC: Duration = Duration::from_secs(1);
+    const PATH: &str = "/models/model.gguf";
+    const OTHER: &str = "/models/other.gguf";
+
+    fn timed_out() -> String {
+        "engine request timed out".into()
+    }
+
+    fn worker_exited() -> String {
+        "engine worker exited; see /logs/engine-worker.log".into()
+    }
+
+    /// One scripted attempt: how long it takes (`None` hangs until its
+    /// timeout) and what it answers.
+    type Step = (Option<Duration>, Result<(), String>);
+
+    struct Run {
+        result: Result<(), String>,
+        /// Fake-clock time at which each attempt started, and its timeout.
+        attempts: Vec<(Duration, Duration)>,
+        pauses: Vec<Duration>,
+        clock: Duration,
+    }
+
+    /// Drive `run_model_load` without a worker: attempts and pauses only
+    /// move a fake clock.
+    fn run_script(mgr: &EngineManager, script: Vec<Step>) -> Run {
+        run_script_with(mgr, script, |_, _| {}, || {})
+    }
+
+    /// Same, with hooks that run inside the load and change the engine
+    /// state the way another thread would.
+    fn run_script_with(
+        mgr: &EngineManager,
+        script: Vec<Step>,
+        mut during_attempt: impl FnMut(usize, &mut EngineInner),
+        mut during_pause: impl FnMut(),
+    ) -> Run {
+        let clock = Cell::new(Duration::ZERO);
+        let mut script = script.into_iter();
+        let mut attempts = Vec::new();
+        let mut pauses = Vec::new();
+        let mut send = |timeout: Duration| -> Result<(), String> {
+            let (takes, answer) = script.next().expect("more attempts than scripted");
+            attempts.push((clock.get(), timeout));
+            clock.set(clock.get() + takes.unwrap_or(timeout));
+            during_attempt(attempts.len() - 1, &mut mgr.inner.lock().unwrap());
+            answer
+        };
+        let result = run_model_load(
+            &mgr.inner,
+            PATH,
+            &mut send,
+            &mut |pause| {
+                pauses.push(pause);
+                clock.set(clock.get() + pause);
+                during_pause();
+            },
+            &mut || clock.get(),
+        );
+        Run {
+            result,
+            attempts,
+            pauses,
+            clock: clock.get(),
+        }
+    }
+
+    #[test]
+    fn silent_or_dead_worker_is_transient() {
+        for err in [
+            "engine request timed out",
+            "engine worker exited; see /logs/engine-worker.log",
+            "worker stdin closed",
+            "worker writer thread stopped",
+        ] {
+            assert_eq!(classify_load_failure(err), LoadFailure::Transient, "{err}");
+        }
+    }
+
+    #[test]
+    fn worker_error_replies_and_local_failures_are_permanent() {
+        for err in [
+            "load: file not found",
+            "session: model has no transcribe session",
+            "load: CUDA runtime not found (install the NVIDIA CUDA Toolkit or use Vulkan)",
+            "spawn worker: permission denied",
+            "encode: key must be a string",
+            "engine state poisoned",
+            "engine spawn lock poisoned",
+            "",
+        ] {
+            assert_eq!(classify_load_failure(err), LoadFailure::Permanent, "{err}");
+        }
+    }
+
+    #[test]
+    fn an_attempt_leaves_a_quarter_of_the_deadline_for_a_retry() {
+        assert_eq!(
+            load_attempt_budget(Duration::ZERO),
+            Some(MODEL_LOAD_ATTEMPT_CAP)
+        );
+        assert_eq!(load_attempt_budget(30 * SEC), Some(90 * SEC));
+        assert_eq!(load_attempt_budget(91 * SEC), Some(29 * SEC));
+        assert_eq!(MODEL_LOAD_ATTEMPT_CAP * 4, MODEL_LOAD_DEADLINE * 3);
+    }
+
+    #[test]
+    fn the_budget_ends_with_the_deadline() {
+        assert_eq!(
+            load_attempt_budget(119 * SEC + Duration::from_millis(500)),
+            Some(Duration::from_millis(500))
+        );
+        assert_eq!(load_attempt_budget(MODEL_LOAD_DEADLINE), None);
+        assert_eq!(load_attempt_budget(MODEL_LOAD_DEADLINE + SEC), None);
+    }
+
+    #[test]
+    fn retries_back_off_and_run_out() {
+        assert_eq!(load_retry_pause(Duration::ZERO, 0), Some(SEC));
+        assert_eq!(load_retry_pause(Duration::ZERO, 1), Some(2 * SEC));
+        assert_eq!(load_retry_pause(Duration::ZERO, 2), Some(4 * SEC));
+        assert_eq!(load_retry_pause(Duration::ZERO, 3), None);
+    }
+
+    #[test]
+    fn a_pause_with_no_request_time_after_it_ends_the_retries() {
+        assert_eq!(load_retry_pause(118 * SEC, 0), Some(SEC));
+        assert_eq!(load_retry_pause(119 * SEC, 0), None);
+        assert_eq!(load_retry_pause(117 * SEC, 1), Some(2 * SEC));
+        assert_eq!(load_retry_pause(118 * SEC, 1), None);
+        assert_eq!(load_retry_pause(MODEL_LOAD_DEADLINE, 0), None);
+    }
+
+    #[test]
+    fn permanent_failure_is_returned_without_retry() {
+        let mgr = EngineManager::default();
+        let run = run_script(
+            &mgr,
+            vec![(Some(2 * SEC), Err("load: file not found".into()))],
+        );
+        assert_eq!(run.result, Err("load: file not found".into()));
+        assert_eq!(run.attempts.len(), 1);
+        assert!(run.pauses.is_empty());
+        assert!(mgr.inner.lock().unwrap().model_path.is_none());
+    }
+
+    #[test]
+    fn transient_failures_are_retried_until_the_model_loads() {
+        let mgr = EngineManager::default();
+        let run = run_script(
+            &mgr,
+            vec![
+                (Some(5 * SEC), Err(timed_out())),
+                (Some(3 * SEC), Err(worker_exited())),
+                (Some(4 * SEC), Ok(())),
+            ],
+        );
+        assert_eq!(run.result, Ok(()));
+        assert_eq!(
+            run.attempts,
+            [
+                (Duration::ZERO, 90 * SEC),
+                (6 * SEC, 90 * SEC),
+                (11 * SEC, 90 * SEC)
+            ]
+        );
+        assert_eq!(run.pauses, [SEC, 2 * SEC]);
+        let g = mgr.inner.lock().unwrap();
+        assert_eq!(g.model_path.as_deref(), Some(PATH));
+        assert_eq!(g.model_generation, g.generation);
+    }
+
+    #[test]
+    fn quick_transient_failures_get_three_retries() {
+        let mgr = EngineManager::default();
+        let run = run_script(&mgr, vec![(Some(Duration::ZERO), Err(timed_out())); 10]);
+        assert_eq!(run.result, Err(timed_out()));
+        assert_eq!(run.attempts.len(), 4);
+        assert_eq!(run.pauses, [SEC, 2 * SEC, 4 * SEC]);
+        assert!(run.attempts.iter().all(|(_, timeout)| *timeout == 90 * SEC));
+        assert!(mgr.inner.lock().unwrap().model_path.is_none());
+    }
+
+    #[test]
+    fn a_load_never_waits_past_the_deadline() {
+        // Every attempt hangs until its timeout: the first one spends three
+        // quarters of the deadline, the retry what is left, and none starts
+        // after it.
+        let mgr = EngineManager::default();
+        let run = run_script(&mgr, vec![(None, Err(timed_out())); 10]);
+        assert_eq!(run.result, Err(timed_out()));
+        assert_eq!(
+            run.attempts,
+            [(Duration::ZERO, 90 * SEC), (91 * SEC, 29 * SEC)]
+        );
+        assert_eq!(run.pauses, [SEC]);
+        assert_eq!(run.clock, MODEL_LOAD_DEADLINE);
+        assert!(run
+            .attempts
+            .iter()
+            .all(|(start, timeout)| *start + *timeout <= MODEL_LOAD_DEADLINE));
+        assert!(mgr.inner.lock().unwrap().model_path.is_none());
+    }
+
+    #[test]
+    fn a_retry_only_gets_the_time_that_is_left() {
+        let mgr = EngineManager::default();
+        let run = run_script(
+            &mgr,
+            vec![
+                (Some(100 * SEC), Err(worker_exited())),
+                (None, Err(timed_out())),
+                (Some(Duration::ZERO), Ok(())),
+            ],
+        );
+        assert_eq!(run.result, Err(timed_out()));
+        assert_eq!(
+            run.attempts,
+            [(Duration::ZERO, 90 * SEC), (101 * SEC, 19 * SEC)]
+        );
+        assert_eq!(run.clock, MODEL_LOAD_DEADLINE);
+    }
+
+    #[test]
+    fn no_retry_starts_once_the_deadline_is_spent() {
+        // Killing a hung worker can outlast its request timeout, so the
+        // timeout may be reported this late.
+        let mgr = EngineManager::default();
+        let run = run_script(
+            &mgr,
+            vec![
+                (Some(119 * SEC), Err(timed_out())),
+                (Some(Duration::ZERO), Ok(())),
+            ],
+        );
+        assert_eq!(run.result, Err(timed_out()));
+        assert_eq!(run.attempts.len(), 1);
+        assert!(run.pauses.is_empty());
+    }
+
+    #[test]
+    fn superseded_load_is_reported_and_never_publishes() {
+        // Another model is selected while this one loads, and the old load
+        // still gets its reply.
+        let mgr = EngineManager::default();
+        let run = run_script_with(
+            &mgr,
+            vec![(Some(2 * SEC), Ok(())), (Some(Duration::ZERO), Ok(()))],
+            |attempt, g| {
+                if attempt == 0 {
+                    begin_model_load(g, OTHER);
+                }
+            },
+            || {},
+        );
+        assert_eq!(run.result, Err(MODEL_LOAD_CANCELLED.into()));
+        assert_eq!(run.attempts.len(), 1);
+        let g = mgr.inner.lock().unwrap();
+        assert!(g.model_path.is_none());
+        assert_eq!(g.load_target.as_deref(), Some(OTHER));
+    }
+
+    #[test]
+    fn superseded_load_is_not_retried() {
+        let mgr = EngineManager::default();
+        let run = run_script_with(
+            &mgr,
+            vec![
+                (Some(2 * SEC), Err(timed_out())),
+                (Some(Duration::ZERO), Ok(())),
+            ],
+            |attempt, g| {
+                if attempt == 0 {
+                    begin_model_load(g, OTHER);
+                }
+            },
+            || {},
+        );
+        assert_eq!(run.result, Err(MODEL_LOAD_CANCELLED.into()));
+        assert_eq!(run.attempts.len(), 1);
+        assert!(run.pauses.is_empty());
+        assert!(mgr.inner.lock().unwrap().model_path.is_none());
+    }
+
+    #[test]
+    fn a_selection_made_during_the_pause_stops_the_retry() {
+        let mgr = EngineManager::default();
+        let run = run_script_with(
+            &mgr,
+            vec![
+                (Some(2 * SEC), Err(timed_out())),
+                (Some(Duration::ZERO), Ok(())),
+            ],
+            |_, _| {},
+            || {
+                begin_model_load(&mut mgr.inner.lock().unwrap(), OTHER);
+            },
+        );
+        assert_eq!(run.result, Err(MODEL_LOAD_CANCELLED.into()));
+        assert_eq!(run.attempts.len(), 1);
+        assert_eq!(run.pauses, [SEC]);
+        assert!(mgr.inner.lock().unwrap().model_path.is_none());
+    }
+
+    #[test]
+    fn a_newer_load_of_the_same_model_does_not_cancel() {
+        let mgr = EngineManager::default();
+        let run = run_script_with(
+            &mgr,
+            vec![(Some(2 * SEC), Ok(()))],
+            |_, g| {
+                begin_model_load(g, PATH);
+            },
+            || {},
+        );
+        assert_eq!(run.result, Ok(()));
+        assert_eq!(mgr.inner.lock().unwrap().model_path.as_deref(), Some(PATH));
+    }
+
+    #[test]
+    fn a_model_already_in_the_worker_is_not_loaded_again() {
+        // Re-asserting the loaded model (every streaming segment does) must
+        // neither send a request nor supersede loads that are still running.
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--help")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mgr = EngineManager::default();
+        {
+            let mut g = mgr.inner.lock().unwrap();
+            g.child = Some(child);
+            g.model_path = Some(PATH.into());
+            g.model_generation = g.generation;
+        }
+        let run = run_script(&mgr, vec![(Some(Duration::ZERO), Ok(()))]);
+        assert_eq!(run.result, Ok(()));
+        assert!(run.attempts.is_empty());
+        let mut g = mgr.inner.lock().unwrap();
+        assert_eq!(g.load_seq, 0);
+        if let Some(mut child) = g.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
