@@ -405,15 +405,14 @@ pub fn import_bundle(
     }
     let applied = applied.saturating_sub(refused.min(applied));
     if applied == 0 {
-<<<<<<< HEAD
         if skipped.is_empty() {
             return Err("settings bundle contains no applicable settings".into());
         }
         // Nothing to store: the bundle only offered executable settings.
         return Ok(BundleImport { applied, skipped });
-=======
+    }
+
         return Err("settings bundle contains no applicable settings".into());
->>>>>>> origin/release/0.2.4
     }
     write_unlocked(app, &next)?;
     Ok(BundleImport { applied, skipped })
