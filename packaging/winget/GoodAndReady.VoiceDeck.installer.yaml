@@ -11,7 +11,7 @@ InstallerSwitches:
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v0.2.3/VoiceDeck_0.2.3_x64-setup.exe
-    InstallerSha256: 4a8fbde93356b6c2ab5322d899d84d39c8fb419a7c2e5fe9f4d707f05e75b994
+    InstallerSha256: d3479f828acedc44f2f69bdf7722a0143f81aaa69929269618c26cdc704ef390
     InstallerLocale: en-US
 ManifestType: installer
 ManifestVersion: 1.10.0

@@ -71,6 +71,7 @@ jobs:
         run: |
           python3 scripts/check-release-config.py
           python3 scripts/test-make-latest-json.py
+          python3 scripts/test-winget-manifest.py
       - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -395,6 +396,13 @@ jobs:
           # the verification step holds the published release to this list.
           mkdir publish
           mv artifacts/* latest.json voicedeck.spdx.json publish/
+          # The winget manifests carry the hash of this very installer: they
+          # are generated from it here and published with the release.
+          windows_asset="$(find publish -name 'VoiceDeck_*_x64-setup.exe' | head -1)"
+          python3 scripts/winget-manifest.py generate --version "$VERSION" \
+            --installer "$windows_asset" --out publish/winget
+          (cd publish/winget && zip -q ../winget-manifests.zip GoodAndReady.VoiceDeck*.yaml)
+          rm -rf publish/winget
           (cd publish && sha256sum -- * > SHA256SUMS)
           cat publish/SHA256SUMS
       - name: Attach manifest, checksums and SBOM
@@ -418,6 +426,12 @@ jobs:
             | LC_ALL=C sort > published.txt
           awk '{ print $2 }' verify/SHA256SUMS | LC_ALL=C sort > listed.txt
           diff published.txt listed.txt
+          # The winget manifests published with the release must carry the
+          # hash of the installer that is really on the release.
+          windows_asset="$(find verify -name 'VoiceDeck_*_x64-setup.exe' | head -1)"
+          (cd verify && unzip -q winget-manifests.zip -d winget)
+          python3 scripts/winget-manifest.py check --manifests verify/winget \
+            --installer "$windows_asset" --require-published
       - name: Summary
         run: |
           {
