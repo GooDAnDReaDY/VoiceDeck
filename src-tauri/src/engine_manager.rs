@@ -1585,14 +1585,13 @@ pub async fn set_model(
     path: String,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
-    let data_dir = tauri::Manager::path(&app)
-        .app_data_dir()
-        .map_err(|e| format!("data dir: {e}"))?;
-    let canonical = std::path::Path::new(&path)
-        .canonicalize()
-        .unwrap_or(std::path::PathBuf::from(&path));
-    if !canonical.starts_with(&data_dir) {
-        return Err("model path must be inside the app data directory".into());
+    // Same containment as locally picked models: a .gguf/.bin inside the
+    // VoiceDeck models directory or the Hugging Face cache. Both sides are
+    // canonicalised, so a Windows verbatim (\\?\) path still matches.
+    if !crate::models::is_allowed_local_model(&app, std::path::Path::new(&path)) {
+        return Err(
+            "model path must be a model file inside the VoiceDeck or Hugging Face directory".into(),
+        );
     }
     let model_path = std::path::Path::new(&path);
     let extension = model_path
