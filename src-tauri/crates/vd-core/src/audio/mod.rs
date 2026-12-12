@@ -56,6 +56,9 @@ pub struct CaptureConfig {
     pub vad_margin_db: f32,
     /// Stop a recording after this much silence, ms (0 = off).
     pub auto_stop_silence_ms: u32,
+    /// Audio from just before the start that is prepended to the recording
+    /// when the input stream was already open, ms (0 = off).
+    pub pre_roll_ms: u32,
 }
 
 impl Default for CaptureConfig {
@@ -70,6 +73,7 @@ impl Default for CaptureConfig {
             input_gain: 1.0,
             vad_margin_db: 8.0,
             auto_stop_silence_ms: 0,
+            pre_roll_ms: 500,
         }
     }
 }
@@ -97,8 +101,17 @@ pub struct AudioPipeline {
     gain: f32,
     /// Hold-Space mute: input is zeroed while set.
     muted: bool,
-    /// Sticky truncation flag: survives take_store.
+    /// Sticky truncation flag: survives take_store within one session.
     truncated: bool,
+    /// Rolling window of the most recent idle audio, prepended when a
+    /// recording starts so the first word is not clipped.
+    pre_roll: std::collections::VecDeque<f32>,
+    pre_roll_cap: usize,
+}
+
+/// Pre-roll window in samples (0 = off), capped at one second.
+fn pre_roll_capacity(cfg: &CaptureConfig) -> usize {
+    (TARGET_SAMPLE_RATE / 1000) as usize * cfg.pre_roll_ms.min(1_000) as usize
 }
 
 impl AudioPipeline {
@@ -126,6 +139,8 @@ impl AudioPipeline {
             recording: false,
             muted: false,
             truncated: false,
+            pre_roll: std::collections::VecDeque::new(),
+            pre_roll_cap: pre_roll_capacity(cfg),
             gain: if cfg.input_gain.is_finite() {
                 cfg.input_gain.clamp(0.1, 8.0)
             } else {
@@ -143,12 +158,31 @@ impl AudioPipeline {
             1.0
         };
         self.selection = cfg.channel;
+        self.pre_roll_cap = pre_roll_capacity(cfg);
+        while self.pre_roll.len() > self.pre_roll_cap {
+            self.pre_roll.pop_front();
+        }
         if cfg.vad_margin_db.is_finite() {
             self.vad.set_margin_db(cfg.vad_margin_db.clamp(1.0, 30.0));
         }
     }
 
     pub fn set_recording(&mut self, on: bool) {
+        if on && !self.recording {
+            // A new session starts with a clean store. The truncation flag is
+            // only sticky across drains *within* a session (so streaming
+            // notices the limit); a reused stream must not start the next
+            // session already "at the limit".
+            self.truncated = false;
+            // Pre-roll: the audio captured just before the start.
+            if !self.pre_roll.is_empty() {
+                let head: Vec<f32> = self.pre_roll.drain(..).collect();
+                self.store.extend(&head);
+            }
+        }
+        if !on {
+            self.pre_roll.clear();
+        }
         self.recording = on;
     }
 
@@ -225,6 +259,14 @@ impl AudioPipeline {
                 if self.store.limit_reached() {
                     self.truncated = true;
                 }
+            } else if self.pre_roll_cap > 0 {
+                // Not recording: keep only the latest pre-roll window.
+                for &s in &self.pending {
+                    if self.pre_roll.len() == self.pre_roll_cap {
+                        self.pre_roll.pop_front();
+                    }
+                    self.pre_roll.push_back(s);
+                }
             }
             self.vad.push(&self.pending);
         }
@@ -256,6 +298,7 @@ impl AudioPipeline {
         self.channels = input_channels.max(1);
         self.mono.clear();
         self.pending.clear();
+        self.pre_roll.clear();
     }
 
     pub fn store(&self) -> &ringbuf::CaptureStore {
@@ -330,6 +373,73 @@ mod tests {
         let mut p = AudioPipeline::new(&cfg, 48_000, 2);
         let store = p.take_store();
         assert!(store.max_samples().is_some());
+    }
+
+    #[test]
+    fn pre_roll_prepends_the_audio_captured_before_the_start() {
+        let cfg = CaptureConfig {
+            pre_roll_ms: 100,
+            ..Default::default()
+        };
+        let mut p = AudioPipeline::new(&cfg, 16_000, 1);
+        // 300 ms of idle audio as a ramp, so the kept window is identifiable.
+        let idle: Vec<f32> = (0..4_800).map(|i| i as f32 / 4_800.0).collect();
+        for chunk in idle.chunks(480) {
+            p.push_interleaved(chunk);
+        }
+        assert_eq!(p.store().len(), 0);
+        p.set_recording(true);
+        let live = vec![0.5f32; 1_600];
+        p.push_interleaved(&live);
+        let stored = p.take_store().drain();
+        // 100 ms of pre-roll + 100 ms of live audio.
+        assert_eq!(stored.len(), 3_200);
+        let head: Vec<f32> = idle[3_200..].to_vec();
+        assert_eq!(&stored[..3_200], &head[..]);
+        assert!(stored[3_200..].iter().all(|s| *s > 0.4));
+    }
+
+    #[test]
+    fn pre_roll_is_off_when_disabled_and_is_dropped_on_stop() {
+        let cfg = CaptureConfig {
+            pre_roll_ms: 0,
+            ..Default::default()
+        };
+        let mut p = AudioPipeline::new(&cfg, 16_000, 1);
+        p.push_interleaved(&vec![0.2f32; 1_600]);
+        p.set_recording(true);
+        p.push_interleaved(&vec![0.2f32; 1_600]);
+        assert_eq!(p.take_store().drain().len(), 1_600);
+
+        let cfg = CaptureConfig::default();
+        let mut p = AudioPipeline::new(&cfg, 16_000, 1);
+        p.push_interleaved(&vec![0.2f32; 1_600]);
+        p.set_recording(true);
+        p.set_recording(false);
+        let _ = p.take_store();
+        // The idle audio of a finished session never leaks into the next one.
+        p.set_recording(true);
+        assert_eq!(p.store().len(), 0);
+    }
+
+    #[test]
+    fn a_new_session_on_the_same_pipeline_is_not_born_truncated() {
+        let cfg = CaptureConfig {
+            pre_roll_ms: 0,
+            ..Default::default()
+        };
+        let mut p = AudioPipeline::new(&cfg, 16_000, 1);
+        p.store = ringbuf::CaptureStore::with_limit(160, Some(320));
+        p.set_recording(true);
+        p.push_interleaved(&vec![0.2f32; 1_600]);
+        assert!(p.truncated());
+        let _ = p.take_store();
+        assert!(p.truncated(), "sticky while the session is still recording");
+        p.set_recording(false);
+        p.set_recording(true);
+        assert!(!p.truncated());
+        p.push_interleaved(&vec![0.2f32; 800]);
+        assert_eq!(p.store().len(), 800);
     }
 
     #[test]
