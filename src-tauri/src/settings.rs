@@ -263,11 +263,16 @@ const BUNDLE_APP: &str = "voicedeck";
 const BUNDLE_VERSION: u64 = 1;
 const BUNDLE_MAX_BYTES: u64 = 1 << 20;
 
+/// Exact names of credentials. The suffix rules below cannot describe
+/// them: the pairing code is what the LAN sync envelope key is derived from.
+const BUNDLE_SECRET_KEYS: &[&str] = &["sync_code"];
+
 /// Keys whose values are credentials and must never leave the device in a
 /// settings bundle. `hotkey`-style names are intentionally untouched.
 fn bundle_key_is_secret(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
-    key.ends_with("api_key")
+    BUNDLE_SECRET_KEYS.contains(&key.as_str())
+        || key.ends_with("api_key")
         || key.ends_with("_token")
         || key.ends_with("_secret")
         || key.ends_with("_password")
@@ -484,6 +489,45 @@ mod bundle_tests {
         assert!(!bundle_key_is_secret("hotkey"));
         assert!(!bundle_key_is_secret("hotkey_transcribe"));
         assert!(!bundle_key_is_secret("auto_submit_key"));
+    }
+
+    #[test]
+    fn the_sync_pairing_code_never_leaves_the_device() {
+        let dir = std::env::temp_dir().join(format!("vd-bundle-sync-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("settings.json");
+        let mut settings = Settings::default();
+        settings.sync_code = Some("0123456789ab".into());
+        settings.sync_relay_url = Some("http://192.168.1.20:8443".into());
+        export_bundle(&settings, &path).expect("export");
+        let raw = std::fs::read_to_string(&path).expect("read bundle");
+        assert!(!raw.contains("0123456789ab"));
+        // The relay address is a setting, not a credential.
+        assert!(raw.contains("192.168.1.20"));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Export and import share one rule, so a bundle exported by an older
+        // build cannot overwrite the local code either. Settings with a
+        // similar name keep transferring.
+        assert!(bundle_key_is_secret("sync_code"));
+        assert!(!bundle_key_is_secret("sync_relay_url"));
+        assert!(!bundle_key_is_secret("sync_last_at"));
+        assert!(!bundle_key_is_secret("hotkey_transcribe"));
+    }
+
+    #[test]
+    fn a_credential_is_dropped_at_any_depth() {
+        let mut value = serde_json::json!({
+            "theme": "light",
+            "postprocess_profiles": [{ "name": "a", "api_key": "sk-nested" }],
+            "nested": { "deeper": { "sync_code": "0123456789ab", "auth_token": 1 } },
+        });
+        strip_secret_fields(&mut value);
+        assert_eq!(value["theme"], "light");
+        assert_eq!(value["postprocess_profiles"][0]["name"], "a");
+        assert!(value["postprocess_profiles"][0].get("api_key").is_none());
+        assert!(value["nested"]["deeper"].get("sync_code").is_none());
+        assert!(value["nested"]["deeper"].get("auth_token").is_none());
     }
 
     #[test]
