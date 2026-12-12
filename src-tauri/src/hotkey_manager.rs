@@ -361,15 +361,7 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
         app.global_shortcut()
             .on_shortcut(ps, |app, _shortcut, event| {
                 if event.state() == ShortcutState::Pressed {
-                    let am = app.state::<crate::audio_manager::AudioManager>();
-                    let inner = am.inner.lock();
-                    let is_rec = inner.as_ref().map(|i| i.recording).unwrap_or(false);
-                    if is_rec {
-                        let new_state = !crate::audio_manager::is_capture_paused(&am);
-                        crate::audio_manager::set_capture_muted(app, new_state);
-                        let msg = if new_state { "Paused" } else { "Recording" };
-                        crate::overlay::set_state(app, "recording", None, Some(msg));
-                    }
+                    crate::audio_manager::toggle_pause(app);
                 }
             })
             .map_err(|e| e.to_string())?;
