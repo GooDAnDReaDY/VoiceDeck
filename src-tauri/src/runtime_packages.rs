@@ -2,15 +2,16 @@
 //! user downloads large vendor runtimes only when needed.
 
 use std::collections::HashMap;
-use std::io::{Read, Seek, Write};
+use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
+
+use crate::hash::sha256_file;
 
 struct FileSpec {
     name: &'static str,
@@ -543,14 +544,20 @@ fn find_package(id: &str) -> Option<&'static PackageDef> {
     platform_packages().into_iter().find(|p| p.id == id)
 }
 
+/// Verification hashes every installed package file, so the work runs on the
+/// blocking pool: a synchronous command would run it on the UI thread, whose
+/// stack is small and which must not wait on file I/O.
 #[tauri::command]
-pub fn list_runtime_packages(
-    mgr: tauri::State<'_, RuntimePackagesManager>,
-) -> Vec<RuntimePackageStatus> {
-    platform_packages()
-        .into_iter()
-        .map(|p| status(p, &mgr))
-        .collect()
+pub async fn list_runtime_packages(app: tauri::AppHandle) -> Vec<RuntimePackageStatus> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mgr = app.state::<RuntimePackagesManager>();
+        platform_packages()
+            .into_iter()
+            .map(|p| status(p, &mgr))
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 fn progress(app: &tauri::AppHandle, id: &str, done: u64, total: u64) {
@@ -562,24 +569,6 @@ fn progress(app: &tauri::AppHandle, id: &str, done: u64, total: u64) {
         "runtime-package-progress",
         serde_json::json!({"id": id, "downloaded": done, "total": total}),
     );
-}
-
-fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut f = std::fs::File::open(path).map_err(|e| format!("open: {e}"))?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 1024 * 1024];
-    loop {
-        let n = f.read(&mut buf).map_err(|e| format!("read: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
 }
 
 fn download_file(
