@@ -14,6 +14,31 @@ use tauri::{Emitter, Manager};
 
 pub struct EngineManager {
     pub(crate) inner: Arc<Mutex<EngineInner>>,
+    /// Worker ownership. Live dictation holds the shared side for the whole
+    /// session; re-transcribing a History record takes the exclusive side
+    /// while it swaps models, so a substituted model can never leak into a
+    /// running session.
+    worker_gate: std::sync::RwLock<()>,
+}
+
+impl EngineManager {
+    /// Shared side of the worker gate: many live sessions may overlap, and
+    /// each holds it from the first worker request to the last one. See
+    /// [`EngineManager::take_worker_exclusive`] for the other side.
+    pub(crate) fn hold_worker_shared(&self) -> std::sync::RwLockReadGuard<'_, ()> {
+        self.worker_gate.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Exclusive side for a model swap (History re-transcription). Never
+    /// waits: a dictation in progress wins, and the caller reports the busy
+    /// state to the user.
+    pub(crate) fn take_worker_exclusive(
+        &self,
+    ) -> Result<std::sync::RwLockWriteGuard<'_, ()>, String> {
+        self.worker_gate
+            .try_write()
+            .map_err(|_| "a dictation is in progress; try again after it finishes".to_string())
+    }
 }
 
 pub(crate) type PendingReplies =
@@ -43,6 +68,7 @@ pub(crate) struct EngineInner {
 impl Default for EngineManager {
     fn default() -> Self {
         Self {
+            worker_gate: std::sync::RwLock::new(()),
             inner: Arc::new(Mutex::new(EngineInner {
                 model_path: None,
                 child: None,
@@ -511,6 +537,42 @@ pub(crate) fn ensure_model(
     )
 }
 
+/// Snapshot the worker state for a later [`restore_worker`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RestorePlan {
+    /// Reload the model that was loaded before.
+    Reload(String),
+    /// The worker had no model: leave it empty again.
+    Unload,
+}
+
+pub(crate) fn restore_plan(mgr: &EngineManager) -> RestorePlan {
+    let g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
+    match g.model_path.clone() {
+        Some(path) => RestorePlan::Reload(path),
+        None => RestorePlan::Unload,
+    }
+}
+
+/// Put the worker back after a re-transcription. A failed reload clears the
+/// loaded-model marker, so the next dictation loads the active model again
+/// instead of silently using the substituted one.
+pub(crate) fn restore_worker(app: &tauri::AppHandle, mgr: &EngineManager, plan: &RestorePlan) {
+    match plan {
+        RestorePlan::Reload(path) => {
+            if let Err(e) = ensure_model(app, mgr, path.clone()) {
+                log::warn!(
+                    "re-transcription: reloading {path} failed ({e}); clearing the loaded-model marker"
+                );
+                unload_model(mgr);
+                let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
+                g.model_path = None;
+            }
+        }
+        RestorePlan::Unload => unload_model(mgr),
+    }
+}
+
 pub(crate) fn transcribe_samples(
     app: &tauri::AppHandle,
     mgr: &EngineManager,
@@ -520,6 +582,9 @@ pub(crate) fn transcribe_samples(
     command_mode: bool,
     target_window: isize,
 ) -> Result<String, String> {
+    // One live session at a time uses the worker gate; a History
+    // re-transcription holding the exclusive side is waited out here.
+    let _worker = mgr.hold_worker_shared();
     let mut path = {
         let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
         g.model_path.clone()
@@ -2760,5 +2825,51 @@ mod cleanup_tests {
         assert_eq!(apply_vocabulary("cot", &short, 0.5), "cot");
         // Exact case-insensitive matches still apply.
         assert_eq!(apply_vocabulary("айфон", &ru, 0.05), "Айфон");
+    }
+}
+
+#[cfg(test)]
+mod worker_gate_tests {
+    use super::EngineManager;
+
+    #[test]
+    fn retranscription_cannot_swap_while_a_dictation_uses_the_worker() {
+        let mgr = EngineManager::default();
+        let shared = mgr.hold_worker_shared();
+        assert!(mgr.take_worker_exclusive().is_err());
+        drop(shared);
+        assert!(mgr.take_worker_exclusive().is_ok());
+    }
+
+    #[test]
+    fn the_exclusive_side_blocks_new_dictations_until_released() {
+        let mgr = EngineManager::default();
+        let exclusive = mgr.take_worker_exclusive().expect("idle worker");
+        // The shared side waits (blocks); the exclusive side is never
+        // taken twice.
+        assert!(mgr.take_worker_exclusive().is_err());
+        drop(exclusive);
+        let shared = mgr.hold_worker_shared();
+        drop(shared);
+    }
+}
+
+#[cfg(test)]
+mod restore_plan_tests {
+    use super::{restore_plan, EngineManager, RestorePlan};
+
+    #[test]
+    fn the_plan_follows_the_worker_state() {
+        let mgr = EngineManager::default();
+        assert_eq!(restore_plan(&mgr), RestorePlan::Unload);
+        mgr.inner
+            .lock()
+            .unwrap()
+            .model_path
+            .replace("/models/prev.gguf".into());
+        assert_eq!(
+            restore_plan(&mgr),
+            RestorePlan::Reload("/models/prev.gguf".into())
+        );
     }
 }
