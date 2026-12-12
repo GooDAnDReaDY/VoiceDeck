@@ -1262,6 +1262,7 @@ pub fn run() {
             // A previous run killed mid-recording may have left the sink
             // muted; restore it before anything else (audit 0.1.112).
             crate::audio_mute::reconcile_on_startup();
+            crate::audio_mute::reconcile_volume_on_startup();
             if let Err(e) = hotkey_manager::init(app.handle()) {
                 // Hotkey conflicts must not take the app down.
                 log::error!("hotkey registration failed: {e}");
