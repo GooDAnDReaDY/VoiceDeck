@@ -1395,7 +1395,7 @@ pub async fn start_local_llm(
 
 #[cfg(test)]
 mod start_owner_tests {
-    use super::start_may_publish;
+    use super::{may_replace_child, start_may_publish};
 
     #[test]
     fn only_an_older_launch_may_be_replaced() {
