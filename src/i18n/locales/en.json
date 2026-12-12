@@ -123,7 +123,7 @@
     "hint_translate_from": "Source language. Auto detects it from the transcript.",
     "hint_remote_translate": "Allows sending text to the configured LLM when local MT models are unavailable. Off by default.",
     "hint_channel": "For stereo system audio: mix both channels to mono, or record only the left or right channel.",
-    "hint_auto_stop_silence": "Finish the recording after this many seconds of silence (0 = off). Starts counting only after speech was detected.",
+    "hint_auto_stop_silence": "Finish the recording after this many seconds of silence (0 = off). Starts counting only after speech was detected. Microphone dictation only.",
     "hint_extra_buffer": "Adds audio before and after the detected speech. Helps when the first or last word is cut off.",
     "hint_model_unload": "Unloads the speech model after this many seconds of inactivity to free RAM. It reloads on the next dictation.",
     "hotkey": "Hotkeys & Capture",
