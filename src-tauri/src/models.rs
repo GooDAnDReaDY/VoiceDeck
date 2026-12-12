@@ -1066,6 +1066,22 @@ pub fn cancel_download(mgr: tauri::State<'_, ModelsManager>, id: String) -> Resu
     }
 }
 
+/// Whether a stored custom-model record is still what the add command
+/// would have accepted: an https direct link and the plain file name that
+/// link yields. Used when settings arrive from a file.
+pub(crate) fn custom_model_ok(model: &CustomModel) -> bool {
+    let Ok(url) = normalize_custom_url(&model.url) else {
+        return false;
+    };
+    if custom_filename(&url).ok().as_deref() != Some(model.filename.as_str()) {
+        return false;
+    }
+    model
+        .sha256
+        .as_deref()
+        .is_none_or(|h| h.is_empty() || normalize_sha256(Some(h.to_string())).is_ok())
+}
+
 fn normalize_custom_url(raw: &str) -> Result<String, String> {
     let url = raw.trim();
     if !url.starts_with("https://") {

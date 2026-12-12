@@ -362,10 +362,114 @@ pub fn import_bundle(app: &tauri::AppHandle, path: &std::path::Path) -> Result<u
     if applied == 0 {
         return Err("settings bundle contains no applicable settings".into());
     }
-    let next: Settings = serde_json::from_value(serde_json::Value::Object(merged))
+    let mut next: Settings = serde_json::from_value(serde_json::Value::Object(merged))
         .map_err(|e| format!("apply settings: {e}"))?;
+    let refused = sanitize_imported(app, &mut next, &current);
+    if refused > 0 {
+        log::warn!("settings bundle: {refused} field(s) refused by validation");
+    }
+    let applied = applied.saturating_sub(refused.min(applied));
+    if applied == 0 {
+        return Err("settings bundle contains no applicable settings".into());
+    }
     write_unlocked(app, &next)?;
     Ok(applied)
+}
+
+/// A bundle is just a file, so every field that a command validates before
+/// storing goes through the same check here. A field that fails keeps its
+/// current value instead of importing an unvetted endpoint, path or value.
+/// Returns how many fields were refused.
+fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Settings) -> usize {
+    let mut refused = 0usize;
+
+    // Endpoints that receive transcripts or API keys must be http(s) URLs.
+    let endpoints = [
+        (&mut next.postprocess_url, &current.postprocess_url),
+        (&mut next.llm_fallback_url, &current.llm_fallback_url),
+    ];
+    for (slot, fallback) in endpoints {
+        let ok = slot.as_deref().is_none_or(is_http_url);
+        if !ok {
+            *slot = fallback.clone();
+            refused += 1;
+        }
+    }
+
+    // The sync relay is validated strictly by its setter.
+    if let Some(relay) = next.sync_relay_url.as_deref() {
+        match crate::sync::relay_url_ok(relay) {
+            Some(normalized) => next.sync_relay_url = Some(normalized),
+            None => {
+                next.sync_relay_url = current.sync_relay_url.clone();
+                refused += 1;
+            }
+        }
+    }
+
+    // The active model must be a model file inside the app or the
+    // Hugging Face cache, like any locally picked model.
+    if next.active_model != current.active_model {
+        let allowed = next
+            .active_model
+            .as_deref()
+            .map(|p| crate::models::is_allowed_local_model(app, std::path::Path::new(p)))
+            .unwrap_or(true);
+        if !allowed {
+            next.active_model = current.active_model.clone();
+            refused += 1;
+        }
+    }
+
+    // Custom downloads are https-only direct links with a plain file name.
+    if let Some(list) = next.custom_models.as_mut() {
+        let before = list.len();
+        list.retain(crate::models::custom_model_ok);
+        refused += before - list.len();
+    }
+
+    // The app writes the status file on every dictation.
+    if let Some(value) = next.status_file.as_deref() {
+        let value = value.trim().to_string();
+        let unchanged = current.status_file.as_deref().map(str::trim) == Some(value.as_str());
+        if value.is_empty() {
+            next.status_file = Some("auto".into());
+        } else if !unchanged && crate::status_file::validate(app, &value).is_err() {
+            next.status_file = current.status_file.clone();
+            refused += 1;
+        }
+    }
+
+    if let Some(level) = next.log_level.take() {
+        next.log_level = Some(crate::app_commands::normalize_log_level(&level).to_string());
+    }
+
+    if let Some(code) = next.ui_language.as_deref() {
+        let code = code.trim().to_ascii_lowercase();
+        if code != "auto" && crate::app_commands::normalize_ui_language(&code).is_none() {
+            next.ui_language = current.ui_language.clone();
+            refused += 1;
+        }
+    }
+
+    // Only the two shipped themes exist.
+    if let Some(theme) = next.theme.as_deref() {
+        if !matches!(theme, "dark" | "light") {
+            next.theme = current.theme.clone();
+            refused += 1;
+        }
+    }
+
+    refused
+}
+
+fn is_http_url(raw: &str) -> bool {
+    let raw = raw.trim();
+    !raw.is_empty()
+        && raw.len() <= 2048
+        && url::Url::parse(raw)
+            .map(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some())
+            .unwrap_or(false)
 }
 
 /// Merge keys from a partially valid JSON object onto defaults, keeping
