@@ -1082,6 +1082,12 @@ pub fn stop_local_llm(app: tauri::AppHandle, window: tauri::Window) -> Result<()
     Ok(())
 }
 
+/// Whether the start with `attempt` still owns the launch and may publish
+/// its endpoint. Shared by the final owner check and the readiness loop.
+fn start_may_publish(slot_attempt: Option<u64>, attempt_counter: u64, attempt: u64) -> bool {
+    slot_attempt == Some(attempt) && attempt_counter == attempt
+}
+
 fn server_model_id(port: u16, api_key: &str) -> Option<String> {
     let url = format!("http://127.0.0.1:{port}/v1/models");
     let agent = ureq::Agent::new_with_config(
@@ -1297,20 +1303,24 @@ fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
     }
     let model_id = server_model_id(port, &api_key).unwrap_or_else(|| "local".into());
     let endpoint = format!("http://127.0.0.1:{port}/v1/chat/completions");
-    set_live_server(Some((endpoint.clone(), api_key.clone())));
     // Stop/remove take the same lock, so ownership cannot change between the
-    // final check and the published endpoint (audit L10).
+    // final check and anything this start publishes. The live endpoint is
+    // published under the lock too: a start that lost the race (Stop or a
+    // newer start ran first) must not leave its address behind.
     let _op = LOCAL_LLM_OP
         .lock()
         .map_err(|_| "local LLM operation lock poisoned")?;
     {
         let slot = mgr.child.lock().map_err(|_| "llm state poisoned")?;
-        if slot.as_ref().map(|c| c.attempt) != Some(attempt)
-            || mgr.attempt.load(Ordering::SeqCst) != attempt
-        {
+        if !start_may_publish(
+            slot.as_ref().map(|c| c.attempt),
+            mgr.attempt.load(Ordering::SeqCst),
+            attempt,
+        ) {
             return Err("local LLM start superseded".into());
         }
     }
+    set_live_server(Some((endpoint.clone(), api_key.clone())));
     {
         if let Ok(mut e) = mgr.endpoint.lock() {
             *e = endpoint.clone();
@@ -1348,6 +1358,22 @@ pub async fn start_local_llm(
     tauri::async_runtime::spawn_blocking(move || start_blocking(&app, &id))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod start_owner_tests {
+    use super::start_may_publish;
+
+    #[test]
+    fn a_start_publishes_only_while_it_owns_the_launch() {
+        assert!(start_may_publish(Some(7), 7, 7));
+        // Stop bumped the attempt counter: the older start is superseded.
+        assert!(!start_may_publish(Some(7), 8, 7));
+        // A newer start took the child slot.
+        assert!(!start_may_publish(Some(8), 8, 7));
+        // The child slot was taken (stop) without a new attempt.
+        assert!(!start_may_publish(None, 7, 7));
+    }
 }
 
 #[cfg(test)]
