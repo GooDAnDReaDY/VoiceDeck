@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
 import type {
   AppBehaviorPrefs,
@@ -289,6 +289,10 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
           patch.extra_recording_buffer_ms !== undefined
             ? patch.extra_recording_buffer_ms
             : audio?.extra_recording_buffer_ms ?? 0,
+        auto_stop_silence_ms:
+          patch.auto_stop_silence_ms !== undefined
+            ? patch.auto_stop_silence_ms
+            : audio?.auto_stop_silence_ms ?? 5000,
         vad_enabled:
           patch.vad_enabled !== undefined ? patch.vad_enabled : audio?.vad_enabled ?? true,
         vad_backend:
@@ -319,6 +323,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
         pause_media_while_recording: next.pause_media_while_recording,
         output_device: next.output_device,
         extra_recording_buffer_ms: next.extra_recording_buffer_ms,
+        auto_stop_silence_ms: next.auto_stop_silence_ms,
         vad_enabled: next.vad_enabled,
         vad_backend: next.vad_backend,
         model_unload_timeout_secs: next.model_unload_timeout_secs,
@@ -464,6 +469,34 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
       .catch(() => {});
   }, [autostart]);
 
+  const exportSettings = useCallback(async () => {
+    try {
+      const path = await save({
+        defaultPath: "voicedeck-settings.json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (typeof path !== "string") return;
+      await invoke("export_settings_bundle", { path });
+      setError("");
+    } catch (err) {
+      setError(String(err));
+    }
+  }, []);
+
+  const importSettings = useCallback(async () => {
+    try {
+      const path = await open({
+        multiple: false,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (typeof path !== "string") return;
+      await invoke<number>("import_settings_bundle", { path });
+      refreshSettings();
+    } catch (err) {
+      setError(String(err));
+    }
+  }, [refreshSettings]);
+
   const pickAudioFile = useCallback(async () => {
     try {
       const path = await open({
@@ -570,5 +603,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
     updateError,
     installAvailableUpdate,
     pickAudioFile,
+    exportSettings,
+    importSettings,
   };
 }

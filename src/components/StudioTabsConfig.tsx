@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Trash2, Upload, X } from "lucide-react";
 import { Segmented, Switch } from "./UiControls";
+import { BUILTIN_STYLES } from "../lib/styles";
 import { HintLabel } from "./SettingsPrimitives";
 import type {
   AppMode,
@@ -79,20 +80,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const [composerTone, setComposerTone] = useState("neutral");
   const [composerLength, setComposerLength] = useState("medium");
   const [composerFormat, setComposerFormat] = useState("paragraph");
-  const builtinStyles = [
-    "clean",
-    "letter",
-    "note",
-    "chat",
-    "technical",
-    "business",
-    "casual",
-    "email",
-    "sales",
-    "dev",
-    "post",
-    "task",
-  ];
+  const builtinStyles = BUILTIN_STYLES;
   const applyProvider = (id: string) => {
     const preset = presets.find((p) => p.id === id);
     const saved = profiles.find((p) => p.id === id);
@@ -1086,6 +1074,8 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     diagnostics,
     refreshDiagnostics,
     version,
+    exportSettings,
+    importSettings,
   } = deck;
 
   const [stats, setStats] = useState<HistoryStats | null>(null);
@@ -1409,6 +1399,23 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             {t("compute.cuda_hint")}
           </div>
         )}
+      </div>
+
+      <div className="vd-card p-4 space-y-2 text-xs">
+        <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+          {t("backup.title")}
+        </div>
+        <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+          {t("backup.hint")}
+        </p>
+        <div className="flex gap-2">
+          <button type="button" className="vd-btn" onClick={() => void exportSettings()}>
+            {t("backup.export")}
+          </button>
+          <button type="button" className="vd-btn" onClick={() => void importSettings()}>
+            {t("backup.import")}
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">

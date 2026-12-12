@@ -34,6 +34,7 @@
     "search_empty": "No matching dictations",
     "day_stats": "Last 24h: {{count}} dictations · {{minutes}} min",
     "pick_file": "File…",
+    "preset": "Preset",
     "no_model": "No model active",
     "translate_short": "Translate → {{lang}}",
     "no_fillers": "No fillers",
@@ -121,6 +122,7 @@
     "hint_translate_from": "Source language. Auto detects it from the transcript.",
     "hint_remote_translate": "Allows sending text to the configured LLM when local MT models are unavailable. Off by default.",
     "hint_channel": "For stereo system audio: mix both channels to mono, or record only the left or right channel.",
+    "hint_auto_stop_silence": "Finish the recording after this many seconds of silence (0 = off). Starts counting only after speech was detected.",
     "hint_extra_buffer": "Adds audio before and after the detected speech. Helps when the first or last word is cut off.",
     "hint_model_unload": "Unloads the speech model after this many seconds of inactivity to free RAM. It reloads on the next dictation.",
     "hotkey": "Hotkeys & Capture",
@@ -263,6 +265,7 @@
     "vad_backend": "VAD backend",
     "always_on_mic": "Keep microphone always on",
     "mute_while_recording": "Mute output while recording",
+    "auto_stop_silence": "Auto-stop after silence, s",
     "extra_buffer": "Extra buffer, ms",
     "model_unload": "Model unload, s",
     "overlay_enabled": "Recording island",
@@ -389,6 +392,12 @@
     "tag_add": "Add tag",
     "tag_remove": "Remove tag",
     "limit_hint": "Entries and recordings beyond the limit are deleted automatically; favorites are kept. Estimated recordings size: {{size}}."
+  },
+  "backup": {
+    "title": "Settings backup",
+    "hint": "Saves every setting to one JSON file (API keys and history are not included) so you can restore it on another PC.",
+    "export": "Export settings",
+    "import": "Import settings"
   },
   "about": {
     "title": "System & Diagnostics",

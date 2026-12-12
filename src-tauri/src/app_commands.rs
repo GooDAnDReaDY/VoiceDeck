@@ -75,6 +75,7 @@ pub fn set_audio_prefs(
     pause_media_while_recording: Option<bool>,
     output_device: Option<String>,
     extra_recording_buffer_ms: Option<u32>,
+    auto_stop_silence_ms: Option<u32>,
     vad_enabled: Option<bool>,
     vad_backend: Option<String>,
     model_unload_timeout_secs: Option<u64>,
@@ -123,6 +124,9 @@ pub fn set_audio_prefs(
         if let Some(v) = extra_recording_buffer_ms {
             s.extra_recording_buffer_ms = Some(v.min(2000));
         }
+        if let Some(v) = auto_stop_silence_ms {
+            s.auto_stop_silence_ms = Some(v.min(30_000));
+        }
         if let Some(v) = vad_enabled {
             s.vad_enabled = Some(v);
         }
@@ -138,6 +142,29 @@ pub fn set_audio_prefs(
     })?;
     let _ = app.emit("settings-changed", ());
     Ok(())
+}
+
+#[tauri::command]
+pub async fn export_settings_bundle(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    path: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let settings = crate::settings::load(&app);
+    crate::settings::export_bundle(&settings, std::path::Path::new(&path))
+}
+
+#[tauri::command]
+pub async fn import_settings_bundle(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    path: String,
+) -> Result<usize, String> {
+    crate::require_studio(&window)?;
+    let applied = crate::settings::import_bundle(&app, std::path::Path::new(&path))?;
+    let _ = app.emit("settings-changed", ());
+    Ok(applied)
 }
 
 #[derive(Serialize, Clone)]

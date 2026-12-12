@@ -100,6 +100,8 @@
     "allow-restore-history-text",
     "allow-get-postprocess-prefs",
     "allow-set-postprocess-prefs",
+    "allow-export-settings-bundle",
+    "allow-import-settings-bundle",
     "allow-postprocess-providers",
     "allow-compose-prompt",
     "allow-clear-llm-key",

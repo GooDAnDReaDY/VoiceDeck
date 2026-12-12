@@ -54,6 +54,8 @@ pub struct CaptureConfig {
     pub input_gain: f32,
     /// VAD margin above the noise floor, dB (lower = more sensitive).
     pub vad_margin_db: f32,
+    /// Stop a recording after this much silence, ms (0 = off).
+    pub auto_stop_silence_ms: u32,
 }
 
 impl Default for CaptureConfig {
@@ -67,6 +69,7 @@ impl Default for CaptureConfig {
             tail_ms: 500,
             input_gain: 1.0,
             vad_margin_db: 8.0,
+            auto_stop_silence_ms: 0,
         }
     }
 }
