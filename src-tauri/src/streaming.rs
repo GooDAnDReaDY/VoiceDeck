@@ -720,6 +720,11 @@ fn run_stream(
 
 fn run(app: AppHandle, stop: Arc<AtomicBool>, cancel: Arc<AtomicBool>, target_window: isize) {
     log::info!("streaming: run enter");
+    // The streaming session owns the worker until it is done; a History
+    // re-transcription waits instead of swapping the model underneath it.
+    let app_state = app.clone();
+    let em = app_state.state::<crate::engine_manager::EngineManager>();
+    let _worker = em.hold_worker_shared();
     let active = crate::settings::load(&app).active_model.unwrap_or_default();
     if !active.is_empty() && crate::engine_manager::model_supports_streaming(&active) {
         log::info!("streaming: native stream path for {active}");
