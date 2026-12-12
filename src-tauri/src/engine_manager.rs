@@ -2852,9 +2852,9 @@ mod session_app_tests {
             session_app_exe(r"C:\Apps\Telegram.EXE", 0),
             r"c:\apps\telegram.exe"
         );
-        // No captured app: the caller asked for the current foreground app,
-        // which on a headless test machine resolves to nothing.
-        assert_eq!(session_app_exe("", 0), "");
+        // The captured app is used as is (lower-cased) even when the window
+        // handle is still set: no re-resolution against the current focus.
+        assert_eq!(session_app_exe("Bank.EXE", 12345), "bank.exe");
     }
 }
 
