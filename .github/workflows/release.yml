@@ -380,13 +380,6 @@ jobs:
             --platform "linux-x86_64-deb=$(basename "$linux_deb")=$linux_deb_sig"
           )
           python3 scripts/make-latest-json.py "${args[@]}"
-          (cd artifacts && sha256sum -- * > SHA256SUMS)
-      - name: Attach manifest and checksums
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          gh release upload "$TAG" latest.json artifacts/SHA256SUMS --clobber
       - name: SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
@@ -394,10 +387,37 @@ jobs:
           format: spdx-json
           output-file: voicedeck.spdx.json
           artifact-name: voicedeck-sbom
-      - name: Attach SBOM
+      - name: Checksums of the complete release set
+        run: |
+          set -euo pipefail
+          # Everything that goes to the release is collected in one directory
+          # first. The checksum file is computed over exactly that set, and
+          # the verification step holds the published release to this list.
+          mkdir publish
+          mv artifacts/* latest.json voicedeck.spdx.json publish/
+          (cd publish && sha256sum -- * > SHA256SUMS)
+          cat publish/SHA256SUMS
+      - name: Attach manifest, checksums and SBOM
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$TAG" voicedeck.spdx.json --clobber
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" publish/latest.json publish/SHA256SUMS             publish/voicedeck.spdx.json --clobber
+      - name: Verify the published files against the checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Download what is really on the release: every file must be listed
+          # in SHA256SUMS and match it, and nothing may be published without
+          # a checksum.
+          rm -rf verify && mkdir verify
+          gh release download "$TAG" --dir verify --pattern '*'
+          (cd verify && sha256sum --check --strict SHA256SUMS)
+          gh release view "$TAG" --json assets --jq '.assets[].name' \
+            | LC_ALL=C sort > published.txt
+          awk '{ print $2 }' verify/SHA256SUMS | LC_ALL=C sort > listed.txt
+          diff published.txt listed.txt
       - name: Summary
         run: |
           {
