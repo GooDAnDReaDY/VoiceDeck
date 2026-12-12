@@ -402,7 +402,8 @@
     "import": "Import settings",
     "exported": "Settings exported.",
     "imported": "Imported {{count}} settings.",
-    "imported_skipped": "Imported {{count}} settings. Not imported from a file: the post-transcription hook. Set it yourself in Input & Output."
+    "imported_restart": "Imported {{count}} settings. Restart VoiceDeck so everything takes effect.",
+    "imported_skipped_hook": "Not imported from a file: the post-transcription hook. Set it yourself in Input & Output."
   },
   "about": {
     "title": "System & Diagnostics",

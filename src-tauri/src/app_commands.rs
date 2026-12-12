@@ -173,9 +173,69 @@ pub async fn import_settings_bundle(
     path: String,
 ) -> Result<crate::settings::BundleImport, String> {
     crate::require_studio(&window)?;
+    let before = crate::settings::load(&app);
     let result = crate::settings::import_bundle(&app, std::path::Path::new(&path))?;
+    let skipped_live = apply_live_settings(&app, &before);
     let _ = app.emit("settings-changed", ());
-    Ok(result)
+    Ok(crate::settings::BundleImport {
+        applied: result.applied,
+        skipped: result.skipped,
+        needs_restart: !skipped_live.is_empty(),
+        restart_reason: skipped_live,
+    })
+}
+
+/// Live side effects a settings command performs at save time; the import
+/// replays them for every group that actually changed. Returns the names of
+/// imported settings that cannot take effect until the app restarts.
+fn apply_live_settings(app: &tauri::AppHandle, before: &crate::settings::Settings) -> Vec<String> {
+    let after = crate::settings::load(app);
+    let mut restart: Vec<String> = Vec::new();
+
+    // App behaviour: log level, tray icon, status file.
+    if before.log_level != after.log_level {
+        apply_log_level(after.log_level.as_deref().unwrap_or("info"));
+    }
+    if before.show_tray_icon != after.show_tray_icon {
+        crate::tray::apply_visibility(app);
+    }
+    if before.status_file != after.status_file {
+        let previous = before
+            .status_file
+            .clone()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "auto".into());
+        if previous != after.status_file.as_deref().unwrap_or("auto") {
+            crate::status_file::retire(app, &previous);
+        }
+        crate::status_file::refresh(app);
+    }
+
+    // Appearance: theme and interface language reach the windows live.
+    if before.theme != after.theme {
+        crate::apply_titlebar_theme(app, after.theme.as_deref() != Some("light"));
+        let _ = app.emit("theme-changed", after.theme.as_deref().unwrap_or("dark"));
+    }
+    if before.ui_language != after.ui_language {
+        let effective = after
+            .ui_language
+            .and_then(|code| normalize_ui_language(&code))
+            .unwrap_or_else(|| "auto".into());
+        let _ = app.emit("ui-language-changed", &effective);
+        crate::tray::refresh_menu(app);
+    }
+
+    // Hotkeys live in their own file and are not part of a settings bundle,
+    // so no re-registration is needed here.
+    // Autostart is registered with the OS, outside the bundle; the import
+    // applies it right away. If the OS refuses, only a restart will do it.
+    if before.autostart != after.autostart {
+        if let Err(e) = crate::autostart::set(app, after.autostart.unwrap_or(false)) {
+            log::warn!("settings import: autostart not applied ({e}); restart to apply it");
+            restart.push("autostart".into());
+        }
+    }
+    restart
 }
 
 #[derive(Serialize, Clone)]
