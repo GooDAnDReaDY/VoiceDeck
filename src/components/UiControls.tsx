@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import type { MicLevel } from "../types";
 
 export function Switch({
@@ -9,12 +10,13 @@ export function Switch({
   onToggle: () => void;
   label?: string;
 }) {
+  const { t } = useTranslation();
   return (
     <button
       type="button"
       className={`vd-switch${checked ? " on" : ""}`}
       aria-pressed={checked}
-      aria-label={label || (checked ? "On" : "Off")}
+      aria-label={label || (checked ? t("general.on") : t("general.off"))}
       onClick={onToggle}
     >
       <span className="knob" />

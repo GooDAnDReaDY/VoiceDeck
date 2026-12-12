@@ -1101,8 +1101,14 @@ pub fn postprocess_providers() -> Vec<crate::postprocess::ProviderPreset> {
 }
 
 #[tauri::command]
-pub fn compose_prompt(tone: String, length: String, format: String, language: String) -> String {
-    crate::postprocess::compose_prompt(&tone, &length, &format, &language)
+pub fn compose_prompt(
+    tone: String,
+    length: String,
+    format: String,
+    language: String,
+    ui: String,
+) -> String {
+    crate::postprocess::compose_prompt(&tone, &length, &format, &language, &ui)
 }
 
 #[tauri::command]

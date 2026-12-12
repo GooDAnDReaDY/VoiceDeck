@@ -1913,9 +1913,9 @@ fn apply_voice_commands(text: &str) -> String {
         let core = tok
             .trim_matches(|c: char| !c.is_alphanumeric())
             .to_lowercase();
-        // Number words become digits when they clearly form a number:
-        // runs of two or more words, or tens/hundreds/thousands. A bare
-        // unit keeps its prose form ("пять причин" stays).
+        // Number words become digits only for a composite value (20 and
+        // up: tens, hundreds, thousands and their units). A bare unit or a
+        // run of units keeps its prose form ("пять причин", "раз два три").
         if let Some((value, used)) = number_run(&tokens, i) {
             if value >= 20 {
                 if !out.is_empty() && !out.ends_with('\n') && (pending_space || !out.ends_with(' '))
