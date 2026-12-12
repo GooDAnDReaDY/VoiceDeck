@@ -25,6 +25,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm audit --audit-level=high
+      - name: README model count matches the catalog
+        run: python3 scripts/check-readme-model-count.py
 
   secrets:
     runs-on: ubuntu-latest
