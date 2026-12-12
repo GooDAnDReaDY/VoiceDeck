@@ -889,14 +889,10 @@ pub(crate) fn transcribe_samples(
                 }
             } else if !samples.is_empty() {
                 let source = settings.source.clone().unwrap_or_else(|| "mic".into());
-                // Privacy: skip history for private apps (idea #305).
-                let (fg_exe, _) = crate::app_modes::foreground_app();
-                let fg_lower = fg_exe.to_lowercase();
-                let private_list = settings.private_apps.clone().unwrap_or_default();
-                let skip_history = private_list.iter().any(|p| fg_lower.contains(p.as_str()));
-                if skip_history {
-                    log::info!("history: skipping private app \"{fg_exe}\"");
-                }
+                // Privacy: the app the session was started in decides, not
+                // the one that has the focus by now.
+                let session_app = crate::app_modes::target_exe(target_window);
+                let skip_history = crate::app_modes::is_private_app(&settings, &session_app);
                 let (hist_text, translation) = if assistant_applied {
                     (out_text.clone(), None)
                 } else if translate_enabled && final_text != text {
@@ -956,7 +952,13 @@ pub(crate) fn transcribe_samples(
             // Keep the audio: a failed recognition should not lose the
             // recording. The entry stays in History (empty text) and can
             // be retried with "transcribe again".
-            if !samples.is_empty() {
+            // A private app keeps a failed dictation out of History as
+            // well: no entry and no audio file.
+            let private = crate::app_modes::is_private_app(
+                &settings,
+                &crate::app_modes::target_exe(target_window),
+            );
+            if !samples.is_empty() && !private {
                 let source = settings.source.clone().unwrap_or_else(|| "mic".into());
                 match crate::history::record(app, samples, "", None, &source, &path) {
                     Ok(entry) => {

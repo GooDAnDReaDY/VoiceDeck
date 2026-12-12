@@ -472,6 +472,43 @@ mod tests {
     }
 }
 
+/// Normalise the private-apps list: lower-case exe fragments, no empties or
+/// duplicates, bounded so a crafted file cannot bloat every dictation.
+pub fn normalize_private_apps(list: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for entry in list {
+        let entry = entry.trim().to_lowercase();
+        if entry.is_empty() || entry.chars().count() > 64 || out.contains(&entry) {
+            continue;
+        }
+        out.push(entry);
+        if out.len() == 32 {
+            break;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod private_apps_tests {
+    use super::normalize_private_apps;
+
+    #[test]
+    fn private_apps_are_lowercased_deduplicated_and_bounded() {
+        let got = normalize_private_apps(vec![
+            " Telegram ".into(),
+            "telegram".into(),
+            "".into(),
+            "   ".into(),
+            "Bank.EXE".into(),
+            "x".repeat(200),
+        ]);
+        assert_eq!(got, vec!["telegram", "bank.exe"]);
+        let many: Vec<String> = (0..100).map(|i| format!("app{i}.exe")).collect();
+        assert_eq!(normalize_private_apps(many).len(), 32);
+    }
+}
+
 #[cfg(test)]
 mod bundle_tests {
     use super::*;
