@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@61cd654b0ac758aa1152c5dc14394473d3a4dce9 # v3
+        uses: github/codeql-action/init@ffc7fcb0bf2af26a8781c331b5da2f3c9cbe7a2e # v4.39.6
         with:
           languages: ${{ matrix.language }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -44,8 +44,8 @@ jobs:
           npm ci
           npm run build
       - name: Autobuild
-        uses: github/codeql-action/autobuild@61cd654b0ac758aa1152c5dc14394473d3a4dce9 # v3
+        uses: github/codeql-action/autobuild@ffc7fcb0bf2af26a8781c331b5da2f3c9cbe7a2e # v4.39.6
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@61cd654b0ac758aa1152c5dc14394473d3a4dce9 # v3
+        uses: github/codeql-action/analyze@ffc7fcb0bf2af26a8781c331b5da2f3c9cbe7a2e # v4.39.6
         with:
           category: "/language:${{ matrix.language }}"
