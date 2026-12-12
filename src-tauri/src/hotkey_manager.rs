@@ -767,6 +767,20 @@ fn begin(
     }
 }
 
+/// Re-register the session-scoped cancel key after a shortcut swap (the
+/// full re-registration releases it along with everything else). A no-op
+/// while no session is recording.
+fn restore_session_cancel(app: &tauri::AppHandle) {
+    let hm = app.state::<HotkeyManager>();
+    let inner = hm.inner.lock();
+    if let Ok(mut inner) = inner {
+        if inner.cancel_active {
+            inner.cancel_active = false;
+            register_session_cancel(app, &mut inner);
+        }
+    }
+}
+
 /// Register the session-scoped cancel key (Escape by default). Only while
 /// recording, so Escape keeps working system-wide outside sessions.
 fn register_session_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
@@ -987,18 +1001,14 @@ pub fn set_hotkey_config(
             if let Err(rollback) = register_main(&app, &old) {
                 log::error!("hotkey rollback failed: {rollback}");
             }
+            // The rollback path loses the session-scoped cancel key just
+            // like a successful swap; put it back here as well.
+            restore_session_cancel(&app);
             return Err(e);
         }
         // A session that is recording right now lost its session-scoped
         // cancel key in the swap; put it back.
-        let hm = app.state::<HotkeyManager>();
-        let inner = hm.inner.lock();
-        if let Ok(mut inner) = inner {
-            if inner.cancel_active {
-                inner.cancel_active = false;
-                register_session_cancel(&app, &mut inner);
-            }
-        }
+        restore_session_cancel(&app);
     }
     save_cfg(&app, &config);
     let mouse_code = mouse_button_code(&config.mouse_button);
