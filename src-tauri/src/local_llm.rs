@@ -1148,6 +1148,13 @@ fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
         return Err("local LLM model is not installed".into());
     }
     let attempt = {
+        // The ownership change is serialized with the publication of a
+        // finishing start (which holds the same lock across its final
+        // owner check and its endpoint write): a newer start can never
+        // bump the attempt counter between those two.
+        let _op = LOCAL_LLM_OP
+            .lock()
+            .map_err(|_| "local LLM operation lock poisoned")?;
         let mgr = app.state::<LocalLlmManager>();
         mgr.attempt.fetch_add(1, Ordering::SeqCst) + 1
     };

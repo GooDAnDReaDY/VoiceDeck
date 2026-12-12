@@ -227,6 +227,14 @@ fn apply_live_settings(app: &tauri::AppHandle, before: &crate::settings::Setting
 
     // Hotkeys live in their own file and are not part of a settings bundle,
     // so no re-registration is needed here.
+    // The Windows keyboard hook reads the hold-space flag from a live
+    // atomic; a save updates it at once, so the import must too.
+    if before.hold_space_mute != after.hold_space_mute {
+        crate::audio_manager::HOLD_SPACE_MUTE.store(
+            after.hold_space_mute.unwrap_or(true),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
     // Autostart is registered with the OS, outside the bundle; the import
     // applies it right away. If the OS refuses, only a restart will do it.
     if before.autostart != after.autostart {
