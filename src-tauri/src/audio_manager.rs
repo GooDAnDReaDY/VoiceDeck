@@ -28,6 +28,7 @@ pub(crate) static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// from settings so the hook never reads the settings file.
 pub(crate) static HOLD_SPACE_MUTE: AtomicBool = AtomicBool::new(true);
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn capture_active() -> bool {
     CAPTURE_ACTIVE.load(Ordering::Relaxed)
 }
@@ -71,6 +72,8 @@ pub(crate) struct Inner {
     pub last_callback_ms: Arc<AtomicU64>,
     pub last_stop_ms: Arc<AtomicU64>,
     pub muted: Option<bool>,
+    /// Output volume before this session ducked it; restored on stop.
+    pub duck_prev: Option<f32>,
     /// Media was paused by this session and must be resumed on stop.
     pub media_paused: bool,
     /// The 30-minute capture cap has already ended this session.
@@ -103,6 +106,7 @@ impl Inner {
             last_callback_ms: Arc::new(AtomicU64::new(0)),
             last_stop_ms: Arc::new(AtomicU64::new(0)),
             muted: None,
+            duck_prev: None,
             session: 0,
             media_paused: false,
             limit_notified: false,
@@ -323,6 +327,7 @@ fn validate_capture_config(mut config: CaptureConfig) -> Result<CaptureConfig, S
         return Err("vad_margin_db must be finite".into());
     }
     config.tail_ms = config.tail_ms.min(2_000);
+    config.auto_stop_silence_ms = config.auto_stop_silence_ms.min(30_000);
     config.lazy_close_secs = config.lazy_close_secs.min(3_600);
     config.input_gain = config.input_gain.clamp(0.1, 8.0);
     config.vad_margin_db = config.vad_margin_db.clamp(1.0, 30.0);
@@ -979,26 +984,37 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
     std::thread::spawn(move || {
         let mut last: Option<MicLevel> = None;
         let mut ticks = 0usize;
+        let mut was_recording = false;
+        let mut speech_seen = false;
+        let mut silent_since: Option<std::time::Instant> = None;
+        let mut auto_stop_done = false;
         while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(33));
-            let (pipeline, recording) = {
+            let (pipeline, recording, auto_stop_ms) = {
                 let guard = match inner.lock() {
                     Ok(g) => g,
                     Err(_) => break,
                 };
                 match &guard.pipeline {
-                    Some(p) => (Arc::clone(p), guard.recording),
+                    Some(p) => (
+                        Arc::clone(p),
+                        guard.recording,
+                        guard.cfg.auto_stop_silence_ms,
+                    ),
                     None => continue,
                 }
             };
-            let level = match pipeline.lock() {
+            let (level, muted) = match pipeline.lock() {
                 Ok(p) => {
                     let l = p.last_level();
-                    MicLevel {
-                        rms: l.rms,
-                        peak: l.peak,
-                        speech: l.speech,
-                    }
+                    (
+                        MicLevel {
+                            rms: l.rms,
+                            peak: l.peak,
+                            speech: l.speech,
+                        },
+                        p.is_muted(),
+                    )
                 }
                 Err(_) => continue,
             };
@@ -1040,6 +1056,33 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                     }
                 }
             }
+            if recording && !was_recording {
+                speech_seen = false;
+                silent_since = None;
+                auto_stop_done = false;
+            }
+            if recording && auto_stop_ms > 0 && !auto_stop_done {
+                if muted {
+                    // A pause must not count towards the silence timeout.
+                    silent_since = None;
+                } else if level.speech || level.rms > 0.01 {
+                    speech_seen = true;
+                    silent_since = None;
+                } else if level.rms < 0.0025 {
+                    let started = *silent_since.get_or_insert_with(std::time::Instant::now);
+                    if speech_seen && started.elapsed().as_millis() as u32 >= auto_stop_ms {
+                        auto_stop_done = true;
+                        log::info!("capture: auto-stop after {} ms of silence", auto_stop_ms);
+                        let handled = crate::hotkey_manager::finish_from_limit(&app);
+                        if !handled {
+                            let am = app.state::<AudioManager>();
+                            let _ = stop_capture(&app, &am);
+                            crate::overlay::set_state(&app, "hidden", None, None);
+                            let _ = app.emit("capture-state", "idle");
+                        }
+                    }
+                }
+            }
             // ~30 FPS steady while recording; when idle, emit only on
             // meaningful change (2% rms or speech flip) to avoid churn.
             let changed = recording
@@ -1053,6 +1096,7 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                 last = Some(level.clone());
                 let _ = app.emit("mic-level", level.clone());
             }
+            was_recording = recording;
             ticks += 1;
             if recording && ticks.is_multiple_of(15) {
                 log::info!(
@@ -1220,6 +1264,18 @@ mod tests {
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn capture_config_clamps_auto_stop() {
+        let cfg = CaptureConfig {
+            auto_stop_silence_ms: u32::MAX,
+            ..Default::default()
+        };
+        assert_eq!(
+            validate_capture_config(cfg).unwrap().auto_stop_silence_ms,
+            30_000
+        );
     }
 
     #[test]

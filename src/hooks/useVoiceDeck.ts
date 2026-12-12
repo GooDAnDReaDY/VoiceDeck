@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
 import type {
   AppBehaviorPrefs,
@@ -271,10 +271,18 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
           patch.mute_while_recording !== undefined
             ? patch.mute_while_recording
             : audio?.mute_while_recording ?? false,
+        duck_volume:
+          patch.duck_volume !== undefined
+            ? patch.duck_volume
+            : audio?.duck_volume ?? 100,
         hold_space_mute:
           patch.hold_space_mute !== undefined
             ? patch.hold_space_mute
             : audio?.hold_space_mute ?? true,
+        private_apps:
+          patch.private_apps !== undefined
+            ? patch.private_apps
+            : audio?.private_apps ?? [],
         pause_media_while_recording:
           patch.pause_media_while_recording !== undefined
             ? patch.pause_media_while_recording
@@ -285,6 +293,10 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
           patch.extra_recording_buffer_ms !== undefined
             ? patch.extra_recording_buffer_ms
             : audio?.extra_recording_buffer_ms ?? 0,
+        auto_stop_silence_ms:
+          patch.auto_stop_silence_ms !== undefined
+            ? patch.auto_stop_silence_ms
+            : audio?.auto_stop_silence_ms ?? 5000,
         vad_enabled:
           patch.vad_enabled !== undefined ? patch.vad_enabled : audio?.vad_enabled ?? true,
         vad_backend:
@@ -311,10 +323,12 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
         audio_feedback_theme: next.audio_feedback_theme,
         always_on_microphone: next.always_on_microphone,
         mute_while_recording: next.mute_while_recording,
+        duck_volume: next.duck_volume,
         hold_space_mute: next.hold_space_mute,
         pause_media_while_recording: next.pause_media_while_recording,
         output_device: next.output_device,
         extra_recording_buffer_ms: next.extra_recording_buffer_ms,
+        auto_stop_silence_ms: next.auto_stop_silence_ms,
         vad_enabled: next.vad_enabled,
         vad_backend: next.vad_backend,
         model_unload_timeout_secs: next.model_unload_timeout_secs,
@@ -460,6 +474,34 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
       .catch(() => {});
   }, [autostart]);
 
+  const exportSettings = useCallback(async () => {
+    try {
+      const path = await save({
+        defaultPath: "voicedeck-settings.json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (typeof path !== "string") return;
+      await invoke("export_settings_bundle", { path });
+      setError("");
+    } catch (err) {
+      setError(String(err));
+    }
+  }, []);
+
+  const importSettings = useCallback(async () => {
+    try {
+      const path = await open({
+        multiple: false,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (typeof path !== "string") return;
+      await invoke<number>("import_settings_bundle", { path });
+      refreshSettings();
+    } catch (err) {
+      setError(String(err));
+    }
+  }, [refreshSettings]);
+
   const pickAudioFile = useCallback(async () => {
     try {
       const path = await open({
@@ -566,5 +608,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
     updateError,
     installAvailableUpdate,
     pickAudioFile,
+    exportSettings,
+    importSettings,
   };
 }

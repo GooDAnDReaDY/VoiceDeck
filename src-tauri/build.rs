@@ -89,7 +89,10 @@ const APP_COMMANDS: &[&str] = &[
     "restore_history_text",
     "get_postprocess_prefs",
     "set_postprocess_prefs",
+    "export_settings_bundle",
+    "import_settings_bundle",
     "postprocess_providers",
+    "compose_prompt",
     "clear_llm_key",
     "get_writing_prefs",
     "set_writing_prefs",
@@ -102,6 +105,7 @@ const APP_COMMANDS: &[&str] = &[
     "remove_local_llm_model",
     "start_local_llm",
     "stop_local_llm",
+    "toggle_capture_pause",
 ];
 
 fn main() {

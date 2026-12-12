@@ -638,6 +638,7 @@ fn begin(
         0
     };
     cfg.tail_ms = 200 + settings.extra_recording_buffer_ms.unwrap_or(0).min(2_000);
+    cfg.auto_stop_silence_ms = settings.auto_stop_silence_ms.unwrap_or(5_000).min(30_000);
     cfg.vad_margin_db = match settings.vad_sensitivity.as_deref() {
         Some("low") => 12.0,
         Some("high") => 5.0,
@@ -677,6 +678,18 @@ fn begin(
                     if let Some(previous) = audio.muted {
                         crate::audio_mute::persist_previous(previous);
                         log::info!("audio output muted for recording");
+                    }
+                }
+            }
+            if is_mic {
+                let duck = settings.duck_volume.unwrap_or(100).min(100);
+                if duck < 100 {
+                    if let Ok(mut audio) = am.inner.lock() {
+                        audio.duck_prev = crate::audio_mute::set_volume(duck as f32 / 100.0);
+                        if let Some(previous) = audio.duck_prev {
+                            crate::audio_mute::persist_previous_volume(previous);
+                            log::info!("audio output ducked to {duck}% for recording");
+                        }
                     }
                 }
             }

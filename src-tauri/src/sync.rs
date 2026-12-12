@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use aes_gcm::aead::Aead;
 use aes_gcm::{Aes256Gcm, KeyInit};
+use argon2::password_hash::{phc::PasswordHash, PasswordHasher};
 use argon2::Argon2;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use rand::{Rng, RngCore};
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::Emitter;
@@ -239,19 +240,24 @@ struct SyncEnvelope {
     ts: u64,
 }
 
+/// Derive the AEAD key from the pairing code. The output is pinned by
+/// `derive_key_matches_the_pinned_vector`: changing parameters or the
+/// derivation call would silently break sync with older builds.
 fn derive_key(code: &str, salt: &[u8]) -> Result<[u8; 32], String> {
-    let mut key = [0u8; 32];
-    Argon2::default()
-        .hash_password_into(code.as_bytes(), salt, &mut key)
+    let hash: PasswordHash = Argon2::default()
+        .hash_password_with_salt(code.as_bytes(), salt)
         .map_err(|e| format!("derive key: {e}"))?;
-    Ok(key)
+    let out = hash
+        .hash
+        .ok_or_else(|| "derive key: no output".to_string())?;
+    out.as_bytes()
+        .try_into()
+        .map_err(|_| "derive key: unexpected output length".to_string())
 }
 
 fn seal(code: &str, plaintext: &[u8]) -> Result<SyncEnvelope, String> {
-    let mut salt = [0u8; 16];
-    let mut nonce = [0u8; 12];
-    rand::thread_rng().fill_bytes(&mut salt);
-    rand::thread_rng().fill_bytes(&mut nonce);
+    let salt: [u8; 16] = rand::random();
+    let nonce: [u8; 12] = rand::random();
     let key = derive_key(code, &salt)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
     let ciphertext = cipher
@@ -517,6 +523,35 @@ mod tests {
         assert!(snippets
             .iter()
             .all(|x| x.replacement.chars().count() <= 4096));
+    }
+
+    #[test]
+    fn derive_key_matches_the_pinned_vector() {
+        // Captured from the previous derivation call so envelopes sealed by
+        // older builds keep opening after the refactor.
+        let key = derive_key("ABCDEFGHJKLM", &[7u8; 16]).unwrap();
+        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "6ce1c10e9bbcaacc4a0fb97e3b8e7bb14d22ee9caf8bc63afbe14316fa86f9f2"
+        );
+    }
+
+    #[test]
+    fn seal_open_round_trip_rejects_other_codes() {
+        let envelope = seal("ABCDEFGHJKLM", b"settings payload").unwrap();
+        assert_eq!(envelope.v, 1);
+        assert!(envelope.ts > 0);
+        assert_eq!(
+            open("ABCDEFGHJKLM", &envelope).unwrap(),
+            b"settings payload"
+        );
+        assert!(open("ABCDEFGHJKLN", &envelope).is_err());
+
+        let again = seal("ABCDEFGHJKLM", b"settings payload").unwrap();
+        assert_ne!(envelope.salt, again.salt);
+        assert_ne!(envelope.nonce, again.nonce);
+        assert_ne!(envelope.data, again.data);
     }
 
     #[test]

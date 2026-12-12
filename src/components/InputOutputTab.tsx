@@ -665,11 +665,45 @@ export function InputOutputTab({
             />
           </SettingRow>
 
+          <SettingRow
+            label={t("general.duck_volume")}
+            hint={t("general.hint_duck_volume")}
+          >
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step={5}
+              className="vd-input mono w-24 text-right"
+              value={audio?.duck_volume ?? 100}
+              onChange={(e) =>
+                saveAudio({ duck_volume: clampNumber(e.target.value, 0, 100, 100) })
+              }
+            />
+          </SettingRow>
+
           <SettingRow label={t("general.hold_space_mute")} hint={t("general.hint_hold_space")}>
             <Switch
               label={t("general.hold_space_mute")}
               checked={audio?.hold_space_mute ?? true}
               onToggle={() => saveAudio({ hold_space_mute: !(audio?.hold_space_mute ?? true) })}
+            />
+          </SettingRow>
+
+          <SettingRow label={t("general.private_apps")} hint={t("general.hint_private_apps")}>
+            <input
+              type="text"
+              className="vd-input w-52 text-[11px]"
+              placeholder="bank.exe, 1password, ..."
+              value={(audio?.private_apps ?? []).join(", ")}
+              onChange={(e) =>
+                saveAudio({
+                  private_apps: e.target.value
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
             />
           </SettingRow>
 
@@ -843,6 +877,23 @@ export function InputOutputTab({
             value={audio?.extra_recording_buffer_ms ?? 0}
             onChange={(e) =>
               saveAudio({ extra_recording_buffer_ms: clampNumber(e.target.value, 0, 2000, 0) })
+            }
+          />
+        </SettingRow>
+
+        <SettingRow
+          label={t("general.auto_stop_silence")}
+          hint={t("general.hint_auto_stop_silence")}
+        >
+          <input
+            type="number"
+            min={0}
+            max={30}
+            step={1}
+            className="vd-input mono w-24 text-right"
+            value={Math.round((audio?.auto_stop_silence_ms ?? 5000) / 1000)}
+            onChange={(e) =>
+              saveAudio({ auto_stop_silence_ms: clampNumber(e.target.value, 0, 30, 5) * 1000 })
             }
           />
         </SettingRow>

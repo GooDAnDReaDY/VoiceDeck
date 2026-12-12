@@ -4,13 +4,14 @@ import { listen } from "@tauri-apps/api/event";
 import { Settings2, Upload, ArrowRight, Copy, Check, Download } from "lucide-react";
 import { LogoMark } from "./LogoMark";
 import { Segmented, StatusPill, Switch, WaveMeter } from "./UiControls";
+import { BUILTIN_STYLES } from "../lib/styles";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 import type { HistoryEntry } from "../types";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
 export function FlyoutView({ deck }: { deck: DeckState }) {
-  const { t, phase, recording, transcribing, fileBusy, level, audio, saveAudio, hotkey, output, saveOutput, writing, saveWriting, activeModel, history, error, pickAudioFile, transcript, availableUpdate, updateInstalling, updateError, installAvailableUpdate } = deck;
+  const { t, phase, recording, transcribing, fileBusy, level, audio, saveAudio, postprocess, savePostprocess, hotkey, output, saveOutput, writing, saveWriting, activeModel, history, error, pickAudioFile, transcript, availableUpdate, updateInstalling, updateError, installAvailableUpdate } = deck;
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [assistantBusy, setAssistantBusy] = useState<string | null>(null);
   const [assistantResults, setAssistantResults] = useState<string[]>([]);
@@ -382,6 +383,28 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
         <p className="mx-3.5 mb-2 text-[10px]" style={{ color: "var(--vd-danger)" }}>
           {t("overview.update_error", { error: updateError })}
         </p>
+      )}
+
+      {postprocess?.enabled && (
+        <div className="mx-3.5 mb-2 flex items-center gap-2 shrink-0">
+          <span
+            className="mono text-[10px] uppercase tracking-wider"
+            style={{ color: "var(--vd-muted)" }}
+          >
+            {t("flyout.preset")}
+          </span>
+          <select
+            className="vd-input flex-1 text-xs"
+            value={postprocess.style || "clean"}
+            onChange={(e) => savePostprocess({ style: e.target.value })}
+          >
+            {BUILTIN_STYLES.map((id) => (
+              <option key={id} value={id}>
+                {t(`general.style_${id}`)}
+              </option>
+            ))}
+          </select>
+        </div>
       )}
 
       {/* Footer */}

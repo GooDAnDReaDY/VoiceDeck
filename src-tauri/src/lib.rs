@@ -1096,6 +1096,8 @@ pub fn run() {
             overlay::overlay_hide,
             app_commands::get_audio_prefs,
             app_commands::set_audio_prefs,
+            app_commands::export_settings_bundle,
+            app_commands::import_settings_bundle,
             app_commands::get_app_behavior,
             app_commands::set_app_behavior,
             app_commands::autostart_status,
@@ -1155,6 +1157,7 @@ pub fn run() {
             app_commands::get_postprocess_prefs,
             app_commands::set_postprocess_prefs,
             app_commands::postprocess_providers,
+            app_commands::compose_prompt,
             app_commands::clear_llm_key,
             app_commands::get_writing_prefs,
             app_commands::set_writing_prefs,
@@ -1260,6 +1263,7 @@ pub fn run() {
             // A previous run killed mid-recording may have left the sink
             // muted; restore it before anything else (audit 0.1.112).
             crate::audio_mute::reconcile_on_startup();
+            crate::audio_mute::reconcile_volume_on_startup();
             if let Err(e) = hotkey_manager::init(app.handle()) {
                 // Hotkey conflicts must not take the app down.
                 log::error!("hotkey registration failed: {e}");

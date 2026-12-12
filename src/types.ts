@@ -73,10 +73,13 @@ export interface AudioPrefs {
   audio_feedback_theme: string;
   always_on_microphone: boolean;
   mute_while_recording: boolean;
+  duck_volume: number;
   hold_space_mute: boolean;
+  private_apps: string[];
   pause_media_while_recording: boolean;
   output_device: string | null;
   extra_recording_buffer_ms: number;
+  auto_stop_silence_ms: number;
   vad_enabled: boolean;
   vad_backend: string;
   model_unload_timeout_secs: number;

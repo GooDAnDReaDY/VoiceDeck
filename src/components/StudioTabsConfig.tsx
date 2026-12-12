@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Trash2, Upload, X } from "lucide-react";
 import { Segmented, Switch } from "./UiControls";
+import { BUILTIN_STYLES } from "../lib/styles";
 import { HintLabel } from "./SettingsPrimitives";
 import type {
   AppMode,
@@ -76,20 +77,10 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const provider = postprocess?.provider ?? "custom";
   const profiles = postprocess?.profiles ?? [];
   const prompts = postprocess?.prompts ?? [];
-  const builtinStyles = [
-    "clean",
-    "letter",
-    "note",
-    "chat",
-    "technical",
-    "business",
-    "casual",
-    "email",
-    "sales",
-    "dev",
-    "post",
-    "task",
-  ];
+  const [composerTone, setComposerTone] = useState("neutral");
+  const [composerLength, setComposerLength] = useState("medium");
+  const [composerFormat, setComposerFormat] = useState("paragraph");
+  const builtinStyles = BUILTIN_STYLES;
   const applyProvider = (id: string) => {
     const preset = presets.find((p) => p.id === id);
     const saved = profiles.find((p) => p.id === id);
@@ -145,6 +136,22 @@ export function RulesTab({ deck }: { deck: DeckState }) {
       prompts: [...prompts, { id, name: "My prompt", prompt: "" }],
       style: id,
     });
+  };
+  const addComposedPrompt = () => {
+    invoke<string>("compose_prompt", {
+      tone: composerTone,
+      length: composerLength,
+      format: composerFormat,
+      language: "auto",
+    })
+      .then((prompt) => {
+        const id = `custom-${Date.now()}`;
+        savePostprocess({
+          prompts: [...prompts, { id, name: t("general.composed_prompt_name"), prompt }],
+          style: id,
+        });
+      })
+      .catch(() => {});
   };
   const removePrompt = (id: string) => {
     savePostprocess({
@@ -527,6 +534,51 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 ))}
               </select>
             </div>
+            <div className="vd-subcard p-2 space-y-2">
+              <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                {t("general.prompt_composer")}
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <select
+                  className="vd-input text-[11px]"
+                  value={composerTone}
+                  onChange={(e) => setComposerTone(e.target.value)}
+                >
+                  {["neutral", "formal", "casual", "persuasive"].map((v) => (
+                    <option key={v} value={v}>
+                      {t(`general.tone_${v}`)}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="vd-input text-[11px]"
+                  value={composerLength}
+                  onChange={(e) => setComposerLength(e.target.value)}
+                >
+                  {["short", "medium", "long"].map((v) => (
+                    <option key={v} value={v}>
+                      {t(`general.length_${v}`)}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="vd-input text-[11px]"
+                  value={composerFormat}
+                  onChange={(e) => setComposerFormat(e.target.value)}
+                >
+                  {["paragraph", "list", "email", "code"].map((v) => (
+                    <option key={v} value={v}>
+                      {t(`general.format_${v}`)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button type="button" className="vd-btn text-[10px]" onClick={addComposedPrompt}>
+                <Plus size={11} />
+                {t("general.compose_add")}
+              </button>
+            </div>
+
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
@@ -1022,6 +1074,8 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     diagnostics,
     refreshDiagnostics,
     version,
+    exportSettings,
+    importSettings,
   } = deck;
 
   const [stats, setStats] = useState<HistoryStats | null>(null);
@@ -1345,6 +1399,23 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             {t("compute.cuda_hint")}
           </div>
         )}
+      </div>
+
+      <div className="vd-card p-4 space-y-2 text-xs">
+        <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+          {t("backup.title")}
+        </div>
+        <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+          {t("backup.hint")}
+        </p>
+        <div className="flex gap-2">
+          <button type="button" className="vd-btn" onClick={() => void exportSettings()}>
+            {t("backup.export")}
+          </button>
+          <button type="button" className="vd-btn" onClick={() => void importSettings()}>
+            {t("backup.import")}
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">

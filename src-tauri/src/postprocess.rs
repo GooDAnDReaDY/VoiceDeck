@@ -143,6 +143,42 @@ fn builtin_prompt(style: &str) -> &'static str {
     }
 }
 
+/// Compose a prompt from typed parts (idea #318): tone + length + format.
+pub fn compose_prompt(tone: &str, length: &str, format: &str, language: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    parts.push(match tone {
+        "formal" => "Используй формальный деловой тон.".to_string(),
+        "casual" => "Используй разговорный дружелюбный тон.".to_string(),
+        "neutral" => "Используй нейтральный тон.".to_string(),
+        "persuasive" => "Используй убедительный тон с акцентом на выгоды.".to_string(),
+        _ => "".to_string(),
+    });
+    parts.push(match length {
+        "short" => "Максимально коротко — 1-2 предложения.".to_string(),
+        "medium" => "Средняя длина — один абзац.".to_string(),
+        "long" => "Развёрнуто — несколько абзацев с деталями.".to_string(),
+        _ => "".to_string(),
+    });
+    parts.push(match format {
+        "list" => "Оформи как маркированный список.".to_string(),
+        "email" => "Оформи как email с приветствием и подписью.".to_string(),
+        "paragraph" => "Оформи как связный текст без заголовков.".to_string(),
+        "code" => "Если в тексте есть код — сохрани форматирование и блоки кода.".to_string(),
+        _ => "".to_string(),
+    });
+    if !language.is_empty() && language != "auto" {
+        parts.push(format!("Пиши на языке: {language}."));
+    }
+    let body: Vec<String> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+    if body.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Ты редактор расшифровки речи. {} Не меняй смысл и факты. Верни только готовый текст без пояснений.",
+        body.join(" ")
+    )
+}
+
 pub fn prompt_for(style: &str, s: &Settings) -> String {
     if let Some(custom) = s
         .postprocess_prompts
@@ -165,7 +201,27 @@ pub fn run(text: &str, s: &Settings) -> Option<String> {
         .postprocess_style
         .clone()
         .unwrap_or_else(|| "clean".into());
-    run_forced(text, &style, s)
+    // Workflow chains (#302): a comma-separated style list applies each
+    // step sequentially. "clean,letter" = clean up, then format as letter.
+    let steps: Vec<&str> = style
+        .split(',')
+        .map(|st| st.trim())
+        .filter(|st| !st.is_empty())
+        .collect();
+    if steps.len() <= 1 {
+        return run_forced(text, &style, s);
+    }
+    let mut current = text.to_string();
+    for step in &steps {
+        match run_forced(&current, step, s) {
+            Some(res) if !res.trim().is_empty() => current = res,
+            _ => {
+                log::warn!("postprocess: workflow step '{step}' failed; stopping chain");
+                break;
+            }
+        }
+    }
+    Some(current)
 }
 
 /// Like run, but for an explicit user intent (a spoken preset): the

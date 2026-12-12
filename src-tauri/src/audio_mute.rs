@@ -1,5 +1,5 @@
-//! Mute the default output while recording from the microphone (#136).
-//! Returns the previous mute state so the caller can restore it.
+//! Output helpers used while recording from the microphone: mute (#136)
+//! and volume ducking. Both capture the previous state and restore it.
 
 #[cfg(windows)]
 pub fn set_mute(mute: bool) -> Option<bool> {
@@ -92,11 +92,7 @@ pub fn get_volume() -> Option<f32> {
         .output()
         .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let pct = text
-        .split('%')
-        .next()?
-        .rsplit(|c: char| c == ' ' || c == '\t')
-        .next()?;
+    let pct = text.split('%').next()?.rsplit([' ', '\t']).next()?;
     pct.parse::<f32>().ok().map(|v| v / 100.0)
 }
 
@@ -202,5 +198,63 @@ pub(crate) fn restore(app: &tauri::AppHandle) {
         let _ = set_mute(previous);
         clear_marker();
         log::info!("audio output mute restored");
+    }
+    if let Some(previous) = inner.duck_prev.take() {
+        let _ = set_volume(previous);
+        clear_volume_marker();
+        log::info!("audio output volume restored");
+    }
+}
+
+/// Persist the pre-duck volume so a crash cannot leave the system sink
+/// turned down (mirrors the mute marker).
+pub(crate) fn persist_previous_volume(previous: f32) {
+    let Some(dir) = crate::paths::app_data_dir() else {
+        return;
+    };
+    let path = dir.join("audio-volume.json");
+    let json = format!("{{\"previous\":{previous}}}");
+    let _ = crate::atomic_file::write_atomic(&path, json.as_bytes());
+    crate::paths::restrict_file(&path);
+}
+
+fn clear_volume_marker() {
+    if let Some(dir) = crate::paths::app_data_dir() {
+        let _ = std::fs::remove_file(dir.join("audio-volume.json"));
+    }
+}
+
+/// Restore the sink volume if a previous run ducked it and never got to
+/// restore (crash/kill). Runs once at startup.
+pub(crate) fn reconcile_volume_on_startup() {
+    let Some(dir) = crate::paths::app_data_dir() else {
+        return;
+    };
+    let path = dir.join("audio-volume.json");
+    if !path.exists() {
+        return;
+    }
+    let previous = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("previous").and_then(|x| x.as_f64()))
+        .filter(|v| v.is_finite() && (0.0..=1.0).contains(v));
+    // A malformed marker falls back to full volume rather than leaving the
+    // sink at the ducked level.
+    let _ = set_volume(previous.unwrap_or(1.0) as f32);
+    log::info!("audio output volume reconciled after an unclean exit");
+    let _ = std::fs::remove_file(&path);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn volume_marker_round_trips() {
+        for previous in [0.0f32, 0.25, 0.8, 1.0] {
+            let json = format!("{{\"previous\":{previous}}}");
+            let value: serde_json::Value = serde_json::from_str(&json).expect("valid json");
+            let parsed = value.get("previous").and_then(|v| v.as_f64()).unwrap();
+            assert!((parsed - f64::from(previous)).abs() < 1e-6);
+        }
     }
 }
