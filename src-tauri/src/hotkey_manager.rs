@@ -718,32 +718,61 @@ fn begin(
                     Err(e) => log::warn!("streaming dictation unavailable: {e}"),
                 }
             }
-            // Session-scoped cancel key: registered only while recording
-            // so Escape keeps working system-wide outside sessions.
-            if !inner.cancel_active {
-                let cancel: Shortcut = inner
-                    .cfg
-                    .cancel
-                    .parse()
-                    .unwrap_or_else(|_| "escape".parse().unwrap());
-                let started = app.global_shortcut().on_shortcut(cancel, |app, _s, ev| {
-                    if ev.state() == ShortcutState::Pressed {
-                        // The UI labels Escape as cancel: discard the clip and
-                        // do not transcribe/paste it. Queue it so the main
-                        // thread never waits on the hotkey state lock.
-                        enqueue(app, HotkeyEvent::Cancel);
-                    }
-                });
-                if started.is_ok() {
-                    inner.cancel_active = true;
-                }
-            }
+            register_session_cancel(app, inner);
         }
         Err(e) => {
             log::error!("hotkey capture start failed: {e}");
             let _ = app.emit("capture-error", e);
         }
     }
+}
+
+/// Register the session-scoped cancel key (Escape by default). Only while
+/// recording, so Escape keeps working system-wide outside sessions.
+fn register_session_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
+    if inner.cancel_active {
+        return;
+    }
+    let cancel: Shortcut = inner
+        .cfg
+        .cancel
+        .parse()
+        .unwrap_or_else(|_| "escape".parse().unwrap());
+    let started = app.global_shortcut().on_shortcut(cancel, |app, _s, ev| {
+        if ev.state() == ShortcutState::Pressed {
+            // The UI labels Escape as cancel: discard the clip and
+            // do not transcribe/paste it. Queue it so the main
+            // thread never waits on the hotkey state lock.
+            enqueue(app, HotkeyEvent::Cancel);
+        }
+    });
+    if started.is_ok() {
+        inner.cancel_active = true;
+    }
+}
+
+/// The shortcut roles whose combination changed between two configurations.
+/// An empty list means the registrations are untouched (a pure mode change)
+/// and must not be re-registered at all.
+fn changed_shortcut_roles(old: &HotkeyConfig, new: &HotkeyConfig) -> Vec<&'static str> {
+    let roles = [
+        ("transcribe", old.transcribe.trim(), new.transcribe.trim()),
+        (
+            "postprocess",
+            old.postprocess.trim(),
+            new.postprocess.trim(),
+        ),
+        ("translate", old.translate.trim(), new.translate.trim()),
+        ("command", old.command.trim(), new.command.trim()),
+        ("paste_last", old.paste_last.trim(), new.paste_last.trim()),
+        ("search", old.search.trim(), new.search.trim()),
+        ("pause", old.pause.trim(), new.pause.trim()),
+    ];
+    roles
+        .iter()
+        .filter(|(_, a, b)| a != b)
+        .map(|(role, _, _)| *role)
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -899,29 +928,34 @@ pub fn set_hotkey_config(
     // Mode/threshold changes do not touch the registered shortcuts. Re-
     // registering unconditionally made a transient "already registered" error
     // (or a second instance) reject a simple mode switch.
-    let shortcuts_changed =
-        old.transcribe != config.transcribe || old.postprocess != config.postprocess;
-    if shortcuts_changed {
-        let old_main: Shortcut = old
-            .transcribe
-            .parse()
-            .map_err(|_| "previous hotkey unparseable")?;
-        let old_post: Option<Shortcut> = old.postprocess.trim().parse().ok();
-        let _ = app.global_shortcut().unregister(old_main);
-        if let Some(sc) = old_post {
-            let _ = app.global_shortcut().unregister(sc);
+    let changed = changed_shortcut_roles(&old, &config);
+    if !changed.is_empty() {
+        // One atomic swap: everything is released, then the new set is
+        // registered, so no combination survives from a half-applied set.
+        if let Err(e) = app.global_shortcut().unregister_all() {
+            log::warn!("hotkey unregister failed: {e}");
         }
         if let Err(e) = register_main(&app, &config) {
-            // Registering may have succeeded for the first shortcut before the
-            // second failed; remove the partial set before restoring old.
-            if let Ok(shortcut) = config.transcribe.parse::<Shortcut>() {
-                let _ = app.global_shortcut().unregister(shortcut);
+            log::warn!("hotkey re-registration failed ({e}); restoring the previous set");
+            // The failed try may have registered part of the new set; clear
+            // everything before the rollback.
+            if let Err(e) = app.global_shortcut().unregister_all() {
+                log::warn!("hotkey unregister failed: {e}");
             }
-            if let Ok(shortcut) = config.postprocess.trim().parse::<Shortcut>() {
-                let _ = app.global_shortcut().unregister(shortcut);
+            if let Err(rollback) = register_main(&app, &old) {
+                log::error!("hotkey rollback failed: {rollback}");
             }
-            let _ = register_main(&app, &old);
             return Err(e);
+        }
+        // A session that is recording right now lost its session-scoped
+        // cancel key in the swap; put it back.
+        let hm = app.state::<HotkeyManager>();
+        let inner = hm.inner.lock();
+        if let Ok(mut inner) = inner {
+            if inner.cancel_active {
+                inner.cancel_active = false;
+                register_session_cancel(&app, &mut inner);
+            }
         }
     }
     save_cfg(&app, &config);
@@ -933,6 +967,66 @@ pub fn set_hotkey_config(
         .mouse_button
         .store(mouse_code, Ordering::Relaxed);
     Ok(())
+}
+
+#[cfg(test)]
+mod rebind_tests {
+    use super::{changed_shortcut_roles, HotkeyConfig};
+
+    fn cfg(overrides: &[(&str, &str)]) -> HotkeyConfig {
+        let mut cfg = HotkeyConfig::default();
+        for &(field, value) in overrides {
+            match field {
+                "transcribe" => cfg.transcribe = value.to_string(),
+                "postprocess" => cfg.postprocess = value.to_string(),
+                "translate" => cfg.translate = value.to_string(),
+                "command" => cfg.command = value.to_string(),
+                "paste_last" => cfg.paste_last = value.to_string(),
+                "search" => cfg.search = value.to_string(),
+                "pause" => cfg.pause = value.to_string(),
+                other => panic!("unknown field {other}"),
+            }
+        }
+        cfg
+    }
+
+    #[test]
+    fn a_changed_secondary_role_is_re_registered() {
+        let old = cfg(&[]);
+        let new = cfg(&[("translate", "ctrl+alt+y")]);
+        assert_eq!(changed_shortcut_roles(&old, &new), vec!["translate"]);
+    }
+
+    #[test]
+    fn a_pure_mode_change_touches_no_registration() {
+        let mut old = cfg(&[]);
+        let mut new = cfg(&[]);
+        old.mode = super::HotkeyMode::Toggle;
+        new.mode = super::HotkeyMode::HoldOrToggle;
+        assert!(changed_shortcut_roles(&old, &new).is_empty());
+        // Trimming only must not count as a change either.
+        let mut spaced = cfg(&[]);
+        spaced.transcribe = " ctrl+space ".into();
+        assert!(changed_shortcut_roles(&cfg(&[]), &spaced).is_empty());
+    }
+
+    #[test]
+    fn every_edited_role_is_listed() {
+        let old = cfg(&[]);
+        let new = cfg(&[
+            ("transcribe", "ctrl+shift+1"),
+            ("postprocess", "ctrl+shift+2"),
+            ("command", "ctrl+shift+3"),
+            ("paste_last", "ctrl+shift+4"),
+            ("search", "ctrl+shift+5"),
+            ("pause", "ctrl+shift+6"),
+        ]);
+        let changed = changed_shortcut_roles(&old, &new);
+        assert_eq!(changed.len(), 6, "{changed:?}");
+        assert!(changed.contains(&"pause"));
+        assert!(changed.contains(&"search"));
+        assert!(changed.contains(&"command"));
+    }
 }
 
 #[cfg(test)]
