@@ -606,6 +606,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
     history,
     stats,
     refreshHistory,
+    refreshSettings,
     historyPrefs,
     saveHistoryPrefs,
     diagnostics,

@@ -11,7 +11,7 @@ import type { HistoryEntry } from "../types";
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
 export function FlyoutView({ deck }: { deck: DeckState }) {
-  const { t, phase, recording, transcribing, fileBusy, level, audio, saveAudio, postprocess, savePostprocess, hotkey, output, saveOutput, writing, saveWriting, activeModel, history, error, pickAudioFile, transcript, availableUpdate, updateInstalling, updateError, installAvailableUpdate } = deck;
+  const { t, phase, recording, transcribing, fileBusy, level, audio, saveAudio, postprocess, hotkey, output, saveOutput, writing, saveWriting, activeModel, history, error, pickAudioFile, transcript, availableUpdate, updateInstalling, updateError, installAvailableUpdate, refreshSettings } = deck;
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [assistantBusy, setAssistantBusy] = useState<string | null>(null);
   const [assistantResults, setAssistantResults] = useState<string[]>([]);
@@ -200,6 +200,26 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
               label={t("general.remove_fillers")}
             />
           </div>
+          <div className="vd-card px-3 py-2 flex items-center justify-between gap-2 text-xs">
+            <span className="truncate">{t("flyout.polish")}</span>
+            <Switch
+              checked={!!postprocess?.enabled}
+              onToggle={() =>
+                invoke("set_polish_mode", { enabled: !postprocess?.enabled, style: postprocess?.style || "clean" })
+                  .then(refreshSettings)
+                  .catch(() => {})
+              }
+              label={t("flyout.polish")}
+            />
+          </div>
+          <div className="vd-card px-3 py-2 flex items-center justify-between gap-2 text-xs">
+            <span className="truncate">{t("overview.auto_model")}</span>
+            <Switch
+              checked={writing?.auto_route ?? true}
+              onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? true) })}
+              label={t("overview.auto_model")}
+            />
+          </div>
         </div>
 
         {error && (
@@ -385,27 +405,33 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
         </p>
       )}
 
-      {postprocess?.enabled && (
-        <div className="mx-3.5 mb-2 flex items-center gap-2 shrink-0">
-          <span
-            className="mono text-[10px] uppercase tracking-wider"
-            style={{ color: "var(--vd-muted)" }}
-          >
-            {t("flyout.preset")}
-          </span>
-          <select
-            className="vd-input flex-1 text-xs"
-            value={postprocess.style || "clean"}
-            onChange={(e) => savePostprocess({ style: e.target.value })}
-          >
-            {BUILTIN_STYLES.map((id) => (
-              <option key={id} value={id}>
-                {t(`general.style_${id}`)}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
+      <div
+        className="mx-3.5 mb-2 flex items-center gap-2 shrink-0"
+        style={{ opacity: postprocess?.enabled ? 1 : 0.55 }}
+      >
+        <span
+          className="mono text-[10px] uppercase tracking-wider"
+          style={{ color: "var(--vd-muted)" }}
+        >
+          {t("flyout.preset")}
+        </span>
+        <select
+          className="vd-input flex-1 text-xs"
+          value={postprocess?.style || "clean"}
+          disabled={!postprocess?.enabled}
+          onChange={(e) =>
+            invoke("set_polish_mode", { enabled: true, style: e.target.value })
+              .then(refreshSettings)
+              .catch(() => {})
+          }
+        >
+          {BUILTIN_STYLES.map((id) => (
+            <option key={id} value={id}>
+              {t(`general.style_${id}`)}
+            </option>
+          ))}
+        </select>
+      </div>
 
       {/* Footer */}
       <footer

@@ -1156,6 +1156,7 @@ pub fn run() {
             history::apply_assistant_result,
             history::restore_history_text,
             app_commands::get_postprocess_prefs,
+            app_commands::set_polish_mode,
             app_commands::set_postprocess_prefs,
             app_commands::postprocess_providers,
             app_commands::compose_prompt,

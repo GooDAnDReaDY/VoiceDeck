@@ -88,6 +88,7 @@ const APP_COMMANDS: &[&str] = &[
     "apply_assistant_result",
     "restore_history_text",
     "get_postprocess_prefs",
+    "set_polish_mode",
     "set_postprocess_prefs",
     "export_settings_bundle",
     "import_settings_bundle",
