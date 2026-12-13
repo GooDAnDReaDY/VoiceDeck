@@ -1,5 +1,11 @@
 export type Surface = "flyout" | "studio";
 export type ThemeMode = "dark" | "light";
+export interface ChatSource {
+  entry_id: string;
+  created_at: string;
+  snippet: string;
+}
+
 export interface VocabSuggestion {
   word: string;
   count: number;
@@ -14,6 +20,7 @@ export type StudioTab =
   | "models"
   | "slm"
   | "vocab"
+  | "chat"
   | "system"
   | "components";
 

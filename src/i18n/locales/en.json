@@ -11,6 +11,7 @@
     "vocab": "Vocabulary",
     "overview": "Overview & Deck",
     "history": "History",
+    "chat": "Chat",
     "io": "Input & Output",
     "rules": "Dictionary & Rules",
     "models": "STT Models",
@@ -442,6 +443,16 @@
     "copy": "Copy token",
     "copied": "Token copied",
     "rotate": "Rotate token"
+  },
+  "chat": {
+    "title": "Ask your history",
+    "subtitle": "Questions about your own dictations, answered locally with citations.",
+    "placeholder": "What did we decide about the budget?",
+    "empty": "{{n}} dictations are searchable. Ask a question to start.",
+    "you": "You",
+    "assistant": "Answer",
+    "sources": "Sources",
+    "thinking": "Searching the history…"
   },
   "about": {
     "title": "System & Diagnostics",

@@ -23,6 +23,7 @@ mod engine_manager;
 mod file_transcribe;
 mod hash;
 mod history;
+mod history_chat;
 mod hooks;
 mod hotkey_manager;
 #[cfg(windows)]
@@ -1149,6 +1150,7 @@ pub fn run() {
             loopback_api::get_loopback_api_state,
             loopback_api::set_loopback_api,
             loopback_api::rotate_loopback_token,
+            history_chat::history_chat_ask,
             app_commands::get_snippets,
             app_commands::set_snippets,
             app_commands::get_diagnostics,

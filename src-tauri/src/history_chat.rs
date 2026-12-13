@@ -1,0 +1,262 @@
+//! Local history chat (#310): rank the user's own dictations for a question
+//! and answer with the configured cleanup model, citing the entries.
+
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::history::HistoryEntry;
+
+const MAX_ENTRIES: usize = 2_000;
+const MAX_SOURCES: usize = 5;
+const MAX_SNIPPET: usize = 240;
+const MAX_PROMPT_TEXT: usize = 800;
+
+const STOP_WORDS: &[&str] = &[
+    "the",
+    "and",
+    "for",
+    "with",
+    "that",
+    "this",
+    "what",
+    "when",
+    "where",
+    "which",
+    "about",
+    "have",
+    "from",
+    "were",
+    "was",
+    "did",
+    "does",
+    "tell",
+    "show",
+    "give",
+    "find",
+    "please",
+    "как",
+    "что",
+    "где",
+    "когда",
+    "какой",
+    "какая",
+    "какие",
+    "про",
+    "для",
+    "что-то",
+    "это",
+    "мне",
+    "нам",
+    "был",
+    "была",
+    "были",
+    "есть",
+    "найди",
+    "покажи",
+    "расскажи",
+    "скажи",
+    "когда-то",
+    "почему",
+    "зачем",
+    "сколько",
+    "можно",
+    "нужно",
+];
+
+#[derive(Serialize, Clone)]
+pub struct ChatSource {
+    pub entry_id: String,
+    pub created_at: String,
+    pub snippet: String,
+}
+
+#[derive(Serialize)]
+pub struct ChatAnswer {
+    pub answer: String,
+    pub sources: Vec<ChatSource>,
+}
+
+/// Question terms: lowercase words of at least three characters, stop words
+/// removed.
+fn terms(question: &str) -> Vec<String> {
+    question
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.chars().count() >= 3 && !STOP_WORDS.contains(word))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Sum of term occurrences in the entry text; the caller sorts by it.
+fn score(text: &str, terms: &[String]) -> u32 {
+    let lower = text.to_lowercase();
+    terms
+        .iter()
+        .map(|term| lower.matches(term.as_str()).count() as u32)
+        .sum()
+}
+
+fn rank(entries: &[HistoryEntry], terms: &[String]) -> Vec<(usize, u32)> {
+    let mut scored: Vec<(usize, u32)> = entries
+        .iter()
+        .enumerate()
+        .map(|(idx, entry)| (idx, score(&entry.text, terms)))
+        .filter(|(_, hits)| *hits > 0)
+        .collect();
+    scored.sort_by_key(|a| std::cmp::Reverse(a.1));
+    scored
+}
+
+fn snippet(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= MAX_SNIPPET {
+        return trimmed.to_string();
+    }
+    let mut out: String = trimmed.chars().take(MAX_SNIPPET).collect();
+    out.push('…');
+    out
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= max {
+        return trimmed.to_string();
+    }
+    let mut out: String = trimmed.chars().take(max).collect();
+    out.push('…');
+    out
+}
+
+#[tauri::command]
+pub async fn history_chat_ask(
+    app: tauri::AppHandle,
+    question: String,
+) -> Result<ChatAnswer, String> {
+    let question = question.trim().to_string();
+    if question.is_empty() {
+        return Err("question is empty".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let entries = crate::history::recent_entries(&app, MAX_ENTRIES);
+        if entries.is_empty() {
+            return Ok(ChatAnswer {
+                answer: crate::overlay::localized_message(
+                    &app,
+                    "В истории пока нет диктовок — задайте вопрос после первой записи.",
+                    "There are no dictations in History yet — ask again after your first recording.",
+                ),
+                sources: Vec::new(),
+            });
+        }
+        let terms = terms(&question);
+        let mut ranked = rank(&entries, &terms);
+        ranked.truncate(MAX_SOURCES);
+        if ranked.is_empty() {
+            return Ok(ChatAnswer {
+                answer: crate::overlay::localized_message(
+                    &app,
+                    "Не нашёл этого в истории. Попробуйте переформулировать вопрос.",
+                    "I could not find that in your history. Try rephrasing the question.",
+                ),
+                sources: Vec::new(),
+            });
+        }
+        let sources: Vec<ChatSource> = ranked
+            .iter()
+            .map(|(idx, _)| ChatSource {
+                entry_id: entries[*idx].id.clone(),
+                created_at: entries[*idx].created_at.clone(),
+                snippet: snippet(&entries[*idx].text),
+            })
+            .collect();
+        let mut numbered = String::new();
+        for (position, (idx, _)) in ranked.iter().enumerate() {
+            numbered.push_str(&format!(
+                "[{}] {} — {}\n",
+                position + 1,
+                entries[*idx].created_at,
+                clip(&entries[*idx].text, MAX_PROMPT_TEXT)
+            ));
+        }
+        let system = "You answer questions about the user's own dictation history. \
+                      Use only the numbered entries below. Cite the entries you use as [1], [2]. \
+                      Answer in the language of the question, concise and specific. \
+                      If the entries do not contain the answer, say so plainly.";
+        let user = format!("Entries:\n{}\nQuestion: {}", numbered, question);
+        let settings = crate::settings::load(&app);
+        let reply = crate::llm::complete(
+            system,
+            &user,
+            &settings,
+            Duration::from_secs(120),
+            0.2,
+        )
+        .map_err(|e| format!("model: {e}"))?;
+        let answer = reply.text.trim().to_string();
+        if answer.is_empty() {
+            return Err("the model returned an empty answer".into());
+        }
+        Ok(ChatAnswer { answer, sources })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str, text: &str) -> HistoryEntry {
+        HistoryEntry {
+            id: id.into(),
+            created_at: "2026-12-13T10:00:00".into(),
+            duration_ms: 1_000,
+            source: "mic".into(),
+            model: "test".into(),
+            text: text.into(),
+            translation: None,
+            audio_file: format!("{id}.wav"),
+            favorite: false,
+            tags: Vec::new(),
+            original_text: None,
+            assistant_action: None,
+        }
+    }
+
+    #[test]
+    fn question_terms_skip_short_words_and_stop_words() {
+        let found = terms("What did I say about KUBERNETES and the budget?");
+        assert!(found.contains(&"kubernetes".to_string()));
+        assert!(found.contains(&"budget".to_string()));
+        assert!(!found.contains(&"what".to_string()));
+        assert!(!found.contains(&"the".to_string()));
+    }
+
+    #[test]
+    fn ranking_prefers_the_entry_with_more_hits() {
+        let entries = vec![
+            entry("a", "the budget was discussed"),
+            entry("b", "budget budget budget for the new project"),
+            entry("c", "nothing relevant here"),
+        ];
+        let ranked = rank(&entries, &["budget".to_string()]);
+        assert_eq!(ranked.len(), 2);
+        assert_eq!(ranked[0].0, 1);
+        assert_eq!(ranked[0].1, 3);
+    }
+
+    #[test]
+    fn ranking_ignores_entries_without_a_match() {
+        let entries = vec![entry("a", "hello world")];
+        assert!(rank(&entries, &["kubernetes".to_string()]).is_empty());
+    }
+
+    #[test]
+    fn snippets_are_clipped_to_the_ceiling() {
+        let long = "слово ".repeat(200);
+        let short = snippet(&long);
+        assert!(short.chars().count() <= MAX_SNIPPET + 1);
+        assert!(short.ends_with('…'));
+    }
+}

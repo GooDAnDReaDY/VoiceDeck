@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-history-chat-ask"
+description = "Enables the history_chat_ask command without any pre-configured scope."
+commands.allow = ["history_chat_ask"]
+
+[[permission]]
+identifier = "deny-history-chat-ask"
+description = "Denies the history_chat_ask command without any pre-configured scope."
+commands.deny = ["history_chat_ask"]
