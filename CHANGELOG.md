@@ -6,6 +6,18 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## Unreleased
+
+**English**
+
+- The recording island shows a compact orange waveform on graphite in both themes.
+  It follows the microphone level and keeps optional live text visible.
+
+**Русский**
+
+- Во время записи в обеих темах видна компактная оранжевая волна на графитовом фоне.
+  Она реагирует на громкость голоса. При включённом предпросмотре под ней остаётся текст.
+
 ## 0.2.4 — 2026-12-12
 
 **English**

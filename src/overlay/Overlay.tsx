@@ -14,17 +14,21 @@ interface OverlayStatePayload {
   msg: string | null;
 }
 
-const BARS = 14;
+// Peak heights in the 40px waveform strip. Each bar follows a slightly
+// different moment of the input, keeping the silhouette legible in speech.
+const WAVE = [5, 13, 8, 17, 19, 10, 26, 7, 4, 6, 13, 40, 30, 13, 21, 7, 6, 8, 27, 10, 6, 5];
+const REST = 4;
+const CENTER = Math.floor(WAVE.length / 2);
 
 /**
- * The recording island (DESIGN.md): a compact themed pill with a live waveform
+ * The recording island (DESIGN.md): a compact graphite pill with a live waveform
  * while recording; the same waveform animates while the clip is processed.
  */
 export default function Overlay() {
   const [state, setState] = useState<OverlayStatePayload["state"]>("hidden");
   const [msg, setMsg] = useState<string>("");
   const [preview, setPreview] = useState<string>("");
-  const [bars, setBars] = useState<number[]>(() => Array(BARS).fill(4));
+  const [levels, setLevels] = useState<number[]>(() => Array(CENTER + 1).fill(0));
   const errorTimer = useRef<number | null>(null);
 
   useEffect(() => {
@@ -64,7 +68,7 @@ export default function Overlay() {
         return;
       }
       if (p.state === "recording") {
-        setBars(Array(BARS).fill(4));
+        setLevels(Array(CENTER + 1).fill(0));
       } else {
         setPreview("");
       }
@@ -86,16 +90,8 @@ export default function Overlay() {
     });
     const unPreview = listen<string>("stream-preview", (e) => setPreview(e.payload));
     const unLevel = listen<MicLevel>("mic-level", (e) => {
-      const amp = Math.min(1, e.payload.rms * 14);
-      const center = (BARS - 1) / 2;
-      setBars((prev) =>
-        prev.map((h, i) => {
-          const shape = 0.55 + 0.45 * (1 - Math.abs(i - center) / center);
-          const jitter = 0.85 + Math.random() * 0.3;
-          const target = 5 + amp * 25 * shape * jitter;
-          return h + (target - h) * 0.45;
-        }),
-      );
+      const level = Math.min(1, Math.max(0, e.payload.rms * 14));
+      setLevels((previous) => [level, ...previous.slice(0, -1)]);
     });
     return () => {
       clearErrorTimer();
@@ -116,17 +112,19 @@ export default function Overlay() {
     >
       {(state === "recording" || state === "transcribing") && (
         <span className={`bars${state === "transcribing" ? " processing" : ""}`}>
-          {bars.map((h, i) => (
-            <span
-              key={i}
-              className="bar"
-              style={
-                state === "recording"
-                  ? { height: h }
-                  : { animationDelay: `${i * 70}ms` }
-              }
-            />
-          ))}
+          {WAVE.map((height, i) => {
+            const level = levels[Math.abs(i - CENTER)];
+            const scale = (REST + (height - REST) * level) / 40;
+            return (
+              <span
+                key={i}
+                className="bar"
+                style={state === "recording"
+                  ? { transform: `scaleY(${scale})` }
+                  : { animationDelay: `${-i * 65}ms` }}
+              />
+            );
+          })}
         </span>
       )}
       {preview && state === "recording" && <span className="preview">{preview}</span>}
