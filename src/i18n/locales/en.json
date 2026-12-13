@@ -7,6 +7,7 @@
     "work": "Workspace",
     "config": "Configuration",
     "engine": "Engine",
+    "slm": "SLM models",
     "overview": "Overview & Deck",
     "history": "History",
     "io": "Input & Output",
@@ -560,8 +561,10 @@
     "close": "Close"
   },
   "local_llm": {
-    "title": "Local assistant",
-    "sub": "Run a local LLM without Ollama or an external server.",
+    "title": "SLM models",
+    "sub": "Small language models that polish your text locally, no Ollama or external server needed.",
+    "rating_hint": "Badges show cleanup quality per language (1–10); RAM is an estimate for a 4k context.",
+    "ram_line": "about {gb} GB RAM while running",
     "runtime_installed": "Runtime installed",
     "runtime_missing": "Runtime not installed",
     "runtime_hint": "Download the pinned llama.cpp CPU runtime (about 25 MB). Models are downloaded separately.",

@@ -67,6 +67,9 @@ struct ModelDef {
     sha256: &'static str,
     url: &'static str,
     filename: &'static str,
+    /// Cleanup quality per language, 1-10. Hand-rated from public
+    /// benchmarks and day-to-day use; (language, score), best first.
+    ratings: &'static [(&'static str, u8)],
 }
 
 const MODELS: &[ModelDef] = &[
@@ -80,6 +83,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
         url: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/dd26da440ef0330c47919d1ecae0966d24022222/qwen2.5-1.5b-instruct-q4_k_m.gguf",
         filename: "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        ratings: &[("ru", 5), ("en", 6)],
     },
     ModelDef {
         id: "qwen2.5-3b",
@@ -91,6 +95,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "9c9f56a391a3abbd5b89d0245bf6106081bcc3173119d4229235dd9d23253f94",
         url: "https://huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF/resolve/254600e47ea694216f6108325376ce5b35d456a1/Qwen2.5-3B-Instruct-Q4_K_M.gguf",
         filename: "Qwen2.5-3B-Instruct-Q4_K_M.gguf",
+        ratings: &[("ru", 6), ("en", 7)],
     },
     ModelDef {
         id: "phi-3.5-mini",
@@ -102,6 +107,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "e4165e3a71af97f1b4820da61079826d8752a2088e313af0c7d346796c38eff5",
         url: "https://huggingface.co/bartowski/Phi-3.5-mini-instruct-GGUF/resolve/b1693692c4758ac83f0d0e65aff9b4f945f29941/Phi-3.5-mini-instruct-Q4_K_M.gguf",
         filename: "Phi-3.5-mini-instruct-Q4_K_M.gguf",
+        ratings: &[("en", 8), ("ru", 3)],
     },
     ModelDef {
         id: "llama-3.2-3b",
@@ -113,6 +119,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff",
         url: "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/c1f82a567baf4622ef1be9094a208511846e60df/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
         filename: "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+        ratings: &[("en", 7), ("ru", 4)],
     },
     ModelDef {
         id: "qwen3-1.7b",
@@ -124,6 +131,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "72c5c3cb38fa32d5256e2fe30d03e7a64c6c79e668ad84057e3bd66e250b24fb",
         url: "https://huggingface.co/bartowski/Qwen_Qwen3-1.7B-GGUF/resolve/dcb19155b962dbb6389f4691a982043a8e651022/Qwen_Qwen3-1.7B-Q4_K_M.gguf",
         filename: "Qwen_Qwen3-1.7B-Q4_K_M.gguf",
+        ratings: &[("en", 7), ("ru", 6)],
     },
     ModelDef {
         id: "gemma-3-1b",
@@ -135,6 +143,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "8ccc5cd1f1b3602548715ae25a66ed73fd5dc68a210412eea643eb20eb75a135",
         url: "https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/f9c28bcd85737ffc5aef028638d3341d49869c27/gemma-3-1b-it-Q4_K_M.gguf",
         filename: "gemma-3-1b-it-Q4_K_M.gguf",
+        ratings: &[("en", 6), ("ru", 5)],
     },
     ModelDef {
         id: "llama-3.2-1b",
@@ -146,6 +155,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83",
         url: "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/067b946cf014b7c697f3654f621d577a3e3afd1c/Llama-3.2-1B-Instruct-Q4_K_M.gguf",
         filename: "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+        ratings: &[("en", 6), ("ru", 3)],
     },
     ModelDef {
         id: "qwen3-4b",
@@ -157,6 +167,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "fbe1d5edd4ce802ae3ae7c7e4ab7d09789d697fdac1fc7929f8df4ca3c41bae3",
         url: "https://huggingface.co/bartowski/Qwen_Qwen3-4B-GGUF/resolve/cb76885dc66d50759b207c5a48c4e78dfa00c638/Qwen_Qwen3-4B-Q4_K_M.gguf",
         filename: "Qwen_Qwen3-4B-Q4_K_M.gguf",
+        ratings: &[("en", 8), ("ru", 7)],
     },
     ModelDef {
         id: "qwen3-4b-2507",
@@ -168,6 +179,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e",
         url: "https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
         filename: "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+        ratings: &[("en", 8), ("ru", 7)],
     },
     ModelDef {
         id: "gemma-3-4b",
@@ -179,6 +191,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863",
         url: "https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/d0976223747697cb51e056d85c532013931fe52e/gemma-3-4b-it-Q4_K_M.gguf",
         filename: "gemma-3-4b-it-Q4_K_M.gguf",
+        ratings: &[("en", 8), ("ru", 6)],
     },
     ModelDef {
         id: "phi-4-mini",
@@ -190,6 +203,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a",
         url: "https://huggingface.co/unsloth/Phi-4-mini-instruct-GGUF/resolve/78eb92a46fc37e6b524df991ed9aca9bc6aa7b80/Phi-4-mini-instruct-Q4_K_M.gguf",
         filename: "Phi-4-mini-instruct-Q4_K_M.gguf",
+        ratings: &[("en", 8), ("ru", 4)],
     },
     ModelDef {
         id: "smollm3-3b",
@@ -201,6 +215,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "4de907d2d388a5508fb7cb443a06effe14cce3518b0a78d3bdd9e74d9edce989",
         url: "https://huggingface.co/unsloth/SmolLM3-3B-GGUF/resolve/a7bc17204c8a326d6bd6e466e076959eddae2025/SmolLM3-3B-Q4_K_M.gguf",
         filename: "SmolLM3-3B-Q4_K_M.gguf",
+        ratings: &[("en", 7), ("ru", 5)],
     },
     ModelDef {
         id: "granite-4-micro",
@@ -212,6 +227,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "bd9d7b4795b9dc44e3e81aeae93bb5d8e6b891b7e823be5bf9910ed3ac060baf",
         url: "https://huggingface.co/bartowski/ibm-granite_granite-4.0-micro-GGUF/resolve/b3bc81cc649daab3d7c43bbdc8ff6eb3df1aec2f/ibm-granite_granite-4.0-micro-Q4_K_M.gguf",
         filename: "ibm-granite_granite-4.0-micro-Q4_K_M.gguf",
+        ratings: &[("en", 7), ("ru", 3)],
     },
     ModelDef {
         id: "gemma-2-2b",
@@ -223,6 +239,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "e0aee85060f168f0f2d8473d7ea41ce2f3230c1bc1374847505ea599288a7787",
         url: "https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/855f67caed130e1befc571b52bd181be2e858883/gemma-2-2b-it-Q4_K_M.gguf",
         filename: "gemma-2-2b-it-Q4_K_M.gguf",
+        ratings: &[("en", 6), ("ru", 4)],
     },
     ModelDef {
         id: "exaone-2.4b",
@@ -234,6 +251,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "1660a3794acc33437137faab5cb3fb2b2c4191d0a4ec991d4c31a7197cb2cdbf",
         url: "https://huggingface.co/LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct-GGUF/resolve/142acae803a41c206e8d0fa978c6102c748911bb/EXAONE-3.5-2.4B-Instruct-Q4_K_M.gguf",
         filename: "EXAONE-3.5-2.4B-Instruct-Q4_K_M.gguf",
+        ratings: &[("en", 6), ("ru", 2)],
     },
     ModelDef {
         id: "granite-31-2b",
@@ -245,6 +263,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "774269c82fde2720ea18dcf457fb5bd028fe096139a0735f4ad59c0a270cfc9c",
         url: "https://huggingface.co/bartowski/granite-3.1-2b-instruct-GGUF/resolve/e47b8b46c04cede00f9e19d5a846551b14b2efce/granite-3.1-2b-instruct-Q4_K_M.gguf",
         filename: "granite-3.1-2b-instruct-Q4_K_M.gguf",
+        ratings: &[("en", 7), ("ru", 3)],
     },
     ModelDef {
         id: "minicpm3-4b",
@@ -256,6 +275,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "64913247e927414ecf47fd3e9ea8e3f0c9acae293f583dfa7e24b8872e20fa4c",
         url: "https://huggingface.co/openbmb/MiniCPM3-4B-GGUF/resolve/816dc79b35f92827e0d2d87aacea3567e49661a8/minicpm3-4b-q4_k_m.gguf",
         filename: "minicpm3-4b-q4_k_m.gguf",
+        ratings: &[("en", 7), ("ru", 4)],
     },
     ModelDef {
         id: "nemotron-mini-4b",
@@ -267,6 +287,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "2bf02846dbd45e9580b9338b90505fb54e00d185713d4b7f06699e2d5d298e48",
         url: "https://huggingface.co/bartowski/Nemotron-Mini-4B-Instruct-GGUF/resolve/fb49cde090c86092d89905bea2ffc41c23c2615e/Nemotron-Mini-4B-Instruct-Q4_K_M.gguf",
         filename: "Nemotron-Mini-4B-Instruct-Q4_K_M.gguf",
+        ratings: &[("en", 7), ("ru", 3)],
     },
     ModelDef {
         id: "grmr-2b-instruct",
@@ -278,6 +299,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "6695dd2808852b6de40ddec7ee97732c1aac14e832935d16d33e8b72c77e0397",
         url: "https://huggingface.co/bartowski/GRMR-2B-Instruct-GGUF/resolve/3a94491033578f586d9561b7ed9dfb38631a4c59/GRMR-2B-Instruct-Q4_K_M.gguf",
         filename: "GRMR-2B-Instruct-Q4_K_M.gguf",
+        ratings: &[("en", 9), ("ru", 3)],
     },
     ModelDef {
         id: "lfm2-8b-a1b",
@@ -289,6 +311,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "d2185b22630fc68043dac7182f12e86e5ad14990229a90b6c9ad3f4421ddaf82",
         url: "https://huggingface.co/LiquidAI/LFM2-8B-A1B-GGUF/resolve/145e98524a2ed11d35a45e0080febcee063749b6/LFM2-8B-A1B-Q4_K_M.gguf",
         filename: "LFM2-8B-A1B-Q4_K_M.gguf",
+        ratings: &[("en", 8), ("ru", 4)],
     },
     ModelDef {
         id: "falcon3-3b",
@@ -300,6 +323,7 @@ const MODELS: &[ModelDef] = &[
         sha256: "ac9bc2edb58a961f77db11ae89e7f23b610d8b15c2ef603d1e7cb390c50d1aad",
         url: "https://huggingface.co/tiiuae/Falcon3-3B-Instruct-GGUF/resolve/142f28a7f0ec90e701157ec3c4e9842e9471dfcd/Falcon3-3B-Instruct-q4_k_m.gguf",
         filename: "Falcon3-3B-Instruct-q4_k_m.gguf",
+        ratings: &[("en", 7), ("ru", 3)],
     },
     ModelDef {
         id: "qwen2.5-7b",
@@ -311,8 +335,92 @@ const MODELS: &[ModelDef] = &[
         sha256: "65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423",
         url: "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/8c2fd26a844d07c5b88ba9b1fd61989effec8593/Qwen2.5-7B-Instruct-Q4_K_M.gguf",
         filename: "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+        ratings: &[("en", 8), ("ru", 7)],
+    },
+    ModelDef {
+        id: "t-lite-8b",
+        name: "T-lite IT 1.0 (8B)",
+        description: "Russian-first assistant tuned from Qwen2.5 8B; the strongest local cleanup for Russian texts.",
+        license: "Apache-2.0",
+        params: "8B",
+        size: 4_681_084_576,
+        sha256: "32f06b93eaf155700c876e2c56436f2ad735313469462080dddade189dfb6a2b",
+        url: "https://huggingface.co/aovchinnikov/T-lite-it-1.0-Q4_K_M-GGUF/resolve/f6c77ca02a2d31ff615b42a86f6af40ebd7cf330/t-lite-it-1.0-q4_k_m.gguf",
+        filename: "t-lite-it-1.0-q4_k_m.gguf",
+        ratings: &[("ru", 9), ("en", 6)],
+    },
+    ModelDef {
+        id: "saiga-llama3-8b",
+        name: "Saiga Llama 3 8B",
+        description: "Russian chat fine-tune of Llama 3 8B; strong editing of long Russian texts.",
+        license: "Llama 3 Community",
+        params: "8B",
+        size: 4_920_734_016,
+        sha256: "24286f1721cd6b594530a7a536cb94d5d10568b86eec96f7139bb62cf39ea58b",
+        url: "https://huggingface.co/IlyaGusev/saiga_llama3_8b_gguf/resolve/d9e7e9e52b9268a6764bd3ba73756684c7e4fb8e/model-q4_K.gguf",
+        filename: "model-q4_K.gguf",
+        ratings: &[("ru", 8), ("en", 6)],
+    },
+    ModelDef {
+        id: "vikhr-gemma-2b",
+        name: "Vikhr Gemma 2B (RU)",
+        description: "Russian-tuned Gemma 2; compact quality cleanup for Russian and English.",
+        license: "Apache-2.0",
+        params: "2.6B",
+        size: 1_708_582_848,
+        sha256: "e8ae6ac82f6c7b120cd2b5a1fd3b185bb20fc37cc517eb42b14fad75a6b963cd",
+        url: "https://huggingface.co/Vikhrmodels/Vikhr-Gemma-2B-instruct-GGUF/resolve/a6692ebe86866fccec82b59ab1b32e44880f7eec/Vikhr-Gemma-2B-instruct-Q4_K_M.gguf",
+        filename: "Vikhr-Gemma-2B-instruct-Q4_K_M.gguf",
+        ratings: &[("ru", 7), ("en", 6)],
+    },
+    ModelDef {
+        id: "vikhr-llama-1b",
+        name: "Vikhr Llama 3.2 1B (RU)",
+        description: "Russian-tuned Llama 3.2 1B; light cleanup on modest machines.",
+        license: "Llama 3.2",
+        params: "1B",
+        size: 807_694_432,
+        sha256: "a85c0ef4b6476ff5fcf2c961226234ab7008d17087c2152416e61a9b7e74b32d",
+        url: "https://huggingface.co/Vikhrmodels/Vikhr-Llama-3.2-1B-instruct-GGUF/resolve/dd9d8ec10bf0eb62019b4347ad7f48687b14ab75/Vikhr-Llama-3.2-1B-Q4_K_M.gguf",
+        filename: "Vikhr-Llama-3.2-1B-Q4_K_M.gguf",
+        ratings: &[("ru", 7), ("en", 6)],
     },
 ];
+
+/// Rough memory a running model needs at a 4k context: the weights on
+/// disk plus llama.cpp's context and compute buffers. An estimate for the
+/// UI, not a guarantee.
+fn ram_estimate(size: u64) -> u64 {
+    size + 600 * 1024 * 1024
+}
+
+#[cfg(test)]
+mod slm_catalog_tests {
+    use super::{ram_estimate, MODELS};
+
+    #[test]
+    fn every_model_is_rated_for_ru_and_en() {
+        for def in MODELS {
+            for lang in ["ru", "en"] {
+                let score = def
+                    .ratings
+                    .iter()
+                    .find(|(l, _)| *l == lang)
+                    .map(|(_, v)| *v)
+                    .unwrap_or(0);
+                assert!((1..=10).contains(&score), "{} missing {}", def.id, lang);
+            }
+        }
+    }
+
+    #[test]
+    fn the_ram_estimate_covers_the_weights_plus_context() {
+        for def in MODELS {
+            assert!(ram_estimate(def.size) > def.size);
+            assert!(ram_estimate(def.size) < def.size + 1024 * 1024 * 1024);
+        }
+    }
+}
 
 fn model(id: &str) -> Option<&'static ModelDef> {
     MODELS.iter().find(|m| m.id == id)
@@ -377,6 +485,9 @@ pub struct LocalLlmModelStatus {
     pub license: String,
     pub params: String,
     pub size_bytes: u64,
+    /// Estimated memory while the model runs (weights + context overhead).
+    pub ram_bytes: u64,
+    pub ratings: Vec<(String, u8)>,
     pub installed: bool,
     pub downloading: bool,
     pub downloaded_bytes: u64,
@@ -897,6 +1008,12 @@ pub fn status(app: &tauri::AppHandle) -> LocalLlmStatus {
                 license: def.license.into(),
                 params: def.params.into(),
                 size_bytes: def.size,
+                ram_bytes: ram_estimate(def.size),
+                ratings: def
+                    .ratings
+                    .iter()
+                    .map(|(lang, score)| ((*lang).to_string(), *score))
+                    .collect(),
                 installed,
                 downloading,
                 downloaded_bytes,

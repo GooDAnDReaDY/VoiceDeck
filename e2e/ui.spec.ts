@@ -100,3 +100,16 @@ test("the silence auto-stop timeout survives a reload and other saves", async ({
     ),
   ).toBeTruthy();
 });
+
+test("SLM models tab shows per-language ratings and the RAM estimate", async ({ page }) => {
+  await installTauriMock(page, "studio");
+  await page.goto(root);
+  await page.getByRole("button", { name: "SLM models" }).click();
+  await expect(page.getByText("T-lite IT 1.0 (8B)")).toBeVisible();
+  await expect(page.getByText("RU 9")).toBeVisible();
+  await expect(page.getByText("EN 6").first()).toBeVisible();
+  await expect(page.getByText(/GB RAM while running/).first()).toBeVisible();
+  // Components no longer hosts the models; the runtime stays there.
+  await page.getByRole("button", { name: "Components" }).click();
+  await expect(page.getByText("T-lite IT 1.0 (8B)")).toHaveCount(0);
+});

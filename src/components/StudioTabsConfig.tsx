@@ -13,7 +13,6 @@ import type {
   Snippet,
 } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
-import { LocalLlmCard } from "./LocalLlmCard";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
@@ -965,7 +964,6 @@ export function ComponentsTab() {
           {t("runtime.sub")}
         </p>
       </div>
-      <LocalLlmCard />
       <div id="runtime-components" className="vd-card p-4 space-y-3 text-xs">
         {packages.map((pkg) => {
           const hint =

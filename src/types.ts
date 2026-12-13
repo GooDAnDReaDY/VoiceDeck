@@ -1,6 +1,14 @@
 export type Surface = "flyout" | "studio";
 export type ThemeMode = "dark" | "light";
-export type StudioTab = "overview" | "history" | "io" | "rules" | "models" | "system" | "components";
+export type StudioTab =
+  | "overview"
+  | "history"
+  | "io"
+  | "rules"
+  | "models"
+  | "slm"
+  | "system"
+  | "components";
 
 export interface MicLevel {
   rms: number;
@@ -286,6 +294,10 @@ export interface LocalLlmModelStatus {
   license: string;
   params: string;
   size_bytes: number;
+  /** Estimated memory while running (weights + context overhead). */
+  ram_bytes: number;
+  /** Cleanup quality per language, 1-10. */
+  ratings: [string, number][];
   installed: boolean;
   downloading: boolean;
   downloaded_bytes: number;
