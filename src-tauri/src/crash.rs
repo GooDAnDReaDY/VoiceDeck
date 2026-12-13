@@ -147,7 +147,13 @@ fn build_body(app: &tauri::AppHandle, message: &str, location: &str) -> String {
     body.push_str("Log tail:\n");
     body.push_str(&log_tail());
     let body = sanitize(&body);
-    body.chars().take(MAX_BODY).collect()
+    take_chars(&body, MAX_BODY)
+}
+
+/// Truncate on a character boundary; `String::truncate` panics inside a
+/// multi-byte character.
+fn take_chars(text: &str, limit: usize) -> String {
+    text.chars().take(limit).collect()
 }
 
 fn write_report(app: &tauri::AppHandle, report: &StoredReport) {
@@ -317,8 +323,7 @@ fn open_url(url: &str) -> Result<(), String> {
 pub fn open_crash_report_issue(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let report = load(&app, &id)?;
     let title = format!("crash in {}", report.version);
-    let mut body = report.body;
-    body.truncate(ISSUE_BODY_LIMIT);
+    let mut body = take_chars(&report.body, ISSUE_BODY_LIMIT);
     body.push_str("\n\n---\nSent from the VoiceDeck crash reporter after a preview.");
     let url = format!(
         "https://github.com/GooDAnDReaDY/VoiceDeck/issues/new?title={}&body={}",
@@ -352,6 +357,13 @@ mod tests {
         let sanitized = sanitize(&format!("payload {marker} used"));
         assert!(sanitized.contains("<redacted>"));
         assert!(!sanitized.contains(marker));
+    }
+
+    #[test]
+    fn truncation_stays_on_a_character_boundary() {
+        let text = "тест ".repeat(10);
+        let clipped = take_chars(&text, 7);
+        assert_eq!(clipped, "тест те");
     }
 
     #[test]
