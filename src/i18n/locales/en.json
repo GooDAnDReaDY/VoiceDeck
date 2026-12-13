@@ -8,6 +8,7 @@
     "config": "Configuration",
     "engine": "Engine",
     "slm": "SLM models",
+    "vocab": "Vocabulary",
     "overview": "Overview & Deck",
     "history": "History",
     "io": "Input & Output",
@@ -410,6 +411,21 @@
     "imported": "Imported {{count}} settings.",
     "imported_restart": "Imported {{count}} settings. Restart VoiceDeck so everything takes effect.",
     "imported_skipped_hook": "Not imported from a file: the post-transcription hook. Set it yourself in Input & Output."
+  },
+  "vocab": {
+    "subtitle": "Terms from your own dictations that the models keep missing.",
+    "refresh": "Refresh",
+    "ai": "AI recommendations",
+    "ai_busy": "Asking the model…",
+    "hint": "Suggestions come from your recent history: repeated names, products, acronyms and technical terms that are not in the dictionary yet. Add the ones that should be recognized consistently.",
+    "empty": "No new terms yet — dictate a bit more and refresh.",
+    "seen": "Seen {{n}} times",
+    "add": "Add",
+    "ignore": "Ignore",
+    "reason_ai": "model pick",
+    "reason_acronym": "acronym",
+    "reason_name": "name",
+    "reason_frequent": "frequent"
   },
   "about": {
     "title": "System & Diagnostics",

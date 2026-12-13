@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
-import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Trash2, Upload, X } from "lucide-react";
+import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { Segmented, Switch } from "./UiControls";
 import { BUILTIN_STYLES } from "../lib/styles";
 import { HintLabel } from "./SettingsPrimitives";
@@ -1819,6 +1819,109 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
       <p className="text-[11.5px] m-0" style={{ color: "var(--vd-muted)" }}>
         {t("about.local_only")}
       </p>
+    </div>
+  );
+}
+
+export function VocabTab({ deck }: { deck: DeckState }) {
+  const { t } = useTranslation();
+  const { writing, saveWriting } = deck;
+  const [items, setItems] = useState<import("../types").VocabSuggestion[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [status, setStatus] = useState("");
+
+  const load = (ai: boolean) => {
+    if (ai) setAiBusy(true);
+    else setBusy(true);
+    setStatus("");
+    invoke<import("../types").VocabSuggestion[]>("suggest_vocabulary", { ai })
+      .then(setItems)
+      .catch((e) => setStatus(String(e)))
+      .finally(() => {
+        if (ai) setAiBusy(false);
+        else setBusy(false);
+      });
+  };
+  useEffect(() => {
+    load(false);
+  }, []);
+
+  const words = writing?.custom_words ?? [];
+  const add = (word: string) => {
+    if (!words.some((w) => w.toLowerCase() === word.toLowerCase())) {
+      saveWriting({ custom_words: [...words, word] });
+    }
+    setItems((prev) => prev?.filter((i) => i.word !== word) ?? null);
+  };
+  const ignore = (word: string) => {
+    invoke("ignore_vocabulary_word", { word }).catch(() => {});
+    setItems((prev) => prev?.filter((i) => i.word !== word) ?? null);
+  };
+  const reasonLabel = (reason: string) =>
+    t(
+      reason === "acronym"
+        ? "vocab.reason_acronym"
+        : reason === "name"
+          ? "vocab.reason_name"
+          : reason === "ai"
+            ? "vocab.reason_ai"
+            : "vocab.reason_frequent",
+    );
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-lg font-bold tracking-tight m-0">{t("nav.vocab")}</h1>
+        <p className="vd-io-subtitle">{t("vocab.subtitle")}</p>
+      </div>
+      <div className="vd-card p-4 space-y-3 text-xs">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="vd-btn" onClick={() => load(false)} disabled={busy}>
+            <RefreshCw size={14} /> {t("vocab.refresh")}
+          </button>
+          <button type="button" className="vd-btn" onClick={() => load(true)} disabled={aiBusy}>
+            <Sparkles size={14} /> {aiBusy ? t("vocab.ai_busy") : t("vocab.ai")}
+          </button>
+        </div>
+        <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+          {t("vocab.hint")}
+        </p>
+        {status && (
+          <p className="text-[10.5px] m-0" style={{ color: "var(--vd-danger)" }}>
+            {status}
+          </p>
+        )}
+        {items && items.length === 0 && (
+          <p className="text-[11px] m-0" style={{ color: "var(--vd-muted)" }}>
+            {t("vocab.empty")}
+          </p>
+        )}
+        <div className="space-y-2">
+          {items?.map((item) => (
+            <div
+              key={item.word}
+              className="flex items-center justify-between gap-2 rounded-lg px-3 py-2"
+              style={{ background: "var(--vd-surface-2)" }}
+            >
+              <div className="min-w-0">
+                <div className="mono text-[12px] font-semibold truncate">{item.word}</div>
+                <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+                  {t("vocab.seen", { n: item.count })} · {reasonLabel(item.reason)}
+                </div>
+              </div>
+              <div className="flex gap-1.5 shrink-0">
+                <button type="button" className="vd-btn" onClick={() => add(item.word)}>
+                  {t("vocab.add")}
+                </button>
+                <button type="button" className="vd-btn" onClick={() => ignore(item.word)}>
+                  {t("vocab.ignore")}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
