@@ -1375,7 +1375,7 @@ pub fn set_theme(app: tauri::AppHandle, theme: String) -> Result<String, String>
 }
 
 /// Interface locales shipped with the app (#137).
-pub(crate) const UI_LANGUAGES: &[&str] = &["en", "ru", "de", "es", "fr", "zh", "ja"];
+pub(crate) const UI_LANGUAGES: &[&str] = &["en", "ru", "de", "es", "fr", "zh", "ja", "ar", "he"];
 
 pub(crate) fn normalize_ui_language(code: &str) -> Option<String> {
     let lower = code.trim().to_ascii_lowercase();
