@@ -18,7 +18,11 @@ use tauri::{Emitter, Manager};
 
 use crate::hash::sha256_file;
 
-const RUNTIME_TAG: &str = "b13047";
+/// The runtime carries a Vulkan-capable llama-server: the same archive
+/// works CPU-only when no GPU driver is present, and offloads every layer
+/// when the compute settings ask for a GPU. The tag bump forces a
+/// reinstall of the older CPU-only archive.
+const RUNTIME_TAG: &str = "b13047-vulkan";
 
 /// Serializes start finalization, stop and removal so a stop cannot land
 /// between the ownership re-check and the published endpoint (audit L10).
@@ -36,9 +40,9 @@ fn runtime_asset() -> Option<RuntimeAsset> {
     #[cfg(windows)]
     {
         Some(RuntimeAsset {
-            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13047/llama-b13047-bin-win-cpu-x64.zip",
-            sha256: "587b1503d51207a9f211cba303e28edb8aaa95b22dff1e48e3a7a940f148db0c",
-            size: 25_634_510,
+            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13047/llama-b13047-bin-win-vulkan-x64.zip",
+            sha256: "c9612fcf6c8ef4f7c641c3c4a1da34e0b96291f1c90bd972e61b312e74eb023d",
+            size: 38_685_366,
             archive: "llama-runtime.zip",
         })
     }
@@ -387,6 +391,18 @@ const MODELS: &[ModelDef] = &[
     },
 ];
 
+/// GPU layers for the built-in llama.cpp server: `-ngl 99` puts every
+/// layer on the GPU, 0 keeps the server on the CPU. "auto" offloads when a
+/// usable GPU driver is present.
+fn server_ngl(backend: Option<&str>, gpu_available: bool) -> i32 {
+    match backend {
+        Some("cpu") => 0,
+        Some("vulkan") | Some("cuda") => 99,
+        _ if gpu_available => 99,
+        _ => 0,
+    }
+}
+
 /// Rough memory a running model needs at a 4k context: the weights on
 /// disk plus llama.cpp's context and compute buffers. An estimate for the
 /// UI, not a guarantee.
@@ -411,6 +427,19 @@ mod slm_catalog_tests {
                 assert!((1..=10).contains(&score), "{} missing {}", def.id, lang);
             }
         }
+    }
+
+    #[test]
+    fn the_ngl_policy_follows_the_compute_settings() {
+        use super::server_ngl;
+        // Explicit choices win.
+        assert_eq!(server_ngl(Some("vulkan"), false), 99);
+        assert_eq!(server_ngl(Some("cuda"), false), 99);
+        assert_eq!(server_ngl(Some("cpu"), true), 0);
+        // Auto offloads only when a GPU driver is present.
+        assert_eq!(server_ngl(Some("auto"), true), 99);
+        assert_eq!(server_ngl(Some("auto"), false), 0);
+        assert_eq!(server_ngl(None, false), 0);
     }
 
     #[test]
@@ -1344,6 +1373,13 @@ fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
         .open(&log_path)
         .map_err(|e| format!("open LLM log: {e}"))?;
     let err = log.try_clone().map_err(|e| format!("clone log: {e}"))?;
+    // GPU offload follows the user's compute settings: vulkan/cuda put
+    // every layer on the GPU, "cpu" keeps the server on the CPU, and auto
+    // offloads when a usable GPU driver is present.
+    let s = crate::settings::load(app);
+    let gpu_available = transcribe_cpp::backend_available(transcribe_cpp::Backend::Vulkan)
+        || transcribe_cpp::backend_available(transcribe_cpp::Backend::Cuda);
+    let ngl = server_ngl(s.compute_backend.as_deref(), gpu_available);
     let mut cmd = Command::new(&server);
     cmd.arg("-m")
         .arg(&model_file)
@@ -1354,7 +1390,7 @@ fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
         .arg("-c")
         .arg("4096")
         .arg("-ngl")
-        .arg("0")
+        .arg(ngl.to_string())
         .arg("--no-webui")
         .current_dir(server.parent().unwrap_or(Path::new(".")))
         .stdin(Stdio::null())
