@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 import { Download, Play, Square, Trash2 } from "lucide-react";
 import type { LocalLlmStatus, MachineInfo } from "../types";
 
+const ratingChip = (lang: string, score: number) => lang.toUpperCase() + " " + score;
+
 export function LocalLlmCard() {
   const { t } = useTranslation();
   const [machine, setMachine] = useState<MachineInfo | null>(null);
@@ -20,10 +22,10 @@ export function LocalLlmCard() {
 
   // The built-in llama.cpp server runs on the CPU (-ngl 0), so a model
   // needs roughly its own size plus working memory to be usable.
-  const ramFits = (sizeBytes: number) => {
+  const ramFits = (ramBytes: number) => {
     const ram = machine?.total_ram_bytes ?? null;
     if (!ram) return null;
-    return ram * 0.7 > sizeBytes * 1.4 + 536870912;
+    return ram * 0.7 > ramBytes * 1.4 + 536870912;
   };
 
   useEffect(() => {
@@ -83,6 +85,9 @@ export function LocalLlmCard() {
           <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
             {t("local_llm.sub")}
           </div>
+          <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+            {t("local_llm.rating_hint")}
+          </div>
         </div>
         <span style={{ color: "var(--vd-muted)" }}>
           {status.runtime_installed
@@ -127,17 +132,34 @@ export function LocalLlmCard() {
             <div key={model.id} className="vd-subcard p-3 space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="font-semibold flex items-center gap-2">
+                  <div className="font-semibold flex items-center gap-2 flex-wrap">
                     {model.name}
                     {active && <span className="vd-subcard px-2 py-0.5 rounded-full text-[10px]">{t("local_llm.active")}</span>}
-                    {ramFits(model.size_bytes) === false && (
+                    {ramFits(model.ram_bytes) === false && (
                       <span className="vd-subcard px-2 py-0.5 rounded-full text-[10px]" style={{ color: "var(--vd-accent-text)" }}>
                         {t("local_llm.heavyRam")}
                       </span>
                     )}
                   </div>
+                  <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                    {[...model.ratings]
+                      .sort((a, b) => b[1] - a[1])
+                      .map(([lang, score]) => (
+                        <span
+                          key={lang}
+                          className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold"
+                          style={{
+                            background: "var(--vd-border)",
+                            color: score >= 8 ? "var(--vd-accent-text)" : "var(--vd-muted)",
+                          }}
+                        >
+                          {ratingChip(lang, score)}
+                        </span>
+                      ))}
+                  </div>
                   <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
-                    {model.params} · {model.license} · {(model.size_bytes / 1073741824).toFixed(1)} GB
+                    {model.params} · {model.license} · {(model.size_bytes / 1073741824).toFixed(1)} GB ·{" "}
+                    {t("local_llm.ram_line", { gb: (model.ram_bytes / 1073741824).toFixed(1) })}
                   </div>
                   <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
                     {model.description}
