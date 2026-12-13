@@ -9,10 +9,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
+use serde_json::{json, Value};
 use tauri::Manager;
 
 pub const DEFAULT_PORT: u16 = 47893;
 const MAX_HEAD: usize = 8 * 1024;
+const MAX_BODY: usize = 64 * 1024;
 
 struct LoopbackHandle {
     stop: Arc<AtomicBool>,
@@ -26,6 +28,8 @@ pub struct LoopbackState {
     pub port: u16,
     pub running: bool,
     pub token: String,
+    pub mcp_enabled: bool,
+    pub mcp_allow_control: bool,
 }
 
 fn setting_enabled(app: &tauri::AppHandle) -> bool {
@@ -50,6 +54,10 @@ pub fn state(app: &tauri::AppHandle) -> LoopbackState {
         port: setting_port(app),
         running: running(),
         token: crate::secrets::loopback_token().unwrap_or_default(),
+        mcp_enabled: crate::settings::load(app).mcp_enabled.unwrap_or(false),
+        mcp_allow_control: crate::settings::load(app)
+            .mcp_allow_control
+            .unwrap_or(false),
     }
 }
 
@@ -185,6 +193,31 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
         let _ = stream.write_all(closed(401, "Unauthorized").as_bytes());
         return;
     }
+    let content_length = header_value(&text, "content-length")
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    if content_length > MAX_BODY {
+        let _ = stream.write_all(closed(413, "Payload Too Large").as_bytes());
+        return;
+    }
+    let mut body = match head.windows(4).position(|w| w == b"\r\n\r\n") {
+        Some(position) => head[position + 4..].to_vec(),
+        None => Vec::new(),
+    };
+    while body.len() < content_length {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                body.extend_from_slice(&buf[..n]);
+                if body.len() > MAX_BODY {
+                    let _ = stream.write_all(closed(413, "Payload Too Large").as_bytes());
+                    return;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+    let body = String::from_utf8_lossy(&body[..content_length.min(body.len())]).to_string();
     let response = match (method.as_str(), path.as_str()) {
         ("GET", "/status") => {
             let (recording, streaming) = app
@@ -221,6 +254,19 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
             crate::hotkey_manager::toggle_from_cli(app);
             closed(202, "Accepted")
         }
+        ("POST", "/mcp") => {
+            let settings = crate::settings::load(app);
+            if !settings.mcp_enabled.unwrap_or(false) {
+                closed(404, "Not Found")
+            } else {
+                let reply = mcp_handle(app, &body, settings.mcp_allow_control.unwrap_or(false));
+                if reply.is_null() {
+                    closed(202, "Accepted")
+                } else {
+                    json_response(&reply.to_string())
+                }
+            }
+        }
         _ if matches!(
             path.as_str(),
             "/status"
@@ -236,6 +282,132 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
         _ => closed(404, "Not Found"),
     };
     let _ = stream.write_all(response.as_bytes());
+}
+
+/// Case-insensitive header lookup in the request head.
+fn header_value(head: &str, name: &str) -> Option<String> {
+    for line in head.split("\r\n").skip(1) {
+        if let Some((key, value)) = line.split_once(':') {
+            if key.trim().eq_ignore_ascii_case(name) {
+                return Some(value.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+fn mcp_error(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+fn mcp_text(id: Value, text: &str, is_error: bool) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "content": [{"type": "text", "text": text}],
+            "isError": is_error,
+        }
+    })
+}
+
+fn mcp_tools() -> Value {
+    let tool = |name: &str, description: &str| {
+        json!({
+            "name": name,
+            "description": description,
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        })
+    };
+    json!([
+        tool(
+            "voicedeck_status",
+            "Return the VoiceDeck version and recording state."
+        ),
+        tool(
+            "voicedeck_last_transcript",
+            "Return the latest transcript text."
+        ),
+        tool("voicedeck_start_dictation", "Start a dictation session."),
+        tool(
+            "voicedeck_stop_dictation",
+            "Stop the active dictation and insert the text."
+        ),
+        tool(
+            "voicedeck_cancel_dictation",
+            "Cancel the active dictation without inserting."
+        ),
+    ])
+}
+
+fn mcp_handle(app: &tauri::AppHandle, body: &str, control: bool) -> Value {
+    let request: Value = match serde_json::from_str(body) {
+        Ok(value) => value,
+        Err(_) => return mcp_error(Value::Null, -32700, "parse error"),
+    };
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let method = request.get("method").and_then(|m| m.as_str()).unwrap_or("");
+    match method {
+        "initialize" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "voicedeck", "version": app.package_info().version.to_string()}
+            }
+        }),
+        "notifications/initialized" => Value::Null,
+        "tools/list" => json!({"jsonrpc": "2.0", "id": id, "result": {"tools": mcp_tools()}}),
+        "tools/call" => {
+            let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+            let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+            log::info!("loopback api: MCP tools/call {name}");
+            match name {
+                "voicedeck_status" => {
+                    let (recording, streaming) = app
+                        .state::<crate::hotkey_manager::HotkeyManager>()
+                        .inner
+                        .lock()
+                        .map(|inner| (inner.recording, inner.streaming))
+                        .unwrap_or((false, false));
+                    mcp_text(
+                        id,
+                        &json!({
+                            "version": app.package_info().version.to_string(),
+                            "recording": recording,
+                            "streaming": streaming,
+                        })
+                        .to_string(),
+                        false,
+                    )
+                }
+                "voicedeck_last_transcript" => {
+                    let text = crate::history::latest_text(app).unwrap_or_default();
+                    mcp_text(id, &text, false)
+                }
+                "voicedeck_start_dictation"
+                | "voicedeck_stop_dictation"
+                | "voicedeck_cancel_dictation" => {
+                    if !control {
+                        return mcp_text(
+                            id,
+                            "dictation control is disabled in VoiceDeck settings",
+                            true,
+                        );
+                    }
+                    match name {
+                        "voicedeck_start_dictation" => crate::hotkey_manager::start_from_cli(app),
+                        "voicedeck_stop_dictation" => crate::hotkey_manager::stop_from_cli(app),
+                        _ => crate::hotkey_manager::cancel_from_cli(app),
+                    }
+                    mcp_text(id, "accepted", false)
+                }
+                _ => mcp_error(id, -32602, "unknown tool"),
+            }
+        }
+        _ => mcp_error(id, -32601, "method not found"),
+    }
 }
 
 #[tauri::command]
@@ -261,6 +433,19 @@ pub fn set_loopback_api(
     } else {
         stop();
     }
+    Ok(state(&app))
+}
+
+#[tauri::command]
+pub fn set_mcp(
+    app: tauri::AppHandle,
+    enabled: bool,
+    allow_control: bool,
+) -> Result<LoopbackState, String> {
+    crate::settings::update(&app, |s| {
+        s.mcp_enabled = Some(enabled);
+        s.mcp_allow_control = Some(allow_control);
+    })?;
     Ok(state(&app))
 }
 
@@ -297,6 +482,33 @@ mod tests {
         assert!(!token_matches("abc", "abd"));
         assert!(!token_matches("", ""));
         assert!(!token_matches("abc", ""));
+    }
+
+    #[test]
+    fn header_lookup_is_case_insensitive() {
+        let head = "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 42\r\n\r\n";
+        assert_eq!(header_value(head, "content-length").as_deref(), Some("42"));
+        assert_eq!(header_value(head, "Content-Type"), None);
+    }
+
+    #[test]
+    fn mcp_tools_are_listed() {
+        let tools = mcp_tools();
+        let names: Vec<&str> = tools
+            .as_array()
+            .expect("tools")
+            .iter()
+            .filter_map(|tool| tool.get("name").and_then(|n| n.as_str()))
+            .collect();
+        assert!(names.contains(&"voicedeck_status"));
+        assert!(names.contains(&"voicedeck_start_dictation"));
+    }
+
+    #[test]
+    fn mcp_errors_use_json_rpc_codes() {
+        let error = mcp_error(Value::Null, -32601, "method not found");
+        assert_eq!(error["error"]["code"], -32601);
+        assert_eq!(error["jsonrpc"], "2.0");
     }
 
     #[test]

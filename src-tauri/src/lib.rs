@@ -1151,6 +1151,7 @@ pub fn run() {
             loopback_api::get_loopback_api_state,
             loopback_api::set_loopback_api,
             loopback_api::rotate_loopback_token,
+            loopback_api::set_mcp,
             history_chat::history_chat_ask,
             crash::list_crash_reports,
             crash::read_crash_report,

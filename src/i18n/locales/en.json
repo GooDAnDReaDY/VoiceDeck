@@ -441,6 +441,9 @@
     "port": "Port",
     "bad_port": "Port must be 1024..65535",
     "copy": "Copy token",
+    "mcp": "MCP endpoint",
+    "mcp_control": "Allow dictation control",
+    "mcp_hint": "Exposes an MCP JSON-RPC endpoint at POST /mcp on the same token. Without the control switch, tools can only read status and the last transcript.",
     "copied": "Token copied",
     "rotate": "Rotate token"
   },
