@@ -334,7 +334,7 @@ mod tests {
         );
         let sanitized = sanitize(&format!("payload {marker} used"));
         assert!(sanitized.contains("<redacted>"));
-        assert!(!sanitized.contains(token));
+        assert!(!sanitized.contains(marker));
     }
 
     #[test]
