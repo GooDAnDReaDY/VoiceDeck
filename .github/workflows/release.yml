@@ -244,22 +244,18 @@ jobs:
       - name: Check the CPU floor
         run: |
           set -euo pipefail
-          # The portable floor must stay: a build that contains AVX-512
-          # instructions crashes on every CPU without them (0.2.4 SIGILL).
-          bin=src-tauri/target/release/voicedeck
-          count="$(objdump -d "$bin" | grep -c '%zmm' || true)"
-          echo "AVX-512 instructions in the release binary: $count"
-          if [ "$count" != "0" ]; then
-            cc="$(find src-tauri/target/release/build -path '*transcribe-cpp-sys*/out/build/compile_commands.json' 2>/dev/null | head -1)"
-            if [ -n "$cc" ]; then
-              echo "C++ ISA flags:"
-              grep -o -- '-march=[a-z0-9-]*' "$cc" | sort | uniq -c || true
-              grep -o -- '-mavx512[a-z0-9]*' "$cc" | sort | uniq -c || true
-            fi
-            echo "release binary contains AVX-512 instructions; keep GGML_NATIVE=OFF" >&2
+          # The C/C++ ASR libraries are the only native code built here; the
+          # Rust side may carry runtime-dispatched SIMD that CPUID guards.
+          libs="$(find src-tauri/target/release/build -path '*transcribe-cpp-sys*/out/lib/*.a' 2>/dev/null)"
+          test -n "$libs"
+          count="$(for lib in $libs; do objdump -d "$lib"; done | grep -c '%zmm' || true)"
+          echo "AVX-512 instructions in the native ASR libraries: $count"
+          cc="$(find src-tauri/target/release/build -path '*transcribe-cpp-sys*/out/build/compile_commands.json' 2>/dev/null | head -1)"
+          if [ -n "$cc" ] && grep -q -- '-march=native' "$cc"; then
+            echo "native C/C++ libraries are tuned to the build host; keep GGML_NATIVE=OFF" >&2
             exit 1
           fi
-          echo "CPU floor ok: no AVX-512 in the release binary"
+          test "$count" = "0"
       - name: Collect packages
         run: |
           set -euo pipefail
