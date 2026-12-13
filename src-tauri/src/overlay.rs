@@ -53,7 +53,7 @@ fn show_centered(app: &tauri::AppHandle) -> Result<(), String> {
     let size = if preview {
         LogicalSize::new(360.0, 64.0)
     } else {
-        LogicalSize::new(120.0, 40.0)
+        LogicalSize::new(142.0, 52.0)
     };
     let _ = win.set_size(size);
     let cursor = app
