@@ -142,6 +142,14 @@ fn fallback(s: &Settings, primary: &Target) -> Option<Target> {
     Some(target(provider, url, model, key))
 }
 
+/// Cap a cleanup generation: polish never needs more than roughly three
+/// times the input length plus a margin. Without a cap a CPU model could
+/// wander for minutes on a short dictation.
+fn max_output_tokens(user: &str) -> u32 {
+    let words = user.split_whitespace().count() as u32;
+    words.saturating_mul(3).saturating_add(256)
+}
+
 fn request(
     target: &Target,
     system: &str,
@@ -155,10 +163,11 @@ fn request(
         ));
     }
     let is_anthropic = target.format == "anthropic";
+    let max_tokens = max_output_tokens(user);
     let body = if is_anthropic {
         serde_json::json!({
             "model": target.model,
-            "max_tokens": 4096,
+            "max_tokens": max_tokens,
             "temperature": temperature,
             "system": system,
             "messages": [{"role": "user", "content": user}]
@@ -166,6 +175,7 @@ fn request(
     } else {
         serde_json::json!({
             "model": target.model,
+            "max_tokens": max_tokens,
             "temperature": temperature,
             "messages": [
                 {"role": "system", "content": system},
@@ -432,5 +442,18 @@ mod tests {
         assert_eq!(reply.text, "fallback-ok");
         assert!(reply.used_fallback);
         assert_eq!(reply.provider, "openai");
+    }
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::max_output_tokens;
+
+    #[test]
+    fn the_cap_scales_with_the_input_and_stays_bounded() {
+        assert_eq!(max_output_tokens(""), 256);
+        let long = "word ".repeat(1000);
+        assert_eq!(max_output_tokens(&long), 3256);
+        assert_eq!(max_output_tokens("привет мир как дела"), 268);
     }
 }

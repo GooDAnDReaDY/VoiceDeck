@@ -955,9 +955,9 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                     <Trash2 size={12} />
                     <span>{t("history.delete")}</span>
                   </button>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2 min-w-0">
                     <select
-                      className="vd-input text-[11px] w-36"
+                      className="vd-input text-[11px] w-36 max-w-full"
                       value={rtModel}
                       onChange={(e) => setRtModel(e.target.value)}
                       title={t("history.retry_model_hint")}

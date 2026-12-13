@@ -289,7 +289,10 @@ pub fn run_forced(text: &str, style: &str, s: &Settings) -> Option<String> {
         return None;
     }
     let reply =
-        crate::llm::complete(&prompt_for(style, s), text, s, Duration::from_secs(45), 0.2).ok()?;
+        // CPU-only SLMs generate ~15-20 tokens/s: a polish of a long
+        // dictation can run for a couple of minutes, so one call gets
+        // three minutes before the timeout.
+        crate::llm::complete(&prompt_for(style, s), text, s, Duration::from_secs(180), 0.2).ok()?;
     if reply.used_fallback {
         log::info!("postprocess: used fallback provider {}", reply.provider);
     }
@@ -344,7 +347,7 @@ pub fn translate(text: &str, target: &str, s: &Settings) -> Option<String> {
     let system = format!(
         "Translate the user text into the language with ISO code '{target}'. Preserve line breaks, paragraphs, lists, Markdown, URLs, code, and names exactly.{src_hint}{style_hint} Return only the translation, no explanations."
     );
-    let reply = crate::llm::complete(&system, text, s, Duration::from_secs(60), 0.1).ok()?;
+    let reply = crate::llm::complete(&system, text, s, Duration::from_secs(180), 0.1).ok()?;
     if reply.used_fallback {
         log::info!("postprocess: used fallback provider {}", reply.provider);
     }
