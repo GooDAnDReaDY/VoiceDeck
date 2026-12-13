@@ -246,7 +246,16 @@ jobs:
           set -euo pipefail
           # The portable floor must stay: a build that contains AVX-512
           # instructions crashes on every CPU without them (0.2.4 SIGILL).
-          if objdump -d src-tauri/target/release/voicedeck | grep -q '%zmm'; then
+          bin=src-tauri/target/release/voicedeck
+          count="$(objdump -d "$bin" | grep -c '%zmm' || true)"
+          echo "AVX-512 instructions in the release binary: $count"
+          if [ "$count" != "0" ]; then
+            cc="$(find src-tauri/target/release/build -path '*transcribe-cpp-sys*/out/build/compile_commands.json' 2>/dev/null | head -1)"
+            if [ -n "$cc" ]; then
+              echo "C++ ISA flags:"
+              grep -o -- '-march=[a-z0-9-]*' "$cc" | sort | uniq -c || true
+              grep -o -- '-mavx512[a-z0-9]*' "$cc" | sort | uniq -c || true
+            fi
             echo "release binary contains AVX-512 instructions; keep GGML_NATIVE=OFF" >&2
             exit 1
           fi
