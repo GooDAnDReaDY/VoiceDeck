@@ -148,6 +148,10 @@ pub struct Settings {
     pub loopback_api_enabled: Option<bool>,
     /// Loopback API port (default 47893).
     pub loopback_api_port: Option<u16>,
+    /// Expose the MCP endpoint on the loopback API (#317).
+    pub mcp_enabled: Option<bool>,
+    /// Allow MCP tools to start/stop dictation, not just read status.
+    pub mcp_allow_control: Option<bool>,
     /// Delay before sending the paste chord, ms (#43).
     pub paste_delay_ms: Option<u32>,
     /// Delay after the paste chord before restoring/submitting, ms (#143).
