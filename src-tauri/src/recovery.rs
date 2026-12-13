@@ -1,10 +1,14 @@
 //! Crash recovery (#276): an active session appends its raw input to a spool
 //! file. A clean stop removes it; a leftover spool is converted into a
 //! History entry at the next start, so a crash never loses a recording.
+//!
+//! The audio callback only converts samples and hands them to a bounded
+//! channel: disk I/O happens on a writer thread, never inside the callback.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -13,6 +17,8 @@ use tauri::{Emitter, Manager};
 
 /// Two hours of raw input is the spool ceiling.
 const MAX_SECONDS: u64 = 2 * 60 * 60;
+/// Backpressure budget: 64 callbacks of a few hundred samples each.
+const QUEUE_DEPTH: usize = 64;
 
 #[derive(Serialize, Deserialize)]
 struct Meta {
@@ -22,15 +28,18 @@ struct Meta {
     started_at: u64,
 }
 
-struct Spool {
-    file: File,
-    pcm: PathBuf,
-    meta: PathBuf,
-    written: u64,
-    cap: u64,
+enum Msg {
+    Samples(Vec<i16>),
+    Discard,
 }
 
-static ACTIVE: Mutex<Option<Spool>> = Mutex::new(None);
+struct Active {
+    tx: SyncSender<Msg>,
+    handle: std::thread::JoinHandle<()>,
+    full_logged: std::sync::atomic::AtomicBool,
+}
+
+static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -45,6 +54,50 @@ fn dir(app: &tauri::AppHandle) -> Option<PathBuf> {
 
 fn spool_cap(rate: u32, channels: u16) -> u64 {
     u64::from(rate) * u64::from(channels.max(1)) * 2 * MAX_SECONDS
+}
+
+fn spawn_writer(
+    mut file: File,
+    pcm: PathBuf,
+    meta: PathBuf,
+    cap: u64,
+) -> (SyncSender<Msg>, std::thread::JoinHandle<()>) {
+    let (tx, rx) = sync_channel::<Msg>(QUEUE_DEPTH);
+    let handle = std::thread::spawn(move || {
+        let mut written = 0u64;
+        let mut capped = false;
+        while let Ok(message) = rx.recv() {
+            match message {
+                Msg::Samples(samples) => {
+                    if capped {
+                        continue;
+                    }
+                    let mut bytes = Vec::with_capacity(samples.len() * 2);
+                    for sample in samples {
+                        bytes.extend_from_slice(&sample.to_le_bytes());
+                    }
+                    if written + bytes.len() as u64 > cap {
+                        capped = true;
+                        log::warn!("recovery: spool reached its {MAX_SECONDS}s ceiling");
+                        continue;
+                    }
+                    if file.write_all(&bytes).is_err() {
+                        log::warn!("recovery: spool write failed; dropping it");
+                        let _ = std::fs::remove_file(&pcm);
+                        let _ = std::fs::remove_file(&meta);
+                        return;
+                    }
+                    written += bytes.len() as u64;
+                }
+                Msg::Discard => {
+                    let _ = std::fs::remove_file(&pcm);
+                    let _ = std::fs::remove_file(&meta);
+                    return;
+                }
+            }
+        }
+    });
+    (tx, handle)
 }
 
 /// Append interleaved input to the active spool. The spool is created on the
@@ -77,42 +130,36 @@ pub fn append(app: &tauri::AppHandle, source: &str, samples: &[f32], rate: u32, 
         })
         .unwrap_or_default();
         let _ = std::fs::write(&meta, meta_bytes);
-        *guard = Some(Spool {
-            file,
-            pcm,
-            meta,
-            written: 0,
-            cap: spool_cap(rate, channels),
+        let (tx, handle) = spawn_writer(file, pcm, meta, spool_cap(rate, channels));
+        *guard = Some(Active {
+            tx,
+            handle,
+            full_logged: std::sync::atomic::AtomicBool::new(false),
         });
+        log::info!("recovery: spool created for {source} at {rate} Hz, {channels} ch");
     }
-    let Some(spool) = guard.as_mut() else {
+    let Some(active) = guard.as_ref() else {
         return;
     };
-    let mut bytes = Vec::with_capacity(samples.len() * 2);
-    for sample in samples {
-        let value = (sample.clamp(-1.0, 1.0) * 32767.0) as i16;
-        bytes.extend_from_slice(&value.to_le_bytes());
+    let values: Vec<i16> = samples
+        .iter()
+        .map(|sample| (sample.clamp(-1.0, 1.0) * 32767.0) as i16)
+        .collect();
+    if active.tx.try_send(Msg::Samples(values)).is_err()
+        && !active
+            .full_logged
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+    {
+        log::warn!("recovery: writer queue is full; dropping samples");
     }
-    if spool.written + bytes.len() as u64 > spool.cap {
-        log::warn!("recovery: spool reached its {MAX_SECONDS}s ceiling");
-        return;
-    }
-    if spool.file.write_all(&bytes).is_err() {
-        log::warn!("recovery: spool write failed; dropping it");
-        if let Some(spool) = guard.take() {
-            let _ = std::fs::remove_file(&spool.pcm);
-            let _ = std::fs::remove_file(&spool.meta);
-        }
-        return;
-    }
-    spool.written += bytes.len() as u64;
 }
 
 /// A clean stop or a cancel discards the spool: nothing to recover.
 pub fn discard() {
-    if let Some(spool) = ACTIVE.lock().ok().and_then(|mut guard| guard.take()) {
-        let _ = std::fs::remove_file(&spool.pcm);
-        let _ = std::fs::remove_file(&spool.meta);
+    if let Some(active) = ACTIVE.lock().ok().and_then(|mut guard| guard.take()) {
+        let _ = active.tx.send(Msg::Discard);
+        drop(active.tx);
+        let _ = active.handle.join();
     }
 }
 
@@ -216,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn too_short_pcm_is_skipped_by_the_size_floor() {
+    fn missing_pcm_is_ignored() {
         assert!(read_interleaved(std::path::Path::new("/nonexistent/none.pcm")).is_none());
     }
 }
