@@ -29,6 +29,7 @@ mod hotkey_manager;
 mod keyboard_hook;
 mod llm;
 mod local_llm;
+mod loopback_api;
 mod media_pause;
 mod models;
 #[cfg(windows)]
@@ -1143,6 +1144,9 @@ pub fn run() {
             vocab::ignore_vocabulary_word,
             punct_rules::get_punctuation_rules,
             punct_rules::open_punctuation_folder,
+            loopback_api::get_loopback_api_state,
+            loopback_api::set_loopback_api,
+            loopback_api::rotate_loopback_token,
             app_commands::get_snippets,
             app_commands::set_snippets,
             app_commands::get_diagnostics,
@@ -1272,6 +1276,7 @@ pub fn run() {
             // Background checks run every three hours; automatic updates are
             // downloaded and verified now, then installed on the next launch.
             crate::update_worker::spawn(app.handle().clone());
+            crate::loopback_api::autostart(app.handle());
             // A previous run killed mid-recording may have left the sink
             // muted; restore it before anything else (audit 0.1.112).
             crate::audio_mute::reconcile_on_startup();

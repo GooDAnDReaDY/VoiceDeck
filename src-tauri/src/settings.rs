@@ -144,6 +144,10 @@ pub struct Settings {
     pub update_channel: Option<String>,
     /// Stable per-install id for staged rollouts; never synced or exported.
     pub install_id: Option<String>,
+    /// Local loopback API for agents and scripts (#298).
+    pub loopback_api_enabled: Option<bool>,
+    /// Loopback API port (default 47893).
+    pub loopback_api_port: Option<u16>,
     /// Delay before sending the paste chord, ms (#43).
     pub paste_delay_ms: Option<u32>,
     /// Delay after the paste chord before restoring/submitting, ms (#143).

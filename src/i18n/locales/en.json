@@ -433,6 +433,16 @@
       "open": "Open folder",
       "reload": "Reload"
     },
+  "loopback": {
+    "title": "Local API",
+    "hint": "A localhost-only HTTP API for agents and scripts. Every request needs the bearer token below; the API never listens on the network.",
+    "enabled": "Enable loopback API",
+    "port": "Port",
+    "bad_port": "Port must be 1024..65535",
+    "copy": "Copy token",
+    "copied": "Token copied",
+    "rotate": "Rotate token"
+  },
   "about": {
     "title": "System & Diagnostics",
     "app_section": "Application",
