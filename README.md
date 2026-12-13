@@ -91,11 +91,14 @@ chmod +x VoiceDeck_<version>_amd64.AppImage
 <details>
 <summary><strong>Dependencies and Wayland notes</strong></summary>
 
-The `.deb` needs WebKitGTK 4.1 and GTK 3:
+The `.deb` needs WebKitGTK 4.1 and GTK 3; the AppImage additionally
+needs the ALSA library, whose package name differs between Ubuntu
+releases (`libasound2t64` on 24.04 and newer, `libasound2` on 22.04):
 
 ```bash
+sudo apt update
 sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 \
-  libayatana-appindicator3-1 libasound2
+  libayatana-appindicator3-1 libasound2t64
 ```
 
 For X11 cursor paste install `xdotool` and `xclip` or `xsel`. For Wayland install `wtype` and `wl-clipboard`; compositors usually reserve global shortcuts, so bind `voicedeck --toggle` to the key press and `voicedeck --record-stop` to the release (or use `voicedeck --toggle`). System audio uses `parec` from `pulseaudio-utils` (PipeWire/PulseAudio).
