@@ -50,6 +50,7 @@ export interface HotkeyConfig {
   search?: string;
   pause?: string;
   edit?: string;
+  undo?: string;
 }
 
 export interface Capabilities {
@@ -138,6 +139,8 @@ export interface OutputPrefs {
 
 export interface WritingPrefs {
   custom_words: string[];
+  profile_first_name: string;
+  profile_email: string;
   remove_fillers: boolean;
   stop_word: string;
   custom_filler_words: string[];
@@ -171,6 +174,7 @@ export interface HistoryEntry {
   favorite?: boolean;
   tags?: string[];
   original_text?: string | null;
+  raw_text?: string | null;
   assistant_action?: string | null;
 }
 

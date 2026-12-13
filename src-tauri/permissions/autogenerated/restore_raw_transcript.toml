@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-restore-raw-transcript"
+description = "Enables the restore_raw_transcript command without any pre-configured scope."
+commands.allow = ["restore_raw_transcript"]
+
+[[permission]]
+identifier = "deny-restore-raw-transcript"
+description = "Denies the restore_raw_transcript command without any pre-configured scope."
+commands.deny = ["restore_raw_transcript"]

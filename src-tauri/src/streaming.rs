@@ -240,6 +240,14 @@ fn finalize_segment(
     };
     let words = settings.custom_words.clone().unwrap_or_default();
     let fillers = settings.custom_filler_words.clone().unwrap_or_default();
+    let date = crate::history::now_rfc3339();
+    let date = date.get(..10).unwrap_or("").to_string();
+    let snippet_vars = crate::snippets::Variables {
+        clipboard: None,
+        date: &date,
+        first_name: settings.profile_first_name.as_deref().unwrap_or(""),
+        email: settings.profile_email.as_deref().unwrap_or(""),
+    };
     let punct_rules = crate::punct_rules::load(app);
     let cleaned = crate::engine_manager::postprocess(
         &text,
@@ -253,6 +261,7 @@ fn finalize_segment(
             trailing_space: false,
             voice_commands: settings.voice_commands.unwrap_or(true),
             snippets: &settings.snippets.clone().unwrap_or_default(),
+            snippet_vars: &snippet_vars,
             punct_rules: &punct_rules,
         },
     );

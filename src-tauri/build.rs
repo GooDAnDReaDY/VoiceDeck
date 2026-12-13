@@ -81,6 +81,8 @@ const APP_COMMANDS: &[&str] = &[
     "history_chat_ask",
     "get_hf_endpoint",
     "set_hf_endpoint",
+    "undo_last_dictation",
+    "restore_raw_transcript",
     "list_crash_reports",
     "read_crash_report",
     "delete_crash_report",

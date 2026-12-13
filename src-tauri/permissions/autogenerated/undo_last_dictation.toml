@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-undo-last-dictation"
+description = "Enables the undo_last_dictation command without any pre-configured scope."
+commands.allow = ["undo_last_dictation"]
+
+[[permission]]
+identifier = "deny-undo-last-dictation"
+description = "Denies the undo_last_dictation command without any pre-configured scope."
+commands.deny = ["undo_last_dictation"]
