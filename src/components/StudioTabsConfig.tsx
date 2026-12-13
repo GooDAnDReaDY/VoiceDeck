@@ -1156,6 +1156,24 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     invoke<HistoryStats>("get_history_stats").then(setStats).catch(() => {});
   }, []);
   const [updateStatus, setUpdateStatus] = useState("");
+  const [loopback, setLoopback] = useState<{
+    enabled: boolean;
+    port: number;
+    running: boolean;
+    token: string;
+  } | null>(null);
+  const [loopbackPort, setLoopbackPort] = useState("47893");
+  const [loopbackStatus, setLoopbackStatus] = useState("");
+  useEffect(() => {
+    invoke<{ enabled: boolean; port: number; running: boolean; token: string }>(
+      "get_loopback_api_state",
+    )
+      .then((state) => {
+        setLoopback(state);
+        setLoopbackPort(String(state.port));
+      })
+      .catch(() => {});
+  }, []);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [pendingUpdate, setPendingUpdate] = useState<any>(null);
   const [pendingAutoUpdate, setPendingAutoUpdate] = useState<string | null>(null);
@@ -1469,6 +1487,89 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
         {backupStatus && (
           <p role="status" className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
             {backupStatus}
+          </p>
+        )}
+      </div>
+
+      <div className="vd-card p-4 space-y-2 text-xs">
+        <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+          {t("loopback.title")}
+        </div>
+        <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+          {t("loopback.hint")}
+        </p>
+        <div className="flex justify-between items-center">
+          <span>{t("loopback.enabled")}</span>
+          <Switch
+            checked={loopback?.enabled ?? false}
+            onToggle={() => {
+              if (!loopback) return;
+              const port = Number(loopbackPort);
+              if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+                setLoopbackStatus(t("loopback.bad_port"));
+                return;
+              }
+              setLoopbackStatus("");
+              invoke<{ enabled: boolean; port: number; running: boolean; token: string }>(
+                "set_loopback_api",
+                { enabled: !loopback.enabled, port },
+              )
+                .then(setLoopback)
+                .catch((e) => setLoopbackStatus(String(e)));
+            }}
+          />
+        </div>
+        <div className="flex justify-between items-center gap-2">
+          <span>{t("loopback.port")}</span>
+          <input
+            className="vd-input w-24 mono"
+            value={loopbackPort}
+            onChange={(e) => setLoopbackPort(e.target.value)}
+            onBlur={() => {
+              const port = Number(loopbackPort);
+              if (!loopback || !Number.isInteger(port) || port < 1024 || port > 65535) return;
+              if (port === loopback.port) return;
+              invoke<{ enabled: boolean; port: number; running: boolean; token: string }>(
+                "set_loopback_api",
+                { enabled: loopback.enabled, port },
+              )
+                .then(setLoopback)
+                .catch((e) => setLoopbackStatus(String(e)));
+            }}
+          />
+        </div>
+        <div className="mono text-[10px] break-all" style={{ color: "var(--vd-muted)" }}>
+          {loopback?.token}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="vd-btn text-[11px]"
+            onClick={() => {
+              if (!loopback?.token) return;
+              navigator.clipboard.writeText(loopback.token).catch(() => {});
+              setLoopbackStatus(t("loopback.copied"));
+            }}
+          >
+            {t("loopback.copy")}
+          </button>
+          <button
+            type="button"
+            className="vd-btn text-[11px]"
+            onClick={() =>
+              invoke<{ enabled: boolean; port: number; running: boolean; token: string }>(
+                "rotate_loopback_token",
+              )
+                .then(setLoopback)
+                .catch((e) => setLoopbackStatus(String(e)))
+            }
+          >
+            {t("loopback.rotate")}
+          </button>
+        </div>
+        {loopbackStatus && (
+          <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+            {loopbackStatus}
           </p>
         )}
       </div>

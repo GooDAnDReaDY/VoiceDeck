@@ -5,6 +5,7 @@ use crate::settings::Settings;
 
 const SERVICE: &str = "com.goodandready.voicedeck";
 const LLM_ACCOUNT: &str = "llm-api-key";
+const LOOPBACK_ACCOUNT: &str = "loopback-api-token";
 
 fn entry_for(account: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(SERVICE, account).map_err(|e| format!("credential entry: {e}"))
@@ -35,6 +36,35 @@ pub fn get_llm_key_for(provider: &str) -> Option<String> {
         .get_password()
         .ok()
         .filter(|k| !k.trim().is_empty())
+}
+
+/// The loopback API token lives in the credential store as well.
+pub fn loopback_token() -> Option<String> {
+    entry_for(LOOPBACK_ACCOUNT)
+        .ok()?
+        .get_password()
+        .ok()
+        .filter(|token| !token.trim().is_empty())
+}
+
+pub fn ensure_loopback_token() -> Result<String, String> {
+    if let Some(token) = loopback_token() {
+        return Ok(token);
+    }
+    let bytes: [u8; 24] = rand::random();
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    entry_for(LOOPBACK_ACCOUNT)?
+        .set_password(&token)
+        .map_err(|e| format!("store loopback token: {e}"))?;
+    Ok(token)
+}
+
+pub fn rotate_loopback_token() -> Result<String, String> {
+    let entry = entry_for(LOOPBACK_ACCOUNT)?;
+    if let Err(e) = entry.delete_credential() {
+        log::warn!("loopback token delete: {e}");
+    }
+    ensure_loopback_token()
 }
 
 /// Pre-#135 single-key account; kept as a migration fallback.
