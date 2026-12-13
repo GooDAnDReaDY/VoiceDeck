@@ -164,7 +164,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
 
   useEffect(() => {
     invoke<{ from: string; to: string }[]>("get_punctuation_rules")
-      .then(setPunctRules)
+      .then((rules) => setPunctRules(Array.isArray(rules) ? rules : []))
       .catch(() => {});
   }, []);
 
@@ -461,7 +461,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                   className="vd-btn text-[11px]"
                   onClick={() =>
                     invoke<{ from: string; to: string }[]>("get_punctuation_rules")
-                      .then(setPunctRules)
+                      .then((rules) => setPunctRules(Array.isArray(rules) ? rules : []))
                       .catch(() => {})
                   }
                 >
@@ -1172,7 +1172,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     invoke<{ id: string; created_at: string; version: string; message: string }[]>(
       "list_crash_reports",
     )
-      .then(setCrashReports)
+      .then((list) => setCrashReports(Array.isArray(list) ? list : []))
       .catch(() => {});
   };
   useEffect(() => {
@@ -1184,6 +1184,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
       "get_loopback_api_state",
     )
       .then((state) => {
+        if (!state) return;
         setLoopback(state);
         setLoopbackPort(String(state.port));
       })

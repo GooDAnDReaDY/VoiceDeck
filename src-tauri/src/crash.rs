@@ -328,8 +328,8 @@ mod tests {
 
     #[test]
     fn long_tokens_are_redacted() {
-        let token = "sk-0123456789abcdef0123456789abcdef0123456789abcdef";
-        let sanitized = sanitize(&format!("key {token} used"));
+        let token = "0123456789abcdef0123456789abcdef0123456789abcdef";
+        let sanitized = sanitize(&format!("value {token} used"));
         assert!(sanitized.contains("<redacted>"));
         assert!(!sanitized.contains(token));
     }
