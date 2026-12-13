@@ -91,11 +91,14 @@ chmod +x VoiceDeck_<версия>_amd64.AppImage
 <details>
 <summary><strong>Зависимости и заметки про Wayland</strong></summary>
 
-Для `.deb` нужны WebKitGTK 4.1 и GTK 3:
+Для `.deb` нужны WebKitGTK 4.1 и GTK 3; для AppImage дополнительно
+нужна библиотека ALSA — имя пакета различается между версиями Ubuntu
+(`libasound2t64` на 24.04 и новее, `libasound2` на 22.04):
 
 ```bash
+sudo apt update
 sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 \
-  libayatana-appindicator3-1 libasound2
+  libayatana-appindicator3-1 libasound2t64
 ```
 
 Для вставки через X11 установите `xdotool` и `xclip` или `xsel`. Для Wayland — `wtype` и `wl-clipboard`; композиторы обычно резервируют глобальные хоткеи, поэтому привяжите `voicedeck --toggle` к нажатию клавиши, а `voicedeck --record-stop` к отпусканию (или используйте `voicedeck --toggle`). Системный звук захватывается через `parec` из `pulseaudio-utils`.
