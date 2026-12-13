@@ -39,6 +39,7 @@ mod paste;
 mod paths;
 mod postprocess;
 mod punct_rules;
+mod recovery;
 mod runtime_packages;
 mod secrets;
 mod settings;
@@ -897,6 +898,7 @@ fn print_cli_help() {
 
 /// Cancel an active session and release paused media before a process exit.
 pub(crate) fn shutdown_cleanup(app: &tauri::AppHandle) {
+    crate::recovery::discard();
     if !crate::hotkey_manager::abort_session(app) {
         let am = app.state::<audio_manager::AudioManager>();
         let _ = audio_manager::cancel_capture(app, &am);
@@ -1277,6 +1279,7 @@ pub fn run() {
             // downloaded and verified now, then installed on the next launch.
             crate::update_worker::spawn(app.handle().clone());
             crate::loopback_api::autostart(app.handle());
+            crate::recovery::recover_on_startup(app.handle());
             // A previous run killed mid-recording may have left the sink
             // muted; restore it before anything else (audit 0.1.112).
             crate::audio_mute::reconcile_on_startup();
