@@ -90,6 +90,8 @@
     "allow-rotate-loopback-token",
     "allow-set-mcp",
     "allow-history-chat-ask",
+    "allow-get-hf-endpoint",
+    "allow-set-hf-endpoint",
     "allow-list-crash-reports",
     "allow-read-crash-report",
     "allow-delete-crash-report",

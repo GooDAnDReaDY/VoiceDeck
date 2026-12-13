@@ -118,6 +118,8 @@ pub struct Settings {
     pub retention_days: Option<u32>,
     /// Custom vocabulary passed to the ASR model.
     pub custom_words: Option<Vec<String>>,
+    /// Hugging Face mirror used for model downloads (#299).
+    pub hf_endpoint: Option<String>,
     /// Suggestion words the user dismissed on the Vocabulary page (#311).
     pub vocab_ignored: Option<Vec<String>>,
     /// Strip filler words ("э", "um"...) from transcripts.
@@ -590,6 +592,38 @@ fn load_unlocked(app: &tauri::AppHandle) -> Settings {
     }
 }
 
+/// Validate a Hugging Face mirror: https, a host, no credentials, query or
+/// fragment. Returns the normalized endpoint (trailing slash trimmed).
+pub fn valid_hf_endpoint(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https"
+        || parsed.host().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// Rewrite a huggingface.co URL to the configured mirror (#299).
+pub fn hf_url(settings: &Settings, url: &str) -> String {
+    let Some(endpoint) = settings.hf_endpoint.as_deref().and_then(valid_hf_endpoint) else {
+        return url.to_string();
+    };
+    const HF: &str = "https://huggingface.co";
+    match url.strip_prefix(HF) {
+        Some(rest) if rest.starts_with('/') => format!("{endpoint}{rest}"),
+        _ => url.to_string(),
+    }
+}
+
 pub fn load(app: &tauri::AppHandle) -> Settings {
     let _guard = SETTINGS_LOCK.lock().ok();
     load_unlocked(app)
@@ -810,5 +844,46 @@ mod salvage_tests {
     #[test]
     fn salvage_returns_none_for_unparseable_json() {
         assert!(salvage_settings("{not json").is_none());
+    }
+}
+
+#[cfg(test)]
+mod hf_tests {
+    use super::*;
+
+    #[test]
+    fn mirror_rewrites_huggingface_urls() {
+        let mut settings = Settings::default();
+        settings.hf_endpoint = Some("https://hf-mirror.example".into());
+        assert_eq!(
+            hf_url(
+                &settings,
+                "https://huggingface.co/org/repo/resolve/main/a.gguf"
+            ),
+            "https://hf-mirror.example/org/repo/resolve/main/a.gguf"
+        );
+        assert_eq!(
+            hf_url(&settings, "https://example.com/model.gguf"),
+            "https://example.com/model.gguf"
+        );
+    }
+
+    #[test]
+    fn no_mirror_keeps_the_url() {
+        let settings = Settings::default();
+        assert_eq!(
+            hf_url(&settings, "https://huggingface.co/org/repo"),
+            "https://huggingface.co/org/repo"
+        );
+    }
+
+    #[test]
+    fn mirror_must_be_https_without_credentials() {
+        assert!(valid_hf_endpoint("https://hf-mirror.example").is_some());
+        assert!(valid_hf_endpoint("https://hf-mirror.example/").is_some());
+        assert!(valid_hf_endpoint("http://hf-mirror.example").is_none());
+        assert!(valid_hf_endpoint("https://user:pass@hf.example").is_none());
+        assert!(valid_hf_endpoint("https://hf.example/?x=1").is_none());
+        assert!(valid_hf_endpoint("   ").is_none());
     }
 }

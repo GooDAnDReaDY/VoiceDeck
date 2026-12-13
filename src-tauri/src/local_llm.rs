@@ -927,7 +927,8 @@ fn download_into(
             .timeout_per_read(Some(Duration::from_secs(120)))
             .build(),
     );
-    let mut req = agent.get(url);
+    let target_url = crate::settings::hf_url(&crate::settings::load(app), url);
+    let mut req = agent.get(&target_url);
     if start > 0 {
         req = req.header("Range", &format!("bytes={start}-"));
     }
