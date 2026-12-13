@@ -210,6 +210,12 @@ jobs:
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
+      # Never tune C/C++ to the runner: ubuntu-22.04 runs on AVX-512 hosts,
+      # and -march=native bakes AVX-512 into ggml, which SIGILLs on older
+      # Intel/AMD CPUs. The floor matches the macOS one (SSE4.2 + AVX + F16C).
+      CMAKE_ARGS: >-
+        -DGGML_NATIVE=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF
+        -DGGML_BMI2=OFF -DGGML_AVX512=OFF
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -235,6 +241,16 @@ jobs:
         run: |
           npx tauri build --bundles deb,appimage \
             --config src-tauri/tauri.public.conf.json
+      - name: Check the CPU floor
+        run: |
+          set -euo pipefail
+          # The portable floor must stay: a build that contains AVX-512
+          # instructions crashes on every CPU without them (0.2.4 SIGILL).
+          if objdump -d src-tauri/target/release/voicedeck | grep -q '%zmm'; then
+            echo "release binary contains AVX-512 instructions; keep GGML_NATIVE=OFF" >&2
+            exit 1
+          fi
+          echo "CPU floor ok: no AVX-512 in the release binary"
       - name: Collect packages
         run: |
           set -euo pipefail
