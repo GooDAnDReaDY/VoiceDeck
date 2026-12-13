@@ -214,11 +214,18 @@ export const fixtures: Record<string, unknown> = {
  */
 export async function installTauriMock(
   page: Page,
-  label: "studio" | "main",
+  label: "studio" | "main" | "overlay",
   overrides: Record<string, unknown> = {},
 ) {
   await page.addInitScript(
     ({ label, fixtures }) => {
+      const callbacks: ((event: { payload: unknown }) => void)[] = [];
+      const listeners = new Map<string, number>();
+      window.addEventListener("vd-test-event", (event) => {
+        const { name, payload } = (event as CustomEvent).detail;
+        const id = listeners.get(name);
+        if (id !== undefined) callbacks[id]({ payload });
+      });
       const calls: { cmd: string; args?: unknown }[] = [];
       (window as unknown as { __VD_CALLS__: unknown }).__VD_CALLS__ = calls;
       (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
@@ -226,11 +233,17 @@ export async function installTauriMock(
           currentWindow: { label },
           currentWebview: { label },
         },
-        transformCallback: () => 1,
+        transformCallback: (fn: typeof callbacks[number]) => callbacks.push(fn) - 1,
         invoke: (cmd: string, args?: unknown) => {
           calls.push({ cmd, args });
-          if (cmd === "plugin:event|listen" || cmd === "plugin:event|unlisten") {
-            return Promise.resolve(() => {});
+          if (cmd === "plugin:event|listen") {
+            const { event, handler } = args as { event: string; handler: number };
+            listeners.set(event, handler);
+            return Promise.resolve(handler);
+          }
+          if (cmd === "plugin:event|unlisten") {
+            listeners.delete((args as { event: string }).event);
+            return Promise.resolve();
           }
           if (cmd in fixtures) {
             return Promise.resolve(structuredClone(fixtures[cmd as string]));
