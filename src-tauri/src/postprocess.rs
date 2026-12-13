@@ -231,10 +231,6 @@ pub fn prompt_for(style: &str, s: &Settings) -> String {
 }
 
 /// Returns the rewritten text, or None when disabled/unavailable/failed.
-/// A "shorten" builtin style: the persistent polish selector exposes the
-/// same intents as the assistant buttons.
-pub const STYLE_SHORT: &str = "short";
-
 /// Whether the polish quick-switch should point the provider at the
 /// built-in SLM server: the provider is unset or still on the untouched
 /// "custom" defaults (an Ollama endpoint nothing listens on).

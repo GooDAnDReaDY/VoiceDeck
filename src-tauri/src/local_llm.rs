@@ -520,7 +520,7 @@ fn ram_estimate(size: u64) -> u64 {
 
 /// The smallest installed curated model, so the polish quick-switch can
 /// work on first enable. None when nothing is installed.
-pub(crate) fn smallest_installed_model(app: &tauri::AppHandle) -> Option<String> {
+pub(crate) fn smallest_installed_model() -> Option<String> {
     let root = root().ok()?;
     let mut installed: Vec<(&ModelDef, u64)> = MODELS
         .iter()

@@ -1255,7 +1255,7 @@ pub fn set_polish_mode(
         if enabled && s.local_llm_model.is_none() {
             // First enable with no model selected: take the smallest
             // installed one so the switch works immediately.
-            if let Some(smallest) = crate::local_llm::smallest_installed_model(&app) {
+            if let Some(smallest) = crate::local_llm::smallest_installed_model() {
                 s.local_llm_model = Some(smallest);
             }
         }
