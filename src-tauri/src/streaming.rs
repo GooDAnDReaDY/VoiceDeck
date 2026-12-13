@@ -240,6 +240,7 @@ fn finalize_segment(
     };
     let words = settings.custom_words.clone().unwrap_or_default();
     let fillers = settings.custom_filler_words.clone().unwrap_or_default();
+    let punct_rules = crate::punct_rules::load(app);
     let cleaned = crate::engine_manager::postprocess(
         &text,
         &crate::engine_manager::CleanupOptions {
@@ -252,6 +253,7 @@ fn finalize_segment(
             trailing_space: false,
             voice_commands: settings.voice_commands.unwrap_or(true),
             snippets: &settings.snippets.clone().unwrap_or_default(),
+            punct_rules: &punct_rules,
         },
     );
     if is_short_hallucination(&cleaned, segment_len) {

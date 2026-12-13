@@ -37,6 +37,7 @@ mod overlay;
 mod paste;
 mod paths;
 mod postprocess;
+mod punct_rules;
 mod runtime_packages;
 mod secrets;
 mod settings;
@@ -1140,6 +1141,8 @@ pub fn run() {
             update_worker::install_release_version,
             vocab::suggest_vocabulary,
             vocab::ignore_vocabulary_word,
+            punct_rules::get_punctuation_rules,
+            punct_rules::open_punctuation_folder,
             app_commands::get_snippets,
             app_commands::set_snippets,
             app_commands::get_diagnostics,
