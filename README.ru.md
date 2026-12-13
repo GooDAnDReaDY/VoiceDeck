@@ -1,5 +1,5 @@
 <div align="center">
-  <img src=".github/assets/banner.jpg" alt="VoiceDeck — локальный voice-to-text для Windows и Linux" width="100%" />
+  <img src=".github/assets/banner.png" alt="VoiceDeck — оффлайн-ввод голосом для Windows и Linux" width="100%" />
 </div>
 
 <div align="center">
@@ -20,6 +20,7 @@
     <strong lang="ru">🇷🇺 Русский</strong> · <a href="README.md" lang="en">🇬🇧 English</a>
   </sub></p>
   <p>
+    <a href="https://voicedeck.dev"><b>Сайт</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest"><b>Скачать</b></a> ·
     <a href="#установка"><b>Быстрый старт</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/issues"><b>Сообщить об ошибке</b></a> ·
@@ -30,7 +31,7 @@
 
 <p align="center">
   <img src=".github/assets/voicedeck-ui-showcase-ru.png" alt="VoiceDeck Studio — тёмная тема Command Deck" width="92%" /><br />
-  <sub>VoiceDeck Studio · flyout трея · остров-оверлей · тёмная тема Command Deck</sub>
+  <sub>VoiceDeck Studio · flyout трея · светлая тема Alabaster Studio · раздел «Модели SLM»</sub>
 </p>
 
 <table align="center">
@@ -43,6 +44,10 @@
 **VoiceDeck — забудьте про ручной набор длинных промптов.** Зажмите клавишу, объясните задачу голосом, отпустите — готовый текст появится в Codex, Claude Code, Cursor, Telegram или любом текстовом редакторе. Бесплатно. Локально. Без подписки. С открытым исходным кодом.
 
 Нажмите или удерживайте глобальную горячую клавишу и говорите — VoiceDeck распознаёт речь на вашем компьютере и вставляет готовый текст в позицию курсора. Можно диктовать в микрофон или расшифровывать системный звук, переводить и редактировать текст локальным ИИ. Аудио и расшифровки не покидают устройство, аккаунтов и телеметрии нет.
+
+<p align="center">
+  <img src=".github/assets/demo-ru.gif" alt="Удерживайте Ctrl+Space и говорите — VoiceDeck печатает текст в курсор" width="80%" />
+</p>
 
 Приложение написано на Rust, Tauri 2, React и TypeScript (transcribe.cpp / ggml). Текущая версия выпущена после нескольких аудитов безопасности, покрывших разграничение прав IPC, проверку SHA-256 и подписанные обновления с защитой от даунгрейда. Основная платформа — Windows; Linux X11 работает в режиме preview, в Wayland требуется привязка клавиш в композиторе, а сборки macOS пока не выпускаются. Установщик Windows не подписан код-подписью, поэтому возможны предупреждения SmartScreen — см. [политику подписания](#подписание-кода).
 
