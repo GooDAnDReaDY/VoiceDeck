@@ -41,6 +41,11 @@ maintained in English and Russian; the public history starts at 0.2.0.
   Falcon3-3B-Instruct and LFM2-8B-A1B (8B total / 1.5B active MoE).
 - SenseVoice Small joins the ASR catalog for Chinese, Japanese and
   Korean dictation.
+- A dedicated SLM models section: the text-polishing models leave
+  Components and show a cleanup-quality rating per language, the
+  download size and an estimated RAM footprint. Four Russian-first
+  models join: T-lite IT 1.0 8B, Saiga Llama 3 8B, Vikhr Gemma 2B and
+  Vikhr Llama 3.2 1B.
 - Transcription speed (RTF) is written to the log.
 
 ### Changed
@@ -129,6 +134,11 @@ maintained in English and Russian; the public history starts at 0.2.0.
   1,5 млрд активных).
 - SenseVoice Small в каталоге ASR для диктовки на китайском, японском
   и корейском.
+- Отдельный раздел «Модели SLM»: модели полировки переезжают из
+  «Компонентов» и показывают оценки качества по языкам, размер загрузки
+  и расчётную память в работе. Добавлены четыре модели с русским в
+  приоритете: T-lite IT 1.0 8B, Saiga Llama 3 8B, Vikhr Gemma 2B и
+  Vikhr Llama 3.2 1B.
 - Скорость распознавания (RTF) пишется в лог.
 
 ### Изменено
