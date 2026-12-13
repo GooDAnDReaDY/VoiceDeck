@@ -365,6 +365,19 @@ pub fn record_recovered(
     )
 }
 
+/// Entries with text, newest first, for the local history chat (#310).
+pub fn recent_entries(app: &tauri::AppHandle, limit: usize) -> Vec<HistoryEntry> {
+    let Ok(path) = index_path(app) else {
+        return Vec::new();
+    };
+    read_entries(&path)
+        .into_iter()
+        .rev()
+        .filter(|entry| !entry.text.trim().is_empty())
+        .take(limit)
+        .collect()
+}
+
 /// Last dictation text (the translation when there is one) for tray actions.
 /// Recent transcript texts, newest first, for local vocabulary suggestions.
 pub fn recent_texts(app: &tauri::AppHandle, limit: usize) -> Vec<String> {

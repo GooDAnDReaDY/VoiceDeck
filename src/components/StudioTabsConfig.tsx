@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
-import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { Segmented, Switch } from "./UiControls";
 import { BUILTIN_STYLES } from "../lib/styles";
 import { HintLabel } from "./SettingsPrimitives";
@@ -2059,6 +2059,137 @@ export function VocabTab({ deck }: { deck: DeckState }) {
             </div>
           ))}
         </div>
+      </div>
+    </div>
+  );
+}
+
+type ChatMessage = {
+  role: "user" | "assistant";
+  text: string;
+  sources?: import("../types").ChatSource[];
+};
+
+export function ChatTab({ deck }: { deck: DeckState }) {
+  const { t } = useTranslation();
+  const { history } = deck;
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [messages, busy]);
+
+  const ask = () => {
+    const question = input.trim();
+    if (!question || busy) return;
+    setInput("");
+    setError("");
+    setMessages((prev) => [...prev, { role: "user", text: question }]);
+    setBusy(true);
+    invoke<{ answer: string; sources: import("../types").ChatSource[] }>(
+      "history_chat_ask",
+      { question },
+    )
+      .then((reply) =>
+        setMessages((prev) => [
+          ...prev,
+          { role: "assistant", text: reply.answer, sources: reply.sources },
+        ]),
+      )
+      .catch((e) => setError(String(e)))
+      .finally(() => setBusy(false));
+  };
+
+  const formatDate = (createdAt: string) => {
+    const date = new Date(createdAt);
+    return Number.isNaN(date.getTime()) ? createdAt : date.toLocaleString();
+  };
+
+  return (
+    <div className="h-full flex flex-col gap-3">
+      <div>
+        <h1 className="text-lg font-bold tracking-tight m-0">{t("chat.title")}</h1>
+        <p className="vd-io-subtitle">{t("chat.subtitle")}</p>
+      </div>
+      <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+        {messages.length === 0 && (
+          <div className="vd-card p-4 text-xs" style={{ color: "var(--vd-muted)" }}>
+            {t("chat.empty", { n: history.length })}
+          </div>
+        )}
+        {messages.map((message, index) => (
+          <div
+            key={index}
+            className={
+              message.role === "user"
+                ? "ml-10 rounded-xl px-3 py-2 text-xs"
+                : "mr-10 rounded-xl px-3 py-2 text-xs"
+            }
+            style={{
+              background:
+                message.role === "user" ? "var(--vd-accent-soft)" : "var(--vd-surface-2)",
+            }}
+          >
+            <div className="text-[10px] uppercase tracking-wider mb-1" style={{ color: "var(--vd-muted)" }}>
+              {message.role === "user" ? t("chat.you") : t("chat.assistant")}
+            </div>
+            <div className="whitespace-pre-wrap leading-relaxed">{message.text}</div>
+            {!!message.sources?.length && (
+              <div className="mt-2 space-y-1">
+                <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+                  {t("chat.sources")}
+                </div>
+                {message.sources.map((source, sourceIndex) => (
+                  <div
+                    key={source.entry_id}
+                    className="rounded-lg px-2 py-1 text-[10.5px]"
+                    style={{ background: "var(--vd-surface)" }}
+                  >
+                    <div className="flex justify-between gap-2" style={{ color: "var(--vd-muted)" }}>
+                      <span>
+                        [{sourceIndex + 1}] {formatDate(source.created_at)}
+                      </span>
+                    </div>
+                    <div className="truncate">{source.snippet}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+        {busy && (
+          <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+            {t("chat.thinking")}
+          </div>
+        )}
+        {error && (
+          <div className="text-[11px]" style={{ color: "var(--vd-danger)" }}>
+            {error}
+          </div>
+        )}
+        <div ref={endRef} />
+      </div>
+      <div className="flex gap-2">
+        <input
+          className="vd-input flex-1"
+          placeholder={t("chat.placeholder")}
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              ask();
+            }
+          }}
+          disabled={busy}
+        />
+        <button type="button" className="vd-btn-cta px-3" onClick={ask} disabled={busy}>
+          <Send size={14} />
+        </button>
       </div>
     </div>
   );
