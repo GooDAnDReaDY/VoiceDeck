@@ -1,0 +1,53 @@
+# STT benchmarks
+
+Reproducible transcription quality and speed measurements. The harness scores
+JSONL results and reports corpus-level word/character error rates (WER/CER)
+plus the real-time factor (RTF).
+
+## Manifest
+
+`benchmarks/manifest.example.jsonl` shows the format:
+
+```json
+{"id": "jfk", "audio": "benchmarks/audio/jfk.wav", "reference": "And so my fellow Americans ask not what your country can do for you ask what you can do for your country", "duration_ms": 11000}
+```
+
+Audio files are not committed (they are large and license-sensitive); keep them
+outside the repository or in a release asset.
+
+## Run a transcriber
+
+```bash
+python3 scripts/stt-bench.py --run --manifest benchmarks/manifest.jsonl \
+  --cmd "your-transcriber --json {audio}" --name "GigaAM v4" \
+  --json benchmarks/results/gigaam-v4.json
+```
+
+The command must print either JSON `{"text": "...", "compute_ms": 1234}` or
+plain text. `compute_ms` is the wall time spent transcribing that file;
+`duration_ms` comes from the manifest. With both, the harness reports RTF.
+
+## Score saved results
+
+```bash
+python3 scripts/stt-bench.py --results benchmarks/results/example.jsonl --name "Whisper base"
+```
+
+## Publishing
+
+Commit the result JSON under `benchmarks/results/` and copy the printed table
+row into the README benchmark table. Keep the model revision, quantization and
+machine in the file name so numbers stay comparable:
+
+```
+benchmarks/results/whisper-base-q5-<cpu>.json
+```
+
+## Self-test
+
+```bash
+python3 scripts/stt-bench.py --self-test
+```
+
+CI runs the self-test; it checks the normalizer, edit distance, corpus-level
+aggregation and RTF arithmetic without any model or audio.
