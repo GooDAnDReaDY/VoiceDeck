@@ -86,6 +86,8 @@ jobs:
           toolchain: "1.99.1"
       - name: Command permission guard
         run: python3 scripts/check-command-permissions.py
+      - name: Core/UI contract
+        run: python3 scripts/check-contract.py
       - name: Tauri Linux dependencies
         run: |
           sudo apt-get update
