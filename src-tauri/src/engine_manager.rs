@@ -593,6 +593,7 @@ pub(crate) fn transcribe_samples(
     command_mode: bool,
     target_window: isize,
     target_exe: &str,
+    edit_selection: Option<&str>,
 ) -> Result<String, String> {
     // One live session at a time uses the worker gate; a History
     // re-transcription holding the exclusive side is waited out here.
@@ -940,7 +941,10 @@ pub(crate) fn transcribe_samples(
             let mut translated_last = false;
             let mut translation_source: Option<String> = None;
             let mut translation_target_id: Option<String> = None;
-            if spoken_style.is_none() && settings.assistant_voice_commands.unwrap_or(true) {
+            if spoken_style.is_none()
+                && edit_selection.is_none()
+                && settings.assistant_voice_commands.unwrap_or(true)
+            {
                 if let Some((action, rest, target)) = crate::assistant::detect_command(&text)
                     .or_else(|| crate::assistant::detect_command(&final_text))
                 {
@@ -987,6 +991,27 @@ pub(crate) fn transcribe_samples(
                                 Err(e) => log::warn!("assistant: voice command failed: {e}"),
                             }
                         }
+                    }
+                }
+            }
+            // Voice editing (#296): the transcript is the instruction and
+            // the selected text is the document. The edited text replaces
+            // the selection; a failure leaves the selection untouched.
+            if let Some(selection) = edit_selection {
+                match crate::postprocess::run_edit(selection, &final_text, &settings) {
+                    Some(res) if !res.trim().is_empty() => {
+                        log::info!("edit: instruction applied to the selection");
+                        final_text = res;
+                        assistant_applied = true;
+                    }
+                    _ => {
+                        let msg = crate::overlay::localized_message(
+                            app,
+                            "Не удалось применить правку",
+                            "Could not apply the edit",
+                        );
+                        crate::overlay::set_state(app, "error", Some(0), Some(&msg));
+                        return Err("edit failed".into());
                     }
                 }
             }
@@ -1666,6 +1691,7 @@ pub(crate) fn transcribe_last_core(
     command_mode: bool,
     target_window: isize,
     target_exe: &str,
+    edit_selection: Option<String>,
 ) -> Result<String, String> {
     let _guard = TranscribeActiveGuard::new();
     let am = app.state::<crate::audio_manager::AudioManager>();
@@ -1684,6 +1710,7 @@ pub(crate) fn transcribe_last_core(
         command_mode,
         target_window,
         target_exe,
+        edit_selection.as_deref(),
     )
 }
 
@@ -1822,7 +1849,7 @@ pub async fn set_model(
 pub async fn transcribe_last(app: tauri::AppHandle) -> Result<String, String> {
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        transcribe_last_core(&app2, false, false, false, 0, "")
+        transcribe_last_core(&app2, false, false, false, 0, "", None)
     })
     .await
     .map_err(|e| format!("join: {e}"))?

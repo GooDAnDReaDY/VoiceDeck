@@ -35,6 +35,7 @@ export interface HotkeyConfig {
   command?: string;
   search?: string;
   pause?: string;
+  edit?: string;
 }
 
 export interface Capabilities {

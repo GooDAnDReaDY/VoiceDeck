@@ -166,6 +166,8 @@
     "copy_only": "Only copy to clipboard",
     "hint_copy_only": "Every dictation goes to the clipboard and is not inserted at the cursor. Live streaming falls back to phrase mode while enabled.",
     "hint_record_translate": "Dictate and paste the translated text once without changing the regular translation mode.",
+    "edit_selection": "Edit selection by voice",
+    "hint_edit_selection": "Select text, press the shortcut, say what to change. The edited text replaces the selection; repeat to refine it.",
     "paste_last": "Re-paste last",
     "hint_paste_last": "Inserts the latest transcript again when the first insertion failed.",
     "hint_translate_pair": "The source is detected automatically when set to Auto; every transcript is translated into the target language.",
