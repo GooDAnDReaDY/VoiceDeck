@@ -86,6 +86,7 @@
     "remove_runtime_package",
     "restart_engine",
     "restore_history_text",
+    "restore_raw_transcript",
     "retranscribe_history",
     "rotate_loopback_token",
     "search_history",
@@ -125,6 +126,7 @@
     "transcribe_file_bytes",
     "transcribe_last",
     "translation_hide",
+    "undo_last_dictation",
     "use_model"
   ],
   "events": [

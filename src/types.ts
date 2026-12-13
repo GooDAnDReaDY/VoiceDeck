@@ -50,6 +50,7 @@ export interface HotkeyConfig {
   search?: string;
   pause?: string;
   edit?: string;
+  undo?: string;
 }
 
 export interface Capabilities {
@@ -173,6 +174,7 @@ export interface HistoryEntry {
   favorite?: boolean;
   tags?: string[];
   original_text?: string | null;
+  raw_text?: string | null;
   assistant_action?: string | null;
 }
 

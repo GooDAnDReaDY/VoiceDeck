@@ -38,7 +38,7 @@ export function InputOutputTab({
 }) {
   const { t, hotkey, saveHotkey, mics, audio, saveAudio, output, saveOutput, writing, saveWriting } = deck;
   const [capturing, setCapturing] = useState<
-    null | "transcribe" | "postprocess" | "paste_last" | "translate" | "command" | "search" | "edit"
+    null | "transcribe" | "postprocess" | "paste_last" | "translate" | "command" | "search" | "edit" | "undo"
   >(null);
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
   const [detectorBusy, setDetectorBusy] = useState(false);
@@ -151,6 +151,8 @@ export function InputOutputTab({
         saveHotkey({ ...hotkey, search: combo });
       } else if (target === "edit") {
         saveHotkey({ ...hotkey, edit: combo });
+      } else if (target === "undo") {
+        saveHotkey({ ...hotkey, undo: combo });
       } else {
         saveHotkey({ ...hotkey, transcribe: combo });
       }
@@ -268,6 +270,21 @@ export function InputOutputTab({
               }
             >
               {capturing === "edit" ? t("general.press_keys") : hotkey?.edit || "—"}
+            </button>
+          </SettingRow>
+
+          <SettingRow label={t("general.undo_last")} hint={t("general.hint_undo_last")}>
+            <button
+              type="button"
+              onClick={() => setCapturing("undo")}
+              className="vd-btn mono font-semibold min-w-[118px] justify-center"
+              style={
+                capturing === "undo"
+                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
+                  : undefined
+              }
+            >
+              {capturing === "undo" ? t("general.press_keys") : hotkey?.undo || "—"}
             </button>
           </SettingRow>
 
