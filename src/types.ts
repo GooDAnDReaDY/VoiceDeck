@@ -139,6 +139,8 @@ export interface OutputPrefs {
 
 export interface WritingPrefs {
   custom_words: string[];
+  profile_first_name: string;
+  profile_email: string;
   remove_fillers: boolean;
   stop_word: string;
   custom_filler_words: string[];

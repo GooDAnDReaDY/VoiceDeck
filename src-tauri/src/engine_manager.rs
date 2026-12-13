@@ -1015,9 +1015,16 @@ pub(crate) fn transcribe_samples(
                     }
                 }
             }
-            // Optional LLM polish before the local cleanup rules.
+            // Optional LLM polish before the local cleanup rules. Short
+            // transcripts gain little from a model round trip; the skip is
+            // logged with its reason (#323).
             if !assistant_applied {
-                if let Some(polished) = crate::postprocess::run(&final_text, &settings) {
+                if !polish_worth_it(&final_text) {
+                    log::info!(
+                        "cleanup: LLM polish skipped for a {}-word transcript",
+                        final_text.split_whitespace().count()
+                    );
+                } else if let Some(polished) = crate::postprocess::run(&final_text, &settings) {
                     final_text = polished;
                 }
             }
@@ -1050,6 +1057,23 @@ pub(crate) fn transcribe_samples(
             } else {
                 let words = settings.custom_words.clone().unwrap_or_default();
                 let fillers = settings.custom_filler_words.clone().unwrap_or_default();
+                let snippets = settings.snippets.clone().unwrap_or_default();
+                let needs_clipboard = snippets
+                    .iter()
+                    .any(|snippet| snippet.replacement.contains("{{clipboard}}"));
+                let clipboard = if needs_clipboard {
+                    crate::paste::current_clipboard_text()
+                } else {
+                    None
+                };
+                let date = crate::history::now_rfc3339();
+                let date = date.get(..10).unwrap_or("").to_string();
+                let snippet_vars = crate::snippets::Variables {
+                    clipboard: clipboard.as_deref(),
+                    date: &date,
+                    first_name: settings.profile_first_name.as_deref().unwrap_or(""),
+                    email: settings.profile_email.as_deref().unwrap_or(""),
+                };
                 postprocess(
                     &final_text,
                     &CleanupOptions {
@@ -1061,7 +1085,8 @@ pub(crate) fn transcribe_samples(
                         remove_fillers: settings.remove_fillers.unwrap_or(true),
                         trailing_space: settings.trailing_space.unwrap_or(false),
                         voice_commands: settings.voice_commands.unwrap_or(true),
-                        snippets: &settings.snippets.clone().unwrap_or_default(),
+                        snippets: &snippets,
+                        snippet_vars: &snippet_vars,
                         punct_rules: &punct_rules,
                     },
                 )
@@ -1907,6 +1932,14 @@ pub fn engine_state(mgr: tauri::State<'_, EngineManager>) -> serde_json::Value {
 /// Default normalized edit-distance threshold for vocabulary correction (#138).
 pub(crate) const DEFAULT_WORD_CORRECTION_THRESHOLD: f32 = 0.18;
 
+/// A transcript shorter than this many words is not worth an LLM round trip
+/// (#323).
+const MIN_POLISH_WORDS: usize = 3;
+
+fn polish_worth_it(text: &str) -> bool {
+    text.split_whitespace().count() >= MIN_POLISH_WORDS
+}
+
 pub(crate) struct CleanupOptions<'a> {
     pub custom_words: &'a [String],
     pub custom_filler_words: &'a [String],
@@ -1915,13 +1948,14 @@ pub(crate) struct CleanupOptions<'a> {
     pub trailing_space: bool,
     pub voice_commands: bool,
     pub snippets: &'a [crate::snippets::Snippet],
+    pub snippet_vars: &'a crate::snippets::Variables<'a>,
     pub punct_rules: &'a [crate::punct_rules::PunctRule],
 }
 
 /// Optional output cleanup: vocabulary correction, filler removal, trailing space.
 pub(crate) fn postprocess(text: &str, opts: &CleanupOptions<'_>) -> String {
     let corrected = apply_vocabulary(text, opts.custom_words, opts.word_correction_threshold);
-    let snipped = crate::snippets::apply(&corrected, opts.snippets);
+    let snipped = crate::snippets::apply_with(&corrected, opts.snippets, opts.snippet_vars);
     let commanded = if opts.voice_commands {
         apply_voice_commands_with(&snipped, opts.punct_rules)
     } else {
@@ -2874,6 +2908,7 @@ mod cleanup_tests {
                 trailing_space: false,
                 voice_commands: false,
                 snippets: &[],
+                snippet_vars: &crate::snippets::Variables::default(),
                 punct_rules: &[],
             },
         )
@@ -2905,6 +2940,7 @@ mod cleanup_tests {
                 trailing_space: false,
                 voice_commands: false,
                 snippets: &[],
+                snippet_vars: &crate::snippets::Variables::default(),
                 punct_rules: &[],
             },
         );
@@ -3016,5 +3052,19 @@ mod unload_tests {
             Duration::from_secs(3_600),
             300
         ));
+    }
+}
+
+#[cfg(test)]
+mod polish_floor_tests {
+    use super::polish_worth_it;
+
+    #[test]
+    fn short_transcripts_skip_the_model() {
+        assert!(!polish_worth_it("привет"));
+        assert!(!polish_worth_it("привет мир"));
+        assert!(polish_worth_it("привет мир как"));
+        assert!(polish_worth_it("hello world again"));
+        assert!(!polish_worth_it("   "));
     }
 }

@@ -339,14 +339,15 @@ mod imp {
     /// snapshot the text and non-text formats, send Ctrl+C, wait for the
     /// target to publish the selection, then restore the previous content.
     pub fn copy_selection() -> Result<String, String> {
-        let (previous_text, keep) = unsafe {
+        let (previous_text, keep, sequence) = unsafe {
             if OpenClipboard(None).is_err() {
                 return Err("clipboard is busy".into());
             }
             let text = clipboard_get_text();
             let keep = snapshot_open_formats();
+            let sequence = GetClipboardSequenceNumber();
             let _ = CloseClipboard();
-            (text, keep)
+            (text, keep, sequence)
         };
         if !send_ctrl_c() {
             return Err("could not send Ctrl+C".into());
@@ -354,11 +355,12 @@ mod imp {
         let mut found = None;
         for _ in 0..40 {
             std::thread::sleep(Duration::from_millis(25));
-            if let Some(text) = clipboard_get_text() {
-                if Some(&text) != previous_text.as_ref() {
-                    found = Some(text);
-                    break;
-                }
+            // A sequence-number change detects the copy even when the
+            // selected text is identical to the previous clipboard.
+            let changed = unsafe { GetClipboardSequenceNumber() } != sequence;
+            if changed {
+                found = clipboard_get_text().filter(|text| !text.trim().is_empty());
+                break;
             }
         }
         unsafe {
@@ -377,6 +379,10 @@ mod imp {
         found
             .filter(|t| !t.trim().is_empty())
             .ok_or_else(|| "no text selected".into())
+    }
+
+    pub fn current_clipboard_text() -> Option<String> {
+        clipboard_get_text()
     }
 
     pub fn copy_text(text: &str) -> Result<(), String> {
@@ -1476,6 +1482,10 @@ mod linux_imp {
         send_keys("ctrl+z")
     }
 
+    pub fn current_clipboard_text() -> Option<String> {
+        get_clipboard()
+    }
+
     pub fn copy_text(text: &str) -> Result<(), String> {
         set_clipboard(text)
     }
@@ -1624,6 +1634,22 @@ fn send_undo() -> Result<(), String> {
 #[cfg(all(not(windows), not(target_os = "linux")))]
 fn send_undo() -> Result<(), String> {
     Err("undo is not implemented on this platform".into())
+}
+
+/// Current clipboard text, used by snippet variables (#321).
+#[cfg(windows)]
+pub fn current_clipboard_text() -> Option<String> {
+    imp::current_clipboard_text()
+}
+
+#[cfg(target_os = "linux")]
+pub fn current_clipboard_text() -> Option<String> {
+    linux_imp::current_clipboard_text()
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+pub fn current_clipboard_text() -> Option<String> {
+    None
 }
 
 /// Copy the current selection and restore the clipboard afterwards.
