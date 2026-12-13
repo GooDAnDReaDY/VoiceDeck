@@ -1803,6 +1803,8 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
               <option value="fr">Français</option>
               <option value="zh">中文</option>
               <option value="ja">日本語</option>
+              <option value="ar">العربية</option>
+              <option value="he">עברית</option>
             </select>
           </div>
 

@@ -9,8 +9,10 @@ import es from "./locales/es.json";
 import fr from "./locales/fr.json";
 import zh from "./locales/zh.json";
 import ja from "./locales/ja.json";
+import ar from "./locales/ar.json";
+import he from "./locales/he.json";
 
-export const UI_LANGUAGES = ["en", "ru", "de", "es", "fr", "zh", "ja"] as const;
+export const UI_LANGUAGES = ["en", "ru", "de", "es", "fr", "zh", "ja", "ar", "he"] as const;
 export type UiLanguage = (typeof UI_LANGUAGES)[number];
 
 /** Map "de-DE", "zh_CN" etc. to a shipped locale; null when unsupported. */
@@ -35,6 +37,8 @@ i18n.use(initReactI18next).init({
     fr: { translation: fr },
     zh: { translation: zh },
     ja: { translation: ja },
+    ar: { translation: ar },
+    he: { translation: he },
   },
   lng: stored,
   fallbackLng: "en",
@@ -43,9 +47,12 @@ i18n.use(initReactI18next).init({
 
 i18n.on("languageChanged", (lng) => localStorage.setItem("voicedeck.lang", lng));
 
+const RTL_LANGUAGES = ["ar", "he"];
+
 function applyDocumentLanguage(lng: string) {
   const normalized = normalizeLanguage(lng) ?? "en";
   document.documentElement.lang = normalized;
+  document.documentElement.dir = RTL_LANGUAGES.includes(normalized) ? "rtl" : "ltr";
   localStorage.setItem("voicedeck.lang", normalized);
 }
 
