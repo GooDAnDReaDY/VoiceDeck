@@ -1122,6 +1122,14 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [pendingUpdate, setPendingUpdate] = useState<any>(null);
   const [pendingAutoUpdate, setPendingAutoUpdate] = useState<string | null>(null);
+  const [updateChannel, setUpdateChannel] = useState("stable");
+  const [releases, setReleases] = useState<
+    { tag: string; name: string; published_at: string; prerelease: boolean }[] | null
+  >(null);
+  const [rollbackStatus, setRollbackStatus] = useState("");
+  useEffect(() => {
+    invoke<string>("get_update_channel").then(setUpdateChannel).catch(() => {});
+  }, []);
   const [installing, setInstalling] = useState(false);
 
   useEffect(() => {
@@ -1466,6 +1474,74 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             {pendingAutoUpdate && (
               <div className="text-[10px] leading-snug" style={{ color: "var(--vd-accent-text)" }}>
                 {t("about.update_ready", { version: pendingAutoUpdate })}
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-between items-center">
+            <HintLabel text={t("about.update_channel")} hint={t("about.hint_update_channel")} />
+            <select
+              className="vd-input w-32"
+              value={updateChannel}
+              onChange={(e) => {
+                const next = e.target.value;
+                const prev = updateChannel;
+                setUpdateChannel(next);
+                invoke("set_update_channel", { channel: next }).catch(() => setUpdateChannel(prev));
+              }}
+            >
+              <option value="stable">{t("about.channel_stable")}</option>
+              <option value="beta">{t("about.channel_beta")}</option>
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex justify-between items-center">
+              <HintLabel text={t("about.rollback")} hint={t("about.hint_rollback")} />
+              <button
+                type="button"
+                className="vd-btn"
+                onClick={() => {
+                  setRollbackStatus("");
+                  invoke<{ tag: string; name: string; published_at: string; prerelease: boolean }[]>(
+                    "list_update_releases",
+                  )
+                    .then(setReleases)
+                    .catch((e) => setRollbackStatus(String(e)));
+                }}
+              >
+                {t("about.rollback_show")}
+              </button>
+            </div>
+            {releases?.map((r) => (
+              <div key={r.tag} className="flex justify-between items-center gap-2 text-[10.5px]">
+                <span className="mono">
+                  {r.tag}
+                  {r.prerelease ? " · beta" : ""}
+                </span>
+                <button
+                  type="button"
+                  className="vd-btn"
+                  onClick={() => {
+                    if (!window.confirm(t("about.rollback_confirm", { version: r.tag }))) return;
+                    setRollbackStatus(t("about.rollback_installing", { version: r.tag }));
+                    invoke("install_release_version", { tag: r.tag }).catch((e) =>
+                      setRollbackStatus(String(e)),
+                    );
+                  }}
+                >
+                  {t("about.rollback_install")}
+                </button>
+              </div>
+            ))}
+            {releases && releases.length === 0 && (
+              <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+                {t("about.rollback_empty")}
+              </div>
+            )}
+            {rollbackStatus && (
+              <div className="text-[10px] leading-snug" style={{ color: "var(--vd-muted)" }}>
+                {rollbackStatus}
               </div>
             )}
           </div>

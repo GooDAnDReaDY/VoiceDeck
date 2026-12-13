@@ -416,6 +416,16 @@ jobs:
           set -euo pipefail
           gh release upload "$TAG" publish/latest.json publish/SHA256SUMS \
             publish/voicedeck.spdx.json publish/winget-manifests.zip --clobber
+      - name: Publish beta channel manifest
+        if: contains(env.VERSION, '-')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view beta >/dev/null 2>&1; then
+            gh release create beta --prerelease --title "VoiceDeck beta channel" --notes "Rolling update manifest for the beta channel. Stable clients never see this release."
+          fi
+          gh release upload beta publish/latest.json#beta.json --clobber
       - name: Verify the published files against the checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
