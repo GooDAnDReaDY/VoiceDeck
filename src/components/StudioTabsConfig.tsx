@@ -164,7 +164,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
 
   useEffect(() => {
     invoke<{ from: string; to: string }[]>("get_punctuation_rules")
-      .then(setPunctRules)
+      .then((rules) => setPunctRules(Array.isArray(rules) ? rules : []))
       .catch(() => {});
   }, []);
 
@@ -461,7 +461,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                   className="vd-btn text-[11px]"
                   onClick={() =>
                     invoke<{ from: string; to: string }[]>("get_punctuation_rules")
-                      .then(setPunctRules)
+                      .then((rules) => setPunctRules(Array.isArray(rules) ? rules : []))
                       .catch(() => {})
                   }
                 >
@@ -1164,11 +1164,27 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
   } | null>(null);
   const [loopbackPort, setLoopbackPort] = useState("47893");
   const [loopbackStatus, setLoopbackStatus] = useState("");
+  const [crashReports, setCrashReports] = useState<
+    { id: string; created_at: string; version: string; message: string }[]
+  >([]);
+  const [crashPreview, setCrashPreview] = useState<{ id: string; body: string } | null>(null);
+  const refreshCrashReports = () => {
+    invoke<{ id: string; created_at: string; version: string; message: string }[]>(
+      "list_crash_reports",
+    )
+      .then((list) => setCrashReports(Array.isArray(list) ? list : []))
+      .catch(() => {});
+  };
+  useEffect(() => {
+    refreshCrashReports();
+  }, []);
+
   useEffect(() => {
     invoke<{ enabled: boolean; port: number; running: boolean; token: string }>(
       "get_loopback_api_state",
     )
       .then((state) => {
+        if (!state) return;
         setLoopback(state);
         setLoopbackPort(String(state.port));
       })
@@ -1571,6 +1587,94 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
           <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
             {loopbackStatus}
           </p>
+        )}
+      </div>
+
+      <div className="vd-card p-4 space-y-2 text-xs">
+        <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+          {t("crash.title")}
+        </div>
+        <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+          {t("crash.hint")}
+        </p>
+        {crashReports.length === 0 && (
+          <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+            {t("crash.empty")}
+          </p>
+        )}
+        <div className="space-y-2">
+          {crashReports.map((report) => (
+            <div
+              key={report.id}
+              className="rounded-lg px-3 py-2 space-y-1"
+              style={{ background: "var(--vd-surface-2)" }}
+            >
+              <div className="flex justify-between gap-2">
+                <span className="mono text-[10px]">{report.created_at}</span>
+                <span className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+                  {report.version}
+                </span>
+              </div>
+              <div className="text-[11px] break-words">{report.message}</div>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  className="vd-btn text-[11px]"
+                  onClick={() =>
+                    invoke<{ id: string; body: string }>("read_crash_report", { id: report.id })
+                      .then(setCrashPreview)
+                      .catch(() => {})
+                  }
+                >
+                  {t("crash.preview")}
+                </button>
+                <button
+                  type="button"
+                  className="vd-btn text-[11px]"
+                  onClick={() => invoke("open_crash_report_issue", { id: report.id }).catch(() => {})}
+                >
+                  {t("crash.issue")}
+                </button>
+                <button
+                  type="button"
+                  className="vd-btn text-[11px]"
+                  onClick={() =>
+                    invoke("delete_crash_report", { id: report.id })
+                      .then(refreshCrashReports)
+                      .catch(() => {})
+                  }
+                >
+                  {t("crash.delete")}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+        {crashPreview && (
+          <div className="space-y-1">
+            <pre
+              className="text-[10px] leading-snug whitespace-pre-wrap max-h-64 overflow-y-auto rounded-lg p-2"
+              style={{ background: "var(--vd-surface-2)" }}
+            >
+              {crashPreview.body}
+            </pre>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="vd-btn text-[11px]"
+                onClick={() => navigator.clipboard.writeText(crashPreview.body).catch(() => {})}
+              >
+                {t("crash.copy")}
+              </button>
+              <button
+                type="button"
+                className="vd-btn text-[11px]"
+                onClick={() => setCrashPreview(null)}
+              >
+                {t("crash.close")}
+              </button>
+            </div>
+          </div>
         )}
       </div>
 
