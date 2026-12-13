@@ -457,6 +457,16 @@
     "sources": "Sources",
     "thinking": "Searching the history…"
   },
+  "crash": {
+    "title": "Crash & feedback",
+    "hint": "A crash writes a sanitized report here: home paths, e-mails and long tokens are removed. Nothing is sent automatically — preview it, copy it, or open a prefilled GitHub issue.",
+    "empty": "No crash reports.",
+    "preview": "Preview",
+    "issue": "Open issue",
+    "delete": "Delete",
+    "copy": "Copy report",
+    "close": "Close"
+  },
   "about": {
     "title": "System & Diagnostics",
     "app_section": "Application",
