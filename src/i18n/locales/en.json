@@ -427,6 +427,12 @@
     "reason_name": "name",
     "reason_frequent": "frequent"
   },
+    "punct": {
+      "title": "Punctuation rules",
+      "hint": "{{n}} custom rule(s) loaded from the punctuation folder. Edit the JSON files and they apply on the next dictation.",
+      "open": "Open folder",
+      "reload": "Reload"
+    },
   "about": {
     "title": "System & Diagnostics",
     "app_section": "Application",

@@ -72,6 +72,8 @@ const APP_COMMANDS: &[&str] = &[
     "install_release_version",
     "suggest_vocabulary",
     "ignore_vocabulary_word",
+    "get_punctuation_rules",
+    "open_punctuation_folder",
     "get_snippets",
     "set_snippets",
     "get_diagnostics",

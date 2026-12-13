@@ -83,6 +83,8 @@
     "allow-install-release-version",
     "allow-suggest-vocabulary",
     "allow-ignore-vocabulary-word",
+    "allow-get-punctuation-rules",
+    "allow-open-punctuation-folder",
     "allow-get-snippets",
     "allow-set-snippets",
     "allow-get-diagnostics",

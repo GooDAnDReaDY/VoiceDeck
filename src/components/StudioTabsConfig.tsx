@@ -30,6 +30,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
     String(writing?.word_correction_threshold ?? 0.18),
   );
   const [suggestions, setSuggestions] = useState<{ word: string; count: number }[]>([]);
+  const [punctRules, setPunctRules] = useState<{ from: string; to: string }[]>([]);
   useEffect(() => {
     setThresholdInput(String(writing?.word_correction_threshold ?? 0.18));
   }, [writing?.word_correction_threshold]);
@@ -160,6 +161,12 @@ export function RulesTab({ deck }: { deck: DeckState }) {
       style: postprocess?.style === id ? "clean" : postprocess?.style ?? "clean",
     });
   };
+
+  useEffect(() => {
+    invoke<{ from: string; to: string }[]>("get_punctuation_rules")
+      .then(setPunctRules)
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     invoke<{ word: string; count: number }[]>("get_vocabulary_suggestions", { limit: 10 })
@@ -432,6 +439,36 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                   {dictStatus}
                 </span>
               )}
+            </div>
+            <div className="pt-2 border-t space-y-1.5" style={{ borderColor: "var(--vd-border)" }}>
+              <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                {t("punct.title")}
+              </div>
+              <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+                {t("punct.hint", { n: punctRules.length })}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="vd-btn text-[11px]"
+                  onClick={() => invoke("open_punctuation_folder").catch(() => {})}
+                >
+                  <FolderOpen size={12} />
+                  <span>{t("punct.open")}</span>
+                </button>
+                <button
+                  type="button"
+                  className="vd-btn text-[11px]"
+                  onClick={() =>
+                    invoke<{ from: string; to: string }[]>("get_punctuation_rules")
+                      .then(setPunctRules)
+                      .catch(() => {})
+                  }
+                >
+                  <RefreshCw size={12} />
+                  <span>{t("punct.reload")}</span>
+                </button>
+              </div>
             </div>
             {suggestions.length > 0 && (
               <div className="pt-2 border-t space-y-1.5" style={{ borderColor: "var(--vd-border)" }}>

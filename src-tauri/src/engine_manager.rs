@@ -1040,6 +1040,7 @@ pub(crate) fn transcribe_samples(
                     .unwrap_or_else(|| path.clone())
             };
             // Optional cleanup before the text leaves the app.
+            let punct_rules = crate::punct_rules::load(app);
             let out_text = if assistant_applied {
                 let mut t = final_text.trim().to_string();
                 if settings.trailing_space.unwrap_or(false) && !t.is_empty() && !t.ends_with(' ') {
@@ -1061,6 +1062,7 @@ pub(crate) fn transcribe_samples(
                         trailing_space: settings.trailing_space.unwrap_or(false),
                         voice_commands: settings.voice_commands.unwrap_or(true),
                         snippets: &settings.snippets.clone().unwrap_or_default(),
+                        punct_rules: &punct_rules,
                     },
                 )
             };
@@ -1894,6 +1896,7 @@ pub(crate) struct CleanupOptions<'a> {
     pub trailing_space: bool,
     pub voice_commands: bool,
     pub snippets: &'a [crate::snippets::Snippet],
+    pub punct_rules: &'a [crate::punct_rules::PunctRule],
 }
 
 /// Optional output cleanup: vocabulary correction, filler removal, trailing space.
@@ -1901,7 +1904,7 @@ pub(crate) fn postprocess(text: &str, opts: &CleanupOptions<'_>) -> String {
     let corrected = apply_vocabulary(text, opts.custom_words, opts.word_correction_threshold);
     let snipped = crate::snippets::apply(&corrected, opts.snippets);
     let commanded = if opts.voice_commands {
-        apply_voice_commands(&snipped)
+        apply_voice_commands_with(&snipped, opts.punct_rules)
     } else {
         snipped
     };
@@ -2097,8 +2100,16 @@ fn strip_stop_word(text: &str, word: Option<&str>) -> String {
     body[..cut].trim_end().to_string()
 }
 
-/// Spoken punctuation: "привет запятая мир" -> "привет, мир".
+/// Test wrapper: the built-in table only.
+#[cfg(test)]
 fn apply_voice_commands(text: &str) -> String {
+    apply_voice_commands_with(text, &[])
+}
+
+/// Spoken punctuation: "привет запятая мир" -> "привет, мир". User rules
+/// from the punctuation folder are applied first; the built-in table stays
+/// as a fallback so the feature works before any file exists.
+fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]) -> String {
     let mut s = text.to_string();
     for (from, to) in [
         ("точка с запятой", ";"),
@@ -2135,6 +2146,17 @@ fn apply_voice_commands(text: &str) -> String {
     ] {
         s = replace_ci(&s, from, to);
     }
+    for rule in rules {
+        let from = rule.from.trim();
+        if from.contains(' ') {
+            let to = rule.to.trim();
+            s = replace_ci(&s, from, to);
+            // A punctuation mark must not keep the space the phrase left.
+            if to.starts_with([',', '.', ';', ':', '!', '?', '…', '—']) {
+                s = s.replace(&format!(" {to}"), to);
+            }
+        }
+    }
     let tokens: Vec<&str> = s.split_whitespace().collect();
     let mut out = String::new();
     let mut pending_space = false;
@@ -2159,7 +2181,13 @@ fn apply_voice_commands(text: &str) -> String {
                 continue;
             }
         }
-        let punct = match core.as_str() {
+        let custom = rules
+            .iter()
+            .find(|rule| {
+                !rule.from.trim().contains(' ') && rule.from.trim().eq_ignore_ascii_case(&core)
+            })
+            .map(|rule| rule.to.trim());
+        let punct = custom.or(match core.as_str() {
             "запятая" | "comma" => Some(","),
             "точка" | "period" => Some("."),
             "вопрос" => Some("?"),
@@ -2168,7 +2196,7 @@ fn apply_voice_commands(text: &str) -> String {
             "тире" => Some("—"),
             "дефис" | "hyphen" => Some("-"),
             _ => None,
-        };
+        });
         if let Some(p) = punct {
             out.push_str(p);
             pending_space = true;
@@ -2307,7 +2335,7 @@ fn replace_ci(hay: &str, needle: &str, to: &str) -> String {
 
 #[cfg(test)]
 mod replace_tests {
-    use super::{apply_voice_commands, replace_ci, strip_stop_word};
+    use super::{apply_voice_commands, apply_voice_commands_with, replace_ci, strip_stop_word};
 
     #[test]
     fn replaces_ascii_words_case_insensitively() {
@@ -2359,6 +2387,26 @@ mod replace_tests {
         assert_eq!(apply_voice_commands("два три"), "два три");
         // A tens+unit composite still converts.
         assert_eq!(apply_voice_commands("тридцать три"), "33");
+    }
+
+    #[test]
+    fn custom_punctuation_rules_apply() {
+        let rules = [crate::punct_rules::PunctRule {
+            from: "смайлик".into(),
+            to: "🙂".into(),
+        }];
+        assert_eq!(
+            apply_voice_commands_with("привет смайлик", &rules),
+            "привет🙂"
+        );
+        let multi = [crate::punct_rules::PunctRule {
+            from: "три точки".into(),
+            to: "…".into(),
+        }];
+        assert_eq!(
+            apply_voice_commands_with("ну три точки ладно", &multi),
+            "ну… ладно"
+        );
     }
 
     #[test]
@@ -2807,6 +2855,7 @@ mod cleanup_tests {
                 trailing_space: false,
                 voice_commands: false,
                 snippets: &[],
+                punct_rules: &[],
             },
         )
     }
@@ -2837,6 +2886,7 @@ mod cleanup_tests {
                 trailing_space: false,
                 voice_commands: false,
                 snippets: &[],
+                punct_rules: &[],
             },
         );
         assert_eq!(out, "это как бы тест");
