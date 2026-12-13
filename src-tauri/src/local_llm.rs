@@ -473,6 +473,30 @@ const MODELS: &[ModelDef] = &[
         filename: "smollm2-1.7b-instruct-q4_k_m.gguf",
         ratings: &[("en", 7), ("ru", 3)],
     },
+    ModelDef {
+        id: "smollm2-360m",
+        name: "SmolLM2 360M Instruct",
+        description: "The lightest English editor here: a quarter of a gigabyte, instant on any CPU.",
+        license: "Apache-2.0",
+        params: "0.36B",
+        size: 270_590_880,
+        sha256: "2fa3f013dcdd7b99f9b237717fa0b12d75bbb89984cc1274be1471a465bac9c2",
+        url: "https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/7be6f65f1db715fe5dc5a4634c0d459b4eed42ec/SmolLM2-360M-Instruct-Q4_K_M.gguf",
+        filename: "SmolLM2-360M-Instruct-Q4_K_M.gguf",
+        ratings: &[("en", 5), ("ru", 2)],
+    },
+    ModelDef {
+        id: "lfm2-350m",
+        name: "LFM2 350M",
+        description: "Tiny multilingual Liquid model; the lowest memory footprint of the catalog.",
+        license: "LFM Open",
+        params: "0.35B",
+        size: 254_958_528,
+        sha256: "78ed4f5583424adfb1bad52332ea19f18307f87188defb4c222ab7ed329c3cc6",
+        url: "https://huggingface.co/LiquidAI/LFM2-350M-GGUF/resolve/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_K_M-hip-optimized.gguf",
+        filename: "LFM2-350M-Q4_K_M-hip-optimized.gguf",
+        ratings: &[("en", 4), ("ru", 2)],
+    },
 ];
 
 /// GPU layers for the built-in llama.cpp server: `-ngl 99` puts every
