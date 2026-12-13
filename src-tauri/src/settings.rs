@@ -19,8 +19,13 @@ pub struct PostprocessPrompt {
     pub prompt: String,
 }
 
+/// Current settings schema. Bump it when a migration is added.
+const CURRENT_SCHEMA: u32 = 2;
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Settings {
+    /// Settings schema this file was written with (None = pre-versioning).
+    pub schema_version: Option<u32>,
     /// Model file path to auto-load at startup.
     pub active_model: Option<String>,
     /// Preferred dictation language for model recommendations ("ru", "en", ...).
@@ -584,14 +589,48 @@ fn salvage_settings(raw: &str) -> Option<Settings> {
     serde_json::from_value(serde_json::Value::Object(merged)).ok()
 }
 
+/// One-time migrations of older settings files (#313). Returns true when the
+/// result should be written back.
+fn migrate_settings(settings: &mut Settings) -> bool {
+    let version = settings.schema_version.unwrap_or(1);
+    if version >= CURRENT_SCHEMA {
+        return false;
+    }
+    let mut changed = false;
+    if version < 2 {
+        // v2: the one-shot translate flag became an explicit target pair.
+        if settings.translate_to_english.unwrap_or(false)
+            && settings
+                .translate_to
+                .as_deref()
+                .map(|target| target.trim().is_empty())
+                .unwrap_or(true)
+        {
+            settings.translate_to = Some("en".into());
+        }
+        changed = true;
+    }
+    settings.schema_version = Some(CURRENT_SCHEMA);
+    if changed {
+        log::info!("settings: migrated from schema {version} to {CURRENT_SCHEMA}");
+    }
+    changed
+}
+
 fn load_unlocked(app: &tauri::AppHandle) -> Settings {
-    match read_unlocked(app) {
+    let mut settings = match read_unlocked(app) {
         Ok(s) => s,
         Err(e) => {
             log::error!("settings: {e}; keeping in-memory defaults for this read");
             Settings::default()
         }
+    };
+    if migrate_settings(&mut settings) {
+        if let Err(e) = write_unlocked(app, &settings) {
+            log::warn!("settings: migration save failed: {e}");
+        }
     }
+    settings
 }
 
 pub fn load(app: &tauri::AppHandle) -> Settings {
@@ -814,5 +853,47 @@ mod salvage_tests {
     #[test]
     fn salvage_returns_none_for_unparseable_json() {
         assert!(salvage_settings("{not json").is_none());
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn v1_translate_flag_becomes_a_target() {
+        let mut settings = Settings {
+            schema_version: None,
+            translate_to_english: Some(true),
+            translate_to: None,
+            ..Settings::default()
+        };
+        assert!(migrate_settings(&mut settings));
+        assert_eq!(settings.translate_to.as_deref(), Some("en"));
+        assert_eq!(settings.schema_version, Some(CURRENT_SCHEMA));
+    }
+
+    #[test]
+    fn an_explicit_target_is_kept() {
+        let mut settings = Settings {
+            schema_version: None,
+            translate_to_english: Some(true),
+            translate_to: Some("de".into()),
+            ..Settings::default()
+        };
+        assert!(migrate_settings(&mut settings));
+        assert_eq!(settings.translate_to.as_deref(), Some("de"));
+    }
+
+    #[test]
+    fn a_newer_schema_is_left_alone() {
+        let mut settings = Settings {
+            schema_version: Some(CURRENT_SCHEMA + 1),
+            translate_to_english: Some(true),
+            translate_to: None,
+            ..Settings::default()
+        };
+        assert!(!migrate_settings(&mut settings));
+        assert_eq!(settings.translate_to, None);
     }
 }
