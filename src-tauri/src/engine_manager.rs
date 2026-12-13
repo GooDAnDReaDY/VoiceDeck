@@ -1112,6 +1112,11 @@ pub(crate) fn transcribe_samples(
             if out_text.trim().is_empty() {
                 // #264: tell the user nothing was recognized instead of
                 // silently finishing with an empty result.
+                if audible(samples) {
+                    note_silent_asr(app, mgr);
+                } else {
+                    reset_silent_asr();
+                }
                 log::info!("no speech detected in the recording");
                 let msg = crate::overlay::localized_message(
                     app,
@@ -1121,6 +1126,7 @@ pub(crate) fn transcribe_samples(
                 crate::overlay::set_state(app, "no_speech", Some(0), Some(&msg));
                 return Ok(String::new());
             }
+            reset_silent_asr();
             // History: translate-last updates the previous entry instead of
             // creating a duplicate for the spoken command.
             if translated_last {
@@ -1915,6 +1921,36 @@ pub fn engine_state(mgr: tauri::State<'_, EngineManager>) -> serde_json::Value {
 
 /// Default normalized edit-distance threshold for vocabulary correction (#138).
 pub(crate) const DEFAULT_WORD_CORRECTION_THRESHOLD: f32 = 0.18;
+
+/// Consecutive audible-but-empty transcripts before the worker is recycled
+/// (#284).
+const SILENT_ASR_LIMIT: u32 = 2;
+static SILENT_ASR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Roughly -40 dBFS: a recording above this carries something audible.
+fn audible(samples: &[f32]) -> bool {
+    if samples.is_empty() {
+        return false;
+    }
+    let energy: f32 =
+        samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len() as f32;
+    energy.sqrt() > 0.01
+}
+
+fn note_silent_asr(app: &tauri::AppHandle, mgr: &EngineManager) {
+    let count = SILENT_ASR.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    log::warn!("asr: audible speech but an empty transcript ({count}/{SILENT_ASR_LIMIT})");
+    if count >= SILENT_ASR_LIMIT {
+        SILENT_ASR.store(0, std::sync::atomic::Ordering::SeqCst);
+        log::error!("asr: recycling the worker after repeated silent transcripts");
+        kill_worker(mgr);
+        let _ = app.emit("asr-silent", ());
+    }
+}
+
+fn reset_silent_asr() {
+    SILENT_ASR.store(0, std::sync::atomic::Ordering::SeqCst);
+}
 
 pub(crate) struct CleanupOptions<'a> {
     pub custom_words: &'a [String],
@@ -3028,5 +3064,19 @@ mod unload_tests {
             Duration::from_secs(3_600),
             300
         ));
+    }
+}
+
+#[cfg(test)]
+mod audible_tests {
+    use super::audible;
+
+    #[test]
+    fn silence_and_noise_floors() {
+        assert!(!audible(&[]));
+        assert!(!audible(&[0.0f32; 1_600]));
+        assert!(!audible(&[0.001f32; 1_600]));
+        let tone: Vec<f32> = (0..1_600).map(|i| (i as f32 * 0.1).sin() * 0.2).collect();
+        assert!(audible(&tone));
     }
 }
