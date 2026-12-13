@@ -164,7 +164,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
 
   useEffect(() => {
     invoke<{ from: string; to: string }[]>("get_punctuation_rules")
-      .then(setPunctRules)
+      .then((rules) => setPunctRules(Array.isArray(rules) ? rules : []))
       .catch(() => {});
   }, []);
 
@@ -461,7 +461,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                   className="vd-btn text-[11px]"
                   onClick={() =>
                     invoke<{ from: string; to: string }[]>("get_punctuation_rules")
-                      .then(setPunctRules)
+                      .then((rules) => setPunctRules(Array.isArray(rules) ? rules : []))
                       .catch(() => {})
                   }
                 >
@@ -1161,14 +1161,32 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     port: number;
     running: boolean;
     token: string;
+    mcp_enabled: boolean;
+    mcp_allow_control: boolean;
   } | null>(null);
   const [loopbackPort, setLoopbackPort] = useState("47893");
   const [loopbackStatus, setLoopbackStatus] = useState("");
+  const [crashReports, setCrashReports] = useState<
+    { id: string; created_at: string; version: string; message: string }[]
+  >([]);
+  const [crashPreview, setCrashPreview] = useState<{ id: string; body: string } | null>(null);
+  const refreshCrashReports = () => {
+    invoke<{ id: string; created_at: string; version: string; message: string }[]>(
+      "list_crash_reports",
+    )
+      .then((list) => setCrashReports(Array.isArray(list) ? list : []))
+      .catch(() => {});
+  };
   useEffect(() => {
-    invoke<{ enabled: boolean; port: number; running: boolean; token: string }>(
+    refreshCrashReports();
+  }, []);
+
+  useEffect(() => {
+    invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
       "get_loopback_api_state",
     )
       .then((state) => {
+        if (!state) return;
         setLoopback(state);
         setLoopbackPort(String(state.port));
       })
@@ -1510,7 +1528,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
                 return;
               }
               setLoopbackStatus("");
-              invoke<{ enabled: boolean; port: number; running: boolean; token: string }>(
+              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
                 "set_loopback_api",
                 { enabled: !loopback.enabled, port },
               )
@@ -1529,7 +1547,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
               const port = Number(loopbackPort);
               if (!loopback || !Number.isInteger(port) || port < 1024 || port > 65535) return;
               if (port === loopback.port) return;
-              invoke<{ enabled: boolean; port: number; running: boolean; token: string }>(
+              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
                 "set_loopback_api",
                 { enabled: loopback.enabled, port },
               )
@@ -1538,6 +1556,39 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             }}
           />
         </div>
+        <div className="flex justify-between items-center">
+          <span>{t("loopback.mcp")}</span>
+          <Switch
+            checked={loopback?.mcp_enabled ?? false}
+            onToggle={() => {
+              if (!loopback) return;
+              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
+                "set_mcp",
+                { enabled: !loopback.mcp_enabled, allowControl: loopback.mcp_allow_control },
+              )
+                .then(setLoopback)
+                .catch((e) => setLoopbackStatus(String(e)));
+            }}
+          />
+        </div>
+        <div className="flex justify-between items-center">
+          <span>{t("loopback.mcp_control")}</span>
+          <Switch
+            checked={loopback?.mcp_allow_control ?? false}
+            onToggle={() => {
+              if (!loopback) return;
+              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
+                "set_mcp",
+                { enabled: loopback.mcp_enabled, allowControl: !loopback.mcp_allow_control },
+              )
+                .then(setLoopback)
+                .catch((e) => setLoopbackStatus(String(e)));
+            }}
+          />
+        </div>
+        <p className="text-[10px] m-0 leading-snug" style={{ color: "var(--vd-muted)" }}>
+          {t("loopback.mcp_hint")}
+        </p>
         <div className="mono text-[10px] break-all" style={{ color: "var(--vd-muted)" }}>
           {loopback?.token}
         </div>
@@ -1557,7 +1608,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             type="button"
             className="vd-btn text-[11px]"
             onClick={() =>
-              invoke<{ enabled: boolean; port: number; running: boolean; token: string }>(
+              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
                 "rotate_loopback_token",
               )
                 .then(setLoopback)
@@ -1571,6 +1622,94 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
           <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
             {loopbackStatus}
           </p>
+        )}
+      </div>
+
+      <div className="vd-card p-4 space-y-2 text-xs">
+        <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+          {t("crash.title")}
+        </div>
+        <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+          {t("crash.hint")}
+        </p>
+        {crashReports.length === 0 && (
+          <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+            {t("crash.empty")}
+          </p>
+        )}
+        <div className="space-y-2">
+          {crashReports.map((report) => (
+            <div
+              key={report.id}
+              className="rounded-lg px-3 py-2 space-y-1"
+              style={{ background: "var(--vd-surface-2)" }}
+            >
+              <div className="flex justify-between gap-2">
+                <span className="mono text-[10px]">{report.created_at}</span>
+                <span className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+                  {report.version}
+                </span>
+              </div>
+              <div className="text-[11px] break-words">{report.message}</div>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  className="vd-btn text-[11px]"
+                  onClick={() =>
+                    invoke<{ id: string; body: string }>("read_crash_report", { id: report.id })
+                      .then(setCrashPreview)
+                      .catch(() => {})
+                  }
+                >
+                  {t("crash.preview")}
+                </button>
+                <button
+                  type="button"
+                  className="vd-btn text-[11px]"
+                  onClick={() => invoke("open_crash_report_issue", { id: report.id }).catch(() => {})}
+                >
+                  {t("crash.issue")}
+                </button>
+                <button
+                  type="button"
+                  className="vd-btn text-[11px]"
+                  onClick={() =>
+                    invoke("delete_crash_report", { id: report.id })
+                      .then(refreshCrashReports)
+                      .catch(() => {})
+                  }
+                >
+                  {t("crash.delete")}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+        {crashPreview && (
+          <div className="space-y-1">
+            <pre
+              className="text-[10px] leading-snug whitespace-pre-wrap max-h-64 overflow-y-auto rounded-lg p-2"
+              style={{ background: "var(--vd-surface-2)" }}
+            >
+              {crashPreview.body}
+            </pre>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="vd-btn text-[11px]"
+                onClick={() => navigator.clipboard.writeText(crashPreview.body).catch(() => {})}
+              >
+                {t("crash.copy")}
+              </button>
+              <button
+                type="button"
+                className="vd-btn text-[11px]"
+                onClick={() => setCrashPreview(null)}
+              >
+                {t("crash.close")}
+              </button>
+            </div>
+          </div>
         )}
       </div>
 
@@ -1803,6 +1942,8 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
               <option value="fr">Français</option>
               <option value="zh">中文</option>
               <option value="ja">日本語</option>
+              <option value="ar">العربية</option>
+              <option value="he">עברית</option>
             </select>
           </div>
 
