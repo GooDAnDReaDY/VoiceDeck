@@ -1,5 +1,5 @@
 <div align="center">
-  <img src=".github/assets/banner.jpg" alt="VoiceDeck — local-first voice-to-text for Windows and Linux" width="100%" />
+  <img src=".github/assets/banner.png" alt="VoiceDeck — offline voice typing for Windows and Linux" width="100%" />
 </div>
 
 <div align="center">
@@ -20,6 +20,7 @@
     <strong lang="en">🇬🇧 English</strong> · <a href="README.ru.md" lang="ru">🇷🇺 Русский</a>
   </sub></p>
   <p>
+    <a href="https://voicedeck.dev"><b>Website</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest"><b>Download</b></a> ·
     <a href="#install"><b>Quick start</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/issues"><b>Report an issue</b></a> ·
@@ -43,6 +44,10 @@
 **VoiceDeck — an open-source, offline alternative to Wispr Flow for Windows and Linux.** Dictate into any app, transcribe system audio, translate and refine text with local AI. No subscription. No mandatory account. Your hardware, your data.
 
 Press or hold a global shortcut and speak — the finished text lands at the cursor in Codex, Claude Code, Cursor, Telegram, or any text editor. Recognition, translation and text refinement run on your machine: audio and transcripts never leave it, and there are no accounts or telemetry.
+
+<p align="center">
+  <img src=".github/assets/demo-en.gif" alt="Hold Ctrl+Space and speak — VoiceDeck types at the cursor" width="80%" />
+</p>
 
 Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The current release ships after repeated security audits covering IPC permissions, runtime checksum verification, and signed, downgrade-protected update manifests. Windows is the primary platform, Linux X11 is a working preview, Wayland depends on compositor key bindings, and macOS builds are not currently released. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing).
 
