@@ -138,6 +138,10 @@ pub struct Settings {
     pub stop_word: Option<String>,
     /// Download updates in the background and install them on the next launch.
     pub update_silent: Option<bool>,
+    /// Update channel: "stable" (default) or "beta".
+    pub update_channel: Option<String>,
+    /// Stable per-install id for staged rollouts; never synced or exported.
+    pub install_id: Option<String>,
     /// Delay before sending the paste chord, ms (#43).
     pub paste_delay_ms: Option<u32>,
     /// Delay after the paste chord before restoring/submitting, ms (#143).
@@ -265,7 +269,9 @@ const BUNDLE_MAX_BYTES: u64 = 1 << 20;
 
 /// Exact names of credentials. The suffix rules below cannot describe
 /// them: the pairing code is what the LAN sync envelope key is derived from.
-const BUNDLE_SECRET_KEYS: &[&str] = &["sync_code"];
+/// Values that must never leave the device in a settings bundle: credentials
+/// and the per-install rollout id.
+const BUNDLE_SECRET_KEYS: &[&str] = &["sync_code", "install_id"];
 
 /// Keys whose values are credentials and must never leave the device in a
 /// settings bundle. `hotkey`-style names are intentionally untouched.
@@ -763,9 +769,11 @@ mod bundle_tests {
         let path = dir.join("settings.json");
         let mut settings = Settings::default();
         settings.postprocess_api_key = Some("sk-test-secret".into());
+        settings.install_id = Some("install-seed-123".into());
         export_bundle(&settings, &path).expect("export");
         let raw = std::fs::read_to_string(&path).expect("read bundle");
         assert!(!raw.contains("sk-test-secret"));
+        assert!(!raw.contains("install-seed-123"));
         assert!(raw.contains("\"app\": \"voicedeck\""));
         let _ = std::fs::remove_dir_all(&dir);
     }

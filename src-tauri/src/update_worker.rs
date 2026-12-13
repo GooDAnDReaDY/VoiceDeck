@@ -50,6 +50,132 @@ impl Drop for CheckGuard {
     }
 }
 
+const STABLE_ENDPOINT: &str =
+    "https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest/download/latest.json";
+const BETA_ENDPOINT: &str =
+    "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/beta/beta.json";
+const RELEASES_API: &str =
+    "https://api.github.com/repos/GooDAnDReaDY/VoiceDeck/releases?per_page=30";
+
+fn channel(app: &AppHandle) -> String {
+    match crate::settings::load(app).update_channel.as_deref() {
+        Some("beta") => "beta".to_string(),
+        _ => "stable".to_string(),
+    }
+}
+
+fn endpoint_for(channel: &str) -> &'static str {
+    if channel == "beta" {
+        BETA_ENDPOINT
+    } else {
+        STABLE_ENDPOINT
+    }
+}
+
+fn build_updater(app: &AppHandle, endpoint: &str) -> Result<tauri_plugin_updater::Updater, String> {
+    let url = tauri::Url::parse(endpoint).map_err(|e| format!("update endpoint: {e}"))?;
+    app.updater_builder()
+        .endpoints(vec![url])
+        .map_err(|e| e.to_string())?
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn check_on(
+    app: &AppHandle,
+    endpoint: &str,
+) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    let updater = build_updater(app, endpoint)?;
+    tauri::async_runtime::block_on(updater.check()).map_err(|e| e.to_string())
+}
+
+/// Stable follows full releases; beta tries the rolling beta manifest first
+/// and falls back to stable when the beta build is not newer.
+fn check_any(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    if channel(app) == "beta" {
+        if let Some(update) = check_on(app, endpoint_for("beta"))? {
+            return Ok(Some(update));
+        }
+    }
+    check_on(app, endpoint_for("stable"))
+}
+
+/// Staged rollout: the manifest may carry `"rollout": N` (0..=100). Each
+/// install gets a stable bucket, so a partial rollout reaches a consistent
+/// share of users instead of the first N downloaders.
+fn rollout_allows(rollout: Option<u64>, seed: &str) -> bool {
+    match rollout {
+        None => true,
+        Some(percent) if percent >= 100 => true,
+        Some(0) => false,
+        Some(percent) => bucket(seed) < percent,
+    }
+}
+
+fn bucket(seed: &str) -> u64 {
+    // FNV-1a: stable across platforms and releases.
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in seed.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash % 100
+}
+
+fn rollout_of(update: &tauri_plugin_updater::Update) -> Option<u64> {
+    update.raw_json.get("rollout").and_then(|v| v.as_u64())
+}
+
+/// The rollout bucket seed is a random per-install id, stored locally and
+/// never synced or exported.
+fn install_seed(app: &AppHandle) -> String {
+    if let Some(id) = crate::settings::load(app).install_id {
+        if !id.is_empty() {
+            return id;
+        }
+    }
+    let bytes: [u8; 16] = rand::random();
+    let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let _ = crate::settings::update(app, |s| s.install_id = Some(id.clone()));
+    id
+}
+
+#[derive(Serialize, Clone)]
+pub struct UpdateRelease {
+    pub tag: String,
+    pub name: String,
+    pub published_at: String,
+    pub prerelease: bool,
+}
+
+/// Release tags reach a URL path, so only strict vX.Y.Z[-pre] tags pass.
+fn valid_release_tag(tag: &str) -> bool {
+    let Some(rest) = tag.strip_prefix('v') else {
+        return false;
+    };
+    let (core, pre) = match rest.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (rest, None),
+    };
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.len() != 3
+        || !parts
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+    {
+        return false;
+    }
+    match pre {
+        None => true,
+        Some(pre) => {
+            !pre.is_empty()
+                && pre
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        }
+    }
+}
+
 fn pending_paths(app: &AppHandle) -> Option<(PathBuf, PathBuf)> {
     let dir = app.path().app_data_dir().ok()?.join("updates");
     Some((dir.join("pending.json"), dir.join("pending.pkg")))
@@ -217,8 +343,7 @@ pub fn install_pending(app: &AppHandle) {
 }
 
 fn install_remote_now(app: &AppHandle) -> Result<(), String> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let update = match tauri::async_runtime::block_on(updater.check()) {
+    let update = match check_any(app) {
         Ok(Some(update)) => update,
         Ok(None) => {
             clear_available(app);
@@ -268,11 +393,7 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
         return;
     }
     let auto = settings.update_silent.unwrap_or(false);
-    let Ok(updater) = app.updater() else {
-        log::warn!("auto update: updater unavailable");
-        return;
-    };
-    let update = match tauri::async_runtime::block_on(updater.check()) {
+    let update = match check_any(app) {
         Ok(Some(update)) => update,
         Ok(None) => {
             clear_available(app);
@@ -284,6 +405,14 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
             return;
         }
     };
+    if !rollout_allows(rollout_of(&update), &install_seed(app)) {
+        log::info!(
+            "auto update: {} is in a staged rollout not meant for this install",
+            update.version
+        );
+        clear_available(app);
+        return;
+    }
     set_available(app, &update.version);
 
     if auto {
@@ -381,6 +510,113 @@ pub fn check_updates_now(app: AppHandle) {
     check_now(app);
 }
 
+#[tauri::command]
+pub fn get_update_channel(app: AppHandle) -> String {
+    channel(&app)
+}
+
+#[tauri::command]
+pub fn set_update_channel(app: AppHandle, channel: String) -> Result<(), String> {
+    let channel = match channel.as_str() {
+        "stable" | "beta" => channel,
+        _ => return Err("unknown update channel".into()),
+    };
+    crate::settings::update(&app, |s| s.update_channel = Some(channel))?;
+    // A package staged from the previous channel must not install silently.
+    clear_pending(&app);
+    clear_available(&app);
+    check_now(app);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_update_releases() -> Result<Vec<UpdateRelease>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_per_call(Some(Duration::from_secs(20)))
+                .http_status_as_error(false)
+                .build(),
+        );
+        let mut resp = agent
+            .get(RELEASES_API)
+            .header("User-Agent", "VoiceDeck")
+            .header("Accept", "application/vnd.github+json")
+            .call()
+            .map_err(|e| format!("releases: {e}"))?;
+        let status = resp.status().as_u16();
+        let raw = resp
+            .body_mut()
+            .with_config()
+            .limit(512 * 1024)
+            .read_to_string()
+            .map_err(|e| format!("releases: {e}"))?;
+        if status != 200 {
+            return Err(format!("releases: HTTP {status}"));
+        }
+        let items: Vec<serde_json::Value> =
+            serde_json::from_str(&raw).map_err(|e| format!("releases: {e}"))?;
+        Ok(items
+            .into_iter()
+            .filter(|r| r["draft"].as_bool() != Some(true))
+            .filter_map(|r| {
+                let tag = r["tag_name"].as_str()?.to_string();
+                if !valid_release_tag(&tag) {
+                    return None;
+                }
+                Some(UpdateRelease {
+                    name: r["name"].as_str().unwrap_or(&tag).to_string(),
+                    published_at: r["published_at"].as_str().unwrap_or("").to_string(),
+                    prerelease: r["prerelease"].as_bool().unwrap_or(false),
+                    tag,
+                })
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn install_release_version(app: AppHandle, tag: String) -> Result<(), String> {
+    if !valid_release_tag(&tag) {
+        return Err("invalid release tag".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let endpoint = format!(
+            "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/{tag}/latest.json"
+        );
+        let url = tauri::Url::parse(&endpoint).map_err(|e| format!("release endpoint: {e}"))?;
+        let updater = app
+            .updater_builder()
+            .endpoints(vec![url])
+            .map_err(|e| e.to_string())?
+            // A rollback explicitly targets an older, signed release.
+            .version_comparator(|_current, _release| true)
+            .build()
+            .map_err(|e| e.to_string())?;
+        let update = tauri::async_runtime::block_on(updater.check())
+            .map_err(|e| format!("check: {e}"))?
+            .ok_or_else(|| "release has no update manifest".to_string())?;
+        log::info!("update rollback: installing {}", update.version);
+        crate::shutdown_cleanup(&app);
+        tauri::async_runtime::block_on(
+            update.download_and_install(|_chunk: usize, _total: Option<u64>| {}, || {}),
+        )
+        .map_err(|e| format!("download/install: {e}"))?;
+        #[cfg(not(windows))]
+        {
+            app.restart();
+        }
+        #[cfg(windows)]
+        {
+            Ok(())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,5 +633,33 @@ mod tests {
         assert_eq!(restored.version, "1.2.3");
         assert_eq!(restored.raw_json["version"], "1.2.3");
         assert_eq!(restored.downloaded_at, 42);
+    }
+
+    #[test]
+    fn rollout_gate_uses_stable_buckets() {
+        assert!(rollout_allows(None, "seed"));
+        assert!(rollout_allows(Some(100), "seed"));
+        assert!(!rollout_allows(Some(0), "seed"));
+        assert_eq!(bucket("same"), bucket("same"));
+        assert!(bucket("same") < 100);
+        assert!(rollout_allows(Some(bucket("same") + 1), "same"));
+        assert!(!rollout_allows(Some(bucket("same")), "same"));
+    }
+
+    #[test]
+    fn release_tags_are_strict() {
+        assert!(valid_release_tag("v0.2.4"));
+        assert!(valid_release_tag("v0.2.5-beta.1"));
+        assert!(!valid_release_tag("0.2.4"));
+        assert!(!valid_release_tag("v0.2"));
+        assert!(!valid_release_tag("v0.2.4/../evil"));
+        assert!(!valid_release_tag("v1.2.3-"));
+        assert!(!valid_release_tag("v1.2.3+x"));
+    }
+
+    #[test]
+    fn channels_pick_their_manifest() {
+        assert!(endpoint_for("stable").ends_with("/releases/latest/download/latest.json"));
+        assert!(endpoint_for("beta").ends_with("/releases/download/beta/beta.json"));
     }
 }
