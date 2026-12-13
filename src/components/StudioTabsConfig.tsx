@@ -1171,6 +1171,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
       "get_loopback_api_state",
     )
       .then((state) => {
+        if (!state) return;
         setLoopback(state);
         setLoopbackPort(String(state.port));
       })
