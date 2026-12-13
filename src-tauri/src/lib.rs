@@ -49,6 +49,7 @@ mod translation;
 mod translation_mt;
 mod tray;
 mod update_worker;
+mod vocab;
 mod wasapi_loopback;
 mod wayland;
 
@@ -1137,6 +1138,8 @@ pub fn run() {
             update_worker::set_update_channel,
             update_worker::list_update_releases,
             update_worker::install_release_version,
+            vocab::suggest_vocabulary,
+            vocab::ignore_vocabulary_word,
             app_commands::get_snippets,
             app_commands::set_snippets,
             app_commands::get_diagnostics,

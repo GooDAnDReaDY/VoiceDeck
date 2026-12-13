@@ -118,6 +118,8 @@ pub struct Settings {
     pub retention_days: Option<u32>,
     /// Custom vocabulary passed to the ASR model.
     pub custom_words: Option<Vec<String>>,
+    /// Suggestion words the user dismissed on the Vocabulary page (#311).
+    pub vocab_ignored: Option<Vec<String>>,
     /// Strip filler words ("э", "um"...) from transcripts.
     pub remove_fillers: Option<bool>,
     /// Extra filler words/phrases removed with the built-in list (#138).

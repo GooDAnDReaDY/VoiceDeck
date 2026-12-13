@@ -343,6 +343,20 @@ pub fn record_from_wav(
 }
 
 /// Last dictation text (the translation when there is one) for tray actions.
+/// Recent transcript texts, newest first, for local vocabulary suggestions.
+pub fn recent_texts(app: &tauri::AppHandle, limit: usize) -> Vec<String> {
+    let Ok(path) = index_path(app) else {
+        return Vec::new();
+    };
+    read_entries(&path)
+        .into_iter()
+        .rev()
+        .filter(|entry| !entry.text.trim().is_empty())
+        .take(limit)
+        .map(|entry| entry.text)
+        .collect()
+}
+
 pub fn latest_text(app: &tauri::AppHandle) -> Option<String> {
     let path = index_path(app).ok()?;
     let content = std::fs::read_to_string(path).ok()?;

@@ -1,8 +1,8 @@
-import { Activity, BookOpen, Cpu, History as HistoryIcon, LayoutGrid, Package, Sliders, Sparkles } from "lucide-react";
+import { Activity, BookOpen, Cpu, History as HistoryIcon, Languages, LayoutGrid, Package, Sliders, Sparkles } from "lucide-react";
 import { LogoMark } from "./LogoMark";
 import { StatusPill } from "./UiControls";
 import { HistoryTab, ModelsTab, OverviewTab } from "./StudioTabsPrimary";
-import { InputOutputTab, RulesTab, SystemTab, ComponentsTab } from "./StudioTabsConfig";
+import { InputOutputTab, RulesTab, SystemTab, ComponentsTab, VocabTab } from "./StudioTabsConfig";
 import { LocalLlmCard } from "./LocalLlmCard";
 import type { StudioTab } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
@@ -39,6 +39,7 @@ export function StudioView({
       items: [
         { id: "io", icon: Sliders, title: t("nav.io") },
         { id: "rules", icon: BookOpen, title: t("nav.rules") },
+        { id: "vocab", icon: Languages, title: t("nav.vocab") },
       ],
     },
     {
@@ -139,6 +140,7 @@ export function StudioView({
           {tab === "history" && <HistoryTab deck={deck} />}
           {tab === "io" && <InputOutputTab deck={deck} onOpenComponents={openComponents} />}
           {tab === "rules" && <RulesTab deck={deck} />}
+          {tab === "vocab" && <VocabTab deck={deck} />}
           {tab === "models" && <ModelsTab deck={deck} />}
           {tab === "slm" && <LocalLlmCard />}
           {tab === "components" && <ComponentsTab />}

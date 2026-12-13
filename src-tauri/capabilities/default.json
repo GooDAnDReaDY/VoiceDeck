@@ -81,6 +81,8 @@
     "allow-set-update-channel",
     "allow-list-update-releases",
     "allow-install-release-version",
+    "allow-suggest-vocabulary",
+    "allow-ignore-vocabulary-word",
     "allow-get-snippets",
     "allow-set-snippets",
     "allow-get-diagnostics",

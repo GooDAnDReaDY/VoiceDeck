@@ -1,5 +1,11 @@
 export type Surface = "flyout" | "studio";
 export type ThemeMode = "dark" | "light";
+export interface VocabSuggestion {
+  word: string;
+  count: number;
+  reason: "ai" | "acronym" | "name" | "frequent";
+}
+
 export type StudioTab =
   | "overview"
   | "history"
@@ -7,6 +13,7 @@ export type StudioTab =
   | "rules"
   | "models"
   | "slm"
+  | "vocab"
   | "system"
   | "components";
 

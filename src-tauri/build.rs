@@ -70,6 +70,8 @@ const APP_COMMANDS: &[&str] = &[
     "set_update_channel",
     "list_update_releases",
     "install_release_version",
+    "suggest_vocabulary",
+    "ignore_vocabulary_word",
     "get_snippets",
     "set_snippets",
     "get_diagnostics",
