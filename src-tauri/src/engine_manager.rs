@@ -1015,9 +1015,16 @@ pub(crate) fn transcribe_samples(
                     }
                 }
             }
-            // Optional LLM polish before the local cleanup rules.
+            // Optional LLM polish before the local cleanup rules. Short
+            // transcripts gain little from a model round trip; the skip is
+            // logged with its reason (#323).
             if !assistant_applied {
-                if let Some(polished) = crate::postprocess::run(&final_text, &settings) {
+                if !polish_worth_it(&final_text) {
+                    log::info!(
+                        "cleanup: LLM polish skipped for a {}-word transcript",
+                        final_text.split_whitespace().count()
+                    );
+                } else if let Some(polished) = crate::postprocess::run(&final_text, &settings) {
                     final_text = polished;
                 }
             }
@@ -1897,6 +1904,14 @@ pub fn engine_state(mgr: tauri::State<'_, EngineManager>) -> serde_json::Value {
 
 /// Default normalized edit-distance threshold for vocabulary correction (#138).
 pub(crate) const DEFAULT_WORD_CORRECTION_THRESHOLD: f32 = 0.18;
+
+/// A transcript shorter than this many words is not worth an LLM round trip
+/// (#323).
+const MIN_POLISH_WORDS: usize = 3;
+
+fn polish_worth_it(text: &str) -> bool {
+    text.split_whitespace().count() >= MIN_POLISH_WORDS
+}
 
 pub(crate) struct CleanupOptions<'a> {
     pub custom_words: &'a [String],
@@ -3007,5 +3022,19 @@ mod unload_tests {
             Duration::from_secs(3_600),
             300
         ));
+    }
+}
+
+#[cfg(test)]
+mod polish_floor_tests {
+    use super::polish_worth_it;
+
+    #[test]
+    fn short_transcripts_skip_the_model() {
+        assert!(!polish_worth_it("привет"));
+        assert!(!polish_worth_it("привет мир"));
+        assert!(polish_worth_it("привет мир как"));
+        assert!(polish_worth_it("hello world again"));
+        assert!(!polish_worth_it("   "));
     }
 }
