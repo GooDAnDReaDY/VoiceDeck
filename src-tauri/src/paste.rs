@@ -69,7 +69,7 @@ mod imp {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
-        VIRTUAL_KEY, VK_CONTROL, VK_V,
+        VIRTUAL_KEY, VK_C, VK_CONTROL, VK_V,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
@@ -307,6 +307,50 @@ mod imp {
     }
 
     /// Copy-only path used by tray quick actions (no paste, no restore dance).
+    /// Copy the current selection without keeping it on the clipboard:
+    /// snapshot the text and non-text formats, send Ctrl+C, wait for the
+    /// target to publish the selection, then restore the previous content.
+    pub fn copy_selection() -> Result<String, String> {
+        let (previous_text, keep) = unsafe {
+            if OpenClipboard(None).is_err() {
+                return Err("clipboard is busy".into());
+            }
+            let text = clipboard_get_text();
+            let keep = snapshot_open_formats();
+            let _ = CloseClipboard();
+            (text, keep)
+        };
+        if !send_ctrl_c() {
+            return Err("could not send Ctrl+C".into());
+        }
+        let mut found = None;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(25));
+            if let Some(text) = clipboard_get_text() {
+                if Some(&text) != previous_text.as_ref() {
+                    found = Some(text);
+                    break;
+                }
+            }
+        }
+        unsafe {
+            if OpenClipboard(None).is_ok() {
+                let _ = EmptyClipboard();
+                if let Some(text) = previous_text.as_deref() {
+                    let mut utf16: Vec<u16> = text.encode_utf16().collect();
+                    utf16.push(0);
+                    let bytes: Vec<u8> = utf16.iter().flat_map(|u| u.to_le_bytes()).collect();
+                    let _ = clipboard_set_handle(CF_UNICODETEXT, &bytes);
+                }
+                clipboard_apply_formats(&keep);
+                let _ = CloseClipboard();
+            }
+        }
+        found
+            .filter(|t| !t.trim().is_empty())
+            .ok_or_else(|| "no text selected".into())
+    }
+
     pub fn copy_text(text: &str) -> Result<(), String> {
         if clipboard_set_private_text(text) {
             Ok(())
@@ -341,6 +385,22 @@ mod imp {
         if sent as usize != inputs.len() {
             // A partial injection must still release Ctrl, otherwise the
             // modifier stays stuck for the target application.
+            let release = [key_input(VK_CONTROL, true)];
+            unsafe { SendInput(&release, std::mem::size_of::<INPUT>() as i32) };
+            return false;
+        }
+        true
+    }
+
+    fn send_ctrl_c() -> bool {
+        let inputs = [
+            key_input(VK_CONTROL, false),
+            key_input(VK_C, false),
+            key_input(VK_C, true),
+            key_input(VK_CONTROL, true),
+        ];
+        let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent as usize != inputs.len() {
             let release = [key_input(VK_CONTROL, true)];
             unsafe { SendInput(&release, std::mem::size_of::<INPUT>() as i32) };
             return false;
@@ -1344,6 +1404,30 @@ mod linux_imp {
         Ok(())
     }
 
+    /// Copy the selection and restore the previous clipboard text.
+    pub fn copy_selection() -> Result<String, String> {
+        let previous = get_clipboard();
+        send_keys("ctrl+c")?;
+        let mut found = None;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(25));
+            if let Some(text) = get_clipboard() {
+                if Some(&text) != previous.as_ref() {
+                    found = Some(text);
+                    break;
+                }
+            }
+        }
+        if let Some(prev) = previous.as_deref() {
+            if get_clipboard() == found {
+                let _ = set_clipboard(prev);
+            }
+        }
+        found
+            .filter(|t| !t.trim().is_empty())
+            .ok_or_else(|| "no text selected".into())
+    }
+
     pub fn copy_text(text: &str) -> Result<(), String> {
         set_clipboard(text)
     }
@@ -1477,6 +1561,22 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
 #[cfg(all(not(windows), not(target_os = "linux")))]
 pub fn copy_to_clipboard(_text: &str) -> Result<(), String> {
     Err("clipboard is not implemented on this platform".into())
+}
+
+/// Copy the current selection and restore the clipboard afterwards.
+#[cfg(windows)]
+pub fn copy_selection() -> Result<String, String> {
+    imp::copy_selection()
+}
+
+#[cfg(target_os = "linux")]
+pub fn copy_selection() -> Result<String, String> {
+    linux_imp::copy_selection()
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+pub fn copy_selection() -> Result<String, String> {
+    Err("selection copy is not implemented on this platform".into())
 }
 
 /// Paste the finished transcript according to the persisted output prefs.

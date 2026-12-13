@@ -53,6 +53,9 @@ pub struct HotkeyConfig {
     /// Open the flyout focused on dictation search.
     #[serde(default = "default_search")]
     pub search: String,
+    /// Voice edit: copy the selection, dictate an instruction, replace it.
+    #[serde(default = "default_edit")]
+    pub edit: String,
 }
 
 fn default_mouse_button() -> String {
@@ -79,6 +82,10 @@ fn default_search() -> String {
     "ctrl+alt+s".into()
 }
 
+fn default_edit() -> String {
+    "ctrl+alt+e".into()
+}
+
 /// Audio kept from just before the hotkey press (ms).
 const PRE_ROLL_MS: u32 = 500;
 
@@ -100,6 +107,7 @@ impl Default for HotkeyConfig {
             pause: default_pause(),
             search: default_search(),
             paste_last: default_paste_last(),
+            edit: default_edit(),
         }
     }
 }
@@ -136,6 +144,7 @@ enum HotkeyEvent {
         force: bool,
         translate: bool,
         command: bool,
+        edit: bool,
     },
     Button {
         pressed: bool,
@@ -171,6 +180,9 @@ pub struct HotkeyInner {
     pub force_postprocess: bool,
     pub force_translate: bool,
     pub command: bool,
+    /// Voice edit session: the transcript is an instruction (#296).
+    pub edit: bool,
+    pub edit_selection: Option<String>,
     /// Foreground window captured at the session start (audit H2).
     pub target_window: isize,
     /// Executable of the target app, resolved at the session start: the
@@ -193,6 +205,8 @@ impl Default for HotkeyManager {
                 force_postprocess: false,
                 force_translate: false,
                 command: false,
+                edit: false,
+                edit_selection: None,
                 target_window: 0,
                 target_exe: String::new(),
                 session: 0,
@@ -274,7 +288,7 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
         .map_err(|e| format!("invalid hotkey '{}': {e}", cfg.transcribe))?;
     app.global_shortcut()
         .on_shortcut(shortcut, |app, _shortcut, event| {
-            handle_main(app, event, false, false, false);
+            handle_main(app, event, false, false, false, false);
         })
         .map_err(|e| e.to_string())?;
 
@@ -285,7 +299,7 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
             .map_err(|e| format!("invalid post-process hotkey '{post}': {e}"))?;
         app.global_shortcut()
             .on_shortcut(post_shortcut, |app, _shortcut, event| {
-                handle_main(app, event, true, false, false);
+                handle_main(app, event, true, false, false, false);
             })
             .map_err(|e| e.to_string())?;
     }
@@ -297,7 +311,28 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
             .map_err(|e| format!("invalid translate hotkey '{translate}': {e}"))?;
         app.global_shortcut()
             .on_shortcut(tr, |app, _shortcut, event| {
-                handle_main(app, event, false, true, false);
+                handle_main(app, event, false, true, false, false);
+            })
+            .map_err(|e| e.to_string())?;
+    }
+
+    // Voice edit: copy the selection, dictate an instruction, replace it.
+    let edit = cfg.edit.trim();
+    if !edit.is_empty()
+        && edit != cfg.transcribe
+        && edit != post
+        && edit != cfg.translate
+        && edit != cfg.command
+        && edit != cfg.paste_last
+        && edit != cfg.search
+        && edit != cfg.pause
+    {
+        let ed: Shortcut = edit
+            .parse()
+            .map_err(|e| format!("invalid edit hotkey '{edit}': {e}"))?;
+        app.global_shortcut()
+            .on_shortcut(ed, |app, _shortcut, event| {
+                handle_main(app, event, false, false, false, true);
             })
             .map_err(|e| e.to_string())?;
     }
@@ -315,7 +350,7 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
             .map_err(|e| format!("invalid command hotkey '{command}': {e}"))?;
         app.global_shortcut()
             .on_shortcut(cmd, |app, _shortcut, event| {
-                handle_main(app, event, false, false, true);
+                handle_main(app, event, false, false, true, false);
             })
             .map_err(|e| e.to_string())?;
     }
@@ -439,8 +474,11 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
             force,
             translate,
             command,
-        } => handle_main_worker(app, pressed, force, translate, command),
-        HotkeyEvent::Button { pressed } => handle_main_worker(app, pressed, false, false, false),
+            edit,
+        } => handle_main_worker(app, pressed, force, translate, command, edit),
+        HotkeyEvent::Button { pressed } => {
+            handle_main_worker(app, pressed, false, false, false, false)
+        }
         HotkeyEvent::Cancel => {
             let hm = app.state::<HotkeyManager>();
             if let Ok(mut inner) = hm.inner.lock() {
@@ -453,7 +491,7 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
                 if inner.recording {
                     end(app, &mut inner, EndMode::Finish);
                 } else {
-                    begin(app, &mut inner, false, false, false);
+                    begin(app, &mut inner, false, false, false, false);
                 }
             };
         }
@@ -461,7 +499,7 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
             let hm = app.state::<HotkeyManager>();
             if let Ok(mut inner) = hm.inner.lock() {
                 if !inner.recording && !inner.streaming {
-                    begin(app, &mut inner, false, false, false);
+                    begin(app, &mut inner, false, false, false, false);
                 }
             };
         }
@@ -486,6 +524,7 @@ fn handle_main(
     force_postprocess: bool,
     force_translate: bool,
     command: bool,
+    edit: bool,
 ) {
     // The shortcut handler fires on the MAIN thread. Queue the event so
     // press and release are processed in order on one dispatcher thread.
@@ -496,6 +535,7 @@ fn handle_main(
             force: force_postprocess,
             translate: force_translate,
             command,
+            edit,
         },
     );
 }
@@ -574,6 +614,7 @@ fn handle_main_worker(
     force_postprocess: bool,
     force_translate: bool,
     command: bool,
+    edit: bool,
 ) {
     let hm = app.state::<HotkeyManager>();
     let mut inner = match hm.inner.lock() {
@@ -583,7 +624,14 @@ fn handle_main_worker(
     match inner.cfg.mode {
         HotkeyMode::PushToTalk => {
             if pressed {
-                begin(app, &mut inner, force_postprocess, force_translate, command);
+                begin(
+                    app,
+                    &mut inner,
+                    force_postprocess,
+                    force_translate,
+                    command,
+                    edit,
+                );
             } else {
                 end(app, &mut inner, EndMode::Finish);
             }
@@ -603,7 +651,14 @@ fn handle_main_worker(
                     }
                     end(app, &mut inner, EndMode::Finish);
                 } else {
-                    begin(app, &mut inner, force_postprocess, force_translate, command);
+                    begin(
+                        app,
+                        &mut inner,
+                        force_postprocess,
+                        force_translate,
+                        command,
+                        edit,
+                    );
                 }
             }
         }
@@ -624,7 +679,14 @@ fn handle_main_worker(
                     inner.press_at = None;
                 } else {
                     inner.press_at = Some(Instant::now());
-                    begin(app, &mut inner, force_postprocess, force_translate, command);
+                    begin(
+                        app,
+                        &mut inner,
+                        force_postprocess,
+                        force_translate,
+                        command,
+                        edit,
+                    );
                 }
             } else if inner.recording {
                 // Release after a hold: that was push-to-talk, stop.
@@ -659,9 +721,31 @@ fn begin(
     force_postprocess: bool,
     force_translate: bool,
     command: bool,
+    edit: bool,
 ) {
     if inner.recording {
         return;
+    }
+    if edit {
+        match crate::paste::copy_selection() {
+            Ok(text) => {
+                inner.edit = true;
+                inner.edit_selection = Some(text);
+            }
+            Err(e) => {
+                log::info!("edit: no selection to edit: {e}");
+                let msg = crate::overlay::localized_message(
+                    app,
+                    "Выделите текст для голосовой правки",
+                    "Select some text to edit by voice",
+                );
+                crate::overlay::set_state(app, "error", Some(0), Some(&msg));
+                return;
+            }
+        }
+    } else {
+        inner.edit = false;
+        inner.edit_selection = None;
     }
     inner.session += 1;
     inner.force_postprocess = force_postprocess;
@@ -821,6 +905,7 @@ fn changed_shortcut_roles(old: &HotkeyConfig, new: &HotkeyConfig) -> Vec<&'stati
         ("paste_last", old.paste_last.trim(), new.paste_last.trim()),
         ("search", old.search.trim(), new.search.trim()),
         ("pause", old.pause.trim(), new.pause.trim()),
+        ("edit", old.edit.trim(), new.edit.trim()),
     ];
     roles
         .iter()
@@ -910,12 +995,14 @@ fn end(app: &tauri::AppHandle, inner: &mut HotkeyInner, mode: EndMode) {
     let force_postprocess = inner.force_postprocess;
     let force_translate = inner.force_translate;
     let command = inner.command;
+    let edit_selection = inner.edit_selection.take();
     let target_window = inner.target_window;
     let target_exe = inner.target_exe.clone();
     inner.recording = false;
     inner.force_postprocess = false;
     inner.force_translate = false;
     inner.command = false;
+    inner.edit = false;
     release_cancel(app, inner);
     if mode != EndMode::Finish {
         return;
@@ -932,6 +1019,7 @@ fn end(app: &tauri::AppHandle, inner: &mut HotkeyInner, mode: EndMode) {
             command,
             target_window,
             &target_exe,
+            edit_selection,
         ) {
             log::info!("auto-transcribe skipped: {e}");
             crate::overlay::set_state(&app2, "error", None, Some(&e));
@@ -1036,6 +1124,7 @@ mod rebind_tests {
                 "paste_last" => cfg.paste_last = value.to_string(),
                 "search" => cfg.search = value.to_string(),
                 "pause" => cfg.pause = value.to_string(),
+                "edit" => cfg.edit = value.to_string(),
                 other => panic!("unknown field {other}"),
             }
         }
@@ -1072,12 +1161,14 @@ mod rebind_tests {
             ("paste_last", "ctrl+shift+4"),
             ("search", "ctrl+shift+5"),
             ("pause", "ctrl+shift+6"),
+            ("edit", "ctrl+shift+7"),
         ]);
         let changed = changed_shortcut_roles(&old, &new);
-        assert_eq!(changed.len(), 6, "{changed:?}");
+        assert_eq!(changed.len(), 7, "{changed:?}");
         assert!(changed.contains(&"pause"));
         assert!(changed.contains(&"search"));
         assert!(changed.contains(&"command"));
+        assert!(changed.contains(&"edit"));
     }
 }
 

@@ -314,6 +314,29 @@ pub fn run_forced(text: &str, style: &str, s: &Settings) -> Option<String> {
     Some(reply.text)
 }
 
+/// Voice editing (#296): apply a spoken instruction to the selected text.
+/// The model answers with the edited text only.
+pub fn run_edit(selection: &str, instruction: &str, s: &Settings) -> Option<String> {
+    if selection.trim().is_empty() || instruction.trim().is_empty() {
+        return None;
+    }
+    let system = "You are a precise text editor. Apply the user's instruction to the text. \
+                  Reply with the edited text only: no quotes, no explanations, no preamble. \
+                  Keep the language of the text unless the instruction says otherwise.";
+    let user = format!(
+        "Instruction: {}\n\nText:\n{}",
+        instruction.trim(),
+        selection
+    );
+    let reply = crate::llm::complete(system, &user, s, Duration::from_secs(180), 0.2).ok()?;
+    let text = reply.text.trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
 /// Detect a spoken style preset: the first word must be a trigger
 /// ("продажи", "разработка", "пост", "задача") followed by a separator.
 /// Returns (style, content) so the caller can route only the content.
