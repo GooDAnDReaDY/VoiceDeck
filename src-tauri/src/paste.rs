@@ -311,14 +311,15 @@ mod imp {
     /// snapshot the text and non-text formats, send Ctrl+C, wait for the
     /// target to publish the selection, then restore the previous content.
     pub fn copy_selection() -> Result<String, String> {
-        let (previous_text, keep) = unsafe {
+        let (previous_text, keep, sequence) = unsafe {
             if OpenClipboard(None).is_err() {
                 return Err("clipboard is busy".into());
             }
             let text = clipboard_get_text();
             let keep = snapshot_open_formats();
+            let sequence = GetClipboardSequenceNumber();
             let _ = CloseClipboard();
-            (text, keep)
+            (text, keep, sequence)
         };
         if !send_ctrl_c() {
             return Err("could not send Ctrl+C".into());
@@ -326,11 +327,12 @@ mod imp {
         let mut found = None;
         for _ in 0..40 {
             std::thread::sleep(Duration::from_millis(25));
-            if let Some(text) = clipboard_get_text() {
-                if Some(&text) != previous_text.as_ref() {
-                    found = Some(text);
-                    break;
-                }
+            // A sequence-number change detects the copy even when the
+            // selected text is identical to the previous clipboard.
+            let changed = unsafe { GetClipboardSequenceNumber() } != sequence;
+            if changed {
+                found = clipboard_get_text().filter(|text| !text.trim().is_empty());
+                break;
             }
         }
         unsafe {
