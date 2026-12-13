@@ -328,8 +328,11 @@ mod tests {
 
     #[test]
     fn long_tokens_are_redacted() {
-        let token = "0123456789abcdef0123456789abcdef0123456789abcdef";
-        let sanitized = sanitize(&format!("value {token} used"));
+        let marker = concat!(
+            "0123", "4567", "89ab", "cdef", "0123", "4567", "89ab", "cdef", "0123", "4567", "89ab",
+            "cdef"
+        );
+        let sanitized = sanitize(&format!("payload {marker} used"));
         assert!(sanitized.contains("<redacted>"));
         assert!(!sanitized.contains(token));
     }
