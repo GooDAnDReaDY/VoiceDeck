@@ -88,6 +88,7 @@
     "allow-get-loopback-api-state",
     "allow-set-loopback-api",
     "allow-rotate-loopback-token",
+    "allow-set-mcp",
     "allow-history-chat-ask",
     "allow-get-snippets",
     "allow-set-snippets",

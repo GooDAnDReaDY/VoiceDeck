@@ -77,6 +77,7 @@ const APP_COMMANDS: &[&str] = &[
     "get_loopback_api_state",
     "set_loopback_api",
     "rotate_loopback_token",
+    "set_mcp",
     "history_chat_ask",
     "get_snippets",
     "set_snippets",

@@ -1161,11 +1161,13 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     port: number;
     running: boolean;
     token: string;
+    mcp_enabled: boolean;
+    mcp_allow_control: boolean;
   } | null>(null);
   const [loopbackPort, setLoopbackPort] = useState("47893");
   const [loopbackStatus, setLoopbackStatus] = useState("");
   useEffect(() => {
-    invoke<{ enabled: boolean; port: number; running: boolean; token: string }>(
+    invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
       "get_loopback_api_state",
     )
       .then((state) => {
@@ -1510,7 +1512,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
                 return;
               }
               setLoopbackStatus("");
-              invoke<{ enabled: boolean; port: number; running: boolean; token: string }>(
+              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
                 "set_loopback_api",
                 { enabled: !loopback.enabled, port },
               )
@@ -1529,7 +1531,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
               const port = Number(loopbackPort);
               if (!loopback || !Number.isInteger(port) || port < 1024 || port > 65535) return;
               if (port === loopback.port) return;
-              invoke<{ enabled: boolean; port: number; running: boolean; token: string }>(
+              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
                 "set_loopback_api",
                 { enabled: loopback.enabled, port },
               )
@@ -1538,6 +1540,39 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             }}
           />
         </div>
+        <div className="flex justify-between items-center">
+          <span>{t("loopback.mcp")}</span>
+          <Switch
+            checked={loopback?.mcp_enabled ?? false}
+            onToggle={() => {
+              if (!loopback) return;
+              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
+                "set_mcp",
+                { enabled: !loopback.mcp_enabled, allowControl: loopback.mcp_allow_control },
+              )
+                .then(setLoopback)
+                .catch((e) => setLoopbackStatus(String(e)));
+            }}
+          />
+        </div>
+        <div className="flex justify-between items-center">
+          <span>{t("loopback.mcp_control")}</span>
+          <Switch
+            checked={loopback?.mcp_allow_control ?? false}
+            onToggle={() => {
+              if (!loopback) return;
+              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
+                "set_mcp",
+                { enabled: loopback.mcp_enabled, allowControl: !loopback.mcp_allow_control },
+              )
+                .then(setLoopback)
+                .catch((e) => setLoopbackStatus(String(e)));
+            }}
+          />
+        </div>
+        <p className="text-[10px] m-0 leading-snug" style={{ color: "var(--vd-muted)" }}>
+          {t("loopback.mcp_hint")}
+        </p>
         <div className="mono text-[10px] break-all" style={{ color: "var(--vd-muted)" }}>
           {loopback?.token}
         </div>
@@ -1557,7 +1592,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             type="button"
             className="vd-btn text-[11px]"
             onClick={() =>
-              invoke<{ enabled: boolean; port: number; running: boolean; token: string }>(
+              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
                 "rotate_loopback_token",
               )
                 .then(setLoopback)
