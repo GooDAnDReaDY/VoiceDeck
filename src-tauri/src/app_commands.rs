@@ -1222,7 +1222,52 @@ pub fn get_postprocess_prefs(app: tauri::AppHandle) -> PostprocessPrefs {
     }
 }
 
-#[tauri::command(rename_all = "snake_case")]
+/// One-tap polish mode from the flyout and the Overview card: enables
+/// the LLM polish for every dictation and points it at the built-in SLM
+/// server unless a real provider is already configured. Not Studio-gated,
+/// like the other quick toggles.
+#[tauri::command]
+pub fn set_polish_mode(
+    app: tauri::AppHandle,
+    enabled: bool,
+    style: Option<String>,
+) -> Result<(), String> {
+    let style = match style {
+        Some(v) => {
+            let v = v.trim().to_string();
+            if v.is_empty() || v.len() > 64 {
+                return Err("invalid polish style".into());
+            }
+            Some(v)
+        }
+        None => None,
+    };
+    crate::settings::update(&app, |s| {
+        s.postprocess_enabled = Some(enabled);
+        if let Some(style) = &style {
+            s.postprocess_style = Some(style.clone());
+        }
+        if enabled && crate::postprocess::provider_needs_local(s) {
+            s.postprocess_provider = Some("voicedeck-local".into());
+            s.postprocess_url = None;
+            s.postprocess_model = None;
+        }
+        if enabled && s.local_llm_model.is_none() {
+            // First enable with no model selected: take the smallest
+            // installed one so the switch works immediately.
+            if let Some(smallest) = crate::local_llm::smallest_installed_model(&app) {
+                s.local_llm_model = Some(smallest);
+            }
+        }
+    })?;
+    let _ = app.emit("settings-changed", ());
+    if enabled {
+        crate::local_llm::warm_start(&app);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn set_postprocess_prefs(
     app: tauri::AppHandle,
     window: tauri::Window,

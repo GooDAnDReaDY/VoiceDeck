@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { BUILTIN_STYLES } from "../lib/styles";
 import { listen } from "@tauri-apps/api/event";
 import {
   Check,
@@ -60,6 +61,8 @@ export function OverviewTab({
     writing,
     saveWriting,
     appModes,
+    postprocess,
+    refreshSettings,
     transcript,
     recording,
     level,
@@ -337,6 +340,36 @@ export function OverviewTab({
             <Switch
               checked={writing?.auto_route ?? true}
               onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? true) })}
+            />
+          </div>
+        </div>
+        <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+          <span className="truncate">{t("general.polish")}</span>
+          <div className="flex items-center gap-2">
+            <select
+              className="vd-input text-[11px] w-28"
+              value={postprocess?.style || "clean"}
+              disabled={!postprocess?.enabled}
+              onChange={(e) =>
+                invoke("set_polish_mode", { enabled: true, style: e.target.value })
+                  .then(refreshSettings)
+                  .catch(() => {})
+              }
+            >
+              {BUILTIN_STYLES.map((id) => (
+                <option key={id} value={id}>
+                  {t(`general.style_${id}`)}
+                </option>
+              ))}
+            </select>
+            <Switch
+              checked={!!postprocess?.enabled}
+              onToggle={() =>
+                invoke("set_polish_mode", { enabled: !postprocess?.enabled, style: postprocess?.style || "clean" })
+                  .then(refreshSettings)
+                  .catch(() => {})
+              }
+              label={t("general.polish")}
             />
           </div>
         </div>

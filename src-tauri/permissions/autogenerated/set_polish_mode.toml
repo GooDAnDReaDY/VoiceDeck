@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-polish-mode"
+description = "Enables the set_polish_mode command without any pre-configured scope."
+commands.allow = ["set_polish_mode"]
+
+[[permission]]
+identifier = "deny-set-polish-mode"
+description = "Denies the set_polish_mode command without any pre-configured scope."
+commands.deny = ["set_polish_mode"]

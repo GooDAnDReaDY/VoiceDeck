@@ -130,6 +130,7 @@ fn builtin_prompt(style: &str) -> &'static str {
     match style {
         "letter" => "Ты редактор. Перепиши текст как деловое письмо: вежливо, ясно, без воды. Сохрани язык исходника. Верни только готовый текст без пояснений.",
         "note" => "Ты редактор. Сожми текст в аккуратный конспект: ключевые мысли, короткие пункты. Сохрани язык исходника. Верни только готовый текст.",
+        "short" => "Ты редактор. Сократи текст максимально: одно-два предложения, только суть, сохрани все факты, имена и цифры и язык исходника. Верни только готовый текст без пояснений.",
         "chat" => "Ты редактор. Приведи текст к короткому сообщению в чат: убери повторы и канцелярит, сохрани смысл и язык. Верни только готовый текст.",
         "technical" => "Ты технический редактор. Приведи расшифровку к точному техническому тексту: исправь пунктуацию и регистр, сохрани термины, названия, код, команды, числа и единицы измерения; убери слова-паразиты и повторы, не добавляй факты. Сохрани язык исходника. Верни только готовый текст.",
         "business" => "Ты деловой редактор. Приведи текст к ясному деловому стилю: структурированно, вежливо, без воды и канцелярита. Сохрани смысл, факты и язык исходника. Верни только готовый текст.",
@@ -230,6 +231,24 @@ pub fn prompt_for(style: &str, s: &Settings) -> String {
 }
 
 /// Returns the rewritten text, or None when disabled/unavailable/failed.
+/// A "shorten" builtin style: the persistent polish selector exposes the
+/// same intents as the assistant buttons.
+pub const STYLE_SHORT: &str = "short";
+
+/// Whether the polish quick-switch should point the provider at the
+/// built-in SLM server: the provider is unset or still on the untouched
+/// "custom" defaults (an Ollama endpoint nothing listens on).
+pub fn provider_needs_local(s: &Settings) -> bool {
+    let provider = s.postprocess_provider.as_deref().unwrap_or("custom");
+    if provider != "custom" {
+        return false;
+    }
+    match s.postprocess_url.as_deref() {
+        None => true,
+        Some(url) => url.is_empty() || url == DEFAULT_URL,
+    }
+}
+
 pub fn run(text: &str, s: &Settings) -> Option<String> {
     if !s.postprocess_enabled.unwrap_or(false) || text.trim().is_empty() {
         return None;
