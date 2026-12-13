@@ -31,7 +31,7 @@
 
 <p align="center">
   <img src=".github/assets/voicedeck-ui-showcase-en.png" alt="VoiceDeck Studio — Command Deck theme" width="92%" /><br />
-  <sub>VoiceDeck Studio · tray flyout · overlay island · dark Command Deck theme</sub>
+  <sub>VoiceDeck Studio · tray flyout · dark Command Deck theme · SLM models section</sub>
 </p>
 
 <table align="center">

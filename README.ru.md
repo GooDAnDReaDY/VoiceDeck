@@ -31,7 +31,7 @@
 
 <p align="center">
   <img src=".github/assets/voicedeck-ui-showcase-ru.png" alt="VoiceDeck Studio — тёмная тема Command Deck" width="92%" /><br />
-  <sub>VoiceDeck Studio · flyout трея · остров-оверлей · тёмная тема Command Deck</sub>
+  <sub>VoiceDeck Studio · flyout трея · светлая тема Alabaster Studio · раздел «Модели SLM»</sub>
 </p>
 
 <table align="center">
