@@ -45,6 +45,7 @@ mod recovery;
 mod runtime_packages;
 mod secrets;
 mod settings;
+mod setup;
 mod snippets;
 mod status;
 mod status_file;
@@ -1153,6 +1154,8 @@ pub fn run() {
             loopback_api::rotate_loopback_token,
             loopback_api::set_mcp,
             history_chat::history_chat_ask,
+            setup::get_setup_status,
+            setup::dismiss_setup,
             crash::list_crash_reports,
             crash::read_crash_report,
             crash::delete_crash_report,
