@@ -1050,6 +1050,23 @@ pub(crate) fn transcribe_samples(
             } else {
                 let words = settings.custom_words.clone().unwrap_or_default();
                 let fillers = settings.custom_filler_words.clone().unwrap_or_default();
+                let snippets = settings.snippets.clone().unwrap_or_default();
+                let needs_clipboard = snippets
+                    .iter()
+                    .any(|snippet| snippet.replacement.contains("{{clipboard}}"));
+                let clipboard = if needs_clipboard {
+                    crate::paste::current_clipboard_text()
+                } else {
+                    None
+                };
+                let date = crate::history::now_rfc3339();
+                let date = date.get(..10).unwrap_or("").to_string();
+                let snippet_vars = crate::snippets::Variables {
+                    clipboard: clipboard.as_deref(),
+                    date: &date,
+                    first_name: settings.profile_first_name.as_deref().unwrap_or(""),
+                    email: settings.profile_email.as_deref().unwrap_or(""),
+                };
                 postprocess(
                     &final_text,
                     &CleanupOptions {
@@ -1061,7 +1078,8 @@ pub(crate) fn transcribe_samples(
                         remove_fillers: settings.remove_fillers.unwrap_or(true),
                         trailing_space: settings.trailing_space.unwrap_or(false),
                         voice_commands: settings.voice_commands.unwrap_or(true),
-                        snippets: &settings.snippets.clone().unwrap_or_default(),
+                        snippets: &snippets,
+                        snippet_vars: &snippet_vars,
                         punct_rules: &punct_rules,
                     },
                 )
@@ -1906,13 +1924,14 @@ pub(crate) struct CleanupOptions<'a> {
     pub trailing_space: bool,
     pub voice_commands: bool,
     pub snippets: &'a [crate::snippets::Snippet],
+    pub snippet_vars: &'a crate::snippets::Variables<'a>,
     pub punct_rules: &'a [crate::punct_rules::PunctRule],
 }
 
 /// Optional output cleanup: vocabulary correction, filler removal, trailing space.
 pub(crate) fn postprocess(text: &str, opts: &CleanupOptions<'_>) -> String {
     let corrected = apply_vocabulary(text, opts.custom_words, opts.word_correction_threshold);
-    let snipped = crate::snippets::apply(&corrected, opts.snippets);
+    let snipped = crate::snippets::apply_with(&corrected, opts.snippets, opts.snippet_vars);
     let commanded = if opts.voice_commands {
         apply_voice_commands_with(&snipped, opts.punct_rules)
     } else {
@@ -2865,6 +2884,7 @@ mod cleanup_tests {
                 trailing_space: false,
                 voice_commands: false,
                 snippets: &[],
+                snippet_vars: &crate::snippets::Variables::default(),
                 punct_rules: &[],
             },
         )
@@ -2896,6 +2916,7 @@ mod cleanup_tests {
                 trailing_space: false,
                 voice_commands: false,
                 snippets: &[],
+                snippet_vars: &crate::snippets::Variables::default(),
                 punct_rules: &[],
             },
         );

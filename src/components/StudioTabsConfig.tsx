@@ -31,6 +31,12 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   );
   const [suggestions, setSuggestions] = useState<{ word: string; count: number }[]>([]);
   const [punctRules, setPunctRules] = useState<{ from: string; to: string }[]>([]);
+  const [profileName, setProfileName] = useState(writing?.profile_first_name ?? "");
+  const [profileEmail, setProfileEmail] = useState(writing?.profile_email ?? "");
+  useEffect(() => {
+    setProfileName(writing?.profile_first_name ?? "");
+    setProfileEmail(writing?.profile_email ?? "");
+  }, [writing?.profile_first_name, writing?.profile_email]);
   useEffect(() => {
     setThresholdInput(String(writing?.word_correction_threshold ?? 0.18));
   }, [writing?.word_correction_threshold]);
@@ -665,6 +671,25 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 <span>{t("general.add_snippet")}</span>
               </button>
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                className="vd-input"
+                placeholder={t("general.profile_name")}
+                value={profileName}
+                onChange={(e) => setProfileName(e.target.value)}
+                onBlur={() => saveWriting({ profile_first_name: profileName })}
+              />
+              <input
+                className="vd-input"
+                placeholder={t("general.profile_email")}
+                value={profileEmail}
+                onChange={(e) => setProfileEmail(e.target.value)}
+                onBlur={() => saveWriting({ profile_email: profileEmail })}
+              />
+            </div>
+            <p className="text-[10px] m-0 leading-snug" style={{ color: "var(--vd-muted)" }}>
+              {t("general.snippet_variables_hint")}
+            </p>
             {snippets.map((sn, i) => (
               <div key={i} className="vd-subcard p-3 space-y-2">
                 <div className="flex gap-2">
