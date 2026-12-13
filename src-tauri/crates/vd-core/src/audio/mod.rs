@@ -96,6 +96,7 @@ pub struct AudioPipeline {
     vad: vad::EnergyVad,
     store: ringbuf::CaptureStore,
     channels: u16,
+    input_rate: u32,
     selection: ChannelSelection,
     last_level: LevelFrame,
     recording: bool,
@@ -135,6 +136,7 @@ impl AudioPipeline {
                 Some(TARGET_SAMPLE_RATE as usize * MAX_CAPTURE_SECONDS as usize),
             ),
             channels: input_channels.max(1),
+            input_rate,
             selection: cfg.channel,
             last_level: LevelFrame::default(),
             recording: false,
@@ -296,10 +298,20 @@ impl AudioPipeline {
     /// Switch to the negotiated device format before the first callback.
     pub fn reconfigure(&mut self, input_rate: u32, input_channels: u16) {
         self.resampler = resample::Resampler::new(input_rate, TARGET_SAMPLE_RATE);
+        self.input_rate = input_rate;
         self.channels = input_channels.max(1);
         self.mono.clear();
         self.pending.clear();
         self.pre_roll.clear();
+    }
+
+    /// Input format of the current stream (device rate and channels).
+    pub fn input_rate(&self) -> u32 {
+        self.input_rate
+    }
+
+    pub fn input_channels(&self) -> u16 {
+        self.channels
     }
 
     pub fn store(&self) -> &ringbuf::CaptureStore {

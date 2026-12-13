@@ -342,6 +342,29 @@ pub fn record_from_wav(
     Ok(entry)
 }
 
+/// Store a recovered clip as a History entry with empty text, so the user
+/// can re-transcribe it (#276).
+pub fn record_recovered(
+    app: &tauri::AppHandle,
+    samples: &[f32],
+    source: &str,
+) -> Result<HistoryEntry, String> {
+    let dir = data_dir(app)?;
+    let (id, _) = new_id();
+    let tmp = dir.join(format!("vd-{id}-recovered.wav"));
+    write_wav(&tmp, samples)?;
+    let duration_ms = (samples.len() as u64).saturating_mul(1_000) / 16_000;
+    record_from_wav(
+        app,
+        &tmp,
+        duration_ms,
+        "",
+        source,
+        "recovered",
+        &["recovered".to_string()],
+    )
+}
+
 /// Last dictation text (the translation when there is one) for tray actions.
 /// Recent transcript texts, newest first, for local vocabulary suggestions.
 pub fn recent_texts(app: &tauri::AppHandle, limit: usize) -> Vec<String> {

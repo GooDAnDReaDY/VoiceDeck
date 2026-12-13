@@ -410,6 +410,7 @@ pub(crate) fn start_capture(
                 let (info_tx, info_rx) = std::sync::mpsc::channel();
                 let cb_pipeline = Arc::clone(&pipeline);
                 let cb_stamp = Arc::clone(&inner.last_callback_ms);
+                let cb_app = app.clone();
                 std::thread::spawn(move || {
                     crate::wasapi_loopback::run_loopback(
                         move |samples| {
@@ -419,6 +420,13 @@ pub(crate) fn start_capture(
                             cb_stamp.store(now_ms(), Ordering::Relaxed);
                             if let Ok(mut pl) = cb_pipeline.lock() {
                                 pl.push_interleaved(samples);
+                                crate::recovery::append(
+                                    &cb_app,
+                                    "system",
+                                    samples,
+                                    pl.input_rate(),
+                                    pl.input_channels(),
+                                );
                             }
                             true
                         },
@@ -460,8 +468,10 @@ pub(crate) fn start_capture(
                 let cb_lost = Arc::clone(&lost);
                 let abort = Arc::new(AtomicBool::new(false));
                 let cb_abort = Arc::clone(&abort);
+                let cb_app = app.clone();
                 std::thread::spawn(move || {
                     run_audio_thread(
+                        &cb_app,
                         candidates,
                         cb_pipeline,
                         stamp,
@@ -617,6 +627,7 @@ pub(crate) fn start_capture(
 /// Build one input stream for a candidate and point the shared pipeline at
 /// its negotiated format. `None` means the system default device.
 fn build_input_stream(
+    app: &tauri::AppHandle,
     candidate: &Option<String>,
     pipeline: &Arc<Mutex<AudioPipeline>>,
     stamp: &Arc<AtomicU64>,
@@ -648,6 +659,7 @@ fn build_input_stream(
             let pl = Arc::clone(pipeline);
             let st = Arc::clone(stamp);
             let el = Arc::clone(lost);
+            let cb_app = app.clone();
             let err_name = name.clone();
             device.build_input_stream(
                 &sconf,
@@ -655,6 +667,13 @@ fn build_input_stream(
                     st.store(now_ms(), Ordering::Relaxed);
                     if let Ok(mut p) = pl.lock() {
                         p.push_interleaved(d);
+                        crate::recovery::append(
+                            &cb_app,
+                            "mic",
+                            d,
+                            p.input_rate(),
+                            p.input_channels(),
+                        );
                     }
                 },
                 move |err| {
@@ -668,6 +687,7 @@ fn build_input_stream(
             let pl = Arc::clone(pipeline);
             let st = Arc::clone(stamp);
             let el = Arc::clone(lost);
+            let cb_app = app.clone();
             let err_name = name.clone();
             device.build_input_stream(
                 &sconf,
@@ -676,6 +696,13 @@ fn build_input_stream(
                     let f: Vec<f32> = d.iter().map(|s| *s as f32 / 32768.0).collect();
                     if let Ok(mut p) = pl.lock() {
                         p.push_interleaved(&f);
+                        crate::recovery::append(
+                            &cb_app,
+                            "mic",
+                            &f,
+                            p.input_rate(),
+                            p.input_channels(),
+                        );
                     }
                 },
                 move |err| {
@@ -696,6 +723,7 @@ fn build_input_stream(
 /// just failed is tried last, so a still-enumerated but broken device cannot
 /// starve the other fallbacks.
 fn build_first_available(
+    app: &tauri::AppHandle,
     candidates: &[Option<String>],
     skip: Option<&str>,
     pipeline: &Arc<Mutex<AudioPipeline>>,
@@ -712,7 +740,7 @@ fn build_first_available(
             if skipped_for_recovery(candidate, skip, skip_current) {
                 continue;
             }
-            match build_input_stream(candidate, pipeline, stamp, lost) {
+            match build_input_stream(app, candidate, pipeline, stamp, lost) {
                 Ok(ok) => return Ok(ok),
                 Err(e) => errors.push(format!(
                     "{}: {e}",
@@ -738,6 +766,7 @@ fn skipped_for_recovery(candidate: &Option<String>, skip: Option<&str>, first_pa
 /// thread; builds it, reports the result, then serves commands until Close.
 /// A stream error or watchdog request rebuilds on the next priority device.
 fn run_audio_thread(
+    app: &tauri::AppHandle,
     candidates: Vec<Option<String>>,
     pipeline: Arc<Mutex<AudioPipeline>>,
     stamp: Arc<AtomicU64>,
@@ -747,13 +776,14 @@ fn run_audio_thread(
     cmd_rx: std::sync::mpsc::Receiver<AudioCmd>,
     reply_tx: std::sync::mpsc::Sender<Result<String, String>>,
 ) {
-    let (stream, name) = match build_first_available(&candidates, None, &pipeline, &stamp, &lost) {
-        Ok(ok) => ok,
-        Err(e) => {
-            let _ = reply_tx.send(Err(e));
-            return;
-        }
-    };
+    let (stream, name) =
+        match build_first_available(app, &candidates, None, &pipeline, &stamp, &lost) {
+            Ok(ok) => ok,
+            Err(e) => {
+                let _ = reply_tx.send(Err(e));
+                return;
+            }
+        };
     if abort.load(Ordering::Relaxed) {
         drop(stream);
         return;
@@ -784,7 +814,14 @@ fn run_audio_thread(
         last_attempt = std::time::Instant::now();
         let failed = device_name.lock().ok().map(|name| name.clone());
         drop(stream.take());
-        match build_first_available(&candidates, failed.as_deref(), &pipeline, &stamp, &lost) {
+        match build_first_available(
+            app,
+            &candidates,
+            failed.as_deref(),
+            &pipeline,
+            &stamp,
+            &lost,
+        ) {
             Ok((next, next_name)) => {
                 log::info!("audio input switched to {next_name}");
                 if let Ok(mut current) = device_name.lock() {
@@ -846,6 +883,7 @@ fn finish_capture(
         resume_media_if_paused(app, &mut inner);
         return Ok(0);
     }
+    crate::recovery::discard();
     let pipeline = inner.pipeline.clone();
     let mut stored = 0usize;
     if let Some(p) = pipeline {
