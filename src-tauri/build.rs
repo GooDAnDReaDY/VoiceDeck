@@ -79,6 +79,8 @@ const APP_COMMANDS: &[&str] = &[
     "rotate_loopback_token",
     "set_mcp",
     "history_chat_ask",
+    "undo_last_dictation",
+    "restore_raw_transcript",
     "list_crash_reports",
     "read_crash_report",
     "delete_crash_report",

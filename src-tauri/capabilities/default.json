@@ -90,6 +90,8 @@
     "allow-rotate-loopback-token",
     "allow-set-mcp",
     "allow-history-chat-ask",
+    "allow-undo-last-dictation",
+    "allow-restore-raw-transcript",
     "allow-list-crash-reports",
     "allow-read-crash-report",
     "allow-delete-crash-report",

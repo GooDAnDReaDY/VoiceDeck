@@ -1131,17 +1131,26 @@ pub(crate) fn transcribe_samples(
                 if skip_history {
                     // Skip recording entirely: no entry, no audio file.
                     log::info!("history: private app, not recorded");
-                } else if let Err(e) = crate::history::record(
-                    app,
-                    samples,
-                    &hist_text,
-                    translation.as_deref(),
-                    &source,
-                    &model_name,
-                ) {
-                    log::warn!("history record failed: {e}");
                 } else {
-                    let _ = app.emit("history-updated", ());
+                    match crate::history::record(
+                        app,
+                        samples,
+                        &hist_text,
+                        translation.as_deref(),
+                        &source,
+                        &model_name,
+                    ) {
+                        Ok(entry) => {
+                            if !assistant_applied && text != out_text {
+                                if let Err(e) = crate::history::set_raw_text(app, &entry.id, &text)
+                                {
+                                    log::warn!("history raw text failed: {e}");
+                                }
+                            }
+                            let _ = app.emit("history-updated", ());
+                        }
+                        Err(e) => log::warn!("history record failed: {e}"),
+                    }
                 }
             }
             if translated_last {

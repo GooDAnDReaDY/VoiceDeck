@@ -220,6 +220,7 @@ mod tests {
             favorite: false,
             tags: Vec::new(),
             original_text: None,
+            raw_text: None,
             assistant_action: None,
         }
     }

@@ -14,6 +14,34 @@ pub(crate) enum TypeOutcome {
     Failed,
 }
 
+/// Window and time of the last successful insertion (#324).
+static LAST_INSERT: std::sync::Mutex<Option<(isize, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn note_insert(window: isize) {
+    if let Ok(mut guard) = LAST_INSERT.lock() {
+        *guard = Some((window, std::time::Instant::now()));
+    }
+}
+
+/// Undo the last insertion with Ctrl+Z, but only in the same window and only
+/// within two minutes, so a stray press cannot undo an unrelated edit.
+pub fn undo_last_dictation() -> Result<(), String> {
+    let (window, at) = LAST_INSERT
+        .lock()
+        .ok()
+        .and_then(|guard| *guard)
+        .ok_or("there is no recent insertion to undo")?;
+    if at.elapsed() > std::time::Duration::from_secs(120) {
+        return Err("the last insertion is too old to undo".into());
+    }
+    let foreground = foreground_window();
+    if window != 0 && foreground != window {
+        return Err("focus is not in the window where the text was inserted".into());
+    }
+    send_undo()
+}
+
 /// `restore` (default) snapshots and restores the clipboard; `leave` keeps
 /// the transcript on it (#143).
 pub(crate) fn restore_clipboard_for(handling: &str) -> bool {
@@ -69,7 +97,7 @@ mod imp {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
-        VIRTUAL_KEY, VK_C, VK_CONTROL, VK_V,
+        VIRTUAL_KEY, VK_C, VK_CONTROL, VK_V, VK_Z,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
@@ -406,6 +434,22 @@ mod imp {
             return false;
         }
         true
+    }
+
+    pub fn send_undo() -> Result<(), String> {
+        let inputs = [
+            key_input(VK_CONTROL, false),
+            key_input(VK_Z, false),
+            key_input(VK_Z, true),
+            key_input(VK_CONTROL, true),
+        ];
+        let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent as usize != inputs.len() {
+            let release = [key_input(VK_CONTROL, true)];
+            unsafe { SendInput(&release, std::mem::size_of::<INPUT>() as i32) };
+            return Err("could not send Ctrl+Z".into());
+        }
+        Ok(())
     }
 
     /// Handy's send_return_key: Enter or Ctrl+Enter.
@@ -1428,6 +1472,10 @@ mod linux_imp {
             .ok_or_else(|| "no text selected".into())
     }
 
+    pub fn send_undo() -> Result<(), String> {
+        send_keys("ctrl+z")
+    }
+
     pub fn copy_text(text: &str) -> Result<(), String> {
         set_clipboard(text)
     }
@@ -1563,6 +1611,21 @@ pub fn copy_to_clipboard(_text: &str) -> Result<(), String> {
     Err("clipboard is not implemented on this platform".into())
 }
 
+#[cfg(windows)]
+fn send_undo() -> Result<(), String> {
+    imp::send_undo()
+}
+
+#[cfg(target_os = "linux")]
+fn send_undo() -> Result<(), String> {
+    linux_imp::send_undo()
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+fn send_undo() -> Result<(), String> {
+    Err("undo is not implemented on this platform".into())
+}
+
 /// Copy the current selection and restore the clipboard afterwards.
 #[cfg(windows)]
 pub fn copy_selection() -> Result<String, String> {
@@ -1615,6 +1678,7 @@ pub fn paste_transcript(app: &tauri::AppHandle, text: &str, expected_window: isi
     ) {
         Ok(()) => {
             log::info!("paste: ok via {method}");
+            note_insert(expected_window);
             let _ = app.emit("paste-done", ());
             true
         }
