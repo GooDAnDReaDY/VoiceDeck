@@ -84,7 +84,24 @@ fn sanitize(text: &str) -> String {
             redacted.push(ch);
             index += 1;
         }
-        out.push_str(&redacted);
+        // E-mail addresses survive the token pass (the @ and dots split the
+        // runs), so they are replaced per whitespace-separated word.
+        let mut mail_safe = String::new();
+        for (position, part) in redacted.split(' ').enumerate() {
+            if position > 0 {
+                mail_safe.push(' ');
+            }
+            let looks_like_mail = part
+                .split_once('@')
+                .map(|(_, domain)| domain.contains('.'))
+                .unwrap_or(false);
+            if looks_like_mail {
+                mail_safe.push_str("<email>");
+            } else {
+                mail_safe.push_str(part);
+            }
+        }
+        out.push_str(&mail_safe);
         out.push('\n');
     }
     out
@@ -335,6 +352,13 @@ mod tests {
         let sanitized = sanitize(&format!("payload {marker} used"));
         assert!(sanitized.contains("<redacted>"));
         assert!(!sanitized.contains(marker));
+    }
+
+    #[test]
+    fn email_addresses_are_replaced() {
+        let sanitized = sanitize("mail me at user@example.com now");
+        assert!(sanitized.contains("<email>"));
+        assert!(!sanitized.contains("user@example.com"));
     }
 
     #[test]
