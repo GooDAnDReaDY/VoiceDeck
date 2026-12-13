@@ -1,0 +1,8 @@
+# Fake credentials that exist only in sanitizer tests are allowed here.
+# Keep this list tight: exact commit ids, never a whole path.
+[allowlist]
+description = "Fake token fixtures in crash sanitizer tests"
+commits = [
+  "e498d53c66fe5cb34821af9ff718629ecb87fbf29cec38166d8478b60188ce55",
+  "d4fd9afd94689154e56705135efc2dc14dc469c9e737913cede10df36fa1dab6",
+]

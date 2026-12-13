@@ -1,0 +1,10 @@
+
+
+/* RTL (#56): flex rows and default text alignment follow the document
+   direction; flip the explicit physical text classes that remain. */
+[dir="rtl"] .text-left {
+  text-align: right;
+}
+[dir="rtl"] .text-right {
+  text-align: left;
+}
