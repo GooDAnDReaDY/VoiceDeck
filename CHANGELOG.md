@@ -6,17 +6,101 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
-## Unreleased
+## 0.2.5 — 2026-12-14
 
 **English**
 
-- The recording island shows a compact orange waveform on graphite in both themes.
-  It follows the microphone level and keeps optional live text visible.
+### Added
+
+- Voice editing: select text, press the edit shortcut (Ctrl+Alt+E by
+  default), speak an instruction, and the edited text replaces the
+  selection. Repeating the gesture refines the result.
+- A Vocabulary page: suggestions drawn from your last 300 dictations,
+  with counts and reasons, one-click Add/Ignore and an optional AI
+  ranking from the configured cleanup model.
+- Ask your history: a Chat page answers questions about your own
+  dictations and cites the entries it used.
+- User-editable punctuation rules: JSON files in the punctuation folder
+  map spoken words to punctuation, support multi-word phrases and apply
+  on the next dictation without a restart.
+- A localhost-only HTTP API with a bearer token: status, last transcript
+  and dictation start/stop/cancel/toggle for agents and scripts.
+- An MCP endpoint at POST /mcp with read tools and separate, optional
+  dictation control.
+- Crash recovery: while recording, the raw input is spooled; after a
+  crash the leftover spool becomes a History entry you can re-transcribe.
+- Crash reports: a panic writes a sanitized local report that you can
+  preview, copy, open as a prefilled GitHub issue or delete. Nothing is
+  sent automatically.
+- Update channels: stable and beta, staged rollout by percentage, and
+  one-click rollback to an older signed release.
+- Right-to-left support: Arabic and Hebrew locales; the layout direction
+  follows the language. The navigation is translated and the remaining
+  keys fall back to English until they are translated.
+- Resumable cleanup-model downloads: interrupted downloads resume with
+  an HTTP Range request, SHA-256 is verified, and the previous model
+  file is restored if an update fails.
+- The engine keeps the active model loaded while a recording or
+  transcription is in progress, so a long session never pays for a
+  reload of the same model.
+
+### Changed
+
+- The Tauri commands and events shared by the core and the UI are
+  checked against a single contract in CI.
+
+### Fixed
+
+- Linux release builds now use a portable SSE4.2/AVX/F16C CPU floor and
+  CI refuses native C/C++ builds. The 0.2.4 Linux binary could crash
+  with "Illegal instruction" on CPUs without AVX-512.
 
 **Русский**
 
-- Во время записи в обеих темах видна компактная оранжевая волна на графитовом фоне.
-  Она реагирует на громкость голоса. При включённом предпросмотре под ней остаётся текст.
+### Добавлено
+
+- Голосовая правка: выделите текст, нажмите хоткей правки (по
+  умолчанию Ctrl+Alt+E), скажите, что изменить, — результат заменит
+  выделение. Повтор жеста дорабатывает текст.
+- Страница «Словарь»: рекомендации по последним 300 диктовкам с
+  частотой и причиной, добавление и игнорирование в один клик и
+  опциональный отбор моделью очистки.
+- «Спросить историю»: страница чата отвечает на вопросы по вашим
+  диктовкам и цитирует использованные записи.
+- Пользовательские правила пунктуации: JSON-файлы в папке punctuation
+  сопоставляют произнесённые слова и знаки, поддерживают фразы из
+  нескольких слов и применяются со следующей диктовки без перезапуска.
+- Локальный HTTP API только на localhost с bearer-токеном: статус,
+  последний транскрипт и управление диктовкой для агентов и скриптов.
+- MCP-эндпоинт POST /mcp: инструменты чтения и отдельное опциональное
+  управление диктовкой.
+- Восстановление после краха: во время записи звук пишется в
+  spool-файл; после краха он превращается в запись истории, которую
+  можно расшифровать заново.
+- Отчёты о крашах: паника сохраняет очищенный локальный отчёт, который
+  можно посмотреть, скопировать, открыть как заполненный GitHub issue
+  или удалить. Ничего не отправляется автоматически.
+- Каналы обновлений: stable и beta, поэтапный rollout по проценту и
+  откат на более старый подписанный релиз в один клик.
+- Поддержка RTL: арабская и ивритская локали; направление интерфейса
+  следует за языком. Навигация переведена, остальные ключи до перевода
+  показываются на английском.
+- Возобновляемая загрузка моделей очистки: прерванная загрузка
+  продолжается по HTTP Range, SHA-256 проверяется, предыдущий файл
+  модели восстанавливается при ошибке обновления.
+- Движок не выгружает активную модель, пока идёт запись или
+  транскрипция, поэтому долгая сессия не платит за повторную загрузку.
+
+### Изменено
+
+- Команды и события, общие для ядра и интерфейса, проверяются в CI по
+  единому контракту.
+
+### Исправлено
+
+- Linux-сборки используют переносимый CPU-порог SSE4.2/AVX/F16C, а CI
+  запрещает native-сборку C/C++. Бинарник 0.2.4 на Linux мог падать с
+  "Illegal instruction" на процессорах без AVX-512.
 
 ## 0.2.4 — 2026-12-12
 
@@ -24,6 +108,7 @@ maintained in English and Russian; the public history starts at 0.2.0.
 
 ### Added
 
+- The recording island shows a compact orange waveform on graphite in both themes; it follows the microphone level and keeps optional live text visible.
 - Auto-stop after silence: a toggle recording ends by itself after a
   configurable pause (5 s by default, 0 disables) once speech has been
   detected, so dictation can run hands-free.
@@ -117,6 +202,7 @@ maintained in English and Russian; the public history starts at 0.2.0.
 
 ### Добавлено
 
+- Во время записи в обеих темах видна компактная оранжевая волна на графитовом фоне; она реагирует на громкость голоса, а при включённом предпросмотре под ней остаётся текст.
 - Авто-стоп по тишине: запись в режиме переключения завершается сама
   после настраиваемой паузы (по умолчанию 5 с, 0 — выключено), как
   только была распознана речь — диктовка работает без клавиатуры.
