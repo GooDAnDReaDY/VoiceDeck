@@ -351,6 +351,10 @@ mod imp {
             .ok_or_else(|| "no text selected".into())
     }
 
+    pub fn current_clipboard_text() -> Option<String> {
+        clipboard_get_text()
+    }
+
     pub fn copy_text(text: &str) -> Result<(), String> {
         if clipboard_set_private_text(text) {
             Ok(())
@@ -1428,6 +1432,10 @@ mod linux_imp {
             .ok_or_else(|| "no text selected".into())
     }
 
+    pub fn current_clipboard_text() -> Option<String> {
+        get_clipboard()
+    }
+
     pub fn copy_text(text: &str) -> Result<(), String> {
         set_clipboard(text)
     }
@@ -1561,6 +1569,22 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
 #[cfg(all(not(windows), not(target_os = "linux")))]
 pub fn copy_to_clipboard(_text: &str) -> Result<(), String> {
     Err("clipboard is not implemented on this platform".into())
+}
+
+/// Current clipboard text, used by snippet variables (#321).
+#[cfg(windows)]
+pub fn current_clipboard_text() -> Option<String> {
+    imp::current_clipboard_text()
+}
+
+#[cfg(target_os = "linux")]
+pub fn current_clipboard_text() -> Option<String> {
+    linux_imp::current_clipboard_text()
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+pub fn current_clipboard_text() -> Option<String> {
+    None
 }
 
 /// Copy the current selection and restore the clipboard afterwards.

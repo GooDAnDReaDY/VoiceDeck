@@ -118,6 +118,10 @@ pub struct Settings {
     pub retention_days: Option<u32>,
     /// Custom vocabulary passed to the ASR model.
     pub custom_words: Option<Vec<String>>,
+    /// First name used by snippet variables ({{first_name}}) (#321).
+    pub profile_first_name: Option<String>,
+    /// E-mail used by snippet variables ({{email}}) (#321).
+    pub profile_email: Option<String>,
     /// Suggestion words the user dismissed on the Vocabulary page (#311).
     pub vocab_ignored: Option<Vec<String>>,
     /// Strip filler words ("э", "um"...) from transcripts.
