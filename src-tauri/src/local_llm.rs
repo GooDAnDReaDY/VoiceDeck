@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -837,42 +836,122 @@ fn download(
     cancel: &AtomicBool,
     total: u64,
 ) -> Result<(), String> {
+    let partial = dest.with_extension("partial");
+    let backup = dest.with_extension("old");
     if dest.is_file() {
         if let Ok(meta) = std::fs::metadata(dest) {
             if meta.len() == size {
                 if let Ok(hash) = sha256_file(dest) {
                     if hash == sha256 {
+                        let _ = std::fs::remove_file(&partial);
+                        let _ = std::fs::remove_file(&backup);
                         set_progress(app, id, total, total);
                         return Ok(());
                     }
                 }
             }
         }
-        let _ = std::fs::remove_file(dest);
     }
+    // Keep the previous file until the new one is verified, so a failed or
+    // corrupt download cannot leave the app without a working model.
+    let had_dest = dest.is_file();
+    if had_dest {
+        let _ = std::fs::remove_file(&backup);
+        std::fs::rename(dest, &backup).map_err(|e| format!("backup {id}: {e}"))?;
+    }
+    match download_into(app, id, url, dest, size, sha256, cancel, total) {
+        Ok(()) => {
+            if had_dest {
+                let _ = std::fs::remove_file(&backup);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            if had_dest && !dest.is_file() {
+                let _ = std::fs::rename(&backup, dest);
+            }
+            Err(e)
+        }
+    }
+}
+
+/// A partial at or beyond the expected size is stale; a shorter one resumes.
+fn resume_start(partial_len: u64, size: u64) -> u64 {
+    if partial_len >= size {
+        0
+    } else {
+        partial_len
+    }
+}
+
+/// A server that ignores the Range header answers 200; start over then.
+fn effective_start(requested: u64, status: u16) -> u64 {
+    if requested > 0 && status == 200 {
+        0
+    } else {
+        requested
+    }
+}
+
+fn download_into(
+    app: &tauri::AppHandle,
+    id: &str,
+    url: &str,
+    dest: &Path,
+    size: u64,
+    sha256: &str,
+    cancel: &AtomicBool,
+    total: u64,
+) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
     }
     let partial = dest.with_extension("partial");
-    let mut file = File::create(&partial).map_err(|e| format!("create partial: {e}"))?;
+    let partial_len = if partial.exists() {
+        std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0)
+    } else {
+        0
+    };
+    let mut start = resume_start(partial_len, size);
+    if start == 0 && partial_len > 0 {
+        let _ = std::fs::remove_file(&partial);
+    }
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(30)))
             .timeout_per_read(Some(Duration::from_secs(120)))
             .build(),
     );
-    let resp = agent
-        .get(url)
-        .call()
-        .map_err(|e| format!("download {id}: {e}"))?;
+    let mut req = agent.get(url);
+    if start > 0 {
+        req = req.header("Range", &format!("bytes={start}-"));
+    }
+    let resp = req.call().map_err(|e| format!("download {id}: {e}"))?;
+    let status = resp.status().as_u16();
+    if status != 200 && status != 206 {
+        return Err(format!("{id}: HTTP {status}"));
+    }
+    start = effective_start(start, status);
     use std::io::Read as _;
     let mut reader = resp.into_body().into_reader();
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(start == 0)
+        .open(&partial)
+        .map_err(|e| format!("open partial: {e}"))?;
+    use std::io::{Seek, Write};
+    if start > 0 {
+        file.seek(std::io::SeekFrom::Start(start))
+            .map_err(|e| format!("seek: {e}"))?;
+    }
+    set_progress(app, id, start.min(total), total);
     let mut buf = [0u8; 128 * 1024];
-    let mut written = 0u64;
-    let mut next = 2_000_000u64;
+    let mut written = start;
+    let mut next = written.saturating_add(2_000_000);
     loop {
         if cancel.load(Ordering::Relaxed) {
-            let _ = std::fs::remove_file(&partial);
+            // Keep the partial: the next attempt resumes from here.
             return Err("cancelled".into());
         }
         let n = reader.read(&mut buf).map_err(|e| format!("read: {e}"))?;
@@ -882,15 +961,19 @@ fn download(
         file.write_all(&buf[..n])
             .map_err(|e| format!("write: {e}"))?;
         written += n as u64;
+        if written > size.saturating_add(1024 * 1024) {
+            let _ = std::fs::remove_file(&partial);
+            return Err(format!("{id}: download exceeds the expected size"));
+        }
         if written >= next {
             next = written.saturating_add(2_000_000);
             set_progress(app, id, written.min(total), total);
         }
     }
     drop(file);
-    if written != size {
-        let _ = std::fs::remove_file(&partial);
-        return Err(format!("{id}: size {written}, expected {size}"));
+    if written < size {
+        // Incomplete: keep the partial for the next attempt.
+        return Err(format!("{id}: downloaded {written} of {size} bytes"));
     }
     let hash = sha256_file(&partial)?;
     if hash != sha256 {
@@ -1695,6 +1778,21 @@ mod start_owner_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn resume_keeps_shorter_partials() {
+        assert_eq!(resume_start(0, 100), 0);
+        assert_eq!(resume_start(40, 100), 40);
+        assert_eq!(resume_start(100, 100), 0);
+        assert_eq!(resume_start(120, 100), 0);
+    }
+
+    #[test]
+    fn range_ignored_by_server_restarts() {
+        assert_eq!(effective_start(40, 206), 40);
+        assert_eq!(effective_start(40, 200), 0);
+        assert_eq!(effective_start(0, 200), 0);
+    }
     #[test]
     fn runtime_hash_detects_a_modified_server() {
         let dir = std::env::temp_dir().join(format!("vd-llmhash-{}", std::process::id()));
