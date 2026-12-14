@@ -69,6 +69,12 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Settings now carry an explicit schema version; older files migrate
   the legacy `translate_to_english` flag to `translate_to` on the first
   load and are rewritten once.
+- The translation worker is checked against its packaged SHA-256 at
+  every spawn, and the local LLM runtime records a hash manifest of
+  every file at install and verifies it before starting. A replaced
+  runtime component is refused with a reinstall hint.
+- CI and release jobs use the repository-pinned Rust 1.99.1 instead of
+  whichever stable release happens to be current.
 
 ### Fixed
 
@@ -138,6 +144,12 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - У настроек появилась явная версия схемы; старые файлы при первом
   чтении переносят устаревший флаг `translate_to_english` в
   `translate_to` и один раз перезаписываются.
+- Worker перевода сверяется с упакованным SHA-256 при каждом
+  спавне, а runtime локальной LLM при установке записывает манифест
+  хэшей всех файлов и проверяет его перед стартом. Подменённый
+  компонент отклоняется с подсказкой переустановить его.
+- CI и релизные джобы используют закреплённый в репозитории Rust
+  1.99.1, а не текущий stable.
 
 ### Исправлено
 
