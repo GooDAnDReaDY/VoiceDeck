@@ -1867,12 +1867,14 @@ fn spawn_unload_timer(app: tauri::AppHandle, arc: Arc<Mutex<EngineInner>>) {
             if !loaded {
                 continue;
             }
+            // The exclusive gate stays held for this wait; keep it short so
+            // a hung worker cannot delay the next dictation for half a minute.
             let res = request(
                 &arc,
                 id,
                 serde_json::json!({"cmd":"unload"}),
                 None,
-                Duration::from_secs(30),
+                Duration::from_secs(5),
             );
             if res.is_ok() {
                 if let Ok(mut g) = arc.lock() {

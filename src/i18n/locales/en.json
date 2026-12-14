@@ -401,7 +401,7 @@
     "retrying": "Retrying…",
     "audio_missing": "Audio file removed",
     "select_hint": "Select a dictation on the left to inspect or play it.",
-    "restore_raw": "Restore raw",
+    "restore_raw": "Copy raw text",
     "export": "Export",
     "export_done": "Exported {{count}} entries",
     "export_failed": "Export failed",
