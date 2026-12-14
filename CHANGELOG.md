@@ -75,6 +75,9 @@ maintained in English and Russian; the public history starts at 0.2.0.
   runtime component is refused with a reinstall hint.
 - CI and release jobs use the repository-pinned Rust 1.99.1 instead of
   whichever stable release happens to be current.
+- Update checks go through `voicedeck.dev` first and fall back to
+  GitHub Releases. The site redirect can be repointed later without
+  shipping a new build.
 
 ### Fixed
 
@@ -150,6 +153,9 @@ maintained in English and Russian; the public history starts at 0.2.0.
   компонент отклоняется с подсказкой переустановить его.
 - CI и релизные джобы используют закреплённый в репозитории Rust
   1.99.1, а не текущий stable.
+- Проверка обновлений сначала идёт через `voicedeck.dev`, затем
+  переключается на GitHub Releases. Цель редиректа на сайте можно
+  поменять позже без выпуска новой сборки.
 
 ### Исправлено
 
