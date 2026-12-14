@@ -230,17 +230,53 @@ pub fn list_output_devices() -> Result<Vec<DeviceInfo>, String> {
     Ok(out)
 }
 
+/// Enumerating ALSA devices opens every PCM definition, so the UI must never
+/// wait for it on the command thread. The short cache also keeps the setup
+/// check and the Input tab from probing the same devices twice in a row.
 #[tauri::command]
-pub fn list_mics() -> Result<Vec<DeviceInfo>, String> {
+pub async fn list_mics() -> Result<Vec<DeviceInfo>, String> {
+    tauri::async_runtime::spawn_blocking(list_mics_blocking)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(crate) fn list_mics_blocking() -> Result<Vec<DeviceInfo>, String> {
+    if let Ok(cache) = MICS_CACHE.lock() {
+        if let Some((at, list)) = cache.as_ref() {
+            if at.elapsed() < std::time::Duration::from_secs(3) {
+                return Ok(list.clone());
+            }
+        }
+    }
+    let list = enumerate_mics()?;
+    if let Ok(mut cache) = MICS_CACHE.lock() {
+        *cache = Some((std::time::Instant::now(), list.clone()));
+    }
+    Ok(list)
+}
+
+static MICS_CACHE: Mutex<Option<(std::time::Instant, Vec<DeviceInfo>)>> = Mutex::new(None);
+
+fn enumerate_mics() -> Result<Vec<DeviceInfo>, String> {
     let host = cpal::default_host();
     let default_name = host.default_input_device().and_then(|d| d.name().ok());
     let mut out = Vec::new();
     for d in host.input_devices().map_err(|e| e.to_string())? {
         let name = d.name().map_err(|e| e.to_string())?;
-        let (max_channels, default_rate) = d
-            .default_input_config()
-            .map(|c| (c.channels(), c.sample_rate().0))
-            .unwrap_or((0, 0));
+        let (max_channels, default_rate) = match d.default_input_config() {
+            Ok(c) => (c.channels(), c.sample_rate().0),
+            Err(e) => {
+                // ALSA lists playback-only PCMs (dmix, surround, ...) among
+                // "input" hints. They cannot capture: keep them out of the
+                // list instead of showing devices that always fail.
+                if cfg!(target_os = "linux") {
+                    log::debug!("input {name}: not a capture device ({e})");
+                    continue;
+                }
+                let _ = e;
+                (0, 0)
+            }
+        };
         out.push(DeviceInfo {
             is_default: default_name.as_deref() == Some(name.as_str()),
             max_channels,
@@ -746,6 +782,36 @@ fn build_first_available(
                     "{}: {e}",
                     candidate.as_deref().unwrap_or("system default")
                 )),
+            }
+        }
+    }
+    // ALSA's "default" PCM can point at a playback-only device while a real
+    // capture device exists under another name. Try the rest of the
+    // enumerated inputs before reporting that no microphone works.
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(devices) = cpal::default_host().input_devices() {
+            for device in devices {
+                let Ok(name) = device.name() else {
+                    continue;
+                };
+                let candidate = Some(name);
+                if candidates.iter().any(|c| c == &candidate) {
+                    continue;
+                }
+                match build_input_stream(app, &candidate, pipeline, stamp, lost) {
+                    Ok(ok) => {
+                        log::info!(
+                            "audio input fallback: {} (default failed)",
+                            candidate.as_deref().unwrap_or("")
+                        );
+                        return Ok(ok);
+                    }
+                    Err(e) => errors.push(format!(
+                        "{}: {e}",
+                        candidate.as_deref().unwrap_or("system default")
+                    )),
+                }
             }
         }
     }
