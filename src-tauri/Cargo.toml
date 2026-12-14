@@ -93,6 +93,8 @@ windows = { version = "0.62", features = [
 windows-registry = "0.6"
 
 [profile.release]
-lto = true
-codegen-units = 1
+# Thin LTO keeps most of the size/speed benefit without a serial fat-LTO
+# phase; 16 codegen units let the 4-vCPU runners compile in parallel.
+lto = "thin"
+codegen-units = 16
 strip = true
