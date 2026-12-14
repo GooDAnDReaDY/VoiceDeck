@@ -650,6 +650,7 @@ export function useVoiceDeck(onFileTranscribed?: () => void) {
     recording,
     transcribing,
     fileBusy,
+    fileEnqueueing,
     fileJobs,
     phase,
     transcript,

@@ -69,6 +69,7 @@ export function OverviewTab({
     hotkey,
     stats,
     fileBusy,
+    fileEnqueueing,
     fileJobs,
     pickAudioFile,
     cancelFileJob,
@@ -348,11 +349,11 @@ export function OverviewTab({
           </div>
           <button
             type="button"
-            disabled={fileBusy}
+            disabled={fileEnqueueing}
             onClick={() => void pickAudioFile()}
             className="vd-btn mt-1"
           >
-            {fileBusy ? t("status.files") : t("overview.file_pick")}
+            {fileEnqueueing ? t("status.files") : t("overview.file_pick")}
           </button>
           {visibleFileJobs.length > 0 && (
             <div className="mt-2 w-full space-y-1.5 text-left">
