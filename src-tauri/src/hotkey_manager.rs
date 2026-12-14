@@ -919,6 +919,14 @@ fn begin(
         }
         Err(e) => {
             log::error!("hotkey capture start failed: {e}");
+            crate::notices::publish(
+                app,
+                "capture.failed",
+                "error",
+                &e,
+                serde_json::json!({}),
+                10_000,
+            );
             let _ = app.emit("capture-error", e);
         }
     }

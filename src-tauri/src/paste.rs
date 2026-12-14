@@ -1746,11 +1746,27 @@ pub fn paste_transcript(app: &tauri::AppHandle, text: &str, expected_window: isi
                 "Window changed — the transcript is on the clipboard",
             );
             crate::overlay::set_state(app, "error", None, Some(&msg));
+            crate::notices::publish(
+                app,
+                "paste.window-changed",
+                "warning",
+                &msg,
+                serde_json::json!({}),
+                10_000,
+            );
             let _ = app.emit("paste-error", msg);
             false
         }
         Err(e) => {
             log::error!("paste failed: {e}");
+            crate::notices::publish(
+                app,
+                "paste.failed",
+                "error",
+                &e,
+                serde_json::json!({}),
+                15_000,
+            );
             let _ = app.emit("paste-error", e);
             false
         }

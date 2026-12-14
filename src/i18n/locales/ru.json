@@ -243,6 +243,8 @@
     "ai_commands": "Голосовые AI-команды",
     "ai_blocked": "ИИ не применился: {{reason}}",
     "ai_enable": "Включить обработку ИИ",
+    "notice_dismiss": "Скрыть",
+    "notice_clear": "Очистить",
     "ai_cat_all": "Все",
     "ai_cat_polish": "Полировка",
     "ai_cat_translate": "Перевод",
