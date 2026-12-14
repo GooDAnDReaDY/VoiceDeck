@@ -170,6 +170,8 @@
     "hint_record_translate": "Dictate and paste the translated text once without changing the regular translation mode.",
     "edit_selection": "Edit selection by voice",
     "hint_edit_selection": "Select text, press the shortcut, say what to change. The edited text replaces the selection; repeat to refine it.",
+    "undo_last": "Undo last dictation",
+    "hint_undo_last": "Send Ctrl+Z in the window where the last dictation was inserted (within two minutes).",
     "paste_last": "Re-paste last",
     "hint_paste_last": "Inserts the latest transcript again when the first insertion failed.",
     "hint_translate_pair": "The source is detected automatically when set to Auto; every transcript is translated into the target language.",
@@ -399,6 +401,7 @@
     "retrying": "Retrying…",
     "audio_missing": "Audio file removed",
     "select_hint": "Select a dictation on the left to inspect or play it.",
+    "restore_raw": "Restore raw",
     "export": "Export",
     "export_done": "Exported {{count}} entries",
     "export_failed": "Export failed",
@@ -469,6 +472,12 @@
     "delete": "Delete",
     "copy": "Copy report",
     "close": "Close"
+  },
+  "hf": {
+    "title": "Hugging Face mirror",
+    "hint": "Model downloads from huggingface.co go through this mirror. Leave empty to use huggingface.co directly. https only.",
+    "saved": "Mirror saved",
+    "cleared": "Using huggingface.co"
   },
   "about": {
     "title": "System & Diagnostics",
