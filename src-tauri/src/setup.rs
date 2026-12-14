@@ -53,7 +53,7 @@ fn build(app: &tauri::AppHandle) -> SetupStatus {
         detail: settings.active_model.clone().unwrap_or_default(),
     });
 
-    let mics = crate::audio_manager::list_mics().unwrap_or_default();
+    let mics = crate::audio_manager::list_mics_blocking().unwrap_or_default();
     checks.push(SetupCheck {
         id: "microphone".into(),
         ok: !mics.is_empty(),
