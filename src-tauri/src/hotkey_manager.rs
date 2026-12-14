@@ -868,8 +868,9 @@ fn begin(
     inner.target_exe = crate::app_modes::target_exe(target_window);
     inner.streaming = false;
     let is_mic = cfg.source == vd_core::audio::Source::Mic;
+    let private = crate::app_modes::is_private_app(&settings, &inner.target_exe);
     let am = app.state::<AudioManager>();
-    match start_capture(app, &am, cfg) {
+    match start_capture(app, &am, cfg, private) {
         Ok(_) => {
             inner.recording = true;
             // Cue before muting so the start sound stays audible (#136).
