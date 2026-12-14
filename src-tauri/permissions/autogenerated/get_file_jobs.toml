@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-file-jobs"
+description = "Enables the get_file_jobs command without any pre-configured scope."
+commands.allow = ["get_file_jobs"]
+
+[[permission]]
+identifier = "deny-get-file-jobs"
+description = "Denies the get_file_jobs command without any pre-configured scope."
+commands.deny = ["get_file_jobs"]

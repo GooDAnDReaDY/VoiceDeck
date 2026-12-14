@@ -17,7 +17,13 @@ pub struct HistoryEntry {
     pub id: String,
     pub created_at: String, // RFC3339-ish local time string
     pub duration_ms: u64,
-    pub source: String, // mic | system
+    pub source: String, // mic | system | file
+    /// Original file name for `source == "file"` records (#345).
+    #[serde(default)]
+    pub original_filename: Option<String>,
+    /// Processing status for file records: done | cancelled.
+    #[serde(default)]
+    pub status: Option<String>,
     pub model: String,
     pub text: String,
     #[serde(default)]
@@ -301,6 +307,8 @@ pub fn record_with_duration(
         created_at,
         duration_ms,
         source: source.to_string(),
+        original_filename: None,
+        status: None,
         model: model.to_string(),
         text: text.to_string(),
         translation: translation.map(|t| t.to_string()),
@@ -339,6 +347,32 @@ pub fn record_from_wav(
     model: &str,
     tags: &[String],
 ) -> Result<HistoryEntry, String> {
+    record_from_wav_with(
+        app,
+        wav_path,
+        duration_ms,
+        text,
+        source,
+        model,
+        tags,
+        None,
+        None,
+    )
+}
+
+/// File records carry the original name and processing status (#345).
+#[allow(clippy::too_many_arguments)]
+pub fn record_from_wav_with(
+    app: &tauri::AppHandle,
+    wav_path: &std::path::Path,
+    duration_ms: u64,
+    text: &str,
+    source: &str,
+    model: &str,
+    tags: &[String],
+    original_filename: Option<&str>,
+    status: Option<&str>,
+) -> Result<HistoryEntry, String> {
     let dir = data_dir(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let (id, created_at) = new_id();
@@ -350,6 +384,8 @@ pub fn record_from_wav(
         created_at,
         duration_ms,
         source: source.to_string(),
+        original_filename: original_filename.map(str::to_string),
+        status: status.map(str::to_string),
         model: model.to_string(),
         text: text.to_string(),
         translation: None,
@@ -375,6 +411,89 @@ pub fn record_from_wav(
     }
     remove_files(&dir, plan.delete_files);
     Ok(entry)
+}
+
+/// Recovery buffer (#347): failed, crash-recovered and the latest successful
+/// dictations within a 24-hour TTL.
+pub const RECOVERY_TTL_SECS: u64 = 24 * 60 * 60;
+const RECOVERY_SUCCESS_LIMIT: usize = 10;
+const RECOVERY_TOTAL_LIMIT: usize = 50;
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct RecoveryItem {
+    pub id: String,
+    pub created_at: String,
+    /// "failed" | "recovered" | "ok"
+    pub status: String,
+    pub duration_ms: u64,
+    pub text: String,
+    pub has_audio: bool,
+    pub expires_at: u64,
+}
+
+#[tauri::command]
+pub async fn get_recovery_buffer(app: tauri::AppHandle) -> Vec<RecoveryItem> {
+    tauri::async_runtime::spawn_blocking(move || recovery_buffer_impl(app))
+        .await
+        .unwrap_or_default()
+}
+
+fn recovery_buffer_impl(app: tauri::AppHandle) -> Vec<RecoveryItem> {
+    let Ok(path) = index_path(&app) else {
+        return Vec::new();
+    };
+    let recordings = data_dir(&app).ok().map(|d| d.join("recordings"));
+    let entries = read_entries(&path);
+    let exists = |file: &str| {
+        recordings
+            .as_ref()
+            .map(|dir| !file.is_empty() && dir.join(file).is_file())
+            .unwrap_or(false)
+    };
+    build_recovery(&entries, now_secs(), &exists)
+}
+
+pub(crate) fn build_recovery(
+    entries: &[HistoryEntry],
+    now: u64,
+    has_audio: &dyn Fn(&str) -> bool,
+) -> Vec<RecoveryItem> {
+    let mut items = Vec::new();
+    let mut successes = 0usize;
+    for entry in entries.iter().rev() {
+        let Ok(created) = entry.created_at.parse::<u64>() else {
+            continue;
+        };
+        if now.saturating_sub(created) > RECOVERY_TTL_SECS {
+            continue;
+        }
+        let status = if entry.tags.iter().any(|t| t == "failed") {
+            "failed"
+        } else if entry.tags.iter().any(|t| t == "recovered") {
+            "recovered"
+        } else {
+            "ok"
+        };
+        if status == "ok" {
+            if successes >= RECOVERY_SUCCESS_LIMIT {
+                continue;
+            }
+            successes += 1;
+        }
+        items.push(RecoveryItem {
+            id: entry.id.clone(),
+            created_at: entry.created_at.clone(),
+            status: status.to_string(),
+            duration_ms: entry.duration_ms,
+            text: entry.text.clone(),
+            has_audio: has_audio(&entry.audio_file),
+            expires_at: created.saturating_add(RECOVERY_TTL_SECS),
+        });
+        if items.len() >= RECOVERY_TOTAL_LIMIT {
+            break;
+        }
+    }
+    items
 }
 
 /// Store a recovered clip as a History entry with empty text, so the user
@@ -1118,6 +1237,8 @@ mod tests {
                 created_at: (1_700_000_000u64 + i).to_string(),
                 duration_ms: 1000,
                 source: "mic".into(),
+                original_filename: None,
+                status: None,
                 model: "m".into(),
                 text: format!("text {i}"),
                 translation: None,
@@ -1144,6 +1265,8 @@ mod tests {
             created_at: now_secs().saturating_sub(age_days * 86_400).to_string(),
             duration_ms: 1_000,
             source: "mic".into(),
+            original_filename: None,
+            status: None,
             model: "test".into(),
             text: id.into(),
             translation: None,
@@ -1208,6 +1331,33 @@ mod tests {
     }
 
     #[test]
+    fn file_metadata_round_trips_and_legacy_rows_stay_readable() {
+        let value = serde_json::json!({
+            "id": "x",
+            "created_at": "1",
+            "duration_ms": 1000,
+            "source": "file",
+            "model": "m",
+            "text": "hello",
+            "audio_file": "a.wav",
+            "original_filename": "talk.m4a",
+            "status": "done"
+        });
+        let entry: super::HistoryEntry = serde_json::from_value(value.clone()).expect("file entry");
+        assert_eq!(entry.original_filename.as_deref(), Some("talk.m4a"));
+        assert_eq!(entry.status.as_deref(), Some("done"));
+        let mut legacy = value;
+        legacy
+            .as_object_mut()
+            .expect("object")
+            .remove("original_filename");
+        legacy.as_object_mut().expect("object").remove("status");
+        let entry: super::HistoryEntry = serde_json::from_value(legacy).expect("legacy entry");
+        assert!(entry.original_filename.is_none());
+        assert!(entry.status.is_none());
+    }
+
+    #[test]
     fn count_limit_below_favorites_keeps_every_favorite() {
         let mut entries = vec![
             entry("fav-a", 40, true, "a.wav"),
@@ -1222,5 +1372,48 @@ mod tests {
             plan.delete_files,
             vec!["new.wav".to_string(), "plain.wav".to_string()]
         );
+    }
+}
+
+#[cfg(test)]
+mod recovery_buffer_tests {
+    use super::{build_recovery, HistoryEntry, RECOVERY_TTL_SECS};
+
+    fn entry(id: &str, created: u64, tags: &[&str], text: &str) -> HistoryEntry {
+        HistoryEntry {
+            id: id.into(),
+            created_at: created.to_string(),
+            duration_ms: 1_000,
+            source: "mic".into(),
+            original_filename: None,
+            status: None,
+            model: "test".into(),
+            text: text.into(),
+            translation: None,
+            audio_file: format!("{id}.wav"),
+            favorite: false,
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            original_text: None,
+            raw_text: None,
+            assistant_action: None,
+        }
+    }
+
+    #[test]
+    fn keeps_failed_and_limits_successes_within_ttl() {
+        let now = 1_000_000u64;
+        let mut entries = vec![entry("old", now - RECOVERY_TTL_SECS - 1, &["failed"], "")];
+        entries.push(entry("failed", now - 60, &["failed"], ""));
+        entries.push(entry("recovered", now - 30, &["recovered"], ""));
+        for i in 0..15 {
+            entries.push(entry(&format!("ok{i}"), now - 10 - i, &[], "text"));
+        }
+        let items = build_recovery(&entries, now, &|_| true);
+        assert!(items.iter().all(|item| item.id != "old"));
+        assert!(items.iter().any(|item| item.id == "failed"));
+        assert!(items.iter().any(|item| item.id == "recovered"));
+        assert_eq!(items.iter().filter(|item| item.status == "ok").count(), 10);
+        let recovered = items.iter().find(|item| item.id == "recovered").unwrap();
+        assert_eq!(recovered.expires_at, now - 30 + RECOVERY_TTL_SECS);
     }
 }

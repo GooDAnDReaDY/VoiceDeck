@@ -155,12 +155,20 @@ fn closed(status: u16, reason: &str) -> String {
     format!("HTTP/1.1 {status} {reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
 }
 
-fn json_response(body: &str) -> String {
+fn json_response_status(status: u16, reason: &str, body: &str) -> String {
     format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(),
         body
     )
+}
+
+fn json_response(body: &str) -> String {
+    json_response_status(200, "OK", body)
+}
+
+fn job_id_from_path(path: &str) -> Option<u64> {
+    path.strip_prefix("/v1/transcriptions/")?.parse().ok()
 }
 
 fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
@@ -247,6 +255,47 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
         ("GET", "/asr-stats") => {
             let stats = crate::asr_stats::snapshot();
             json_response(&serde_json::json!(stats).to_string())
+        }
+        ("GET", "/v1/transcriptions") => {
+            json_response(&serde_json::json!({ "jobs": crate::file_queue::list() }).to_string())
+        }
+        ("POST", "/v1/transcriptions") => {
+            if !crate::settings::load(app)
+                .file_transcription_enabled
+                .unwrap_or(true)
+            {
+                closed(404, "Not Found")
+            } else {
+                let path = serde_json::from_str::<Value>(&body).ok().and_then(|value| {
+                    value
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                });
+                match path {
+                    Some(path) => {
+                        match crate::file_queue::enqueue(app, std::path::PathBuf::from(path)) {
+                            Ok(job) => json_response_status(
+                                202,
+                                "Accepted",
+                                &serde_json::json!({ "job": job }).to_string(),
+                            ),
+                            Err(error) => json_response_status(
+                                400,
+                                "Bad Request",
+                                &serde_json::json!({ "error": error }).to_string(),
+                            ),
+                        }
+                    }
+                    None => closed(400, "Bad Request"),
+                }
+            }
+        }
+        _ if method == "GET" && path.starts_with("/v1/transcriptions/") => {
+            match job_id_from_path(&path).and_then(crate::file_queue::get) {
+                Some(job) => json_response(&serde_json::json!({ "job": job }).to_string()),
+                None => closed(404, "Not Found"),
+            }
         }
         ("POST", "/dictation/start") => {
             crate::hotkey_manager::start_from_cli(app);
@@ -351,6 +400,26 @@ fn mcp_tools() -> Value {
             "voicedeck_cancel_dictation",
             "Cancel the active dictation without inserting."
         ),
+        json!({
+            "name": "voicedeck_transcribe_file",
+            "description": "Queue an audio or video file for transcription; returns the job.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "Absolute path on this machine"}},
+                "required": ["path"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "voicedeck_file_job",
+            "description": "Return one file transcription job by id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"id": {"type": "integer"}},
+                "required": ["id"],
+                "additionalProperties": false
+            }
+        }),
     ])
 }
 
@@ -407,6 +476,42 @@ fn mcp_handle(app: &tauri::AppHandle, body: &str, control: bool) -> Value {
                         &serde_json::to_string(&stats).unwrap_or_default(),
                         false,
                     )
+                }
+                "voicedeck_transcribe_file" => {
+                    if !crate::settings::load(app)
+                        .file_transcription_enabled
+                        .unwrap_or(true)
+                    {
+                        return mcp_text(id, "file transcription is disabled in Labs", true);
+                    }
+                    let Some(path) = params
+                        .get("arguments")
+                        .and_then(|arguments| arguments.get("path"))
+                        .and_then(Value::as_str)
+                    else {
+                        return mcp_error(id, -32602, "path is required");
+                    };
+                    match crate::file_queue::enqueue(app, std::path::PathBuf::from(path)) {
+                        Ok(job) => {
+                            mcp_text(id, &serde_json::to_string(&job).unwrap_or_default(), false)
+                        }
+                        Err(error) => mcp_text(id, &error, true),
+                    }
+                }
+                "voicedeck_file_job" => {
+                    let Some(job_id) = params
+                        .get("arguments")
+                        .and_then(|arguments| arguments.get("id"))
+                        .and_then(Value::as_u64)
+                    else {
+                        return mcp_error(id, -32602, "id is required");
+                    };
+                    match crate::file_queue::get(job_id) {
+                        Some(job) => {
+                            mcp_text(id, &serde_json::to_string(&job).unwrap_or_default(), false)
+                        }
+                        None => mcp_text(id, "file job not found", true),
+                    }
                 }
                 "voicedeck_start_dictation"
                 | "voicedeck_stop_dictation"
@@ -516,6 +621,15 @@ mod tests {
         assert!(!token_matches("abc", "abd"));
         assert!(!token_matches("", ""));
         assert!(!token_matches("abc", ""));
+    }
+
+    #[test]
+    fn file_job_paths_are_parsed_strictly() {
+        assert_eq!(job_id_from_path("/v1/transcriptions/12"), Some(12));
+        assert_eq!(job_id_from_path("/v1/transcriptions/"), None);
+        assert_eq!(job_id_from_path("/v1/transcriptions/abc"), None);
+        assert_eq!(job_id_from_path("/v1/transcriptions/12/extra"), None);
+        assert_eq!(job_id_from_path("/v1/transcriptions"), None);
     }
 
     #[test]

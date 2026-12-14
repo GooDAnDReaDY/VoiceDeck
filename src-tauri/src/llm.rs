@@ -59,6 +59,63 @@ fn target(provider: String, url: String, model: String, key: Option<String>) -> 
     }
 }
 
+static SESSION_CLOUD_CONSENT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_session_cloud_consent(allowed: bool) {
+    SESSION_CLOUD_CONSENT.store(allowed, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn cloud_consent_allows_settings(s: &Settings) -> bool {
+    let target = primary(s);
+    cloud_consent_allows(s, &target.url)
+}
+
+fn cloud_consent_allows(s: &Settings, url: &str) -> bool {
+    if !crate::postprocess::is_remote_url(url) {
+        return true;
+    }
+    match s.cloud_consent.as_deref().unwrap_or("never") {
+        "always" => true,
+        "session" => SESSION_CLOUD_CONSENT.load(std::sync::atomic::Ordering::Relaxed),
+        _ => false,
+    }
+}
+
+fn audit_cloud(provider: &str, url: &str, chars: usize, allowed: bool) {
+    if !crate::postprocess::is_remote_url(url) {
+        return;
+    }
+    let Some(dir) = crate::paths::app_data_dir() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = crate::paths::ensure_private_dir(&dir);
+    let host = url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_default();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let line = serde_json::json!({
+        "timestamp": stamp,
+        "provider": provider,
+        "host": host,
+        "chars": chars,
+        "decision": if allowed { "allowed" } else { "blocked" },
+    });
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("cloud-audit.jsonl"))
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "{line}");
+    }
+}
+
 fn primary(s: &Settings) -> Target {
     let provider = s
         .postprocess_provider
@@ -275,6 +332,13 @@ pub(crate) fn complete(
     temperature: f64,
 ) -> Result<Reply, LlmError> {
     let primary = primary(s);
+    if !cloud_consent_allows(s, &primary.url) {
+        audit_cloud(&primary.provider, &primary.url, user.chars().count(), false);
+        return Err(LlmError::Rejected(
+            "cloud-consent-required: разрешите облачную обработку в Studio → Правила".into(),
+        ));
+    }
+    audit_cloud(&primary.provider, &primary.url, user.chars().count(), true);
     match request(&primary, system, user, timeout, temperature) {
         Ok(text) => Ok(Reply {
             text,
@@ -285,6 +349,10 @@ pub(crate) fn complete(
             let Some(fb) = fallback(s, &primary) else {
                 return Err(err);
             };
+            if !cloud_consent_allows(s, &fb.url) {
+                audit_cloud(&fb.provider, &fb.url, user.chars().count(), false);
+                return Err(err);
+            }
             log::warn!(
                 "llm: {} failed ({}); trying fallback {}",
                 primary.provider,
@@ -323,6 +391,34 @@ mod tests {
         let t = primary(&s);
         assert_eq!(t.key.as_deref(), Some("test-token"));
         crate::local_llm::set_live_server(None);
+    }
+
+    #[test]
+    fn cloud_consent_gate_blocks_remote_without_permission() {
+        let mut s = Settings::default();
+        s.postprocess_provider = Some("openai".into());
+        s.postprocess_api_key = Some("sk-test".into());
+        s.cloud_consent = Some("never".into());
+        let err = complete("sys", "hello", &s, Duration::from_millis(50), 0.0)
+            .expect_err("blocked before any request");
+        assert!(matches!(
+            err,
+            LlmError::Rejected(ref msg) if msg.contains("cloud-consent-required")
+        ));
+        assert!(cloud_consent_allows(&s, "http://127.0.0.1:11434/v1"));
+    }
+
+    #[test]
+    fn cloud_consent_session_scope_is_explicit() {
+        let mut s = Settings::default();
+        s.postprocess_provider = Some("openai".into());
+        s.cloud_consent = Some("session".into());
+        assert!(!cloud_consent_allows(&s, "https://api.openai.com/v1/chat"));
+        set_session_cloud_consent(true);
+        assert!(cloud_consent_allows(&s, "https://api.openai.com/v1/chat"));
+        set_session_cloud_consent(false);
+        s.cloud_consent = Some("always".into());
+        assert!(cloud_consent_allows(&s, "https://api.openai.com/v1/chat"));
     }
 
     #[test]

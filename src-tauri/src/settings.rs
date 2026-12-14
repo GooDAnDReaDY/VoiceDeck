@@ -20,7 +20,7 @@ pub struct PostprocessPrompt {
 }
 
 /// Current settings schema. Bump it when a migration is added.
-const CURRENT_SCHEMA: u32 = 3;
+const CURRENT_SCHEMA: u32 = 4;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Settings {
@@ -91,6 +91,8 @@ pub struct Settings {
     pub status_file: Option<String>,
     /// Master switch for the Experimental section (#141).
     pub experimental_enabled: Option<bool>,
+    /// Labs: file transcription queue (#345). Defaults to enabled.
+    pub file_transcription_enabled: Option<bool>,
     /// Keep the audio stream open briefly after a session (#141).
     pub lazy_stream_close: Option<bool>,
     /// Show tentative streaming text in the recording island (#141).
@@ -239,6 +241,8 @@ pub struct Settings {
     pub ai_polish: Option<bool>,
     /// Sub-switch: understand leading/trailing assistant commands.
     pub ai_commands: Option<bool>,
+    /// Cloud-processing consent: "never" | "session" | "always".
+    pub cloud_consent: Option<String>,
     /// Per-app overrides (#26).
     pub app_modes: Option<Vec<crate::app_modes::AppMode>>,
     /// User-supplied GGUF models (custom download URLs).
@@ -643,6 +647,29 @@ fn migrate_settings(settings: &mut Settings) -> bool {
         return false;
     }
     let mut changed = false;
+    if version < 4 {
+        // v4: cloud escalation needs explicit consent. Users who already
+        // configured a non-local provider keep working; everyone else starts
+        // local-only.
+        let provider = settings
+            .postprocess_provider
+            .clone()
+            .unwrap_or_else(|| "custom".into());
+        let remote_preset = !matches!(
+            provider.as_str(),
+            "voicedeck-local" | "ollama" | "lmstudio" | "custom"
+        );
+        let custom_remote = provider == "custom"
+            && settings
+                .postprocess_url
+                .as_deref()
+                .map(|url| url.starts_with("https://") && crate::postprocess::is_remote_url(url))
+                .unwrap_or(false);
+        let existing_remote =
+            settings.postprocess_enabled.unwrap_or(false) && (remote_preset || custom_remote);
+        settings.cloud_consent = Some(if existing_remote { "always" } else { "never" }.into());
+        changed = true;
+    }
     if version < 3 {
         // v3: one master switch for on-demand AI processing. Existing users
         // with polish or assistant commands explicitly enabled keep them.
@@ -1013,6 +1040,59 @@ mod ai_migration_tests {
         let mut s = Settings::default();
         assert!(migrate_settings(&mut s));
         assert_eq!(s.ai_processing_enabled, Some(false));
+    }
+
+    #[test]
+    fn cloud_consent_migration_matches_the_configured_provider() {
+        let mut remote = Settings {
+            schema_version: Some(3),
+            postprocess_enabled: Some(true),
+            postprocess_provider: Some("openai".into()),
+            ..Default::default()
+        };
+        assert!(migrate_settings(&mut remote));
+        assert_eq!(remote.cloud_consent.as_deref(), Some("always"));
+
+        let mut local = Settings {
+            schema_version: Some(3),
+            postprocess_enabled: Some(true),
+            postprocess_provider: Some("voicedeck-local".into()),
+            ..Default::default()
+        };
+        migrate_settings(&mut local);
+        assert_eq!(local.cloud_consent.as_deref(), Some("never"));
+
+        let mut remote_off = Settings {
+            schema_version: Some(3),
+            postprocess_enabled: Some(false),
+            postprocess_provider: Some("openai".into()),
+            ..Default::default()
+        };
+        migrate_settings(&mut remote_off);
+        assert_eq!(remote_off.cloud_consent.as_deref(), Some("never"));
+    }
+
+    #[test]
+    fn cloud_consent_migration_reads_custom_urls() {
+        let mut remote = Settings {
+            schema_version: Some(3),
+            postprocess_enabled: Some(true),
+            postprocess_provider: Some("custom".into()),
+            postprocess_url: Some("https://api.example.com/v1/chat/completions".into()),
+            ..Default::default()
+        };
+        migrate_settings(&mut remote);
+        assert_eq!(remote.cloud_consent.as_deref(), Some("always"));
+
+        let mut loopback = Settings {
+            schema_version: Some(3),
+            postprocess_enabled: Some(true),
+            postprocess_provider: Some("custom".into()),
+            postprocess_url: Some("http://127.0.0.1:11434/v1/chat/completions".into()),
+            ..Default::default()
+        };
+        migrate_settings(&mut loopback);
+        assert_eq!(loopback.cloud_consent.as_deref(), Some("never"));
     }
 
     #[test]

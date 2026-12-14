@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { Segmented, Switch, WaveMeter } from "./UiControls";
 import { BilingualText } from "./BilingualText";
-import type { HistoryEntry, HistoryStats, MachineInfo, StudioTab } from "../types";
+import type { HistoryEntry, HistoryStats, MachineInfo, RecoveryItem, StudioTab } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
@@ -69,13 +69,20 @@ export function OverviewTab({
     hotkey,
     stats,
     fileBusy,
+    fileEnqueueing,
+    fileJobs,
     pickAudioFile,
+    cancelFileJob,
     availableUpdate,
     updateInstalling,
     updateError,
     installAvailableUpdate,
   } = deck;
   const [copied, setCopied] = useState(false);
+  const activeJob = (status: string) => status === "queued" || status === "running";
+  const visibleFileJobs = [...fileJobs]
+    .sort((a, b) => Number(activeJob(b.status)) - Number(activeJob(a.status)) || b.id - a.id)
+    .slice(0, 5);
   const todayKey = new Date().toISOString().slice(0, 10);
   const todayCount = stats?.daily.find((d) => d.date === todayKey)?.count ?? 0;
   useEffect(() => {
@@ -342,12 +349,75 @@ export function OverviewTab({
           </div>
           <button
             type="button"
-            disabled={fileBusy}
+            disabled={fileEnqueueing}
             onClick={() => void pickAudioFile()}
             className="vd-btn mt-1"
           >
-            {fileBusy ? t("status.files") : t("overview.file_pick")}
+            {fileEnqueueing ? t("status.files") : t("overview.file_pick")}
           </button>
+          {visibleFileJobs.length > 0 && (
+            <div className="mt-2 w-full space-y-1.5 text-left">
+              {visibleFileJobs.map((job) => (
+                <div
+                  key={job.id}
+                  className="rounded-md px-2 py-1.5 space-y-1"
+                  style={{ border: "1px solid var(--vd-border)" }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[11px] font-medium">
+                      {job.original_filename}
+                    </span>
+                    <span className="shrink-0 text-[10px]" style={{ color: "var(--vd-muted)" }}>
+                      {t(`overview.file_status_${job.status}`)}
+                    </span>
+                  </div>
+                  {activeJob(job.status) && (
+                    <div
+                      className="h-1 overflow-hidden rounded"
+                      style={{ background: "var(--vd-border)" }}
+                    >
+                      <div
+                        className="h-full transition-all"
+                        style={{ width: `${job.progress}%`, background: "var(--vd-accent)" }}
+                      />
+                    </div>
+                  )}
+                  <div
+                    className="flex items-center justify-between gap-2 text-[10px]"
+                    style={{ color: "var(--vd-muted)" }}
+                  >
+                    <span className="truncate">
+                      {job.status === "failed"
+                        ? job.error
+                        : job.duration_ms > 0
+                          ? `${Math.round(job.duration_ms / 1000)} s`
+                          : `${job.progress}%`}
+                    </span>
+                    {activeJob(job.status) ? (
+                      <button
+                        type="button"
+                        className="vd-btn shrink-0 text-[10px]"
+                        disabled={job.cancel_requested}
+                        onClick={() => void cancelFileJob(job.id)}
+                      >
+                        {job.cancel_requested
+                          ? t("overview.file_cancelling")
+                          : t("overview.file_cancel")}
+                      </button>
+                    ) : job.status === "done" ? (
+                      <button
+                        type="button"
+                        className="vd-btn shrink-0 text-[10px]"
+                        onClick={() => onNavigate("history")}
+                      >
+                        {t("overview.file_open")}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -448,6 +518,14 @@ export function OverviewTab({
 export function HistoryTab({ deck }: { deck: DeckState }) {
   const { t, history, refreshHistory, historyPrefs, saveHistoryPrefs, hotkey, output, models } = deck;
   const [historyStats, setHistoryStats] = useState<HistoryStats | null>(null);
+  const [recovery, setRecovery] = useState<RecoveryItem[]>([]);
+  const refreshRecovery = () =>
+    invoke<RecoveryItem[]>("get_recovery_buffer")
+      .then((items) => setRecovery(Array.isArray(items) ? items : []))
+      .catch(() => {});
+  useEffect(() => {
+    refreshRecovery();
+  }, [history]);
   const [rtModel, setRtModel] = useState<string>("");
   useEffect(() => {
     invoke<HistoryStats>("get_history_stats")
@@ -690,8 +768,73 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
       .catch(() => {});
   };
 
+  const retryRecovery = (item: RecoveryItem) => {
+    setRetryingId(item.id);
+    invoke("retranscribe_history", { id: item.id, model_id: rtModel || null })
+      .then(() => {
+        refreshHistory();
+        refreshRecovery();
+      })
+      .catch(() => {})
+      .finally(() => setRetryingId(null));
+  };
+
+  const dismissRecovery = (item: RecoveryItem) => {
+    invoke("delete_history", { id: item.id })
+      .then(() => {
+        refreshHistory();
+        refreshRecovery();
+      })
+      .catch(() => {});
+  };
+
   return (
     <div className="space-y-3 h-full flex flex-col">
+      {recovery.length > 0 && (
+        <div className="vd-card p-3 text-xs space-y-1.5">
+          <div className="font-semibold">{t("history.recovery_title")}</div>
+          {recovery.slice(0, 8).map((item) => (
+            <div key={item.id} className="flex items-center justify-between gap-2">
+              <span className="truncate" style={{ color: "var(--vd-muted)" }}>
+                {item.status === "failed"
+                  ? t("history.recovery_failed")
+                  : item.status === "recovered"
+                    ? t("history.recovery_recovered")
+                    : t("history.recovery_ok")}
+                {item.text.trim() ? ` · ${item.text.slice(0, 80)}` : ""}
+              </span>
+              <div className="flex gap-1.5 shrink-0">
+                {item.status !== "ok" && (
+                  <button
+                    type="button"
+                    className="vd-btn text-[10px]"
+                    disabled={retryingId === item.id}
+                    onClick={() => retryRecovery(item)}
+                  >
+                    {retryingId === item.id ? t("history.retrying") : t("history.retry")}
+                  </button>
+                )}
+                {item.text.trim() && (
+                  <button
+                    type="button"
+                    className="vd-btn text-[10px]"
+                    onClick={() => navigator.clipboard?.writeText(item.text).catch(() => {})}
+                  >
+                    {t("history.copy")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="vd-btn text-[10px]"
+                  onClick={() => dismissRecovery(item)}
+                >
+                  {t("history.delete")}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-lg font-bold tracking-tight m-0">{t("history.title")}</h1>
         <div className="flex flex-wrap items-center gap-2">
@@ -830,6 +973,12 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                           ? "File"
                           : t("overview.mic")}{" "}
                       · <span className="mono">{activeEntry.model}</span>
+                      {activeEntry.original_filename
+                        ? ` · ${activeEntry.original_filename}`
+                        : ""}
+                      {activeEntry.status === "cancelled"
+                        ? ` · ${t("overview.file_status_cancelled")}`
+                        : ""}
                     </div>
                     <button
                       type="button"

@@ -248,6 +248,8 @@ mod tests {
             created_at: "2026-12-13T10:00:00".into(),
             duration_ms: 1_000,
             source: "mic".into(),
+            original_filename: None,
+            status: None,
             model: "test".into(),
             text: text.into(),
             translation: None,

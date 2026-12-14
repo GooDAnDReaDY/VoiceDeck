@@ -68,3 +68,29 @@ Fields: `count`, `audio_secs`, `inference_secs`, `rtf_p50`, `rtf_p95`,
 `rtf_max`, `rtf_ok`, `last_model`. The numbers are comparable across local
 models on the same machine and reset on app restart; cloud providers are not
 included.
+
+## File transcription queue
+
+Audio and video files use the same ASR path as dictation, but run through a
+single ordered queue with a lower priority than live dictation. Jobs move
+through `queued`, `running`, `done`, `failed` or `cancelled`; `progress` is
+0-100 and cancellation is observed between chunks, never in the middle of
+inference. A cancelled job with a non-empty prefix keeps that prefix in
+History with `status = cancelled`.
+
+The source file is not copied. History keeps the existing 16 kHz mono WAV
+copy for re-transcription, `original_filename` and `status`; file jobs never
+paste into the active window. The first release accepts files up to 2 hours
+and 2 GiB.
+
+Token-protected endpoints:
+
+- `POST /v1/transcriptions` with `{"path": "/absolute/file.m4a"}` returns
+  `202 Accepted` and `{"job": {...}}`.
+- `GET /v1/transcriptions/{id}` returns one job.
+- `GET /v1/transcriptions` returns `{"jobs": [...]}`.
+- MCP tools `voicedeck_transcribe_file` (`path`) and `voicedeck_file_job`
+  (`id`) expose the same operations.
+
+The Labs toggle "File transcription queue" disables new jobs and the
+endpoints without restarting the app.

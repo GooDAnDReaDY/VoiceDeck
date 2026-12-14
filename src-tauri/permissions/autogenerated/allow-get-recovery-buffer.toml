@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-recovery-buffer"
+description = "Enables the get_recovery_buffer command without any pre-configured scope."
+commands.allow = ["get_recovery_buffer"]
+
+[[permission]]
+identifier = "deny-get-recovery-buffer"
+description = "Denies the get_recovery_buffer command without any pre-configured scope."
+commands.deny = ["get_recovery_buffer"]

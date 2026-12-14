@@ -114,6 +114,50 @@ test("SLM models tab shows per-language ratings and the RAM estimate", async ({ 
   await expect(page.getByText("T-lite IT 1.0 (8B)")).toHaveCount(0);
 });
 
+test("file queue shows progress, cancellation and the history link", async ({ page }) => {
+  await installTauriMock(page, "studio", { get_file_jobs: [] });
+  await page.goto(root);
+  await expect(page.getByText("Transcribe audio file")).toBeVisible();
+  const job = {
+    id: 1,
+    path: "/tmp/meeting.m4a",
+    original_filename: "meeting.m4a",
+    status: "running",
+    progress: 42,
+    duration_ms: 0,
+    error: null,
+    history_id: null,
+    created_at: "2026-12-14T12:00:00Z",
+    cancel_requested: false,
+  };
+  await page.evaluate(
+    (detail) => {
+      window.dispatchEvent(new CustomEvent("vd-test-event", { detail }));
+    },
+    { name: "file-job-updated", payload: job },
+  );
+  await expect(page.getByText("meeting.m4a")).toBeVisible();
+  await expect(page.getByText("42%")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+  await page.evaluate(
+    (detail) => {
+      window.dispatchEvent(new CustomEvent("vd-test-event", { detail }));
+    },
+    {
+      name: "file-job-updated",
+      payload: {
+        ...job,
+        status: "done",
+        progress: 100,
+        duration_ms: 65000,
+        history_id: "h1",
+      },
+    },
+  );
+  // A finished file switches Studio to the history entry it produced.
+  await expect(page.locator(".vd-nav-btn.active")).toHaveText("History");
+});
+
 test("AI processing card exposes the master switch and blocked onboarding", async ({ page }) => {
   await installTauriMock(page, "studio", {
     postprocess_providers: [],
@@ -125,6 +169,9 @@ test("AI processing card exposes the master switch and blocked onboarding", asyn
       translation: false,
       provider: "custom",
       model: "",
+      cloud_remote: true,
+      cloud_consent: "never",
+      cloud_allowed: false,
       missing: ["master"],
     },
   });
@@ -141,4 +188,8 @@ test("AI processing card exposes the master switch and blocked onboarding", asyn
   await expect(page.getByText("AI processing").first()).toBeVisible();
   await expect(page.getByText(/AI was not applied/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Enable AI processing" })).toBeVisible();
+  await expect(page.getByText("Cloud provider: custom")).toBeVisible();
+  await expect(page.getByRole("button", { name: "This session" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Always" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Never" })).toBeVisible();
 });

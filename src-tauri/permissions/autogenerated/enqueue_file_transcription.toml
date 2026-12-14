@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-enqueue-file-transcription"
+description = "Enables the enqueue_file_transcription command without any pre-configured scope."
+commands.allow = ["enqueue_file_transcription"]
+
+[[permission]]
+identifier = "deny-enqueue-file-transcription"
+description = "Denies the enqueue_file_transcription command without any pre-configured scope."
+commands.deny = ["enqueue_file_transcription"]
