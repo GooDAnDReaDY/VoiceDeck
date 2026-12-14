@@ -377,6 +377,89 @@ pub fn record_from_wav(
     Ok(entry)
 }
 
+/// Recovery buffer (#347): failed, crash-recovered and the latest successful
+/// dictations within a 24-hour TTL.
+pub const RECOVERY_TTL_SECS: u64 = 24 * 60 * 60;
+const RECOVERY_SUCCESS_LIMIT: usize = 10;
+const RECOVERY_TOTAL_LIMIT: usize = 50;
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct RecoveryItem {
+    pub id: String,
+    pub created_at: String,
+    /// "failed" | "recovered" | "ok"
+    pub status: String,
+    pub duration_ms: u64,
+    pub text: String,
+    pub has_audio: bool,
+    pub expires_at: u64,
+}
+
+#[tauri::command]
+pub async fn get_recovery_buffer(app: tauri::AppHandle) -> Vec<RecoveryItem> {
+    tauri::async_runtime::spawn_blocking(move || recovery_buffer_impl(app))
+        .await
+        .unwrap_or_default()
+}
+
+fn recovery_buffer_impl(app: tauri::AppHandle) -> Vec<RecoveryItem> {
+    let Ok(path) = index_path(&app) else {
+        return Vec::new();
+    };
+    let recordings = data_dir(&app).ok().map(|d| d.join("recordings"));
+    let entries = read_entries(&path);
+    let exists = |file: &str| {
+        recordings
+            .as_ref()
+            .map(|dir| !file.is_empty() && dir.join(file).is_file())
+            .unwrap_or(false)
+    };
+    build_recovery(&entries, now_secs(), &exists)
+}
+
+pub(crate) fn build_recovery(
+    entries: &[HistoryEntry],
+    now: u64,
+    has_audio: &dyn Fn(&str) -> bool,
+) -> Vec<RecoveryItem> {
+    let mut items = Vec::new();
+    let mut successes = 0usize;
+    for entry in entries.iter().rev() {
+        let Ok(created) = entry.created_at.parse::<u64>() else {
+            continue;
+        };
+        if now.saturating_sub(created) > RECOVERY_TTL_SECS {
+            continue;
+        }
+        let status = if entry.tags.iter().any(|t| t == "failed") {
+            "failed"
+        } else if entry.tags.iter().any(|t| t == "recovered") {
+            "recovered"
+        } else {
+            "ok"
+        };
+        if status == "ok" {
+            if successes >= RECOVERY_SUCCESS_LIMIT {
+                continue;
+            }
+            successes += 1;
+        }
+        items.push(RecoveryItem {
+            id: entry.id.clone(),
+            created_at: entry.created_at.clone(),
+            status: status.to_string(),
+            duration_ms: entry.duration_ms,
+            text: entry.text.clone(),
+            has_audio: has_audio(&entry.audio_file),
+            expires_at: created.saturating_add(RECOVERY_TTL_SECS),
+        });
+        if items.len() >= RECOVERY_TOTAL_LIMIT {
+            break;
+        }
+    }
+    items
+}
+
 /// Store a recovered clip as a History entry with empty text, so the user
 /// can re-transcribe it (#276).
 pub fn record_recovered(
@@ -1222,5 +1305,46 @@ mod tests {
             plan.delete_files,
             vec!["new.wav".to_string(), "plain.wav".to_string()]
         );
+    }
+}
+
+#[cfg(test)]
+mod recovery_buffer_tests {
+    use super::{build_recovery, HistoryEntry, RECOVERY_TTL_SECS};
+
+    fn entry(id: &str, created: u64, tags: &[&str], text: &str) -> HistoryEntry {
+        HistoryEntry {
+            id: id.into(),
+            created_at: created.to_string(),
+            duration_ms: 1_000,
+            source: "mic".into(),
+            model: "test".into(),
+            text: text.into(),
+            translation: None,
+            audio_file: format!("{id}.wav"),
+            favorite: false,
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            original_text: None,
+            raw_text: None,
+            assistant_action: None,
+        }
+    }
+
+    #[test]
+    fn keeps_failed_and_limits_successes_within_ttl() {
+        let now = 1_000_000u64;
+        let mut entries = vec![entry("old", now - RECOVERY_TTL_SECS - 1, &["failed"], "")];
+        entries.push(entry("failed", now - 60, &["failed"], ""));
+        entries.push(entry("recovered", now - 30, &["recovered"], ""));
+        for i in 0..15 {
+            entries.push(entry(&format!("ok{i}"), now - 10 - i, &[], "text"));
+        }
+        let items = build_recovery(&entries, now, &|_| true);
+        assert!(items.iter().all(|item| item.id != "old"));
+        assert!(items.iter().any(|item| item.id == "failed"));
+        assert!(items.iter().any(|item| item.id == "recovered"));
+        assert_eq!(items.iter().filter(|item| item.status == "ok").count(), 10);
+        let recovered = items.iter().find(|item| item.id == "recovered").unwrap();
+        assert_eq!(recovered.expires_at, now - 30 + RECOVERY_TTL_SECS);
     }
 }

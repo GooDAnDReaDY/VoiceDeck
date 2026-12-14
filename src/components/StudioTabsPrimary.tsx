@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { Segmented, Switch, WaveMeter } from "./UiControls";
 import { BilingualText } from "./BilingualText";
-import type { HistoryEntry, HistoryStats, MachineInfo, StudioTab } from "../types";
+import type { HistoryEntry, HistoryStats, MachineInfo, RecoveryItem, StudioTab } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
@@ -448,6 +448,14 @@ export function OverviewTab({
 export function HistoryTab({ deck }: { deck: DeckState }) {
   const { t, history, refreshHistory, historyPrefs, saveHistoryPrefs, hotkey, output, models } = deck;
   const [historyStats, setHistoryStats] = useState<HistoryStats | null>(null);
+  const [recovery, setRecovery] = useState<RecoveryItem[]>([]);
+  const refreshRecovery = () =>
+    invoke<RecoveryItem[]>("get_recovery_buffer")
+      .then((items) => setRecovery(Array.isArray(items) ? items : []))
+      .catch(() => {});
+  useEffect(() => {
+    refreshRecovery();
+  }, [history]);
   const [rtModel, setRtModel] = useState<string>("");
   useEffect(() => {
     invoke<HistoryStats>("get_history_stats")
@@ -690,8 +698,73 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
       .catch(() => {});
   };
 
+  const retryRecovery = (item: RecoveryItem) => {
+    setRetryingId(item.id);
+    invoke("retranscribe_history", { id: item.id, model_id: rtModel || null })
+      .then(() => {
+        refreshHistory();
+        refreshRecovery();
+      })
+      .catch(() => {})
+      .finally(() => setRetryingId(null));
+  };
+
+  const dismissRecovery = (item: RecoveryItem) => {
+    invoke("delete_history", { id: item.id })
+      .then(() => {
+        refreshHistory();
+        refreshRecovery();
+      })
+      .catch(() => {});
+  };
+
   return (
     <div className="space-y-3 h-full flex flex-col">
+      {recovery.length > 0 && (
+        <div className="vd-card p-3 text-xs space-y-1.5">
+          <div className="font-semibold">{t("history.recovery_title")}</div>
+          {recovery.slice(0, 8).map((item) => (
+            <div key={item.id} className="flex items-center justify-between gap-2">
+              <span className="truncate" style={{ color: "var(--vd-muted)" }}>
+                {item.status === "failed"
+                  ? t("history.recovery_failed")
+                  : item.status === "recovered"
+                    ? t("history.recovery_recovered")
+                    : t("history.recovery_ok")}
+                {item.text.trim() ? ` · ${item.text.slice(0, 80)}` : ""}
+              </span>
+              <div className="flex gap-1.5 shrink-0">
+                {item.status !== "ok" && (
+                  <button
+                    type="button"
+                    className="vd-btn text-[10px]"
+                    disabled={retryingId === item.id}
+                    onClick={() => retryRecovery(item)}
+                  >
+                    {retryingId === item.id ? t("history.retrying") : t("history.retry")}
+                  </button>
+                )}
+                {item.text.trim() && (
+                  <button
+                    type="button"
+                    className="vd-btn text-[10px]"
+                    onClick={() => navigator.clipboard?.writeText(item.text).catch(() => {})}
+                  >
+                    {t("history.copy")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="vd-btn text-[10px]"
+                  onClick={() => dismissRecovery(item)}
+                >
+                  {t("history.delete")}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-lg font-bold tracking-tight m-0">{t("history.title")}</h1>
         <div className="flex flex-wrap items-center gap-2">

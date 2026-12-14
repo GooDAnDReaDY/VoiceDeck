@@ -48,6 +48,7 @@
     "get_pending_update",
     "get_postprocess_prefs",
     "get_punctuation_rules",
+    "get_recovery_buffer",
     "get_setup_status",
     "get_snippets",
     "get_sync_state",

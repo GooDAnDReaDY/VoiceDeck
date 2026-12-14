@@ -259,6 +259,16 @@ export interface AppBehaviorPrefs {
   show_whats_new_on_update: boolean;
 }
 
+export interface RecoveryItem {
+  id: string;
+  created_at: string;
+  status: string;
+  duration_ms: number;
+  text: string;
+  has_audio: boolean;
+  expires_at: number;
+}
+
 export interface HistoryStats {
   entries: number;
   recordings_bytes: number;

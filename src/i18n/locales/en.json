@@ -394,6 +394,10 @@
     "customRisk": "Only download GGUF files from sources you trust. Without a SHA-256, the file is not verified before the native engine loads it."
   },
   "history": {
+    "recovery_title": "Recovery buffer (24 h)",
+    "recovery_failed": "Failed",
+    "recovery_recovered": "Recovered",
+    "recovery_ok": "Recent",
     "title": "History",
     "search": "Search transcripts…",
     "empty": "No transcriptions yet",

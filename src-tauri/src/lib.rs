@@ -1158,6 +1158,7 @@ pub fn run() {
             history_chat::history_chat_ask,
             ai_intent::get_ai_status,
             app_commands::set_ai_prefs,
+            history::get_recovery_buffer,
             setup::get_setup_status,
             setup::dismiss_setup,
             app_commands::get_hf_endpoint,
