@@ -1,0 +1,69 @@
+name: Warm release cache
+
+# Caches created on a tag are scoped to that tag, so release jobs cannot reuse
+# the previous release's target directory. A weekly build on the default
+# branch saves a release-profile cache that every tag can restore.
+on:
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: warm-release-cache
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.99.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            src-tauri -> target
+            src-tauri/translate-worker -> target
+          shared-key: release-${{ runner.os }}
+          cache-on-failure: true
+      - name: Tauri Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang build-essential \
+            libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libasound2-dev
+      - run: npm ci
+      - run: npm run build
+      - name: Build release profile
+        run: npx tauri build --no-bundle --config src-tauri/tauri.public.conf.json --features "custom-protocol dynamic-backends"
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.99.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            src-tauri -> target
+            src-tauri/translate-worker -> target
+          shared-key: release-${{ runner.os }}
+          cache-on-failure: true
+      - run: npm ci
+      - run: npm run build
+      - name: Build release profile
+        run: npx tauri build --no-bundle --config src-tauri/tauri.public.conf.json --features "custom-protocol dynamic-backends"
