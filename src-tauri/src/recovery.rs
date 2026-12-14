@@ -57,13 +57,32 @@ fn spool_cap(rate: u32, channels: u16) -> u64 {
 }
 
 fn spawn_writer(
-    mut file: File,
     pcm: PathBuf,
     meta: PathBuf,
+    meta_bytes: Vec<u8>,
     cap: u64,
 ) -> (SyncSender<Msg>, std::thread::JoinHandle<()>) {
     let (tx, rx) = sync_channel::<Msg>(QUEUE_DEPTH);
     let handle = std::thread::spawn(move || {
+        // All disk I/O belongs to this thread: the caller runs in the audio
+        // callback and must never wait on the filesystem.
+        let created = (|| -> std::io::Result<File> {
+            if let Some(parent) = pcm.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let file = OpenOptions::new().create_new(true).write(true).open(&pcm)?;
+            std::fs::write(&meta, &meta_bytes)?;
+            Ok(file)
+        })();
+        let mut file = match created {
+            Ok(file) => file,
+            Err(e) => {
+                log::warn!("recovery: could not create the spool: {e}");
+                let _ = std::fs::remove_file(&pcm);
+                let _ = std::fs::remove_file(&meta);
+                return;
+            }
+        };
         let mut written = 0u64;
         let mut capped = false;
         while let Ok(message) = rx.recv() {
@@ -113,15 +132,9 @@ pub fn append(app: &tauri::AppHandle, source: &str, samples: &[f32], rate: u32, 
         let Some(dir) = dir(app) else {
             return;
         };
-        if std::fs::create_dir_all(&dir).is_err() {
-            return;
-        }
         let id = format!("{}-{}", now_ms(), rand::random::<u32>());
         let pcm = dir.join(format!("{id}.pcm"));
         let meta = dir.join(format!("{id}.json"));
-        let Ok(file) = OpenOptions::new().create_new(true).write(true).open(&pcm) else {
-            return;
-        };
         let meta_bytes = serde_json::to_vec(&Meta {
             source: source.to_string(),
             rate,
@@ -129,8 +142,7 @@ pub fn append(app: &tauri::AppHandle, source: &str, samples: &[f32], rate: u32, 
             started_at: now_ms(),
         })
         .unwrap_or_default();
-        let _ = std::fs::write(&meta, meta_bytes);
-        let (tx, handle) = spawn_writer(file, pcm, meta, spool_cap(rate, channels));
+        let (tx, handle) = spawn_writer(pcm, meta, meta_bytes, spool_cap(rate, channels));
         *guard = Some(Active {
             tx,
             handle,
@@ -230,6 +242,35 @@ pub fn recover_on_startup(app: &tauri::AppHandle) {
     }
     if recovered > 0 {
         let _ = app.emit("recovery-restored", recovered);
+    }
+}
+
+#[cfg(test)]
+mod writer_tests {
+    use super::{spawn_writer, Msg};
+
+    #[test]
+    fn writer_creates_and_discards_the_spool_off_thread() {
+        let dir = std::env::temp_dir().join(format!("vd-recovery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pcm = dir.join("a.pcm");
+        let meta = dir.join("a.json");
+        let (tx, handle) = spawn_writer(pcm.clone(), meta.clone(), b"{}".to_vec(), 1024);
+        for _ in 0..200 {
+            if meta.is_file() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(pcm.is_file());
+        assert!(meta.is_file());
+        tx.send(Msg::Samples(vec![1, 2, 3])).unwrap();
+        tx.send(Msg::Discard).unwrap();
+        drop(tx);
+        handle.join().unwrap();
+        assert!(!pcm.exists());
+        assert!(!meta.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

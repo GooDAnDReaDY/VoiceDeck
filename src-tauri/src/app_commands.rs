@@ -1124,7 +1124,12 @@ pub fn get_hf_endpoint(app: tauri::AppHandle) -> String {
 }
 
 #[tauri::command]
-pub fn set_hf_endpoint(app: tauri::AppHandle, url: String) -> Result<String, String> {
+pub fn set_hf_endpoint(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    url: String,
+) -> Result<String, String> {
+    crate::require_studio(&window)?;
     let normalized = if url.trim().is_empty() {
         String::new()
     } else {
@@ -1153,20 +1158,30 @@ pub fn open_logs() {
 
 /// Undo the last insertion with Ctrl+Z in the window where it happened (#324).
 #[tauri::command]
-pub fn undo_last_dictation(app: tauri::AppHandle) {
+pub fn undo_last_dictation(app: tauri::AppHandle, window: tauri::Window) -> Result<(), String> {
+    crate::require_studio(&window)?;
     match crate::paste::undo_last_dictation() {
-        Ok(()) => log::info!("undo: last dictation undone"),
+        Ok(()) => {
+            log::info!("undo: last dictation undone");
+            Ok(())
+        }
         Err(e) => {
             log::warn!("undo: {e}");
             let msg = crate::overlay::localized_message(&app, "Нечего отменять", "Nothing to undo");
             crate::overlay::set_state(&app, "error", Some(0), Some(&msg));
+            Ok(())
         }
     }
 }
 
 /// Insert the pre-cleanup transcript of a History entry (#324).
 #[tauri::command]
-pub fn restore_raw_transcript(app: tauri::AppHandle, id: String) -> Result<(), String> {
+pub fn restore_raw_transcript(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
     let entry = crate::history::get_entry(&app, &id).ok_or("history entry not found")?;
     let raw = entry.raw_text.or(entry.original_text).unwrap_or_default();
     if raw.trim().is_empty() {

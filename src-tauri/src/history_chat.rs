@@ -131,8 +131,10 @@ fn clip(text: &str, max: usize) -> String {
 #[tauri::command]
 pub async fn history_chat_ask(
     app: tauri::AppHandle,
+    window: tauri::Window,
     question: String,
 ) -> Result<ChatAnswer, String> {
+    crate::require_studio(&window)?;
     let question = question.trim().to_string();
     if question.is_empty() {
         return Err("question is empty".into());

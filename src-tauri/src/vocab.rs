@@ -303,8 +303,10 @@ fn refine_with_model(
 #[tauri::command]
 pub async fn suggest_vocabulary(
     app: tauri::AppHandle,
+    window: tauri::Window,
     ai: bool,
 ) -> Result<Vec<VocabSuggestion>, String> {
+    crate::require_studio(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let settings = crate::settings::load(&app);
         let texts = crate::history::recent_texts(&app, 300);
@@ -333,7 +335,12 @@ pub async fn suggest_vocabulary(
 }
 
 #[tauri::command]
-pub fn ignore_vocabulary_word(app: tauri::AppHandle, word: String) -> Result<(), String> {
+pub fn ignore_vocabulary_word(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    word: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
     let word = word.trim();
     if word.is_empty() || word.chars().count() > 64 {
         return Err("invalid word".into());

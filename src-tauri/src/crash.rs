@@ -270,7 +270,12 @@ pub fn read_crash_report(app: tauri::AppHandle, id: String) -> Result<StoredRepo
 }
 
 #[tauri::command]
-pub fn delete_crash_report(app: tauri::AppHandle, id: String) -> Result<(), String> {
+pub fn delete_crash_report(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
     if !valid_id(&id) {
         return Err("invalid report id".into());
     }
@@ -279,6 +284,29 @@ pub fn delete_crash_report(app: tauri::AppHandle, id: String) -> Result<(), Stri
 }
 
 /// Percent-encode a URL component (RFC 3986 unreserved characters stay).
+/// Percent-encode `value`, stopping at a character boundary once the encoded
+/// form reaches `limit` bytes.
+fn encode_limited(value: &str, limit: usize) -> String {
+    let mut out = String::with_capacity(limit.min(value.len()));
+    for ch in value.chars() {
+        let mut raw = [0u8; 4];
+        let mut piece = String::new();
+        for byte in ch.encode_utf8(&mut raw).bytes() {
+            match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    piece.push(byte as char)
+                }
+                _ => piece.push_str(&format!("%{byte:02X}")),
+            }
+        }
+        if out.len() + piece.len() > limit {
+            break;
+        }
+        out.push_str(&piece);
+    }
+    out
+}
+
 fn encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.as_bytes() {
@@ -320,15 +348,24 @@ fn open_url(url: &str) -> Result<(), String> {
 /// Open a prefilled GitHub issue with the sanitized report. The user still
 /// reviews and submits it in the browser.
 #[tauri::command]
-pub fn open_crash_report_issue(app: tauri::AppHandle, id: String) -> Result<(), String> {
+pub fn open_crash_report_issue(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
     let report = load(&app, &id)?;
     let title = format!("crash in {}", report.version);
     let mut body = take_chars(&report.body, ISSUE_BODY_LIMIT);
     body.push_str("\n\n---\nSent from the VoiceDeck crash reporter after a preview.");
+    // `cmd /C start` on Windows rejects command lines over 8191 characters,
+    // and non-ASCII text triples in percent-encoding: keep the body budget
+    // below that limit instead of letting the issue page silently fail.
+    let encoded_body = encode_limited(&body, 6_000);
     let url = format!(
         "https://github.com/GooDAnDReaDY/VoiceDeck/issues/new?title={}&body={}",
         encode(&title),
-        encode(&body)
+        encoded_body
     );
     open_url(&url)
 }

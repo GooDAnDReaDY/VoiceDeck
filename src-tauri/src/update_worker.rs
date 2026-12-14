@@ -109,8 +109,12 @@ fn check_on(
 /// and falls back to stable when the beta build is not newer.
 fn check_any(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
     if channel(app) == "beta" {
-        if let Some(update) = check_on(app, &endpoints_for("beta"))? {
-            return Ok(Some(update));
+        match check_on(app, &endpoints_for("beta")) {
+            Ok(Some(update)) => return Ok(Some(update)),
+            Ok(None) => {}
+            // A missing or unreachable beta manifest must not leave beta
+            // users without update checks at all.
+            Err(e) => log::warn!("beta update check failed ({e}); falling back to stable"),
         }
     }
     check_on(app, &endpoints_for("stable"))
@@ -532,7 +536,12 @@ pub fn get_update_channel(app: AppHandle) -> String {
 }
 
 #[tauri::command]
-pub fn set_update_channel(app: AppHandle, channel: String) -> Result<(), String> {
+pub fn set_update_channel(
+    app: AppHandle,
+    window: tauri::Window,
+    channel: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
     let channel = match channel.as_str() {
         "stable" | "beta" => channel,
         _ => return Err("unknown update channel".into()),
@@ -594,7 +603,12 @@ pub async fn list_update_releases() -> Result<Vec<UpdateRelease>, String> {
 }
 
 #[tauri::command]
-pub async fn install_release_version(app: AppHandle, tag: String) -> Result<(), String> {
+pub async fn install_release_version(
+    app: AppHandle,
+    window: tauri::Window,
+    tag: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
     if !valid_release_tag(&tag) {
         return Err("invalid release tag".into());
     }
