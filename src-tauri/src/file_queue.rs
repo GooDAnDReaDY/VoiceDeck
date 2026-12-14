@@ -7,12 +7,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 
 const MAX_JOBS: usize = 50;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileJob {
     pub id: u64,
     pub path: String,
@@ -365,5 +365,8 @@ mod tests {
         assert_eq!(value["status"], "queued");
         assert_eq!(value["progress"], 0);
         assert!(value.get("history_id").is_some());
+        let encoded = serde_json::to_string(&job).expect("encode");
+        let decoded: FileJob = serde_json::from_str(&encoded).expect("decode");
+        assert_eq!(decoded, job);
     }
 }
