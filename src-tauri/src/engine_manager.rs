@@ -203,11 +203,25 @@ fn spawn_worker_locked(
                     Ok(String::new())
                 }
                 Some("unloaded") | Some("bye") => Ok(String::new()),
-                Some("result") => Ok(v
-                    .get("text")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or_default()
-                    .to_string()),
+                Some("result") => {
+                    let text = v
+                        .get("text")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    if let (Some(audio_ms), Some(infer_ms)) = (
+                        v.get("audio_ms").and_then(|x| x.as_u64()),
+                        v.get("infer_ms").and_then(|x| x.as_u64()),
+                    ) {
+                        let model = mgr_arc
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.model_path.clone())
+                            .unwrap_or_default();
+                        crate::asr_stats::record(audio_ms, infer_ms, &model);
+                    }
+                    Ok(text)
+                }
                 Some("stream") => Ok(format!(
                     "{}\u{1f}{}",
                     v.get("committed")

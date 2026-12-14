@@ -51,3 +51,20 @@ python3 scripts/stt-bench.py --self-test
 
 CI runs the self-test; it checks the normalizer, edit distance, corpus-level
 aggregation and RTF arithmetic without any model or audio.
+
+## Session ASR statistics
+
+The inference worker measures its own `inference_ms` (excluding queue and UI
+time) and reports `audio_ms` for every transcribe request. The app aggregates
+the current session into p50/p95/max RTF, total audio/inference seconds and an
+`rtf_ok` flag (p95 < 1.0); the last 500 requests are kept in memory.
+
+The snapshot is available through the token-protected loopback API:
+
+- `GET /asr-stats`
+- MCP tool `voicedeck_asr_stats`
+
+Fields: `count`, `audio_secs`, `inference_secs`, `rtf_p50`, `rtf_p95`,
+`rtf_max`, `rtf_ok`, `last_model`. The numbers are comparable across local
+models on the same machine and reset on app restart; cloud providers are not
+included.
