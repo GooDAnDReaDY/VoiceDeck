@@ -162,11 +162,26 @@ export interface HistoryPrefs {
   retention_days: number | null;
 }
 
+export interface FileJob {
+  id: number;
+  path: string;
+  original_filename: string;
+  status: "queued" | "running" | "done" | "failed" | "cancelled";
+  progress: number;
+  duration_ms: number;
+  error: string | null;
+  history_id: string | null;
+  created_at: string;
+  cancel_requested: boolean;
+}
+
 export interface HistoryEntry {
   id: string;
   created_at: string;
   duration_ms: number;
   source: string;
+  original_filename?: string | null;
+  status?: string | null;
   model: string;
   text: string;
   translation?: string | null;
@@ -253,6 +268,7 @@ export interface AppBehaviorPrefs {
   log_level: string;
   status_file: string;
   experimental_enabled: boolean;
+  file_transcription_enabled: boolean;
   lazy_stream_close: boolean;
   stream_preview: boolean;
   update_checks_enabled: boolean;

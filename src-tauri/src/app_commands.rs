@@ -253,6 +253,7 @@ pub struct AppBehaviorPrefs {
     pub log_level: String,
     pub status_file: String,
     pub experimental_enabled: bool,
+    pub file_transcription_enabled: bool,
     pub lazy_stream_close: bool,
     pub stream_preview: bool,
     pub update_checks_enabled: bool,
@@ -309,6 +310,7 @@ pub fn get_app_behavior(app: tauri::AppHandle) -> AppBehaviorPrefs {
         log_level: normalize_log_level(s.log_level.as_deref().unwrap_or("info")).to_string(),
         status_file: s.status_file.unwrap_or_else(|| "auto".into()),
         experimental_enabled: s.experimental_enabled.unwrap_or(false),
+        file_transcription_enabled: s.file_transcription_enabled.unwrap_or(true),
         lazy_stream_close: s.lazy_stream_close.unwrap_or(true),
         stream_preview: s.stream_preview.unwrap_or(false),
         update_checks_enabled: s.update_checks_enabled.unwrap_or(true),
@@ -326,6 +328,7 @@ pub fn set_app_behavior(
     log_level: String,
     status_file: String,
     experimental_enabled: bool,
+    file_transcription_enabled: bool,
     lazy_stream_close: bool,
     stream_preview: bool,
     update_checks_enabled: bool,
@@ -354,6 +357,7 @@ pub fn set_app_behavior(
         s.log_level = Some(level.clone());
         s.status_file = Some(status_file.clone());
         s.experimental_enabled = Some(experimental_enabled);
+        s.file_transcription_enabled = Some(file_transcription_enabled);
         s.lazy_stream_close = Some(lazy_stream_close);
         s.stream_preview = Some(stream_preview);
         s.update_checks_enabled = Some(update_checks_enabled);

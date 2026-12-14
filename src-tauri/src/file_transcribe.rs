@@ -5,6 +5,7 @@
 
 use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::formats::probe::Hint;
@@ -16,6 +17,44 @@ use tauri::{Emitter, Manager};
 const SR: usize = 16_000;
 /// Process once the buffer exceeds the chunk target plus the forward window.
 const MAX_BUFFER: usize = 21 * SR;
+/// Keep one file from exhausting disk or memory in the first release.
+pub(crate) const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_DURATION_MS: u64 = 2 * 60 * 60 * 1000;
+pub(crate) const SUPPORTED_EXTENSIONS: &[&str] = &[
+    "wav", "mp3", "m4a", "flac", "ogg", "opus", "webm", "mp4", "aac", "wma", "aiff", "aif", "caf",
+    "mkv",
+];
+
+pub(crate) fn is_supported_extension(ext: &str) -> bool {
+    SUPPORTED_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
+}
+
+pub(crate) fn validate_audio_path(path: &Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Err("file not found".into());
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !is_supported_extension(&ext) {
+        return Err("unsupported audio file extension".into());
+    }
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size == 0 || size > MAX_FILE_BYTES {
+        return Err("audio file is empty or too large".into());
+    }
+    Ok(())
+}
+
+/// A completed file job. On cancellation with a non-empty prefix the history
+/// entry is kept with `status = cancelled`; an empty prefix has no entry.
+pub struct FileJobOutcome {
+    pub history: Option<crate::history::HistoryEntry>,
+    pub cancelled: bool,
+    pub duration_ms: u64,
+}
 
 /// WAV writer that patches the header on finish and streams PCM as it arrives.
 struct StreamingWav {
@@ -133,9 +172,16 @@ fn drain_chunks(
     overlap: u32,
     vad: &mut Option<transcribe_cpp::VadSession>,
     eof: bool,
-) -> Result<(), String> {
+    cancel: Option<&AtomicBool>,
+) -> Result<bool, String> {
     let mgr = app.state::<crate::engine_manager::EngineManager>();
     while eof || pending.len() > MAX_BUFFER {
+        if cancel
+            .map(|flag| flag.load(Ordering::Relaxed))
+            .unwrap_or(false)
+        {
+            return Ok(true);
+        }
         if pending.is_empty() {
             break;
         }
@@ -161,7 +207,7 @@ fn drain_chunks(
             break;
         }
     }
-    Ok(())
+    Ok(false)
 }
 
 fn model_name(app: &tauri::AppHandle) -> String {
@@ -178,11 +224,16 @@ fn model_name(app: &tauri::AppHandle) -> String {
 
 /// Decode and transcribe incrementally. Only `pending` (one chunk plus
 /// overlap) is held in memory; the WAV is written directly to a temp file.
+/// `cancel` is polled between packets and chunks: inference is never aborted
+/// in the middle of a chunk, so the worker/model stays in a clean state.
 fn transcribe_stream(
     app: &tauri::AppHandle,
     ext: Option<&str>,
     mss: MediaSourceStream,
-) -> Result<crate::history::HistoryEntry, String> {
+    original_filename: Option<&str>,
+    cancel: Option<&AtomicBool>,
+    mut progress: Option<&mut dyn FnMut(u64, u64)>,
+) -> Result<FileJobOutcome, String> {
     let mut hint = Hint::new();
     if let Some(ext) = ext {
         hint.with_extension(ext);
@@ -213,6 +264,17 @@ fn transcribe_stream(
             "unsupported sample rate {initial_rate} Hz (expected 4000..192000)"
         ));
     }
+    let (media_time_base, media_duration) = {
+        let info = format.media_info();
+        (info.time_base, info.duration)
+    };
+    let total_ms = media_time_base
+        .and_then(|tb| media_duration.and_then(|duration| tb.calc_duration(duration)))
+        .map(|time| time.as_millis().max(0) as u64)
+        .unwrap_or(0);
+    if total_ms > MAX_DURATION_MS {
+        return Err("audio file exceeds the 2 hour limit".into());
+    }
     let mut resampler = vd_core::audio::resample::Resampler::new(initial_rate, SR as u32);
     let settings = crate::settings::load(app);
     let long_form = settings.long_form_chunking.unwrap_or(true);
@@ -227,7 +289,16 @@ fn transcribe_stream(
     let mut pending: Vec<f32> = Vec::new();
     let mut text = String::new();
     let mut decode_errors = 0u32;
+    let mut last_progress_ms = 0u64;
+    let mut cancelled = false;
     loop {
+        if cancel
+            .map(|flag| flag.load(Ordering::Relaxed))
+            .unwrap_or(false)
+        {
+            cancelled = true;
+            break;
+        }
         let packet = match format.next_packet() {
             Ok(Some(p)) => p,
             Ok(None) => {
@@ -269,10 +340,52 @@ fn transcribe_stream(
         resampler.process(&mono, &mut resampled);
         wav.write(&resampled)?;
         pending.extend_from_slice(&resampled);
-        drain_chunks(app, &mut pending, &mut text, overlap, &mut vad, false)?;
+        let decoded_ms = wav.samples * 1000 / SR as u64;
+        if decoded_ms > MAX_DURATION_MS {
+            return Err("audio file exceeds the 2 hour limit".into());
+        }
+        if decoded_ms.saturating_sub(last_progress_ms) >= 500 {
+            last_progress_ms = decoded_ms;
+            if let Some(report) = progress.as_deref_mut() {
+                report(decoded_ms, total_ms);
+            }
+        }
+        if drain_chunks(
+            app,
+            &mut pending,
+            &mut text,
+            overlap,
+            &mut vad,
+            false,
+            cancel,
+        )? {
+            cancelled = true;
+            break;
+        }
     }
-    drain_chunks(app, &mut pending, &mut text, overlap, &mut vad, true)?;
+    if !cancelled {
+        cancelled = drain_chunks(
+            app,
+            &mut pending,
+            &mut text,
+            overlap,
+            &mut vad,
+            true,
+            cancel,
+        )?;
+    }
+    let decoded_ms = wav.samples * 1000 / SR as u64;
+    if let Some(report) = progress {
+        report(decoded_ms, total_ms.max(decoded_ms));
+    }
     if text.trim().is_empty() {
+        if cancelled {
+            return Ok(FileJobOutcome {
+                history: None,
+                cancelled: true,
+                duration_ms: decoded_ms,
+            });
+        }
         return Err("empty transcript".into());
     }
     let (path, samples) = wav.finish()?;
@@ -284,14 +397,43 @@ fn transcribe_stream(
         tags.push("decode-warning".to_string());
         let _ = app.emit("file-transcribe-warning", decode_errors);
     }
-    crate::history::record_from_wav(
+    let status = if cancelled { "cancelled" } else { "done" };
+    let history = crate::history::record_from_wav_with(
         app,
         &path,
         duration_ms,
-        &text,
+        text.trim(),
         "file",
         &model_name(app),
         &tags,
+        original_filename,
+        Some(status),
+    )?;
+    Ok(FileJobOutcome {
+        history: Some(history),
+        cancelled,
+        duration_ms,
+    })
+}
+
+/// Run one queued file. The callback reports decoded and total duration in
+/// milliseconds; cancellation is only observed between chunks.
+pub fn transcribe_job(
+    app: &tauri::AppHandle,
+    path: &Path,
+    original_filename: &str,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<FileJobOutcome, String> {
+    validate_audio_path(path)?;
+    let mss = media_source(path)?;
+    transcribe_stream(
+        app,
+        path.extension().and_then(|e| e.to_str()),
+        mss,
+        Some(original_filename),
+        Some(cancel),
+        Some(progress),
     )
 }
 
@@ -307,42 +449,31 @@ pub async fn transcribe_file(
     path: String,
 ) -> Result<crate::history::HistoryEntry, String> {
     crate::require_desktop(&window)?;
+    if !crate::settings::load(&app)
+        .file_transcription_enabled
+        .unwrap_or(true)
+    {
+        return Err("file transcription is disabled in Labs".into());
+    }
     let p = std::path::PathBuf::from(path);
-    if !p.is_file() {
-        return Err("file not found".into());
-    }
-    let ext = p
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if !matches!(
-        ext.as_str(),
-        "wav"
-            | "mp3"
-            | "m4a"
-            | "flac"
-            | "ogg"
-            | "opus"
-            | "webm"
-            | "mp4"
-            | "aac"
-            | "wma"
-            | "aiff"
-            | "aif"
-            | "caf"
-            | "mkv"
-    ) {
-        return Err("unsupported audio file extension".into());
-    }
-    let size = std::fs::metadata(&p).map_err(|e| e.to_string())?.len();
-    if size == 0 || size > 2 * 1024 * 1024 * 1024 {
-        return Err("audio file is empty or too large".into());
-    }
+    validate_audio_path(&p)?;
+    let original_filename = p
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| p.to_string_lossy().to_string());
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mss = media_source(&p)?;
-        transcribe_stream(&handle, p.extension().and_then(|e| e.to_str()), mss)
+        transcribe_stream(
+            &handle,
+            p.extension().and_then(|e| e.to_str()),
+            mss,
+            Some(&original_filename),
+            None,
+            None,
+        )?
+        .history
+        .ok_or_else(|| "empty transcript".to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -356,6 +487,12 @@ pub async fn transcribe_file_bytes(
     bytes: Vec<u8>,
 ) -> Result<crate::history::HistoryEntry, String> {
     crate::require_studio(&window)?;
+    if !crate::settings::load(&app)
+        .file_transcription_enabled
+        .unwrap_or(true)
+    {
+        return Err("file transcription is disabled in Labs".into());
+    }
     if bytes.is_empty() || bytes.len() > 512 * 1024 * 1024 {
         return Err("audio payload is empty or too large".into());
     }
@@ -363,30 +500,54 @@ pub async fn transcribe_file_bytes(
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase());
-    if !matches!(
-        ext.as_deref().unwrap_or_default(),
-        "wav"
-            | "mp3"
-            | "m4a"
-            | "flac"
-            | "ogg"
-            | "opus"
-            | "webm"
-            | "mp4"
-            | "aac"
-            | "wma"
-            | "aiff"
-            | "aif"
-            | "caf"
-            | "mkv"
-    ) {
+    if !ext.as_deref().map(is_supported_extension).unwrap_or(false) {
         return Err("unsupported audio file extension".into());
     }
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
-        transcribe_stream(&handle, ext.as_deref(), mss)
+        transcribe_stream(&handle, ext.as_deref(), mss, Some(&filename), None, None)?
+            .history
+            .ok_or_else(|| "empty transcript".to_string())
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_supported_extension, validate_audio_path};
+
+    #[test]
+    fn extensions_are_case_insensitive_and_limited() {
+        assert!(is_supported_extension("WAV"));
+        assert!(is_supported_extension("m4a"));
+        assert!(is_supported_extension("MP4"));
+        assert!(!is_supported_extension("txt"));
+        assert!(!is_supported_extension(""));
+    }
+
+    #[test]
+    fn validation_rejects_missing_empty_and_unknown_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "vd-file-validate-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        assert!(validate_audio_path(&dir.join("missing.wav")).is_err());
+        let empty = dir.join("empty.wav");
+        std::fs::File::create(&empty).expect("empty");
+        assert!(validate_audio_path(&empty).is_err());
+        let text = dir.join("notes.txt");
+        std::fs::write(&text, b"hello").expect("text");
+        assert!(validate_audio_path(&text).is_err());
+        let valid = dir.join("voice.WAV");
+        std::fs::write(&valid, [0u8; 64]).expect("valid");
+        assert!(validate_audio_path(&valid).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

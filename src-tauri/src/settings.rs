@@ -91,6 +91,8 @@ pub struct Settings {
     pub status_file: Option<String>,
     /// Master switch for the Experimental section (#141).
     pub experimental_enabled: Option<bool>,
+    /// Labs: file transcription queue (#345). Defaults to enabled.
+    pub file_transcription_enabled: Option<bool>,
     /// Keep the audio stream open briefly after a session (#141).
     pub lazy_stream_close: Option<bool>,
     /// Show tentative streaming text in the recording island (#141).

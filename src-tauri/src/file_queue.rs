@@ -1,0 +1,367 @@
+//! File-transcription queue (#345): one local worker executes files in order,
+//! reports progress between chunks and lets the UI cancel a job without
+//! touching the live dictation path. The queue is process-wide because the
+//! ASR worker is process-wide too.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+
+use serde::Serialize;
+use tauri::Emitter;
+
+const MAX_JOBS: usize = 50;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FileJob {
+    pub id: u64,
+    pub path: String,
+    pub original_filename: String,
+    /// queued | running | done | failed | cancelled
+    pub status: String,
+    /// 0..100; 99 until the worker commits the history entry.
+    pub progress: u8,
+    pub duration_ms: u64,
+    pub error: Option<String>,
+    pub history_id: Option<String>,
+    pub created_at: String,
+    pub cancel_requested: bool,
+}
+
+struct Entry {
+    job: FileJob,
+    cancel: Arc<AtomicBool>,
+}
+
+static QUEUE: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+static WAKE: Condvar = Condvar::new();
+static WORKER: AtomicBool = AtomicBool::new(false);
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn lock_queue() -> MutexGuard<'static, Vec<Entry>> {
+    QUEUE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn terminal(status: &str) -> bool {
+    matches!(status, "done" | "failed" | "cancelled")
+}
+
+/// Deterministic status machine used by the worker and cancellation.
+pub(crate) fn transition(current: &str, action: &str) -> Option<&'static str> {
+    match (current, action) {
+        ("queued", "start") => Some("running"),
+        ("queued", "cancel") => Some("cancelled"),
+        ("running", "done") => Some("done"),
+        ("running", "fail") => Some("failed"),
+        ("running", "cancel") => Some("cancelled"),
+        _ => None,
+    }
+}
+
+/// Percentage shown while the worker is still running; 100 is reserved for a
+/// committed result.
+pub(crate) fn progress_pct(processed_ms: u64, total_ms: u64) -> u8 {
+    if total_ms == 0 {
+        return 0;
+    }
+    (processed_ms.saturating_mul(100) / total_ms).min(99) as u8
+}
+
+fn prune(queue: &mut Vec<Entry>) {
+    while queue.len() > MAX_JOBS {
+        let Some(position) = queue.iter().position(|entry| terminal(&entry.job.status)) else {
+            break;
+        };
+        queue.remove(position);
+    }
+}
+
+fn emit_job(app: &tauri::AppHandle, job: &FileJob) {
+    let _ = app.emit("file-job-updated", job.clone());
+}
+
+fn publish(app: &tauri::AppHandle, id: u64) {
+    let job = lock_queue()
+        .iter()
+        .find(|entry| entry.job.id == id)
+        .map(|entry| entry.job.clone());
+    if let Some(job) = job {
+        emit_job(app, &job);
+    }
+}
+
+fn set_progress(id: u64, pct: u8) -> bool {
+    let mut queue = lock_queue();
+    let Some(entry) = queue.iter_mut().find(|entry| entry.job.id == id) else {
+        return false;
+    };
+    if entry.job.status == "running" && pct > entry.job.progress {
+        entry.job.progress = pct;
+        true
+    } else {
+        false
+    }
+}
+
+fn ensure_worker(app: &tauri::AppHandle) {
+    if WORKER.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("vd-file-queue".into())
+        .spawn(move || worker_loop(app));
+    if let Err(error) = spawned {
+        WORKER.store(false, Ordering::SeqCst);
+        log::error!("file queue: could not start worker: {error}");
+    }
+}
+
+fn worker_loop(app: tauri::AppHandle) {
+    loop {
+        let (id, path, filename, cancel) = {
+            let mut queue = lock_queue();
+            loop {
+                if let Some(entry) = queue.iter_mut().find(|entry| entry.job.status == "queued") {
+                    if let Some(next) = transition(&entry.job.status, "start") {
+                        entry.job.status = next.to_string();
+                    }
+                    entry.job.progress = 0;
+                    break (
+                        entry.job.id,
+                        entry.job.path.clone(),
+                        entry.job.original_filename.clone(),
+                        entry.cancel.clone(),
+                    );
+                }
+                queue = WAKE
+                    .wait(queue)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+        };
+        publish(&app, id);
+
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::file_transcribe::transcribe_job(
+                &app,
+                Path::new(&path),
+                &filename,
+                &cancel,
+                &mut |processed_ms, total_ms| {
+                    let pct = progress_pct(processed_ms, total_ms);
+                    if set_progress(id, pct) {
+                        publish(&app, id);
+                    }
+                },
+            )
+        }));
+
+        let cancelled = cancel.load(Ordering::Relaxed);
+        let (action, error, history_id, duration_ms) = match outcome {
+            Ok(Ok(outcome)) => (
+                if outcome.cancelled { "cancel" } else { "done" },
+                None,
+                outcome.history.map(|entry| entry.id),
+                outcome.duration_ms,
+            ),
+            Ok(Err(error)) => {
+                if cancelled {
+                    ("cancel", None, None, 0)
+                } else {
+                    ("fail", Some(error), None, 0)
+                }
+            }
+            Err(_) => (
+                "fail",
+                Some("file transcription panicked".to_string()),
+                None,
+                0,
+            ),
+        };
+
+        let updated = {
+            let mut queue = lock_queue();
+            queue
+                .iter_mut()
+                .find(|entry| entry.job.id == id)
+                .map(|entry| {
+                    if let Some(next) = transition(&entry.job.status, action) {
+                        entry.job.status = next.to_string();
+                    }
+                    if action == "done" {
+                        entry.job.progress = 100;
+                    }
+                    entry.job.error = error;
+                    entry.job.history_id = history_id;
+                    entry.job.duration_ms = duration_ms;
+                    entry.job.cancel_requested = cancelled;
+                    entry.job.clone()
+                })
+        };
+        if let Some(job) = updated {
+            emit_job(&app, &job);
+            let _ = app.emit("history-updated", ());
+        }
+    }
+}
+
+/// Validate and append a file. The worker is started lazily; validation keeps
+/// unsupported or oversized paths out of the queue entirely.
+pub fn enqueue(app: &tauri::AppHandle, path: PathBuf) -> Result<FileJob, String> {
+    if !crate::settings::load(app)
+        .file_transcription_enabled
+        .unwrap_or(true)
+    {
+        return Err("file transcription is disabled in Labs".into());
+    }
+    crate::file_transcribe::validate_audio_path(&path)?;
+    let original_filename = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string_lossy().to_string());
+    let job = FileJob {
+        id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        path: path.to_string_lossy().to_string(),
+        original_filename,
+        status: "queued".into(),
+        progress: 0,
+        duration_ms: 0,
+        error: None,
+        history_id: None,
+        created_at: crate::history::now_rfc3339(),
+        cancel_requested: false,
+    };
+    {
+        let mut queue = lock_queue();
+        let active = queue
+            .iter()
+            .filter(|entry| !terminal(&entry.job.status))
+            .count();
+        if active >= MAX_JOBS {
+            return Err("file queue is full".into());
+        }
+        queue.push(Entry {
+            job: job.clone(),
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
+        prune(&mut queue);
+    }
+    emit_job(app, &job);
+    ensure_worker(app);
+    WAKE.notify_one();
+    Ok(job)
+}
+
+pub fn list() -> Vec<FileJob> {
+    let mut jobs: Vec<FileJob> = lock_queue().iter().map(|entry| entry.job.clone()).collect();
+    jobs.sort_by_key(|job| job.id);
+    jobs
+}
+
+pub fn get(id: u64) -> Option<FileJob> {
+    lock_queue()
+        .iter()
+        .find(|entry| entry.job.id == id)
+        .map(|entry| entry.job.clone())
+}
+
+pub fn cancel(app: &tauri::AppHandle, id: u64) -> Result<FileJob, String> {
+    let job = {
+        let mut queue = lock_queue();
+        let entry = queue
+            .iter_mut()
+            .find(|entry| entry.job.id == id)
+            .ok_or("file job not found")?;
+        if entry.job.status == "queued" {
+            if let Some(next) = transition(&entry.job.status, "cancel") {
+                entry.job.status = next.to_string();
+            }
+            entry.cancel.store(true, Ordering::Relaxed);
+        } else if entry.job.status == "running" {
+            entry.cancel.store(true, Ordering::Relaxed);
+        }
+        entry.job.cancel_requested = entry.cancel.load(Ordering::Relaxed);
+        entry.job.clone()
+    };
+    emit_job(app, &job);
+    Ok(job)
+}
+
+#[tauri::command]
+pub async fn enqueue_file_transcription(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    path: String,
+) -> Result<FileJob, String> {
+    crate::require_desktop(&window)?;
+    enqueue(&app, PathBuf::from(path))
+}
+
+#[tauri::command]
+pub fn get_file_jobs() -> Vec<FileJob> {
+    list()
+}
+
+#[tauri::command]
+pub async fn cancel_file_job(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: u64,
+) -> Result<FileJob, String> {
+    crate::require_desktop(&window)?;
+    cancel(&app, id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{progress_pct, terminal, transition, FileJob};
+
+    #[test]
+    fn progress_is_bounded_and_reserves_full_for_commit() {
+        assert_eq!(progress_pct(0, 0), 0);
+        assert_eq!(progress_pct(0, 10_000), 0);
+        assert_eq!(progress_pct(5_000, 10_000), 50);
+        assert_eq!(progress_pct(9_999, 10_000), 99);
+        assert_eq!(progress_pct(10_000, 10_000), 99);
+        assert_eq!(progress_pct(15_000, 10_000), 99);
+    }
+
+    #[test]
+    fn statuses_follow_one_explicit_graph() {
+        assert_eq!(transition("queued", "start"), Some("running"));
+        assert_eq!(transition("queued", "cancel"), Some("cancelled"));
+        assert_eq!(transition("running", "done"), Some("done"));
+        assert_eq!(transition("running", "fail"), Some("failed"));
+        assert_eq!(transition("running", "cancel"), Some("cancelled"));
+        assert_eq!(transition("done", "start"), None);
+        assert_eq!(transition("cancelled", "done"), None);
+        assert!(terminal("done"));
+        assert!(terminal("failed"));
+        assert!(terminal("cancelled"));
+        assert!(!terminal("running"));
+    }
+
+    #[test]
+    fn job_json_exposes_the_queue_contract() {
+        let job = FileJob {
+            id: 7,
+            path: "/tmp/meeting.m4a".into(),
+            original_filename: "meeting.m4a".into(),
+            status: "queued".into(),
+            progress: 0,
+            duration_ms: 0,
+            error: None,
+            history_id: None,
+            created_at: "2026-12-14T12:00:00Z".into(),
+            cancel_requested: false,
+        };
+        let value = serde_json::to_value(&job).expect("json");
+        assert_eq!(value["id"], 7);
+        assert_eq!(value["original_filename"], "meeting.m4a");
+        assert_eq!(value["status"], "queued");
+        assert_eq!(value["progress"], 0);
+        assert!(value.get("history_id").is_some());
+    }
+}

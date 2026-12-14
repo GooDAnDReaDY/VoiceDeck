@@ -2254,6 +2254,19 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
               />
             </div>
             <div className="flex justify-between items-center">
+              <span>{t("about.file_transcription")}</span>
+              <Switch
+                checked={appBehavior?.file_transcription_enabled ?? true}
+                onToggle={() =>
+                  saveAppBehavior({
+                    file_transcription_enabled: !(
+                      appBehavior?.file_transcription_enabled ?? true
+                    ),
+                  })
+                }
+              />
+            </div>
+            <div className="flex justify-between items-center">
               <span>{t("about.stream_preview")}</span>
               <Switch
                 checked={appBehavior?.stream_preview ?? false}

@@ -10,6 +10,7 @@ import type {
   AudioPrefs,
   DeviceInfo,
   Diagnostics,
+  FileJob,
   HistoryEntry,
   HistoryPrefs,
   HistoryStats,
@@ -24,7 +25,7 @@ import type {
   WritingPrefs,
 } from "../types";
 
-export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) {
+export function useVoiceDeck(onFileTranscribed?: () => void) {
   const { t, i18n } = useTranslation();
 
   const [theme, setThemeState] = useState<ThemeMode>(() =>
@@ -32,7 +33,8 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
   );
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
-  const [fileBusy, setFileBusy] = useState(false);
+  const [fileEnqueueing, setFileEnqueueing] = useState(false);
+  const [fileJobs, setFileJobs] = useState<FileJob[]>([]);
   const [transcript, setTranscript] = useState("");
   const [error, setError] = useState("");
   const [statusFileError, setStatusFileError] = useState("");
@@ -87,6 +89,12 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
 
   const refreshModels = useCallback(() => {
     invoke<ModelStatus[]>("list_models").then(setModels).catch(() => {});
+  }, []);
+
+  const refreshFileJobs = useCallback(() => {
+    invoke<FileJob[]>("get_file_jobs")
+      .then((jobs) => setFileJobs(Array.isArray(jobs) ? jobs : []))
+      .catch(() => {});
   }, []);
 
   const refreshHistory = useCallback(() => {
@@ -192,35 +200,59 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
         );
       }),
       listen("history-updated", refreshHistory),
+      listen<FileJob>("file-job-updated", (event) => {
+        const job = event.payload;
+        if (!job) return;
+        setFileJobs((prev) => {
+          const next = prev.filter((item) => item.id !== job.id);
+          next.push(job);
+          next.sort((a, b) => a.id - b.id);
+          return next;
+        });
+        if (job.status === "done" || job.status === "cancelled") {
+          refreshHistory();
+        }
+        if (job.status === "done") {
+          onFileTranscribed?.();
+        }
+      }),
       listen("settings-changed", refreshSettings),
       listen<string>("theme-changed", (e) => {
         applyThemeLocal(e.payload === "light" ? "light" : "dark");
       }),
     ];
+    refreshFileJobs();
     return () => {
       uns.forEach((u) => u.then((f) => f()));
     };
-  }, [applyThemeLocal, refreshHistory, refreshModels, refreshSettings]);
+  }, [
+    applyThemeLocal,
+    onFileTranscribed,
+    refreshFileJobs,
+    refreshHistory,
+    refreshModels,
+    refreshSettings,
+  ]);
 
   useEffect(() => {
     const un = getCurrentWebview().onDragDropEvent((e) => {
       if (e.payload.type === "drop" && e.payload.paths.length > 0) {
-        setFileBusy(true);
+        setFileEnqueueing(true);
         setError("");
-        invoke<HistoryEntry>("transcribe_file", { path: e.payload.paths[0] })
-          .then((entry) => {
-            setTranscript(entry.text);
-            refreshHistory();
-            onFileTranscribed?.(entry);
-          })
+        Promise.all(
+          e.payload.paths.map((path) =>
+            invoke<FileJob>("enqueue_file_transcription", { path }),
+          ),
+        )
+          .then(() => refreshFileJobs())
           .catch((err) => setError(String(err)))
-          .finally(() => setFileBusy(false));
+          .finally(() => setFileEnqueueing(false));
       }
     });
     return () => {
       un.then((f) => f());
     };
-  }, [onFileTranscribed, refreshHistory]);
+  }, [refreshFileJobs]);
 
   const setTheme = useCallback(
     (next: ThemeMode) => {
@@ -405,6 +437,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
         log_level: "info",
         status_file: "auto",
         experimental_enabled: false,
+        file_transcription_enabled: true,
         lazy_stream_close: true,
         stream_preview: false,
         update_checks_enabled: true,
@@ -523,21 +556,56 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
     try {
       const path = await open({
         multiple: false,
-        filters: [{ name: "Audio", extensions: ["wav", "mp3", "m4a", "flac", "ogg"] }],
+        filters: [
+          {
+            name: "Audio",
+            extensions: [
+              "wav",
+              "mp3",
+              "m4a",
+              "flac",
+              "ogg",
+              "opus",
+              "webm",
+              "mp4",
+              "aac",
+              "wma",
+              "aiff",
+              "aif",
+              "caf",
+              "mkv",
+            ],
+          },
+        ],
       });
       if (typeof path !== "string") return;
-      setFileBusy(true);
+      setFileEnqueueing(true);
       setError("");
-      const entry = await invoke<HistoryEntry>("transcribe_file", { path });
-      setTranscript(entry.text);
-      refreshHistory();
-      onFileTranscribed?.(entry);
+      await invoke<FileJob>("enqueue_file_transcription", { path });
+      refreshFileJobs();
     } catch (err) {
       setError(String(err));
     } finally {
-      setFileBusy(false);
+      setFileEnqueueing(false);
     }
-  }, [onFileTranscribed, refreshHistory]);
+  }, [refreshFileJobs]);
+
+  const cancelFileJob = useCallback(
+    async (id: number) => {
+      try {
+        const job = await invoke<FileJob>("cancel_file_job", { id });
+        setFileJobs((prev) => {
+          const next = prev.filter((item) => item.id !== job.id);
+          next.push(job);
+          next.sort((a, b) => a.id - b.id);
+          return next;
+        });
+      } catch (err) {
+        setError(String(err));
+      }
+    },
+    [],
+  );
 
   const dismissNotice = useCallback(() => {
     if (!notice) return;
@@ -563,6 +631,9 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
   }, []);
 
   const activeModel = models.find((m) => m.active) ?? null;
+  const fileBusy =
+    fileEnqueueing ||
+    fileJobs.some((job) => job.status === "queued" || job.status === "running");
   const phase = fileBusy
     ? t("status.files")
     : recording
@@ -579,6 +650,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
     recording,
     transcribing,
     fileBusy,
+    fileJobs,
     phase,
     transcript,
     error,
@@ -626,6 +698,7 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
     updateError,
     installAvailableUpdate,
     pickAudioFile,
+    cancelFileJob,
     exportSettings,
     importSettings,
     backupStatus,
