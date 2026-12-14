@@ -385,8 +385,13 @@ mod writer_tests {
 mod privacy_tests {
     use super::*;
 
+    /// The spool session is process-global; these two tests must not run
+    /// concurrently or one would clear the other's armed session.
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn a_private_session_leaves_no_spool_after_a_simulated_crash() {
+        let _serial = SERIAL.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("vd-private-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -410,6 +415,7 @@ mod privacy_tests {
 
     #[test]
     fn a_public_session_still_arms_and_discards_a_spool() {
+        let _serial = SERIAL.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("vd-public-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

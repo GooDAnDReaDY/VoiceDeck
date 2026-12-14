@@ -1307,7 +1307,20 @@ pub fn status(app: &tauri::AppHandle) -> LocalLlmStatus {
                 decision
             };
             if clear_owner {
-                clear_state(app);
+                // Do not call clear_state here: it writes settings, and this
+                // path runs on the UI thread. Keep the user's selected model
+                // for autostart while clearing the dead server's address.
+                set_live_server(None);
+                if let Ok(mut e) = mgr.endpoint.lock() {
+                    e.clear();
+                }
+                if let Ok(mut k) = mgr.api_key.lock() {
+                    k.take();
+                }
+                if let Ok(mut m) = mgr.active_model.lock() {
+                    *m = None;
+                }
+                let _ = app.emit("local-llm-refresh", ());
             } else if take_dead {
                 let _ = app.emit("local-llm-refresh", ());
             }
