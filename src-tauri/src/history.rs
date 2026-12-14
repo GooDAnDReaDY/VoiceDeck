@@ -40,6 +40,17 @@ pub struct HistoryEntry {
     pub raw_text: Option<String>,
     #[serde(default)]
     pub assistant_action: Option<String>,
+    /// LLM cleanup was skipped by the capability/length rule (#323).
+    #[serde(default)]
+    pub cleanup_skipped: bool,
+    #[serde(default)]
+    pub cleanup_skip_reason: Option<String>,
+    /// Heuristic warning when skipped text did not look punctuated/cased (#323).
+    #[serde(default)]
+    pub cleanup_skip_warning: Option<String>,
+    /// Live streaming stop reason: hotkey | end_word | limit (#348).
+    #[serde(default)]
+    pub stop_reason: Option<String>,
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -318,6 +329,10 @@ pub fn record_with_duration(
         original_text: None,
         raw_text: None,
         assistant_action: None,
+        cleanup_skipped: false,
+        cleanup_skip_reason: None,
+        cleanup_skip_warning: None,
+        stop_reason: None,
     };
     let path = match index_path(app) {
         Ok(path) => path,
@@ -404,6 +419,10 @@ pub fn record_from_wav_with(
         original_text: None,
         raw_text: None,
         assistant_action: None,
+        cleanup_skipped: false,
+        cleanup_skip_reason: None,
+        cleanup_skip_warning: None,
+        stop_reason: None,
     };
     let path = index_path(app)?;
     let mut entries = read_entries(&path);
@@ -567,6 +586,38 @@ pub fn set_raw_text(app: &tauri::AppHandle, id: &str, raw: &str) -> Result<(), S
         return Err("history entry not found".into());
     };
     entry.raw_text = Some(raw.to_string());
+    write_entries(&path, &entries)
+}
+
+/// Store the cleanup-skip metadata on a history entry (#323).
+pub fn set_cleanup_meta(
+    app: &tauri::AppHandle,
+    id: &str,
+    skipped: bool,
+    reason: Option<&str>,
+    warning: Option<&str>,
+) -> Result<(), String> {
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.cleanup_skipped = skipped;
+    entry.cleanup_skip_reason = reason.map(str::to_string);
+    entry.cleanup_skip_warning = warning.map(str::to_string);
+    write_entries(&path, &entries)
+}
+
+/// Store the live-session stop reason on a history entry (#348).
+pub fn set_stop_reason(app: &tauri::AppHandle, id: &str, reason: &str) -> Result<(), String> {
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.stop_reason = Some(reason.to_string());
     write_entries(&path, &entries)
 }
 
@@ -1275,6 +1326,10 @@ mod tests {
                 original_text: None,
                 raw_text: None,
                 assistant_action: None,
+                cleanup_skipped: false,
+                cleanup_skip_reason: None,
+                cleanup_skip_warning: None,
+                stop_reason: None,
             })
             .collect();
         let plan = plan_prune(&mut entries, Some(DEFAULT_HISTORY_LIMIT), None);
@@ -1303,6 +1358,10 @@ mod tests {
             original_text: None,
             raw_text: None,
             assistant_action: None,
+            cleanup_skipped: false,
+            cleanup_skip_reason: None,
+            cleanup_skip_warning: None,
+            stop_reason: None,
         }
     }
 
@@ -1389,6 +1448,25 @@ mod tests {
         let entry: super::HistoryEntry = serde_json::from_value(value.clone()).expect("file entry");
         assert_eq!(entry.original_filename.as_deref(), Some("talk.m4a"));
         assert_eq!(entry.status.as_deref(), Some("done"));
+        assert!(!entry.cleanup_skipped);
+        assert!(entry.stop_reason.is_none());
+
+        let mut metadata = value.clone();
+        metadata["cleanup_skipped"] = serde_json::json!(true);
+        metadata["cleanup_skip_reason"] = serde_json::json!("capability_short_text");
+        metadata["cleanup_skip_warning"] = serde_json::json!("missing-punctuation");
+        metadata["stop_reason"] = serde_json::json!("end_word");
+        let entry: super::HistoryEntry = serde_json::from_value(metadata).expect("metadata entry");
+        assert!(entry.cleanup_skipped);
+        assert_eq!(
+            entry.cleanup_skip_reason.as_deref(),
+            Some("capability_short_text")
+        );
+        assert_eq!(
+            entry.cleanup_skip_warning.as_deref(),
+            Some("missing-punctuation")
+        );
+        assert_eq!(entry.stop_reason.as_deref(), Some("end_word"));
         let mut legacy = value;
         legacy
             .as_object_mut()
@@ -1439,6 +1517,10 @@ mod recovery_buffer_tests {
             original_text: None,
             raw_text: None,
             assistant_action: None,
+            cleanup_skipped: false,
+            cleanup_skip_reason: None,
+            cleanup_skip_warning: None,
+            stop_reason: None,
         }
     }
 

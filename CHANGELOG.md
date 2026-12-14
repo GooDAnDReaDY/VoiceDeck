@@ -40,6 +40,18 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Cached CI builds stay on a portable x86 baseline and no longer SIGILL on a
   different runner CPU.
 - AI status reports a blocked cloud consent instead of claiming readiness.
+- Short dictations on models that already punctuate and capitalize can skip
+  the LLM cleanup call; the threshold and switch are configurable and the
+  history records `cleanup_skipped` with its reason and a quality warning.
+- Live end words: configurable per-language terminators stop a streaming
+  dictation when they appear at the tail of the committed prefix, with
+  `stop_reason = end_word` stored on the history entry.
+- `voicedeck --doctor --json` returns a versioned structured report with
+  check IDs, statuses, messages and fix commands; the same check registry
+  runs in the background at startup and collapses failures into one notice.
+- Installer uninstall removes exactly the files recorded at install time
+  (including future CPU modules) and no longer uses wildcards in a user
+  folder; the local build version fallback is `0.0.0-dev`.
 - Hardening after the 0.2.6 audit: AI and consent fields are blocked in
   imported settings bundles, legacy AI toggles stay in sync with the master
   switch, trailing commands require a real command phrase, Unicode-safe intent
@@ -81,6 +93,19 @@ maintained in English and Russian; the public history starts at 0.2.0.
   с SIGILL на другом процессоре runner'а.
 - Статус ИИ сообщает о заблокированном облачном согласии вместо ложной
   готовности.
+- Короткие диктовки на моделях, которые уже ставят пунктуацию и регистр,
+  могут пропускать вызов ИИ-очистки; порог и переключатель настраиваются, а
+  история хранит `cleanup_skipped`, причину и предупреждение о качестве.
+- Голосовые end words: настраиваемые терминаторы по языкам останавливают
+  live-диктовку, когда слово оказывается в хвосте стабильного префикса;
+  в истории сохраняется `stop_reason = end_word`.
+- `voicedeck --doctor --json` возвращает версионированный структурированный
+  отчёт с id проверок, статусами, сообщениями и fix-командами; тот же реестр
+  проверок запускается в фоне при старте и сворачивает ошибки в одно
+  уведомление.
+- Uninstall установщика удаляет ровно файлы из манифеста установки
+  (включая будущие CPU-модули) и не использует wildcard в папке
+  пользователя; fallback версии локальной сборки — `0.0.0-dev`.
 - Усиление после аудита 0.2.6: поля ИИ и согласия блокируются при импорте
   настроек, старые переключатели ИИ синхронизированы с мастер-переключателем,
   команды в хвосте требуют явной командной фразы, разбор интентов и

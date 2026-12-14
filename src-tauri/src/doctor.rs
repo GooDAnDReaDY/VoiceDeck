@@ -8,6 +8,14 @@
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+
+/// Version of the machine-readable `--doctor --json` report.
+pub const SCHEMA_VERSION: u32 = 1;
+/// Informational budget for the background startup checks; the thread is
+/// detached so GUI startup is never blocked by a slow audio probe.
+pub const STARTUP_BUDGET_MS: u64 = 1500;
+
 /// What the checks need to know about this machine.
 pub struct DoctorInput {
     /// Capture inputs reported by the audio backend, or the enumeration
@@ -21,14 +29,79 @@ pub struct DoctorInput {
     pub llm_root: Option<PathBuf>,
 }
 
-pub fn run() {
-    let (lines, code) = evaluate(&collect());
-    for line in lines {
-        println!("{line}");
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct Check {
+    pub id: &'static str,
+    pub status: &'static str,
+    pub message: String,
+    pub fix_command: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct DoctorReport {
+    pub schema_version: u32,
+    pub ok: bool,
+    pub checks: Vec<Check>,
+}
+
+pub fn run(json: bool) {
+    let input = collect();
+    let findings = findings(&input);
+    let report = report_from(&findings);
+    let code = if report.ok { 0 } else { 1 };
+    if json {
+        match serde_json::to_string_pretty(&report) {
+            Ok(text) => println!("{text}"),
+            Err(_) => println!(
+                "{}",
+                serde_json::json!({"schema_version": 1, "ok": false, "checks": []})
+            ),
+        }
+    } else {
+        for line in format_lines(&findings) {
+            println!("{line}");
+        }
     }
     if code != 0 {
         std::process::exit(code);
     }
+}
+
+/// Run the same checks in the background at startup and collapse failures
+/// into one notice with the first actionable fix (#308).
+pub fn spawn_startup_check(app: &tauri::AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let input = collect();
+        let findings = findings(&input);
+        let report = report_from(&findings);
+        let failed: Vec<&Check> = report
+            .checks
+            .iter()
+            .filter(|check| check.status == "fail")
+            .collect();
+        if let Some(first) = failed.first() {
+            let message = match &first.fix_command {
+                Some(fix) => format!("{} — {fix}", first.message),
+                None => first.message.clone(),
+            };
+            crate::notices::publish(
+                &app,
+                "doctor.problems",
+                "error",
+                &message,
+                serde_json::json!({
+                    "checks": failed.iter().map(|check| check.id).collect::<Vec<_>>(),
+                }),
+                20_000,
+            );
+        }
+        let elapsed = started.elapsed().as_millis() as u64;
+        if elapsed > STARTUP_BUDGET_MS {
+            log::warn!("doctor: startup checks took {elapsed}ms (budget {STARTUP_BUDGET_MS}ms)");
+        }
+    });
 }
 
 /// Gathers the facts from this machine. Every location is resolved the way
@@ -54,15 +127,8 @@ fn settings_path() -> Option<PathBuf> {
     crate::paths::app_data_dir().map(|dir| dir.join("settings.json"))
 }
 
-/// Judges collected facts: the full report and the exit code it implies.
-/// Reads only the paths named in `input` and touches no hardware.
-pub fn evaluate(input: &DoctorInput) -> (Vec<String>, i32) {
-    let mut lines = vec![
-        "VoiceDeck doctor".to_string(),
-        "==================".to_string(),
-    ];
-    let mut issues = 0;
-    for finding in [
+fn findings(input: &DoctorInput) -> Vec<Finding> {
+    vec![
         // 1. Audio devices
         check_microphones(&input.microphones),
         // 2. Logs directory
@@ -71,35 +137,92 @@ pub fn evaluate(input: &DoctorInput) -> (Vec<String>, i32) {
         check_settings(input.settings_path.as_deref()),
         // 4. Local LLM runtime
         check_llm_runtime(input.llm_root.as_deref()),
-    ] {
-        issues += usize::from(finding.failed);
-        lines.push(finding.line);
-    }
+    ]
+}
 
+fn report_from(findings: &[Finding]) -> DoctorReport {
+    let checks: Vec<Check> = findings
+        .iter()
+        .map(|finding| Check {
+            id: finding.id,
+            status: finding.status,
+            message: finding.message.clone(),
+            fix_command: finding.fix.clone(),
+        })
+        .collect();
+    DoctorReport {
+        schema_version: SCHEMA_VERSION,
+        ok: !checks.iter().any(|check| check.status == "fail"),
+        checks,
+    }
+}
+
+fn format_lines(findings: &[Finding]) -> Vec<String> {
+    let mut lines = vec![
+        "VoiceDeck doctor".to_string(),
+        "==================".to_string(),
+    ];
+    let mut issues = 0;
+    for finding in findings {
+        issues += usize::from(finding.failed);
+        lines.push(finding.line.clone());
+    }
     lines.push("==================".to_string());
     if issues > 0 {
         lines.push(format!("{issues} issue(s) found"));
-        (lines, 1)
     } else {
         lines.push("All checks passed".to_string());
-        (lines, 0)
     }
+    lines
+}
+
+/// Structured report for `--doctor --json`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn report(input: &DoctorInput) -> DoctorReport {
+    report_from(&findings(input))
+}
+
+/// Judges collected facts: the text report and the exit code it implies.
+/// Reads only the paths named in `input` and touches no hardware.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn evaluate(input: &DoctorInput) -> (Vec<String>, i32) {
+    let findings = findings(input);
+    let code = if findings.iter().any(|finding| finding.failed) {
+        1
+    } else {
+        0
+    };
+    (format_lines(&findings), code)
 }
 
 /// Capture inputs only: the CPU/GPU compute list is not a microphone list.
 fn check_microphones(microphones: &Result<Vec<String>, String>) -> Finding {
+    let fix =
+        "Check the microphone connection and system audio settings, then run: voicedeck --doctor";
     match microphones {
-        Ok(mics) if !mics.is_empty() => Finding::ok(format!("{} input device(s)", mics.len())),
-        Ok(_) => Finding::fail("No input audio devices found"),
-        Err(e) => Finding::fail(format!("No input audio devices: {e}")),
+        Ok(mics) if !mics.is_empty() => Finding::ok(
+            "audio.microphones",
+            format!("{} input device(s)", mics.len()),
+            None,
+        ),
+        Ok(_) => Finding::fail("audio.microphones", "No input audio devices found", fix),
+        Err(e) => Finding::fail(
+            "audio.microphones",
+            format!("No input audio devices: {e}"),
+            fix,
+        ),
     }
 }
 
 fn check_logs(dir: &Path) -> Finding {
     if std::fs::create_dir_all(dir).is_ok() {
-        Finding::ok(format!("Logs: {}", dir.display()))
+        Finding::ok("storage.logs", format!("Logs: {}", dir.display()), None)
     } else {
-        Finding::fail(format!("Logs not writable: {}", dir.display()))
+        Finding::fail(
+            "storage.logs",
+            format!("Logs not writable: {}", dir.display()),
+            "Make the VoiceDeck data directory writable and run: voicedeck --doctor",
+        )
     }
 }
 
@@ -108,20 +231,38 @@ fn check_logs(dir: &Path) -> Finding {
 fn check_settings(path: Option<&Path>) -> Finding {
     let raw = match path.and_then(|path| std::fs::read_to_string(path).ok()) {
         Some(raw) => raw,
-        None => return Finding::warn("No settings file yet"),
+        None => {
+            return Finding::warn(
+                "settings.file",
+                "No settings file yet",
+                "Run VoiceDeck once and configure a model in Studio → Models",
+            )
+        }
     };
     match serde_json::from_str::<serde_json::Value>(&raw) {
         Ok(v) => {
             let model = v.get("active_model").and_then(|m| m.as_str()).unwrap_or("");
             if Path::new(model).is_file() {
-                Finding::ok(format!("Active model: {model}"))
+                Finding::ok("asr.model", format!("Active model: {model}"), None)
             } else if model.is_empty() {
-                Finding::warn("No active model")
+                Finding::warn(
+                    "asr.model",
+                    "No active model",
+                    "Select an active model in Studio → Models",
+                )
             } else {
-                Finding::warn(format!("Active model missing: {model}"))
+                Finding::warn(
+                    "asr.model",
+                    format!("Active model missing: {model}"),
+                    "Select or download the active model again in Studio → Models",
+                )
             }
         }
-        Err(e) => Finding::fail(format!("Settings parse: {e}")),
+        Err(e) => Finding::fail(
+            "settings.file",
+            format!("Settings parse: {e}"),
+            "Fix or remove the invalid settings.json",
+        ),
     }
 }
 
@@ -129,40 +270,64 @@ fn check_settings(path: Option<&Path>) -> Finding {
 /// only the LLM features are unavailable, so its absence is not an issue.
 fn check_llm_runtime(root: Option<&Path>) -> Finding {
     match root.map(crate::local_llm::runtime_dir) {
-        Some(dir) if dir.is_dir() => Finding::ok(format!("LLM runtime: {}", dir.display())),
-        _ => Finding::info("LLM runtime not installed (optional)"),
+        Some(dir) if dir.is_dir() => Finding::ok(
+            "llm.runtime",
+            format!("LLM runtime: {}", dir.display()),
+            None,
+        ),
+        _ => Finding::info("llm.runtime", "LLM runtime not installed (optional)"),
     }
 }
 
-/// One report line and whether it counts as an issue.
+/// One report line with structured metadata and whether it counts as an issue.
 struct Finding {
+    id: &'static str,
+    status: &'static str,
+    message: String,
+    fix: Option<String>,
     line: String,
     failed: bool,
 }
 
 impl Finding {
-    fn ok(text: impl Display) -> Self {
-        Self::note(" OK ", text)
+    fn ok(id: &'static str, text: impl Display, fix: Option<&str>) -> Self {
+        Self::note(id, "ok", " OK ", text, fix.map(str::to_string))
     }
 
-    fn warn(text: impl Display) -> Self {
-        Self::note("WARN", text)
+    fn warn(id: &'static str, text: impl Display, fix: impl Into<String>) -> Self {
+        Self::note(id, "warn", "WARN", text, Some(fix.into()))
     }
 
-    fn info(text: impl Display) -> Self {
-        Self::note("INFO", text)
+    fn info(id: &'static str, text: impl Display) -> Self {
+        Self::note(id, "ok", "INFO", text, None)
     }
 
-    fn fail(text: impl Display) -> Self {
+    fn fail(id: &'static str, text: impl Display, fix: impl Into<String>) -> Self {
+        let message = text.to_string();
         Self {
-            line: format!("[FAIL] {text}"),
+            id,
+            status: "fail",
+            line: format!("[FAIL] {message}"),
+            message,
+            fix: Some(fix.into()),
             failed: true,
         }
     }
 
-    fn note(tag: &str, text: impl Display) -> Self {
+    fn note(
+        id: &'static str,
+        status: &'static str,
+        tag: &str,
+        text: impl Display,
+        fix: Option<String>,
+    ) -> Self {
+        let message = text.to_string();
         Self {
-            line: format!("[{tag}] {text}"),
+            id,
+            status,
+            line: format!("[{tag}] {message}"),
+            message,
+            fix,
             failed: false,
         }
     }
@@ -249,6 +414,43 @@ mod tests {
             format!("[ OK ] LLM runtime: {}", runtime.display())
         ));
         assert_eq!(lines.last().unwrap(), "All checks passed");
+    }
+
+    #[test]
+    fn json_report_is_versioned_and_structured() {
+        let home = Scratch::new("report");
+        let report = report(&installed(home.path()));
+        assert_eq!(report.schema_version, 1);
+        assert!(report.checks.iter().all(|check| {
+            matches!(check.status, "ok" | "warn" | "fail")
+                && !check.id.is_empty()
+                && !check.message.is_empty()
+        }));
+        let value = serde_json::to_value(&report).expect("json");
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["ok"], true);
+        assert!(value["checks"][0].get("id").is_some());
+        assert!(value["checks"][0].get("fix_command").is_some());
+    }
+
+    #[test]
+    fn failed_checks_carry_a_fix_command() {
+        let home = Scratch::new("broken-report");
+        let mut input = installed(home.path());
+        input.microphones = Ok(Vec::new());
+        let report = report(&input);
+        assert!(!report.ok);
+        let failed = report
+            .checks
+            .iter()
+            .find(|check| check.status == "fail")
+            .expect("failed check");
+        assert_eq!(failed.id, "audio.microphones");
+        assert!(failed
+            .fix_command
+            .as_deref()
+            .unwrap_or("")
+            .contains("voicedeck --doctor"));
     }
 
     #[test]

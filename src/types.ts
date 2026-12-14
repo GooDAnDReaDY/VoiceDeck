@@ -57,6 +57,8 @@ export interface Capabilities {
   translate: boolean;
   languageDetection: boolean;
   streaming: boolean;
+  punctuation?: boolean;
+  capitalization?: boolean;
 }
 
 export interface MachineInfo {
@@ -191,6 +193,10 @@ export interface HistoryEntry {
   original_text?: string | null;
   raw_text?: string | null;
   assistant_action?: string | null;
+  cleanup_skipped?: boolean;
+  cleanup_skip_reason?: string | null;
+  cleanup_skip_warning?: string | null;
+  stop_reason?: string | null;
 }
 
 export interface AppMode {
@@ -245,6 +251,8 @@ export interface PostprocessPrefs {
   fallback_url: string;
   fallback_model: string;
   fallback_has_api_key: boolean;
+  cleanup_skip_enabled?: boolean;
+  cleanup_skip_max_chars?: number;
 }
 
 export interface Diagnostics {

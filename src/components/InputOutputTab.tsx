@@ -43,6 +43,39 @@ export function InputOutputTab({
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
   const [detectorBusy, setDetectorBusy] = useState(false);
   const [outputs, setOutputs] = useState<DeviceInfo[]>([]);
+  const [endWordsText, setEndWordsText] = useState("");
+  const [endWordsStatus, setEndWordsStatus] = useState("");
+
+  useEffect(() => {
+    invoke<Record<string, string[]>>("get_end_words")
+      .then((map) => {
+        const lines = Object.entries(map ?? {}).map(
+          ([lang, words]) => `${lang}: ${words.join(", ")}`,
+        );
+        setEndWordsText(lines.join("\n"));
+      })
+      .catch(() => {});
+  }, []);
+
+  const saveEndWords = () => {
+    const map: Record<string, string[]> = {};
+    for (const rawLine of endWordsText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const separator = line.indexOf(":");
+      if (separator <= 0) continue;
+      const lang = line.slice(0, separator).trim().toLowerCase();
+      const words = line
+        .slice(separator + 1)
+        .split(",")
+        .map((word) => word.trim())
+        .filter(Boolean);
+      if (lang && words.length > 0) map[lang] = words;
+    }
+    invoke("set_end_words", { endWords: map })
+      .then(() => setEndWordsStatus(t("general.end_words_saved")))
+      .catch((error) => setEndWordsStatus(String(error)));
+  };
 
   useEffect(() => {
     let alive = true;
@@ -490,6 +523,23 @@ export function InputOutputTab({
                 })
               }
             />
+          </SettingRow>
+          <SettingRow label={t("general.end_words")} hint={t("general.hint_end_words")} stacked>
+            <div className="w-full space-y-1">
+              <textarea
+                className="vd-input w-full mono text-[11px]"
+                rows={3}
+                placeholder={"en: over, done\nru: готово"}
+                value={endWordsText}
+                onChange={(event) => setEndWordsText(event.target.value)}
+                onBlur={saveEndWords}
+              />
+              {endWordsStatus && (
+                <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+                  {endWordsStatus}
+                </div>
+              )}
+            </div>
           </SettingRow>
         </SettingsCard>
 

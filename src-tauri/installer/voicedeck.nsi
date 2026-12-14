@@ -3,7 +3,7 @@
 Unicode true
 !define APPNAME "VoiceDeck"
 !ifndef VERSION
-!define VERSION "0.1.1"
+!define VERSION "0.0.0-dev"
 !endif
 !ifndef BINARY
 !define BINARY "..\target\x86_64-pc-windows-msvc\release\voicedeck.exe"
@@ -21,25 +21,49 @@ Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
 
+!macro RECORD_INSTALLED FILE
+  WriteINIStr "$INSTDIR\voicedeck-install.ini" "files" "file$R0" "${FILE}"
+  IntOp $R0 $R0 + 1
+!macroend
+
 Section "Install"
   SetOutPath "$INSTDIR"
+  StrCpy $R0 1
   File "${BINARY}"
+  !insertmacro RECORD_INSTALLED "voicedeck.exe"
 !ifdef DLL_DIR
   ; Dynamic-backend base: transcribe/ggml + CPU modules only. CUDA and
   ; Vulkan backend modules are installed on demand from Runtime components.
   File "${DLL_DIR}\transcribe.dll"
+  !insertmacro RECORD_INSTALLED "transcribe.dll"
   File "${DLL_DIR}\ggml.dll"
+  !insertmacro RECORD_INSTALLED "ggml.dll"
   File "${DLL_DIR}\ggml-base.dll"
+  !insertmacro RECORD_INSTALLED "ggml-base.dll"
   File "${DLL_DIR}\ggml-cpu*.dll"
+  FindFirst $1 $2 "$INSTDIR\ggml-cpu*.dll"
+  cpu_manifest_loop:
+    StrCmp $2 "" cpu_manifest_done
+    !insertmacro RECORD_INSTALLED "$2"
+    FindNext $1 $2
+    Goto cpu_manifest_loop
+  cpu_manifest_done:
+  FindClose $1
   File "${DLL_DIR}\msvcp140.dll"
+  !insertmacro RECORD_INSTALLED "msvcp140.dll"
   File "${DLL_DIR}\vcruntime140.dll"
+  !insertmacro RECORD_INSTALLED "vcruntime140.dll"
   File "${DLL_DIR}\vcruntime140_1.dll"
+  !insertmacro RECORD_INSTALLED "vcruntime140_1.dll"
 !endif
 !ifdef CUDA_DLL_DIR
   ; CUDA runtime required by the cuda-enabled build (NVIDIA only).
   File "${CUDA_DLL_DIR}\cudart64_13.dll"
+  !insertmacro RECORD_INSTALLED "cudart64_13.dll"
   File "${CUDA_DLL_DIR}\cublas64_13.dll"
+  !insertmacro RECORD_INSTALLED "cublas64_13.dll"
   File "${CUDA_DLL_DIR}\cublasLt64_13.dll"
+  !insertmacro RECORD_INSTALLED "cublasLt64_13.dll"
 !endif
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\voicedeck.exe"
@@ -59,8 +83,18 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
-  ; Never use a wildcard here: the user may have chosen an existing folder.
-  ; Delete only files this installer owns.
+  ; Delete only files recorded by this installer (including future CPU
+  ; modules), plus the legacy fixed list for installs made before the
+  ; manifest existed. Never use a wildcard in an existing folder.
+  StrCpy $R1 1
+  manifest_delete_loop:
+    ReadINIStr $0 "$INSTDIR\voicedeck-install.ini" "files" "file$R1"
+    StrCmp $0 "" manifest_delete_done
+    Delete "$INSTDIR\$0"
+    IntOp $R1 $R1 + 1
+    Goto manifest_delete_loop
+  manifest_delete_done:
+  Delete "$INSTDIR\voicedeck-install.ini"
   Delete "$INSTDIR\voicedeck.exe"
   Delete "$INSTDIR\transcribe.dll"
   Delete "$INSTDIR\ggml.dll"
@@ -75,7 +109,6 @@ Section "Uninstall"
   Delete "$INSTDIR\ggml-cpu-skylakex.dll"
   Delete "$INSTDIR\ggml-cpu-sse42.dll"
   Delete "$INSTDIR\ggml-cpu-x64.dll"
-  Delete "$INSTDIR\ggml-cpu-*.dll"
   Delete "$INSTDIR\msvcp140.dll"
   Delete "$INSTDIR\vcruntime140.dll"
   Delete "$INSTDIR\vcruntime140_1.dll"

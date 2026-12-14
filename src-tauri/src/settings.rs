@@ -20,7 +20,7 @@ pub struct PostprocessPrompt {
 }
 
 /// Current settings schema. Bump it when a migration is added.
-const CURRENT_SCHEMA: u32 = 4;
+const CURRENT_SCHEMA: u32 = 5;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Settings {
@@ -241,6 +241,12 @@ pub struct Settings {
     pub ai_polish: Option<bool>,
     /// Sub-switch: understand leading/trailing assistant commands.
     pub ai_commands: Option<bool>,
+    /// Skip LLM cleanup for short texts when the ASR model already punctuates/cases (#323).
+    pub cleanup_skip_enabled: Option<bool>,
+    /// Character threshold for the cleanup skip (10..2000, default 80) (#323).
+    pub cleanup_skip_max_chars: Option<u32>,
+    /// Voice end words per language for live streaming sessions (#348).
+    pub end_words: Option<std::collections::BTreeMap<String, Vec<String>>>,
     /// Cloud-processing consent: "never" | "session" | "always".
     pub cloud_consent: Option<String>,
     /// Per-app overrides (#26).
@@ -272,6 +278,56 @@ impl Settings {
                 .ai_commands
                 .unwrap_or(self.assistant_voice_commands.unwrap_or(true))
     }
+
+    pub fn cleanup_skip_enabled(&self) -> bool {
+        self.cleanup_skip_enabled.unwrap_or(true)
+    }
+
+    pub fn cleanup_skip_max_chars(&self) -> usize {
+        self.cleanup_skip_max_chars
+            .unwrap_or(crate::cleanup_policy::DEFAULT_MAX_CHARS as u32)
+            .clamp(10, 2000) as usize
+    }
+}
+
+/// Keep end-word maps small, trimmed and unambiguous (#348).
+pub(crate) fn sanitize_end_words(
+    map: std::collections::BTreeMap<String, Vec<String>>,
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut out = std::collections::BTreeMap::new();
+    for (language, words) in map.into_iter().take(16) {
+        let language = language.trim().to_ascii_lowercase();
+        if language.is_empty()
+            || language.len() > 8
+            || !language
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || c == '-')
+        {
+            continue;
+        }
+        let mut kept: Vec<String> = Vec::new();
+        for word in words {
+            let word = word.trim();
+            let chars = word.chars().count();
+            if !(2..=40).contains(&chars) {
+                continue;
+            }
+            let duplicate = kept
+                .iter()
+                .any(|existing| existing.to_lowercase() == word.to_lowercase());
+            if duplicate {
+                continue;
+            }
+            kept.push(word.to_string());
+            if kept.len() >= 16 {
+                break;
+            }
+        }
+        if !kept.is_empty() {
+            out.insert(language, kept);
+        }
+    }
+    out
 }
 
 pub(crate) fn path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
@@ -662,6 +718,15 @@ fn migrate_settings(settings: &mut Settings) -> bool {
         return false;
     }
     let mut changed = false;
+    if version < 5 {
+        if let Some(words) = settings.end_words.take() {
+            settings.end_words = Some(sanitize_end_words(words));
+        }
+        if let Some(limit) = settings.cleanup_skip_max_chars {
+            settings.cleanup_skip_max_chars = Some(limit.clamp(10, 2000));
+        }
+        changed = true;
+    }
     if version < 4 {
         // v4: cloud escalation needs explicit consent. Users who already
         // configured a non-local provider keep working; everyone else starts
@@ -900,6 +965,22 @@ mod bundle_tests {
         ] {
             assert!(blocked.iter().any(|item| item == key), "missing {key}");
         }
+    }
+
+    #[test]
+    fn end_words_are_sanitized_and_bounded() {
+        let mut map = std::collections::BTreeMap::new();
+        map.insert(
+            " EN ".into(),
+            vec!["Over".into(), "over".into(), "x".into(), "done".into()],
+        );
+        map.insert("".into(), vec!["oops".into()]);
+        let clean = sanitize_end_words(map);
+        assert_eq!(
+            clean.get("en").map(|v| v.as_slice()),
+            Some(["Over".to_string(), "done".to_string()].as_slice())
+        );
+        assert!(!clean.contains_key(""));
     }
 
     #[test]

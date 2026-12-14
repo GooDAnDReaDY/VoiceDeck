@@ -24,6 +24,11 @@ pub struct AppMode {
     /// Custom prompt-library id; takes precedence over `style`.
     #[serde(default)]
     pub prompt_id: Option<String>,
+    /// Per-app cleanup-skip override (#323).
+    #[serde(default)]
+    pub cleanup_skip_enabled: Option<bool>,
+    #[serde(default)]
+    pub cleanup_skip_max_chars: Option<u32>,
 }
 
 #[cfg(windows)]
@@ -171,6 +176,12 @@ fn apply_mode(s: &mut crate::settings::Settings, m: &AppMode) {
         .or_else(|| m.style.as_deref().filter(|v| !v.trim().is_empty()));
     if let Some(style) = chosen_style {
         s.postprocess_style = Some(style.to_string());
+    }
+    if let Some(enabled) = m.cleanup_skip_enabled {
+        s.cleanup_skip_enabled = Some(enabled);
+    }
+    if let Some(limit) = m.cleanup_skip_max_chars {
+        s.cleanup_skip_max_chars = Some(limit.clamp(10, 2000));
     }
 }
 

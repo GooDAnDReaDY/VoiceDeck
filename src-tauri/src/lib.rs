@@ -19,10 +19,12 @@ mod audio_mute;
 mod autostart;
 mod calc;
 mod chunking;
+mod cleanup_policy;
 mod command_mode;
 mod compute;
 mod crash;
 mod doctor;
+mod end_word;
 mod engine_manager;
 mod file_queue;
 mod file_transcribe;
@@ -924,7 +926,7 @@ fn arg_value(argv: &[String], flag: &str) -> Option<String> {
 
 fn print_cli_help() {
     println!(
-        "VoiceDeck {}\n\nUsage: voicedeck [OPTIONS]\n\nOptions:\n  --toggle, --toggle-transcription  Start or stop dictation\n  --record-start                    Start dictation (Wayland key press)\n  --record-stop                     Stop dictation and insert text (Wayland key release)\n  --cancel                          Cancel the active dictation\n  --toggle-post-process             Toggle LLM post-processing\n  --studio                          Open VoiceDeck Studio\n  --start-hidden                    Start with the flyout hidden\n  --no-tray                         Run without a tray icon\n  --debug                           Enable debug logging for this run\n  --set-language <code>             Set the dictation language\n  --add-word <word>                 Add a custom vocabulary word\n  --set-model <path>                Activate a local GGUF model\n  -h, --help                        Show this help\n  -V, --version                     Show the version",
+        "VoiceDeck {}\n\nUsage: voicedeck [OPTIONS]\n\nOptions:\n  --toggle, --toggle-transcription  Start or stop dictation\n  --doctor [--json]                 Print diagnostics (JSON with --json)\n  --record-start                    Start dictation (Wayland key press)\n  --record-stop                     Stop dictation and insert text (Wayland key release)\n  --cancel                          Cancel the active dictation\n  --toggle-post-process             Toggle LLM post-processing\n  --studio                          Open VoiceDeck Studio\n  --start-hidden                    Start with the flyout hidden\n  --no-tray                         Run without a tray icon\n  --debug                           Enable debug logging for this run\n  --set-language <code>             Set the dictation language\n  --add-word <word>                 Add a custom vocabulary word\n  --set-model <path>                Activate a local GGUF model\n  -h, --help                        Show this help\n  -V, --version                     Show the version",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -959,8 +961,8 @@ pub fn run() {
         println!("VoiceDeck {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    if argv.iter().any(|a| a == "--doctor") {
-        crate::doctor::run();
+    if argv.iter().any(|a| a == "--doctor" || a == "doctor") {
+        crate::doctor::run(argv.iter().any(|a| a == "--json"));
         return;
     }
     let cli_debug = argv.iter().any(|a| a == "--debug");
@@ -1191,6 +1193,9 @@ pub fn run() {
             app_commands::set_ai_prefs,
             history::get_recovery_buffer,
             app_commands::set_cloud_consent,
+            app_commands::set_cleanup_skip,
+            app_commands::get_end_words,
+            app_commands::set_end_words,
             notices::get_notices,
             notices::dismiss_notice,
             notices::clear_notices,
@@ -1273,6 +1278,7 @@ pub fn run() {
                 });
             }
             status::spawn_heartbeat(app.handle().clone());
+            crate::doctor::spawn_startup_check(app.handle());
             // Enforce the tray-panel window contract at runtime: the panel
             // must never appear at startup, must be frameless, 420x600,
             // out of the taskbar and always on top (independent of how the

@@ -1008,6 +1008,15 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                       {activeEntry.status === "cancelled"
                         ? ` · ${t("overview.file_status_cancelled")}`
                         : ""}
+                      {activeEntry.cleanup_skipped
+                        ? ` · ${t("history.cleanup_skipped")}`
+                        : ""}
+                      {activeEntry.cleanup_skip_warning
+                        ? ` · ${t("history.cleanup_warning")}`
+                        : ""}
+                      {activeEntry.stop_reason
+                        ? ` · ${activeEntry.stop_reason}`
+                        : ""}
                     </div>
                     <button
                       type="button"

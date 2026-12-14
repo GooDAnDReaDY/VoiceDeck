@@ -568,6 +568,25 @@ fn extend_history_audio(
     )
 }
 
+fn end_word_triggered(
+    text: &str,
+    words: &std::collections::BTreeMap<String, Vec<String>>,
+    language: Option<&str>,
+    stop_reason: &mut Option<&'static str>,
+    stop: &AtomicBool,
+) -> bool {
+    let Some(term) = crate::end_word::detect(text, words, language) else {
+        return false;
+    };
+    if stop.load(Ordering::Relaxed) {
+        return false;
+    }
+    log::info!("streaming: end word '{term}' detected");
+    *stop_reason = Some("end_word");
+    stop.store(true, Ordering::Relaxed);
+    true
+}
+
 fn run_stream(
     app: &AppHandle,
     stop: Arc<AtomicBool>,
@@ -599,10 +618,19 @@ fn run_stream(
     let mut typed_chars = 0usize;
     let mut committed = String::new();
     let mut failure: Option<String> = None;
+    let mut stop_reason: Option<&'static str> = None;
+    let end_words = settings.end_words.clone().unwrap_or_default();
+    // Explicit dictation language scopes the list; auto searches all
+    // configured languages (the streaming worklet has no detected code yet).
+    let end_language = settings
+        .dictation_language
+        .clone()
+        .filter(|value| !value.is_empty() && value != "auto");
     let session_started = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         if session_started.elapsed() > Duration::from_secs(30 * 60) {
             log::warn!("streaming: session reached the 30-minute limit");
+            stop_reason = Some("limit");
             stop.store(true, Ordering::Relaxed);
             break;
         }
@@ -638,6 +666,15 @@ fn run_stream(
                             if cancel.load(Ordering::Relaxed) {
                                 break;
                             }
+                            if end_word_triggered(
+                                &committed,
+                                &end_words,
+                                end_language.as_deref(),
+                                &mut stop_reason,
+                                &stop,
+                            ) {
+                                break;
+                            }
                         }
                         Err(e) => {
                             // A respawned worker starts without a model.
@@ -663,6 +700,15 @@ fn run_stream(
                                         if cancel.load(Ordering::Relaxed) {
                                             break;
                                         }
+                                        if end_word_triggered(
+                                            &committed,
+                                            &end_words,
+                                            end_language.as_deref(),
+                                            &mut stop_reason,
+                                            &stop,
+                                        ) {
+                                            break;
+                                        }
                                     }
                                     Err(e2) => {
                                         failure = Some(e2);
@@ -685,6 +731,9 @@ fn run_stream(
         std::thread::sleep(Duration::from_millis(120));
     }
 
+    if !cancel.load(Ordering::Relaxed) && stop_reason.is_none() {
+        stop_reason = Some("hotkey");
+    }
     if cancel.load(Ordering::Relaxed) {
         crate::engine_manager::stream_cancel(&em);
         let _ = crate::audio_manager::cancel_capture(app, &am);
@@ -825,6 +874,11 @@ fn run_stream(
                 &tags,
             ) {
                 Ok(entry) => {
+                    if let Some(reason) = stop_reason {
+                        if let Err(e) = crate::history::set_stop_reason(app, &entry.id, reason) {
+                            log::warn!("streaming: stop reason update failed: {e}");
+                        }
+                    }
                     let _ = app.emit("history-updated", ());
                     Some(entry)
                 }
@@ -854,6 +908,9 @@ fn run_stream(
         crate::overlay::set_state(app, "error", None, Some(&e));
     } else {
         crate::overlay::set_state(app, "done", Some(text.chars().count() as u64), None);
+    }
+    if stop_reason == Some("end_word") {
+        crate::hotkey_manager::finish_streaming_from_worker(app);
     }
     log::info!("streaming: stream stopped, {} chars", text.chars().count());
     Ok(())

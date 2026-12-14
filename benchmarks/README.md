@@ -95,3 +95,29 @@ Token-protected endpoints:
 The Labs toggle "File transcription queue" disables new jobs, the POST
 submission endpoint and MCP file submission without restarting the app.
 Status reads for jobs already in the queue remain available.
+
+## Diagnostics report
+
+`voicedeck --doctor --json` (also `voicedeck doctor --json`) prints a stable
+machine-readable report:
+
+```json
+{
+  "schema_version": 1,
+  "ok": false,
+  "checks": [
+    {
+      "id": "audio.microphones",
+      "status": "fail",
+      "message": "No input audio devices found",
+      "fix_command": "Check the microphone connection and system audio settings, then run: voicedeck --doctor"
+    }
+  ]
+}
+```
+
+Check status is `ok`, `warn` or `fail`; `ok` in the top-level report is true
+unless a check failed (warnings do not change the exit code, failures exit 1).
+The same registry runs in a detached background thread at startup within a
+1500 ms budget and publishes one aggregated `doctor.problems` notice when a
+check fails.
