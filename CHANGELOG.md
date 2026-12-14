@@ -78,6 +78,13 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Update checks go through `voicedeck.dev` first and fall back to
   GitHub Releases. The site redirect can be repointed later without
   shipping a new build.
+- Security hardening from the release audit: sensitive commands are
+  Studio-only, settings bundles can no longer enable providers, hooks
+  or a model mirror, and a failed settings read never overwrites the
+  file.
+- Crash recovery writes only the active session and never while the
+  microphone is muted; a recovered clip is stored before its spool is
+  removed, and a crash report no longer embeds the log tail.
 
 ### Fixed
 
@@ -87,6 +94,12 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - The engine now recycles the worker after repeated silent
   transcripts, so a wedged decoder no longer produces empty dictations
   until the app is restarted.
+- Worker recycling and idle unload no longer leave queued requests
+  waiting for their full timeout, and the panic hook cannot deadlock on
+  the logger.
+- Linux device discovery no longer probes every ALSA PCM on the command
+  thread; playback-only devices are hidden and capture falls back to any
+  working input.
 
 **Русский**
 
@@ -156,6 +169,13 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Проверка обновлений сначала идёт через `voicedeck.dev`, затем
   переключается на GitHub Releases. Цель редиректа на сайте можно
   поменять позже без выпуска новой сборки.
+- Усиление безопасности по итогам аудита релиза: чувствительные
+  команды доступны только из Studio, bundle настроек больше не может
+  включить провайдера, внешний hook или зеркало моделей, а неудачное
+  чтение настроек не перезаписывает файл.
+- Восстановление после краха пишет только активную сессию и никогда —
+  при выключенном микрофоне; клип сохраняется до удаления spool, а
+  отчёт о крахе больше не содержит хвост лога.
 
 ### Исправлено
 
@@ -165,6 +185,12 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Движок пересоздаёт worker после нескольких пустых распознаваний,
   поэтому «залипший» декодер больше не даёт пустые диктовки до
   перезапуска приложения.
+- Пересоздание worker и idle-выгрузка больше не оставляют запросы
+  ждать полный таймаут, а panic-hook не может заблокироваться на
+  логгере.
+- Поиск устройств в Linux больше не открывает каждый ALSA PCM в
+  командном потоке; playback-only устройства скрыты, а захват
+  переключается на любой рабочий вход.
 
 ## 0.2.4 — 2026-12-12
 
