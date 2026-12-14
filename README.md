@@ -127,6 +127,16 @@ For X11 cursor paste install `xdotool` and `xclip` or `xsel`. For Wayland instal
 | Signed background auto-updates | ✓ | ✓ |
 | Global hotkey | ✓ | X11 ✓ · Wayland: bind `voicedeck --toggle` |
 
+## Benchmarks
+
+Quality and speed are measured with the harness in
+[`benchmarks/`](benchmarks/README.md): corpus-level WER/CER and RTF on a fixed
+manifest, scored from JSONL results.
+
+| Benchmark | Entries | WER | CER | RTF |
+| --- | ---: | ---: | ---: | ---: |
+| _Your run — see `benchmarks/README.md`_ | | | | |
+
 ## Model licenses
 
 VoiceDeck does not bundle speech-model weights. Models are downloaded from the URLs in the catalog and may carry their own licenses — check the upstream repository before use. See [THIRD_PARTY.md](THIRD_PARTY.md) for the full inventory.
