@@ -36,7 +36,7 @@ jobs:
           workspaces: |
             src-tauri -> target
             src-tauri/translate-worker -> target
-          shared-key: release-${{ runner.os }}-portable
+          shared-key: release-${{ runner.os }}-portable-portable
           cache-on-failure: true
       - name: Tauri Linux dependencies
         run: |
@@ -65,7 +65,7 @@ jobs:
           workspaces: |
             src-tauri -> target
             src-tauri/translate-worker -> target
-          shared-key: release-${{ runner.os }}
+          shared-key: release-${{ runner.os }}-portable
           cache-on-failure: true
       - run: npm ci
       - run: npm run build
