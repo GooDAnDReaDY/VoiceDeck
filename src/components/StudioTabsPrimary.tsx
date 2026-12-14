@@ -397,9 +397,12 @@ export function OverviewTab({
                       <button
                         type="button"
                         className="vd-btn shrink-0 text-[10px]"
+                        disabled={job.cancel_requested}
                         onClick={() => void cancelFileJob(job.id)}
                       >
-                        {t("overview.file_cancel")}
+                        {job.cancel_requested
+                          ? t("overview.file_cancelling")
+                          : t("overview.file_cancel")}
                       </button>
                     ) : job.status === "done" ? (
                       <button

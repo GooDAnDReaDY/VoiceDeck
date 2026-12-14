@@ -62,6 +62,7 @@
     "file_status_done": "Готово",
     "file_status_failed": "Ошибка",
     "file_status_cancelled": "Отменено",
+    "file_cancelling": "Отмена…",
     "file_cancel": "Отменить",
     "file_open": "Открыть",
     "signal": "Уровень сигнала",

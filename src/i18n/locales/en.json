@@ -62,6 +62,7 @@
     "file_status_done": "Done",
     "file_status_failed": "Failed",
     "file_status_cancelled": "Cancelled",
+    "file_cancelling": "Cancelling…",
     "file_cancel": "Cancel",
     "file_open": "Open",
     "signal": "Input level",
