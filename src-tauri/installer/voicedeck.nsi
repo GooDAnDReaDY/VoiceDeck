@@ -56,7 +56,7 @@ Section "Install"
   FindFirst $1 $2 "${DLL_MANIFEST_DIR}\ggml-cpu*.dll"
   cpu_manifest_loop:
     StrCmp $2 "" cpu_manifest_done
-    StrCpy $3 $2 -1 $R2
+    StrCpy $3 $2 "" $R2
     !insertmacro RECORD_INSTALLED "$3"
     FindNext $1 $2
     Goto cpu_manifest_loop
