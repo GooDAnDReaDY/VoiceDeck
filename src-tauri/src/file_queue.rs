@@ -3,7 +3,7 @@
 //! touching the live dictation path. The queue is process-wide because the
 //! ASR worker is process-wide too.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
@@ -30,6 +30,7 @@ pub struct FileJob {
 
 struct Entry {
     job: FileJob,
+    path: PathBuf,
     cancel: Arc<AtomicBool>,
 }
 
@@ -131,7 +132,7 @@ fn worker_loop(app: tauri::AppHandle) {
                     entry.job.progress = 0;
                     break (
                         entry.job.id,
-                        entry.job.path.clone(),
+                        entry.path.clone(),
                         entry.job.original_filename.clone(),
                         entry.cancel.clone(),
                     );
@@ -146,7 +147,7 @@ fn worker_loop(app: tauri::AppHandle) {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             crate::file_transcribe::transcribe_job(
                 &app,
-                Path::new(&path),
+                &path,
                 &filename,
                 &cancel,
                 &mut |processed_ms, total_ms| {
@@ -244,6 +245,7 @@ pub fn enqueue(app: &tauri::AppHandle, path: PathBuf) -> Result<FileJob, String>
         }
         queue.push(Entry {
             job: job.clone(),
+            path: path.clone(),
             cancel: Arc::new(AtomicBool::new(false)),
         });
         prune(&mut queue);
