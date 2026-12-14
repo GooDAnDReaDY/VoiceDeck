@@ -244,6 +244,10 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
         ("GET", "/last-transcript") => json_response(
             &serde_json::json!({ "text": crate::history::latest_text(app) }).to_string(),
         ),
+        ("GET", "/asr-stats") => {
+            let stats = crate::asr_stats::snapshot();
+            json_response(&serde_json::json!(stats).to_string())
+        }
         ("POST", "/dictation/start") => {
             crate::hotkey_manager::start_from_cli(app);
             closed(202, "Accepted")
@@ -334,6 +338,10 @@ fn mcp_tools() -> Value {
             "voicedeck_last_transcript",
             "Return the latest transcript text."
         ),
+        tool(
+            "voicedeck_asr_stats",
+            "Return session ASR throughput statistics (p50/p95/max RTF)."
+        ),
         tool("voicedeck_start_dictation", "Start a dictation session."),
         tool(
             "voicedeck_stop_dictation",
@@ -391,6 +399,14 @@ fn mcp_handle(app: &tauri::AppHandle, body: &str, control: bool) -> Value {
                 "voicedeck_last_transcript" => {
                     let text = crate::history::latest_text(app).unwrap_or_default();
                     mcp_text(id, &text, false)
+                }
+                "voicedeck_asr_stats" => {
+                    let stats = crate::asr_stats::snapshot();
+                    mcp_text(
+                        id,
+                        &serde_json::to_string(&stats).unwrap_or_default(),
+                        false,
+                    )
                 }
                 "voicedeck_start_dictation"
                 | "voicedeck_stop_dictation"

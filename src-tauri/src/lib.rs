@@ -10,6 +10,7 @@
 mod ai_intent;
 mod app_commands;
 mod app_modes;
+mod asr_stats;
 mod assistant;
 mod atomic_file;
 mod audio_cue;
@@ -595,12 +596,23 @@ pub fn run_worker() {
                     opts.target_language = Some("en".into());
                 }
                 match session.as_mut() {
-                    Some(s) => match s.run(&pcm, &opts) {
-                        Ok(t) => reply(serde_json::json!({"ev":"result","id":id,"text":t.text})),
-                        Err(e) => {
-                            reply(serde_json::json!({"ev":"error","id":id,"msg":format!("{e}")}))
+                    Some(s) => {
+                        let started = std::time::Instant::now();
+                        let result = s.run(&pcm, &opts);
+                        let infer_ms = started.elapsed().as_millis() as u64;
+                        match result {
+                            Ok(t) => reply(serde_json::json!({
+                                "ev":"result",
+                                "id":id,
+                                "text":t.text,
+                                "infer_ms":infer_ms,
+                                "audio_ms": (pcm.len() as u64) * 1000 / 16000
+                            })),
+                            Err(e) => reply(
+                                serde_json::json!({"ev":"error","id":id,"msg":format!("{e}")}),
+                            ),
                         }
-                    },
+                    }
                     None => {
                         reply(serde_json::json!({"ev":"error","id":id,"msg":"no model loaded"}))
                     }
