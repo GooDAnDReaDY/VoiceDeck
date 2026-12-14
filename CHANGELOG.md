@@ -6,17 +6,200 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
-## Unreleased
+## 0.2.5 — 2026-12-14
 
 **English**
 
-- The recording island shows a compact orange waveform on graphite in both themes.
-  It follows the microphone level and keeps optional live text visible.
+### Added
+
+- Voice editing: select text, press the edit shortcut (Ctrl+Alt+E by
+  default), speak an instruction, and the edited text replaces the
+  selection. Repeating the gesture refines the result.
+- A Vocabulary page: suggestions drawn from your last 300 dictations,
+  with counts and reasons, one-click Add/Ignore and an optional AI
+  ranking from the configured cleanup model.
+- Ask your history: a Chat page answers questions about your own
+  dictations and cites the entries it used.
+- User-editable punctuation rules: JSON files in the punctuation folder
+  map spoken words to punctuation, support multi-word phrases and apply
+  on the next dictation without a restart.
+- A localhost-only HTTP API with a bearer token: status, last transcript
+  and dictation start/stop/cancel/toggle for agents and scripts.
+- An MCP endpoint at POST /mcp with read tools and separate, optional
+  dictation control.
+- Crash recovery: while recording, the raw input is spooled; after a
+  crash the leftover spool becomes a History entry you can re-transcribe.
+- Crash reports: a panic writes a sanitized local report that you can
+  preview, copy, open as a prefilled GitHub issue or delete. Nothing is
+  sent automatically.
+- Update channels: stable and beta, staged rollout by percentage, and
+  one-click rollback to an older signed release.
+- Right-to-left support: Arabic and Hebrew locales; the layout direction
+  follows the language. The navigation is translated and the remaining
+  keys fall back to English until they are translated.
+- Resumable cleanup-model downloads: interrupted downloads resume with
+  an HTTP Range request, SHA-256 is verified, and the previous model
+  file is restored if an update fails.
+- The engine keeps the active model loaded while a recording or
+  transcription is in progress, so a long session never pays for a
+  reload of the same model.
+- Snippet variables: `{{clipboard}}`, `{{date}}`, `{{first_name}}`
+  and `{{email}}` expand inside snippets; the name and e-mail live in
+  the cleanup settings.
+- A setup checklist on the Overview: model, microphone, hotkey and
+  session are checked after launch, with a one-click fix link and a
+  dismiss button. The checklist is a guide, not a gate.
+- Undo the last dictation with Ctrl+Alt+Z, and restore the raw
+  transcript of the last insertion (without cleanup) from the flyout.
+- A reproducible speech-to-text benchmark harness
+  (`scripts/stt-bench.py`) with WER/CER and RTF, plus a Benchmarks
+  section in the README.
+- A Hugging Face mirror setting: model downloads can go through an
+  https mirror while the catalog keeps its original URLs.
+- License labels on model cards, so the license of every downloadable
+  model is visible before the download.
+
+### Changed
+
+- The Tauri commands and events shared by the core and the UI are
+  checked against a single contract in CI.
+- Very short phrases (fewer than three words) and models without the
+  cleanup capability skip the cleanup round-trip instead of paying for
+  a request that cannot improve them.
+- Settings now carry an explicit schema version; older files migrate
+  the legacy `translate_to_english` flag to `translate_to` on the first
+  load and are rewritten once.
+- The translation worker is checked against its packaged SHA-256 at
+  every spawn, and the local LLM runtime records a hash manifest of
+  every file at install and verifies it before starting. A replaced
+  runtime component is refused with a reinstall hint.
+- CI and release jobs use the repository-pinned Rust 1.99.1 instead of
+  whichever stable release happens to be current.
+- Update checks go through `voicedeck.dev` first and fall back to
+  GitHub Releases. The site redirect can be repointed later without
+  shipping a new build.
+- Security hardening from the release audit: sensitive commands are
+  Studio-only, settings bundles can no longer enable providers, hooks
+  or a model mirror, and a failed settings read never overwrites the
+  file.
+- Crash recovery writes only the active session and never while the
+  microphone is muted; a recovered clip is stored before its spool is
+  removed, and a crash report no longer embeds the log tail.
+- A private-app dictation never creates a crash-recovery spool, so its
+  audio cannot appear in History after an unexpected exit.
+- A local-LLM status check removes only the dead process it inspected;
+  a newer launch keeps its process and endpoint.
+
+### Fixed
+
+- Linux release builds now use a portable SSE4.2/AVX/F16C CPU floor and
+  CI refuses native C/C++ builds. The 0.2.4 Linux binary could crash
+  with "Illegal instruction" on CPUs without AVX-512.
+- The engine now recycles the worker after repeated silent
+  transcripts, so a wedged decoder no longer produces empty dictations
+  until the app is restarted.
+- Worker recycling and idle unload no longer leave queued requests
+  waiting for their full timeout, and the panic hook cannot deadlock on
+  the logger.
+- Linux device discovery no longer probes every ALSA PCM on the command
+  thread; playback-only devices are hidden and capture falls back to any
+  working input.
 
 **Русский**
 
-- Во время записи в обеих темах видна компактная оранжевая волна на графитовом фоне.
-  Она реагирует на громкость голоса. При включённом предпросмотре под ней остаётся текст.
+### Добавлено
+
+- Голосовая правка: выделите текст, нажмите хоткей правки (по
+  умолчанию Ctrl+Alt+E), скажите, что изменить, — результат заменит
+  выделение. Повтор жеста дорабатывает текст.
+- Страница «Словарь»: рекомендации по последним 300 диктовкам с
+  частотой и причиной, добавление и игнорирование в один клик и
+  опциональный отбор моделью очистки.
+- «Спросить историю»: страница чата отвечает на вопросы по вашим
+  диктовкам и цитирует использованные записи.
+- Пользовательские правила пунктуации: JSON-файлы в папке punctuation
+  сопоставляют произнесённые слова и знаки, поддерживают фразы из
+  нескольких слов и применяются со следующей диктовки без перезапуска.
+- Локальный HTTP API только на localhost с bearer-токеном: статус,
+  последний транскрипт и управление диктовкой для агентов и скриптов.
+- MCP-эндпоинт POST /mcp: инструменты чтения и отдельное опциональное
+  управление диктовкой.
+- Восстановление после краха: во время записи звук пишется в
+  spool-файл; после краха он превращается в запись истории, которую
+  можно расшифровать заново.
+- Отчёты о крашах: паника сохраняет очищенный локальный отчёт, который
+  можно посмотреть, скопировать, открыть как заполненный GitHub issue
+  или удалить. Ничего не отправляется автоматически.
+- Каналы обновлений: stable и beta, поэтапный rollout по проценту и
+  откат на более старый подписанный релиз в один клик.
+- Поддержка RTL: арабская и ивритская локали; направление интерфейса
+  следует за языком. Навигация переведена, остальные ключи до перевода
+  показываются на английском.
+- Возобновляемая загрузка моделей очистки: прерванная загрузка
+  продолжается по HTTP Range, SHA-256 проверяется, предыдущий файл
+  модели восстанавливается при ошибке обновления.
+- Движок не выгружает активную модель, пока идёт запись или
+  транскрипция, поэтому долгая сессия не платит за повторную загрузку.
+- Переменные сниппетов: `{{clipboard}}`, `{{date}}`,
+  `{{first_name}}` и `{{email}}` раскрываются внутри сниппета; имя и
+  e-mail задаются в настройках очистки.
+- Чеклист настройки на «Обзоре»: модель, микрофон, хоткей и сессия
+  проверяются после запуска, рядом ссылка «Настроить» и кнопка
+  «Скрыть». Чеклист — подсказка, а не блокировка.
+- Отмена последней диктовки по Ctrl+Alt+Z и восстановление исходного
+  текста последней вставки (без очистки) из пульта.
+- Воспроизводимый бенчмарк распознавания речи (`scripts/stt-bench.py`)
+  с WER/CER и RTF, а также раздел Benchmarks в README.
+- Настройка зеркала Hugging Face: загрузки моделей могут идти через
+  https-зеркало, а каталог сохраняет исходные ссылки.
+- Метки лицензий на карточках моделей: лицензия видна до скачивания.
+
+### Изменено
+
+- Команды и события, общие для ядра и интерфейса, проверяются в CI по
+  единому контракту.
+- Очень короткие фразы (меньше трёх слов) и модели без поддержки
+  очистки пропускают запрос очистки вместо оплаты заведомо
+  бесполезного прохода.
+- У настроек появилась явная версия схемы; старые файлы при первом
+  чтении переносят устаревший флаг `translate_to_english` в
+  `translate_to` и один раз перезаписываются.
+- Worker перевода сверяется с упакованным SHA-256 при каждом
+  спавне, а runtime локальной LLM при установке записывает манифест
+  хэшей всех файлов и проверяет его перед стартом. Подменённый
+  компонент отклоняется с подсказкой переустановить его.
+- CI и релизные джобы используют закреплённый в репозитории Rust
+  1.99.1, а не текущий stable.
+- Проверка обновлений сначала идёт через `voicedeck.dev`, затем
+  переключается на GitHub Releases. Цель редиректа на сайте можно
+  поменять позже без выпуска новой сборки.
+- Усиление безопасности по итогам аудита релиза: чувствительные
+  команды доступны только из Studio, bundle настроек больше не может
+  включить провайдера, внешний hook или зеркало моделей, а неудачное
+  чтение настроек не перезаписывает файл.
+- Восстановление после краха пишет только активную сессию и никогда —
+  при выключенном микрофоне; клип сохраняется до удаления spool, а
+  отчёт о крахе больше не содержит хвост лога.
+- Диктовка в приватном приложении не создаёт spool аварийного
+  восстановления, поэтому её аудио не может попасть в историю после
+  неожиданного выхода.
+- Проверка статуса локальной LLM удаляет только тот мёртвый процесс,
+  который она проверила; новый запуск сохраняет процесс и адрес.
+
+### Исправлено
+
+- Linux-сборки используют переносимый CPU-порог SSE4.2/AVX/F16C, а CI
+  запрещает native-сборку C/C++. Бинарник 0.2.4 на Linux мог падать с
+  "Illegal instruction" на процессорах без AVX-512.
+- Движок пересоздаёт worker после нескольких пустых распознаваний,
+  поэтому «залипший» декодер больше не даёт пустые диктовки до
+  перезапуска приложения.
+- Пересоздание worker и idle-выгрузка больше не оставляют запросы
+  ждать полный таймаут, а panic-hook не может заблокироваться на
+  логгере.
+- Поиск устройств в Linux больше не открывает каждый ALSA PCM в
+  командном потоке; playback-only устройства скрыты, а захват
+  переключается на любой рабочий вход.
 
 ## 0.2.4 — 2026-12-12
 
@@ -24,6 +207,7 @@ maintained in English and Russian; the public history starts at 0.2.0.
 
 ### Added
 
+- The recording island shows a compact orange waveform on graphite in both themes; it follows the microphone level and keeps optional live text visible.
 - Auto-stop after silence: a toggle recording ends by itself after a
   configurable pause (5 s by default, 0 disables) once speech has been
   detected, so dictation can run hands-free.
@@ -117,6 +301,7 @@ maintained in English and Russian; the public history starts at 0.2.0.
 
 ### Добавлено
 
+- Во время записи в обеих темах видна компактная оранжевая волна на графитовом фоне; она реагирует на громкость голоса, а при включённом предпросмотре под ней остаётся текст.
 - Авто-стоп по тишине: запись в режиме переключения завершается сама
   после настраиваемой паузы (по умолчанию 5 с, 0 — выключено), как
   только была распознана речь — диктовка работает без клавиатуры.
