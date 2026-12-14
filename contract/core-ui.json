@@ -162,6 +162,7 @@
     "model-download-progress",
     "models-refresh",
     "notice",
+    "notices-changed",
     "open-search",
     "overlay-state",
     "paste-done",

@@ -472,7 +472,7 @@ export function OverviewTab({
           </div>
         </div>
         <div className="mt-2 flex items-center justify-between gap-2 text-xs">
-          <span className="truncate">{t("general.polish")}</span>
+          <span className="truncate">{t("general.ai_processing")}</span>
           <div className="flex items-center gap-2">
             <select
               className="vd-input text-[11px] w-28"
@@ -497,7 +497,7 @@ export function OverviewTab({
                   .then(refreshSettings)
                   .catch(() => {})
               }
-              label={t("general.polish")}
+              label={t("general.ai_processing")}
             />
           </div>
         </div>
@@ -554,8 +554,27 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [onlyFav, setOnlyFav] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  useEffect(() => {
+    const focus = (id: string) => setSelectedId(id);
+    try {
+      const pending = sessionStorage.getItem("vd-history-focus");
+      if (pending) {
+        sessionStorage.removeItem("vd-history-focus");
+        focus(pending);
+      }
+    } catch {
+      // Storage can be unavailable in a restricted webview.
+    }
+    const listener = (event: Event) => {
+      const id = (event as CustomEvent).detail;
+      if (typeof id === "string" && id) focus(id);
+    };
+    window.addEventListener("vd-history-focus", listener);
+    return () => window.removeEventListener("vd-history-focus", listener);
+  }, []);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [recoveryError, setRecoveryError] = useState("");
   const [audioError, setAudioError] = useState("");
   const [playing, setPlaying] = useState(false);
   const [curTime, setCurTime] = useState(0);
@@ -719,6 +738,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   };
 
   const retryEntry = (entry: HistoryEntry) => {
+    if (retryingId) return;
     setRetryingId(entry.id);
     invoke<HistoryEntry>("retranscribe_history", { id: entry.id, model_id: rtModel || null })
       .then(refreshHistory)
@@ -769,13 +789,15 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   };
 
   const retryRecovery = (item: RecoveryItem) => {
+    if (retryingId || !item.has_audio) return;
     setRetryingId(item.id);
+    setRecoveryError("");
     invoke("retranscribe_history", { id: item.id, model_id: rtModel || null })
       .then(() => {
         refreshHistory();
         refreshRecovery();
       })
-      .catch(() => {})
+      .catch((error) => setRecoveryError(String(error)))
       .finally(() => setRetryingId(null));
   };
 
@@ -793,6 +815,11 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
       {recovery.length > 0 && (
         <div className="vd-card p-3 text-xs space-y-1.5">
           <div className="font-semibold">{t("history.recovery_title")}</div>
+          {recoveryError && (
+            <div className="text-[10px]" style={{ color: "var(--vd-danger)" }}>
+              {recoveryError}
+            </div>
+          )}
           {recovery.slice(0, 8).map((item) => (
             <div key={item.id} className="flex items-center justify-between gap-2">
               <span className="truncate" style={{ color: "var(--vd-muted)" }}>
@@ -808,7 +835,8 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                   <button
                     type="button"
                     className="vd-btn text-[10px]"
-                    disabled={retryingId === item.id}
+                    disabled={retryingId !== null || !item.has_audio}
+                    title={!item.has_audio ? t("history.recovery_no_audio") : undefined}
                     onClick={() => retryRecovery(item)}
                   >
                     {retryingId === item.id ? t("history.retrying") : t("history.retry")}
@@ -826,6 +854,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                 <button
                   type="button"
                   className="vd-btn text-[10px]"
+                  disabled={retryingId === item.id}
                   onClick={() => dismissRecovery(item)}
                 >
                   {t("history.delete")}
@@ -1189,6 +1218,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                 >
                   <button
                     type="button"
+                    disabled={retryingId !== null}
                     onClick={() => deleteEntry(activeEntry)}
                     className="vd-btn-danger inline-flex items-center gap-1.5"
                   >
@@ -1213,7 +1243,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                     </select>
                     <button
                       type="button"
-                      disabled={retryingId === activeEntry.id}
+                      disabled={retryingId !== null}
                       onClick={() => retryEntry(activeEntry)}
                       className="vd-btn"
                     >

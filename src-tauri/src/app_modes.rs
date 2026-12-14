@@ -161,6 +161,8 @@ fn apply_mode(s: &mut crate::settings::Settings, m: &AppMode) {
     }
     if let Some(v) = m.formatting_enabled {
         s.postprocess_enabled = Some(v);
+        // Keep the AI master in sync with the per-app privacy override.
+        s.ai_processing_enabled = Some(v);
     }
     let chosen_style = m
         .prompt_id

@@ -348,6 +348,7 @@ pub fn recover_on_startup(app: &tauri::AppHandle) {
         }
     }
     if recovered > 0 {
+        let _ = app.emit("history-updated", ());
         let _ = app.emit("recovery-restored", recovered);
     }
 }

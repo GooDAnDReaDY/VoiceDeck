@@ -895,6 +895,7 @@ pub fn set_writing_prefs(
         s.island_margin_px = Some(island_margin_px.min(500));
         s.voice_commands = Some(voice_commands);
         s.assistant_voice_commands = Some(assistant_voice_commands);
+        s.ai_commands = Some(assistant_voice_commands);
         let hook = post_transcript_hook.trim().to_string();
         if allow_hook {
             s.post_transcript_hook = if hook.is_empty() { None } else { Some(hook) };

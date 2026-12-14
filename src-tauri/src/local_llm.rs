@@ -600,6 +600,15 @@ struct LlmChild {
 pub(crate) static LIVE_SERVER: std::sync::Mutex<Option<(String, String)>> =
     std::sync::Mutex::new(None);
 
+/// True when settings point at the currently running built-in server.
+pub(crate) fn is_live_endpoint(settings: &crate::settings::Settings) -> bool {
+    let Some((endpoint, _)) = live_server() else {
+        return false;
+    };
+    settings.postprocess_provider.as_deref() == Some("custom")
+        && settings.postprocess_url.as_deref() == Some(endpoint.as_str())
+}
+
 pub(crate) fn set_live_server(v: Option<(String, String)>) {
     if let Ok(mut g) = LIVE_SERVER.lock() {
         *g = v;
@@ -1525,6 +1534,12 @@ fn take_child(app: &tauri::AppHandle) -> Option<LlmChild> {
 fn clear_state(app: &tauri::AppHandle) {
     set_live_server(None);
     let mgr = app.state::<LocalLlmManager>();
+    let stopped_endpoint = mgr
+        .endpoint
+        .lock()
+        .ok()
+        .map(|endpoint| endpoint.clone())
+        .filter(|endpoint| !endpoint.is_empty());
     if let Ok(mut e) = mgr.endpoint.lock() {
         e.clear();
     }
@@ -1535,6 +1550,19 @@ fn clear_state(app: &tauri::AppHandle) {
         *m = None;
     }
     let s = crate::settings::load(app);
+    if let Some(endpoint) = stopped_endpoint {
+        if s.postprocess_provider.as_deref() == Some("custom")
+            && s.postprocess_url.as_deref() == Some(endpoint.as_str())
+        {
+            if let Err(e) = crate::settings::update(app, |st| {
+                st.postprocess_provider = Some("voicedeck-local".into());
+                st.postprocess_url = None;
+                st.postprocess_model = None;
+            }) {
+                log::warn!("local llm: could not restore local provider: {e}");
+            }
+        }
+    }
     if s.local_llm_model.is_some() {
         if let Err(e) = crate::settings::update(app, |st| st.local_llm_model = None) {
             log::warn!("local llm: could not clear active model: {e}");

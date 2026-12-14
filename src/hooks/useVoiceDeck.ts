@@ -25,7 +25,39 @@ import type {
   WritingPrefs,
 } from "../types";
 
-export function useVoiceDeck(onFileTranscribed?: () => void) {
+const terminalFileStatus = (status: FileJob["status"]) =>
+  status === "done" || status === "failed" || status === "cancelled";
+
+/** Merge snapshots/events without regressing a terminal job or its progress. */
+function mergeFileJobs(current: FileJob[], incoming: FileJob[]): FileJob[] {
+  const byId = new Map(current.map((job) => [job.id, job]));
+  for (const candidate of incoming) {
+    const old = byId.get(candidate.id);
+    if (!old) {
+      byId.set(candidate.id, candidate);
+      continue;
+    }
+    if (terminalFileStatus(old.status) && !terminalFileStatus(candidate.status)) {
+      continue;
+    }
+    let merged = candidate;
+    if (old.status === candidate.status) {
+      if (candidate.progress < old.progress) {
+        merged = { ...merged, progress: old.progress };
+      }
+      if (old.cancel_requested && !merged.cancel_requested) {
+        merged = { ...merged, cancel_requested: true };
+      }
+      if (old.error && !merged.error) {
+        merged = { ...merged, error: old.error };
+      }
+    }
+    byId.set(candidate.id, merged);
+  }
+  return [...byId.values()].sort((a, b) => a.id - b.id);
+}
+
+export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   const { t, i18n } = useTranslation();
 
   const [theme, setThemeState] = useState<ThemeMode>(() =>
@@ -93,7 +125,16 @@ export function useVoiceDeck(onFileTranscribed?: () => void) {
 
   const refreshFileJobs = useCallback(() => {
     invoke<FileJob[]>("get_file_jobs")
-      .then((jobs) => setFileJobs(Array.isArray(jobs) ? jobs : []))
+      .then((jobs) => {
+        if (!Array.isArray(jobs)) return;
+        setFileJobs((prev) => {
+          const ids = new Set(jobs.map((job) => job.id));
+          const newest = jobs.length ? Math.max(...jobs.map((job) => job.id)) : 0;
+          return mergeFileJobs(prev, jobs).filter(
+            (job) => ids.has(job.id) || job.id > newest,
+          );
+        });
+      })
       .catch(() => {});
   }, []);
 
@@ -203,17 +244,12 @@ export function useVoiceDeck(onFileTranscribed?: () => void) {
       listen<FileJob>("file-job-updated", (event) => {
         const job = event.payload;
         if (!job) return;
-        setFileJobs((prev) => {
-          const next = prev.filter((item) => item.id !== job.id);
-          next.push(job);
-          next.sort((a, b) => a.id - b.id);
-          return next;
-        });
+        setFileJobs((prev) => mergeFileJobs(prev, [job]));
         if (job.status === "done" || job.status === "cancelled") {
           refreshHistory();
         }
         if (job.status === "done") {
-          onFileTranscribed?.();
+          onFileTranscribed?.(job.history_id ?? undefined);
         }
       }),
       listen("settings-changed", refreshSettings),
@@ -430,28 +466,28 @@ export function useVoiceDeck(onFileTranscribed?: () => void) {
 
   const saveAppBehavior = useCallback(
     (patch: Partial<AppBehaviorPrefs>) => {
-      const prev = appBehavior;
-      const base: AppBehaviorPrefs = appBehavior ?? {
-        show_tray_icon: true,
-        start_hidden: true,
-        log_level: "info",
-        status_file: "auto",
-        experimental_enabled: false,
-        file_transcription_enabled: true,
-        lazy_stream_close: true,
-        stream_preview: false,
-        update_checks_enabled: true,
-        show_whats_new_on_update: true,
+      const apply = (base: AppBehaviorPrefs) => {
+        const next = { ...base, ...patch };
+        setAppBehavior(next);
+        invoke("set_app_behavior", next)
+          .then(() => {
+            if (patch.status_file !== undefined) setStatusFileError("");
+          })
+          .catch((e) => {
+            if (patch.status_file !== undefined) setStatusFileError(String(e));
+            setAppBehavior(base);
+          });
       };
-      const next = { ...base, ...patch };
-      setAppBehavior(next);
-      invoke("set_app_behavior", next)
-        .then(() => {
-          if (patch.status_file !== undefined) setStatusFileError("");
-        })
+      if (appBehavior) {
+        apply(appBehavior);
+        return;
+      }
+      // Do not send defaults for a settings group that has not loaded yet:
+      // they could re-enable a disabled Labs feature.
+      invoke<AppBehaviorPrefs>("get_app_behavior")
+        .then(apply)
         .catch((e) => {
           if (patch.status_file !== undefined) setStatusFileError(String(e));
-          setAppBehavior(prev);
         });
     },
     [appBehavior],
@@ -594,12 +630,7 @@ export function useVoiceDeck(onFileTranscribed?: () => void) {
     async (id: number) => {
       try {
         const job = await invoke<FileJob>("cancel_file_job", { id });
-        setFileJobs((prev) => {
-          const next = prev.filter((item) => item.id !== job.id);
-          next.push(job);
-          next.sort((a, b) => a.id - b.id);
-          return next;
-        });
+        setFileJobs((prev) => mergeFileJobs(prev, [job]));
       } catch (err) {
         setError(String(err));
       }

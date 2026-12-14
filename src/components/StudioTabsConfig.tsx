@@ -34,7 +34,13 @@ export function RulesTab({ deck }: { deck: DeckState }) {
       const pending = sessionStorage.getItem("vd-ai-blocked");
       if (pending) {
         sessionStorage.removeItem("vd-ai-blocked");
-        setAiBlocked(JSON.parse(pending));
+        const parsed = JSON.parse(pending) as {
+          reason?: string;
+          saved_at?: number;
+        };
+        if (!parsed.saved_at || Date.now() - parsed.saved_at < 15_000) {
+          setAiBlocked(parsed);
+        }
       }
     } catch {
       // Storage can be unavailable in a restricted webview.
@@ -60,11 +66,18 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   useEffect(() => {
     if (!aiBlocked) return;
     const target =
-      aiBlocked.reason === "cloud_consent" ? "ai-cloud-consent" : "ai-master";
-    document.getElementById(target)?.scrollIntoView({ block: "center" });
+      aiBlocked.reason === "cloud_consent"
+        ? "ai-cloud-consent"
+        : aiBlocked.reason === "commands"
+          ? "ai-commands"
+          : "ai-master";
+    if (target === "ai-cloud-consent" && !aiStatus?.cloud_remote) return;
+    const element =
+      document.getElementById(target) ?? document.getElementById("ai-master");
+    element?.scrollIntoView({ block: "center" });
     const timer = setTimeout(() => setAiBlocked(null), 10_000);
     return () => clearTimeout(timer);
-  }, [aiBlocked]);
+  }, [aiBlocked, aiStatus?.cloud_remote]);
   const aiMaster = aiStatus?.master ?? !!postprocess?.enabled;
   const cloudScope =
     aiStatus?.cloud_consent === "always"
@@ -787,7 +800,15 @@ export function RulesTab({ deck }: { deck: DeckState }) {
               role="status"
               style={{ borderColor: "var(--vd-accent)" }}
             >
-              <div>{t("general.ai_blocked", { reason: aiBlocked.reason ?? "" })}</div>
+              <div>
+                {t("general.ai_blocked", {
+                  reason: aiBlocked.reason
+                    ? t(`general.ai_blocked_${aiBlocked.reason}`, {
+                        defaultValue: aiBlocked.reason,
+                      })
+                    : "",
+                })}
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 <button type="button" className="vd-btn-cta text-[11px]" onClick={() => saveAi({ enabled: true })}>
                   {t("general.ai_enable")}
@@ -831,7 +852,10 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 onToggle={() => saveAi({ polish: !(aiStatus?.polish ?? true) })}
               />
             </div>
-            <div className="flex items-center justify-between gap-2">
+            <div
+              id="ai-commands"
+              className="flex items-center justify-between gap-2"
+            >
               <span>{t("general.ai_commands")}</span>
               <Switch
                 checked={aiStatus?.commands ?? true}
@@ -2286,6 +2310,19 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             }
           />
         </div>
+        <div className="flex justify-between items-center">
+          <span>{t("about.file_transcription")}</span>
+          <Switch
+            checked={appBehavior?.file_transcription_enabled ?? true}
+            onToggle={() =>
+              saveAppBehavior({
+                file_transcription_enabled: !(
+                  appBehavior?.file_transcription_enabled ?? true
+                ),
+              })
+            }
+          />
+        </div>
         {appBehavior?.experimental_enabled && (
           <>
             <div className="flex justify-between items-center">
@@ -2295,19 +2332,6 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
                 onToggle={() =>
                   saveAppBehavior({
                     lazy_stream_close: !(appBehavior?.lazy_stream_close ?? true),
-                  })
-                }
-              />
-            </div>
-            <div className="flex justify-between items-center">
-              <span>{t("about.file_transcription")}</span>
-              <Switch
-                checked={appBehavior?.file_transcription_enabled ?? true}
-                onToggle={() =>
-                  saveAppBehavior({
-                    file_transcription_enabled: !(
-                      appBehavior?.file_transcription_enabled ?? true
-                    ),
                   })
                 }
               />

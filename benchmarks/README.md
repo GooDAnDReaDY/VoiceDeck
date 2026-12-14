@@ -92,5 +92,6 @@ Token-protected endpoints:
 - MCP tools `voicedeck_transcribe_file` (`path`) and `voicedeck_file_job`
   (`id`) expose the same operations.
 
-The Labs toggle "File transcription queue" disables new jobs and the
-endpoints without restarting the app.
+The Labs toggle "File transcription queue" disables new jobs, the POST
+submission endpoint and MCP file submission without restarting the app.
+Status reads for jobs already in the queue remain available.

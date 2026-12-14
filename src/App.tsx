@@ -25,11 +25,21 @@ function App() {
   const [studioTab, setStudioTab] = useState<StudioTab>("overview");
   const [checkTick, setCheckTick] = useState(0);
 
-  const onFileTranscribed = useCallback(() => {
-    if (surface === "studio") {
+  const onFileTranscribed = useCallback(
+    (historyId?: string) => {
+      if (surface !== "studio") return;
       setStudioTab("history");
-    }
-  }, [surface]);
+      if (historyId) {
+        try {
+          sessionStorage.setItem("vd-history-focus", historyId);
+        } catch {
+          // Storage can be unavailable in a restricted webview.
+        }
+        window.dispatchEvent(new CustomEvent("vd-history-focus", { detail: historyId }));
+      }
+    },
+    [surface],
+  );
 
   const deck = useVoiceDeck(onFileTranscribed);
 
@@ -45,8 +55,12 @@ function App() {
       setCheckTick((n) => n + 1);
     });
     const unBlocked = listen<unknown>("ai-request-blocked", (e) => {
+      if (studioTab === "rules") return;
       try {
-        sessionStorage.setItem("vd-ai-blocked", JSON.stringify(e.payload));
+        sessionStorage.setItem(
+          "vd-ai-blocked",
+          JSON.stringify({ ...(e.payload as object), saved_at: Date.now() }),
+        );
       } catch {
         // Storage can be unavailable in a restricted webview.
       }
@@ -56,7 +70,7 @@ function App() {
       unUpd.then((f) => f());
       unBlocked.then((f) => f());
     };
-  }, [surface]);
+  }, [surface, studioTab]);
 
   if (surface === "studio") {
     return (

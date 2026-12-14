@@ -889,6 +889,11 @@ pub fn download_model(
                         }
                     }
                 }
+                Err(e) if e == "cancelled" => {
+                    log::info!("model download cancelled: {}", job.id);
+                    release_download_state(&sm, &job.id);
+                    let _ = app2.emit("models-refresh", ());
+                }
                 Err(e) => {
                     log::error!("model download failed: {e}");
                     release_download_state(&sm, &job.id);

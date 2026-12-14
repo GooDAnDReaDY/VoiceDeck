@@ -106,10 +106,17 @@ fn audit_cloud(provider: &str, url: &str, chars: usize, allowed: bool) {
         "chars": chars,
         "decision": if allowed { "allowed" } else { "blocked" },
     });
+    let audit_path = dir.join("cloud-audit.jsonl");
+    if std::fs::metadata(&audit_path)
+        .map(|meta| meta.len() > 1_000_000)
+        .unwrap_or(false)
+    {
+        let _ = std::fs::rename(&audit_path, dir.join("cloud-audit.jsonl.1"));
+    }
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join("cloud-audit.jsonl"))
+        .open(&audit_path)
     {
         use std::io::Write;
         let _ = writeln!(file, "{line}");
@@ -353,6 +360,7 @@ pub(crate) fn complete(
                 audit_cloud(&fb.provider, &fb.url, user.chars().count(), false);
                 return Err(err);
             }
+            audit_cloud(&fb.provider, &fb.url, user.chars().count(), true);
             log::warn!(
                 "llm: {} failed ({}); trying fallback {}",
                 primary.provider,

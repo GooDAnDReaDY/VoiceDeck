@@ -49,6 +49,7 @@ fn push_at(
     ttl_ms: u64,
     now: u64,
 ) -> Notice {
+    let message: String = message.chars().take(500).collect();
     // Expire old entries before deduplicating so a repeated failure after a
     // long pause starts a fresh notice.
     state
@@ -61,14 +62,16 @@ fn push_at(
     }) {
         existing.count = existing.count.saturating_add(1);
         existing.timestamp = now;
+        existing.severity = severity.to_string();
         existing.context = context;
+        existing.ttl_ms = ttl_ms;
         return existing.clone();
     }
     let notice = Notice {
         id: state.next_id,
         code: code.to_string(),
         severity: severity.to_string(),
-        message: message.chars().take(500).collect(),
+        message,
         context,
         timestamp: now,
         count: 1,
@@ -118,8 +121,7 @@ pub fn publish(
     notice
 }
 
-#[tauri::command]
-pub fn get_notices() -> Vec<Notice> {
+fn snapshot() -> Vec<Notice> {
     let now = now_ms();
     match STATE.lock() {
         Ok(mut state) => {
@@ -132,18 +134,29 @@ pub fn get_notices() -> Vec<Notice> {
     }
 }
 
-#[tauri::command]
-pub fn dismiss_notice(id: u64) {
-    if let Ok(mut state) = STATE.lock() {
-        state.items.retain(|item| item.id != id);
-    }
+fn emit_snapshot(app: &tauri::AppHandle) {
+    let _ = app.emit("notices-changed", snapshot());
 }
 
 #[tauri::command]
-pub fn clear_notices() {
+pub fn get_notices() -> Vec<Notice> {
+    snapshot()
+}
+
+#[tauri::command]
+pub fn dismiss_notice(app: tauri::AppHandle, id: u64) {
+    if let Ok(mut state) = STATE.lock() {
+        state.items.retain(|item| item.id != id);
+    }
+    emit_snapshot(&app);
+}
+
+#[tauri::command]
+pub fn clear_notices(app: tauri::AppHandle) {
     if let Ok(mut state) = STATE.lock() {
         state.items.clear();
     }
+    emit_snapshot(&app);
 }
 
 #[cfg(test)]
@@ -193,6 +206,19 @@ mod tests {
         );
         assert_ne!(later.id, first.id);
         assert_eq!(s.items.len(), 2);
+    }
+
+    #[test]
+    fn long_repeated_messages_deduplicate_after_truncation() {
+        let mut s = state();
+        let long = "x".repeat(700);
+        push_at(&mut s, "x", "error", &long, json!({}), 60_000, 1_000);
+        let second = push_at(&mut s, "x", "warning", &long, json!({"n": 2}), 5_000, 2_000);
+        assert_eq!(s.items.len(), 1);
+        assert_eq!(second.count, 2);
+        assert_eq!(second.message.chars().count(), 500);
+        assert_eq!(second.severity, "warning");
+        assert_eq!(second.ttl_ms, 5_000);
     }
 
     #[test]

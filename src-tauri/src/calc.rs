@@ -18,77 +18,66 @@ const TRIGGERS: &[&str] = &[
 /// a spoken trigger. Returns `None` when there is no trigger, no expression,
 /// or the expression is invalid (division by zero included).
 pub fn apply(text: &str) -> Option<String> {
-    let lower = text.to_lowercase();
     for trigger in TRIGGERS {
-        let Some(pos) = find_word(&lower, trigger) else {
-            continue;
-        };
-        let mut start = pos + trigger.len();
-        while start < text.len() {
-            let ch = text[start..].chars().next()?;
-            if ch.is_whitespace() || ch == ':' || ch == ',' || ch == '-' || ch == '—' {
-                start += ch.len_utf8();
-            } else {
-                break;
-            }
-        }
-        let mut end = start;
-        while end < text.len() {
-            let ch = text[end..].chars().next()?;
-            if ch == '.' {
-                // A decimal point sits between two digits; a sentence period
-                // ends the expression.
-                let prev = text[..end].chars().next_back();
-                let next = text[end + 1..].chars().next();
-                if prev.is_some_and(|c| c.is_ascii_digit())
-                    && next.is_some_and(|c| c.is_ascii_digit())
-                {
-                    end += 1;
-                    continue;
+        let mut from = 0usize;
+        while let Some((_trigger_start, trigger_end)) =
+            crate::text_case::find_word_ci(text, trigger, from)
+        {
+            from = trigger_end;
+            let mut start = trigger_end;
+            while start < text.len() {
+                let ch = text[start..].chars().next()?;
+                if ch.is_whitespace() || ch == ':' || ch == ',' {
+                    start += ch.len_utf8();
+                } else {
+                    break;
                 }
-                break;
             }
-            if matches!(ch, '!' | '?' | ';' | '\n' | '\r') {
-                break;
+            if let Some(result) = apply_at(text, start) {
+                return Some(result);
             }
-            end += ch.len_utf8();
         }
-        let expression = text[start..end].trim();
-        let Some(value) = evaluate(expression) else {
-            continue;
-        };
-        let expression_end = start + text[start..end].trim_end().len();
-        let mut out = String::with_capacity(text.len() + 12);
-        out.push_str(&text[..expression_end]);
-        out.push_str(" = ");
-        out.push_str(&format_value(value));
-        out.push_str(&text[expression_end..]);
-        return Some(out);
     }
     None
 }
 
-fn find_word(hay: &str, needle: &str) -> Option<usize> {
-    let mut from = 0usize;
-    while let Some(offset) = hay[from..].find(needle) {
-        let start = from + offset;
-        let end = start + needle.len();
-        let before_ok = hay[..start]
-            .chars()
-            .next_back()
-            .map(|c| !c.is_alphanumeric())
-            .unwrap_or(true);
-        let after_ok = hay[end..]
-            .chars()
-            .next()
-            .map(|c| !c.is_alphanumeric())
-            .unwrap_or(true);
-        if before_ok && after_ok {
-            return Some(start);
+fn apply_at(text: &str, start: usize) -> Option<String> {
+    let mut end = start;
+    while end < text.len() {
+        let ch = text[end..].chars().next()?;
+        if ch == '.' {
+            // A decimal point sits between two digits; a sentence period
+            // ends the expression.
+            let prev = text[..end].chars().next_back();
+            let next = text[end + 1..].chars().next();
+            if prev.is_some_and(|c| c.is_ascii_digit()) && next.is_some_and(|c| c.is_ascii_digit())
+            {
+                end += 1;
+                continue;
+            }
+            break;
         }
-        from = end;
+        if matches!(ch, '!' | '?' | ';' | ',' | '\n' | '\r')
+            || !(ch.is_ascii_digit()
+                || ch.is_whitespace()
+                || matches!(
+                    ch,
+                    '+' | '-' | '*' | '/' | '×' | '÷' | '(' | ')' | '—' | '–'
+                ))
+        {
+            break;
+        }
+        end += ch.len_utf8();
     }
-    None
+    let expression = text[start..end].trim();
+    let value = evaluate(expression)?;
+    let expression_end = start + text[start..end].trim_end().len();
+    let mut out = String::with_capacity(text.len() + 12);
+    out.push_str(&text[..expression_end]);
+    out.push_str(" = ");
+    out.push_str(&format_value(value));
+    out.push_str(&text[expression_end..]);
+    Some(out)
 }
 
 /// Evaluate one arithmetic expression. Returns `None` for anything the
@@ -124,6 +113,7 @@ fn format_value(value: f64) -> String {
 struct Parser {
     chars: Vec<char>,
     pos: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -131,6 +121,7 @@ impl Parser {
         Self {
             chars: text.chars().collect(),
             pos: 0,
+            depth: 0,
         }
     }
 
@@ -185,6 +176,16 @@ impl Parser {
     }
 
     fn factor(&mut self) -> Option<f64> {
+        if self.depth >= 64 {
+            return None;
+        }
+        self.depth += 1;
+        let value = self.factor_inner();
+        self.depth -= 1;
+        value
+    }
+
+    fn factor_inner(&mut self) -> Option<f64> {
         self.skip_spaces();
         match self.peek() {
             Some('+') => {
@@ -243,6 +244,38 @@ mod tests {
             apply("А теперь посчитаем: 2 + 3 + 5 + 9."),
             Some("А теперь посчитаем: 2 + 3 + 5 + 9 = 19.".into())
         );
+    }
+
+    #[test]
+    fn unary_signs_and_clause_boundaries_are_preserved() {
+        assert_eq!(
+            super::apply("посчитай -2 + 3").as_deref(),
+            Some("посчитай -2 + 3 = 1")
+        );
+        assert_eq!(
+            super::apply("посчитай: —5").as_deref(),
+            Some("посчитай: —5 = -5")
+        );
+        assert_eq!(
+            super::apply("посчитай 2+2, пожалуйста").as_deref(),
+            Some("посчитай 2+2 = 4, пожалуйста")
+        );
+        assert_eq!(
+            super::apply("посчитай это, потом посчитай 2+2").as_deref(),
+            Some("посчитай это, потом посчитай 2+2 = 4")
+        );
+    }
+
+    #[test]
+    fn parser_depth_is_bounded() {
+        let expression = format!("{}1{}", "(".repeat(200), ")".repeat(200));
+        assert!(super::evaluate(&expression).is_none());
+    }
+
+    #[test]
+    fn unicode_case_expansion_before_trigger_is_safe() {
+        let text = "İİİİ посчитай 2+2";
+        assert_eq!(super::apply(text).as_deref(), Some("İİİİ посчитай 2+2 = 4"));
     }
 
     #[test]

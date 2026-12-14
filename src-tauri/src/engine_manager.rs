@@ -222,15 +222,28 @@ fn spawn_worker_locked(
                     }
                     Ok(text)
                 }
-                Some("stream") => Ok(format!(
-                    "{}\u{1f}{}",
-                    v.get("committed")
-                        .and_then(|x| x.as_str())
-                        .unwrap_or_default(),
-                    v.get("tentative")
-                        .and_then(|x| x.as_str())
-                        .unwrap_or_default()
-                )),
+                Some("stream") => {
+                    if let (Some(audio_ms), Some(infer_ms)) = (
+                        v.get("audio_ms").and_then(|x| x.as_u64()),
+                        v.get("infer_ms").and_then(|x| x.as_u64()),
+                    ) {
+                        let model = mgr_arc
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.model_path.clone())
+                            .unwrap_or_default();
+                        crate::asr_stats::record(audio_ms, infer_ms, &model);
+                    }
+                    Ok(format!(
+                        "{}\u{1f}{}",
+                        v.get("committed")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or_default(),
+                        v.get("tentative")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or_default()
+                    ))
+                }
                 Some("cancelled") => Ok(String::new()),
                 Some("error") => Err(v
                     .get("msg")
@@ -664,6 +677,7 @@ pub(crate) fn transcribe_samples(
     crate::app_modes::apply_overrides(app, &mut settings);
     if force_postprocess {
         settings.postprocess_enabled = Some(true);
+        settings.ai_processing_enabled = Some(true);
     }
     let vocabulary = settings.custom_words.clone().unwrap_or_default();
     let preferred = settings.spoken_languages.clone().unwrap_or_default();
@@ -886,6 +900,7 @@ pub(crate) fn transcribe_samples(
                 _ => None,
             };
             let mut ai_handled = false;
+            let ai_attempted = ai_plan.is_some() && ai_blocked.is_none();
             let mut assistant_translation: Option<(String, String)> = None;
 
             // Independent translation stage: a separate lightweight whisper
@@ -1010,7 +1025,9 @@ pub(crate) fn transcribe_samples(
                     }
                     crate::ai_intent::Kind::Translate | crate::ai_intent::Kind::Bilingual => {
                         let source = if plan.source.trim().is_empty() {
-                            crate::history::latest_text(app).unwrap_or_default()
+                            crate::history::latest_source_entry(app)
+                                .map(|(_, text)| text)
+                                .unwrap_or_default()
                         } else {
                             plan.source.clone()
                         };
@@ -1053,7 +1070,9 @@ pub(crate) fn transcribe_samples(
                     | crate::ai_intent::Kind::Summary
                     | crate::ai_intent::Kind::Fix => {
                         let source = if plan.source.trim().is_empty() {
-                            crate::history::latest_text(app).unwrap_or_default()
+                            crate::history::latest_source_entry(app)
+                                .map(|(_, text)| text)
+                                .unwrap_or_default()
                         } else {
                             plan.source.clone()
                         };
@@ -1103,6 +1122,7 @@ pub(crate) fn transcribe_samples(
             // commands and the rule-based cleanup for this dictation.
             let mut assistant_applied = spoken_style.is_some() || ai_handled;
             if !ai_handled
+                && !ai_attempted
                 && ai_blocked.is_none()
                 && spoken_style.is_none()
                 && edit_selection.is_none()

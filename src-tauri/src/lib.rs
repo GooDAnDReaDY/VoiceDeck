@@ -56,6 +56,7 @@ mod status;
 mod status_file;
 mod streaming;
 mod sync;
+mod text_case;
 mod translation;
 mod translation_mt;
 mod tray;
@@ -426,12 +427,19 @@ fn run_stream_worker(
                         return Ok(());
                     }
                 };
+                let stream_started = std::time::Instant::now();
                 match stream.feed(&pcm) {
                     Ok(_) => {
                         let text = stream.text();
-                        reply(
-                            serde_json::json!({"ev":"stream","id":id,"committed":text.committed,"tentative":text.tentative,"final":false}),
-                        );
+                        reply(serde_json::json!({
+                            "ev":"stream",
+                            "id":id,
+                            "committed":text.committed,
+                            "tentative":text.tentative,
+                            "final":false,
+                            "infer_ms": stream_started.elapsed().as_millis() as u64,
+                            "audio_ms": (pcm.len() as u64) * 1000 / 16000
+                        }));
                     }
                     Err(e) => {
                         reply(
@@ -721,11 +729,17 @@ pub fn run_worker() {
                     .collect();
                 let mut opts = transcribe_cpp::RunOptions::default();
                 opts.task = transcribe_cpp::Task::Transcribe;
+                let started = std::time::Instant::now();
                 match translator.as_mut() {
                     Some(s) => match s.run(&pcm, &opts) {
-                        Ok(t) => reply(
-                            serde_json::json!({"ev":"result","id":id,"text":t.text,"language":t.language}),
-                        ),
+                        Ok(t) => reply(serde_json::json!({
+                            "ev":"result",
+                            "id":id,
+                            "text":t.text,
+                            "language":t.language,
+                            "infer_ms": started.elapsed().as_millis() as u64,
+                            "audio_ms": (pcm.len() as u64) * 1000 / 16000
+                        })),
                         Err(e) => {
                             reply(serde_json::json!({"ev":"error","id":id,"msg":format!("{e}")}))
                         }
@@ -1276,7 +1290,16 @@ pub fn run() {
                 let _ = w.set_resizable(true);
                 let _ = w.set_skip_taskbar(false);
             }
-            let startup = crate::settings::load(app.handle());
+            let mut startup = crate::settings::load(app.handle());
+            if startup.cloud_consent.as_deref() == Some("session") {
+                // "This session" never survives a restart; ask again next launch.
+                startup.cloud_consent = Some("never".into());
+                if let Err(error) = crate::settings::update(app.handle(), |settings| {
+                    settings.cloud_consent = Some("never".into());
+                }) {
+                    log::warn!("cloud consent reset failed: {error}");
+                }
+            }
             crate::autostart::repair(app.handle());
             // A package downloaded by the background worker is applied before
             // any window is shown. On Windows the updater exits and the

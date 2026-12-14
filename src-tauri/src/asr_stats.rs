@@ -37,10 +37,14 @@ pub fn record(audio_ms: u64, infer_ms: u64, model: &str) {
         if samples.len() >= MAX_SAMPLES {
             samples.remove(0);
         }
+        let model = std::path::Path::new(model)
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| model.to_string());
         samples.push(Sample {
             audio_ms,
             infer_ms,
-            model: model.to_string(),
+            model,
         });
     }
 }
