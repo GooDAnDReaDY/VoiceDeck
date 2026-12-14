@@ -381,6 +381,7 @@ pub(crate) fn start_capture(
         ),
     }
 
+    let mut begin_session: Option<(u64, &'static str)> = None;
     let (sys_setup, mic_setup) = {
         let mut inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
         inner.vad_enabled = prefs.vad_enabled.unwrap_or(true);
@@ -404,6 +405,9 @@ pub(crate) fn start_capture(
             if reuse {
                 (Some(SystemSetup::Reuse), None)
             } else {
+                let session = inner.session.wrapping_add(1);
+                inner.session = session;
+                begin_session = Some((session, "system"));
                 let stop = Arc::new(AtomicBool::new(false));
                 let stop_thread = Arc::clone(&stop);
                 let pipeline = Arc::new(Mutex::new(AudioPipeline::new(&config, 48_000, 2)));
@@ -419,14 +423,18 @@ pub(crate) fn start_capture(
                             }
                             cb_stamp.store(now_ms(), Ordering::Relaxed);
                             if let Ok(mut pl) = cb_pipeline.lock() {
+                                let spool = pl.is_recording() && !pl.is_muted();
                                 pl.push_interleaved(samples);
-                                crate::recovery::append(
-                                    &cb_app,
-                                    "system",
-                                    samples,
-                                    pl.input_rate(),
-                                    pl.input_channels(),
-                                );
+                                if spool {
+                                    crate::recovery::append(
+                                        &cb_app,
+                                        session,
+                                        "system",
+                                        samples,
+                                        pl.input_rate(),
+                                        pl.input_channels(),
+                                    );
+                                }
                             }
                             true
                         },
@@ -456,6 +464,9 @@ pub(crate) fn start_capture(
             if reuse {
                 (None, Some(MicSetup::Reuse))
             } else {
+                let session = inner.session.wrapping_add(1);
+                inner.session = session;
+                begin_session = Some((session, "mic"));
                 // The real rate/channels are negotiated by the audio thread;
                 // this placeholder is replaced before the first callback.
                 let pipeline = Arc::new(Mutex::new(AudioPipeline::new(&config, 48_000, 1)));
@@ -473,6 +484,7 @@ pub(crate) fn start_capture(
                     run_audio_thread(
                         &cb_app,
                         candidates,
+                        session,
                         cb_pipeline,
                         stamp,
                         cb_device,
@@ -489,6 +501,10 @@ pub(crate) fn start_capture(
             }
         }
     };
+
+    if let Some((session, source)) = begin_session {
+        crate::recovery::begin(session, source);
+    }
 
     // The audio lock is released here: the device-open wait below must not
     // block capture_state, capture_stop or the watchdog.
@@ -605,7 +621,6 @@ pub(crate) fn start_capture(
         }
         inner.recording = true;
         CAPTURE_ACTIVE.store(true, Ordering::Relaxed);
-        inner.session = inner.session.wrapping_add(1);
         if !system && pause_media {
             app.state::<crate::media_pause::MediaPause>().pause();
             inner.media_paused = true;
@@ -629,6 +644,7 @@ pub(crate) fn start_capture(
 fn build_input_stream(
     app: &tauri::AppHandle,
     candidate: &Option<String>,
+    session: u64,
     pipeline: &Arc<Mutex<AudioPipeline>>,
     stamp: &Arc<AtomicU64>,
     lost: &Arc<AtomicBool>,
@@ -666,14 +682,18 @@ fn build_input_stream(
                 move |d: &[f32], _| {
                     st.store(now_ms(), Ordering::Relaxed);
                     if let Ok(mut p) = pl.lock() {
+                        let spool = p.is_recording() && !p.is_muted();
                         p.push_interleaved(d);
-                        crate::recovery::append(
-                            &cb_app,
-                            "mic",
-                            d,
-                            p.input_rate(),
-                            p.input_channels(),
-                        );
+                        if spool {
+                            crate::recovery::append(
+                                &cb_app,
+                                session,
+                                "mic",
+                                d,
+                                p.input_rate(),
+                                p.input_channels(),
+                            );
+                        }
                     }
                 },
                 move |err| {
@@ -695,14 +715,18 @@ fn build_input_stream(
                     st.store(now_ms(), Ordering::Relaxed);
                     let f: Vec<f32> = d.iter().map(|s| *s as f32 / 32768.0).collect();
                     if let Ok(mut p) = pl.lock() {
+                        let spool = p.is_recording() && !p.is_muted();
                         p.push_interleaved(&f);
-                        crate::recovery::append(
-                            &cb_app,
-                            "mic",
-                            &f,
-                            p.input_rate(),
-                            p.input_channels(),
-                        );
+                        if spool {
+                            crate::recovery::append(
+                                &cb_app,
+                                session,
+                                "mic",
+                                &f,
+                                p.input_rate(),
+                                p.input_channels(),
+                            );
+                        }
                     }
                 },
                 move |err| {
@@ -725,6 +749,7 @@ fn build_input_stream(
 fn build_first_available(
     app: &tauri::AppHandle,
     candidates: &[Option<String>],
+    session: u64,
     skip: Option<&str>,
     pipeline: &Arc<Mutex<AudioPipeline>>,
     stamp: &Arc<AtomicU64>,
@@ -740,7 +765,7 @@ fn build_first_available(
             if skipped_for_recovery(candidate, skip, skip_current) {
                 continue;
             }
-            match build_input_stream(app, candidate, pipeline, stamp, lost) {
+            match build_input_stream(app, candidate, session, pipeline, stamp, lost) {
                 Ok(ok) => return Ok(ok),
                 Err(e) => errors.push(format!(
                     "{}: {e}",
@@ -768,6 +793,7 @@ fn skipped_for_recovery(candidate: &Option<String>, skip: Option<&str>, first_pa
 fn run_audio_thread(
     app: &tauri::AppHandle,
     candidates: Vec<Option<String>>,
+    session: u64,
     pipeline: Arc<Mutex<AudioPipeline>>,
     stamp: Arc<AtomicU64>,
     device_name: Arc<Mutex<String>>,
@@ -777,7 +803,7 @@ fn run_audio_thread(
     reply_tx: std::sync::mpsc::Sender<Result<String, String>>,
 ) {
     let (stream, name) =
-        match build_first_available(app, &candidates, None, &pipeline, &stamp, &lost) {
+        match build_first_available(app, &candidates, session, None, &pipeline, &stamp, &lost) {
             Ok(ok) => ok,
             Err(e) => {
                 let _ = reply_tx.send(Err(e));
@@ -817,6 +843,7 @@ fn run_audio_thread(
         match build_first_available(
             app,
             &candidates,
+            session,
             failed.as_deref(),
             &pipeline,
             &stamp,
@@ -883,7 +910,6 @@ fn finish_capture(
         resume_media_if_paused(app, &mut inner);
         return Ok(0);
     }
-    crate::recovery::discard();
     let pipeline = inner.pipeline.clone();
     let mut stored = 0usize;
     if let Some(p) = pipeline {
@@ -910,6 +936,9 @@ fn finish_capture(
     inner.last_stop_ms.store(now_ms(), Ordering::Relaxed);
     resume_media_if_paused(app, &mut inner);
     drop(inner);
+    // Joining the spool writer must not run under the audio lock: a slow
+    // disk would otherwise block capture_state, pause and the next start.
+    crate::recovery::discard();
 
     // Validation + fsync of the status file must stay outside the audio lock.
     crate::status_file::write(app, "idle");

@@ -1575,7 +1575,12 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             onChange={(e) => setLoopbackPort(e.target.value)}
             onBlur={() => {
               const port = Number(loopbackPort);
-              if (!loopback || !Number.isInteger(port) || port < 1024 || port > 65535) return;
+              if (!loopback) return;
+              if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+                setLoopbackPort(String(loopback.port));
+                setLoopbackStatus(t("loopback.bad_port"));
+                return;
+              }
               if (port === loopback.port) return;
               invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
                 "set_loopback_api",
@@ -2168,15 +2173,22 @@ export function VocabTab({ deck }: { deck: DeckState }) {
   const [busy, setBusy] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const vocabRequest = useRef(0);
 
   const load = (ai: boolean) => {
+    const request = ++vocabRequest.current;
     if (ai) setAiBusy(true);
     else setBusy(true);
     setStatus("");
     invoke<import("../types").VocabSuggestion[]>("suggest_vocabulary", { ai })
-      .then(setItems)
-      .catch((e) => setStatus(String(e)))
+      .then((list) => {
+        if (request === vocabRequest.current) setItems(list);
+      })
+      .catch((e) => {
+        if (request === vocabRequest.current) setStatus(String(e));
+      })
       .finally(() => {
+        if (request !== vocabRequest.current) return;
         if (ai) setAiBusy(false);
         else setBusy(false);
       });
@@ -2326,8 +2338,8 @@ export function ChatTab({ deck }: { deck: DeckState }) {
             key={index}
             className={
               message.role === "user"
-                ? "ml-10 rounded-xl px-3 py-2 text-xs"
-                : "mr-10 rounded-xl px-3 py-2 text-xs"
+                ? "ms-10 rounded-xl px-3 py-2 text-xs"
+                : "me-10 rounded-xl px-3 py-2 text-xs"
             }
             style={{
               background:

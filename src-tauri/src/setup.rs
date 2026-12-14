@@ -94,7 +94,8 @@ pub async fn get_setup_status(app: tauri::AppHandle) -> SetupStatus {
 }
 
 #[tauri::command]
-pub fn dismiss_setup(app: tauri::AppHandle) -> Result<(), String> {
+pub fn dismiss_setup(app: tauri::AppHandle, window: tauri::Window) -> Result<(), String> {
+    crate::require_studio(&window)?;
     crate::settings::update(&app, |settings| settings.setup_dismissed = Some(true))
 }
 

@@ -1295,7 +1295,12 @@ pub fn run() {
             crate::crash::install(app.handle());
             crate::update_worker::spawn(app.handle().clone());
             crate::loopback_api::autostart(app.handle());
-            crate::recovery::recover_on_startup(app.handle());
+            // A long spool is decoded in blocks but can still take time:
+            // restore it off the setup thread so the UI appears at once.
+            let recovery_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                crate::recovery::recover_on_startup(&recovery_handle);
+            });
             // A previous run killed mid-recording may have left the sink
             // muted; restore it before anything else (audit 0.1.112).
             crate::audio_mute::reconcile_on_startup();

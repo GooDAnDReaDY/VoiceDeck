@@ -60,11 +60,16 @@ pub fn ensure_loopback_token() -> Result<String, String> {
 }
 
 pub fn rotate_loopback_token() -> Result<String, String> {
+    let previous = loopback_token();
     let entry = entry_for(LOOPBACK_ACCOUNT)?;
     if let Err(e) = entry.delete_credential() {
         log::warn!("loopback token delete: {e}");
     }
-    ensure_loopback_token()
+    let next = ensure_loopback_token()?;
+    if previous.as_deref() == Some(next.as_str()) {
+        return Err("the loopback token could not be replaced".into());
+    }
+    Ok(next)
 }
 
 /// Pre-#135 single-key account; kept as a migration fallback.
