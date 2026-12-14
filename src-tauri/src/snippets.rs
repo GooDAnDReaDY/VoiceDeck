@@ -21,11 +21,34 @@ pub struct Variables<'a> {
 }
 
 fn expand(replacement: &str, vars: &Variables<'_>) -> String {
-    replacement
-        .replace("{{clipboard}}", vars.clipboard.unwrap_or(""))
-        .replace("{{date}}", vars.date)
-        .replace("{{first_name}}", vars.first_name)
-        .replace("{{email}}", vars.email)
+    // One pass over the template: values inserted for a variable are never
+    // scanned again, so clipboard text containing "{{email}}" stays literal.
+    let mut out = String::with_capacity(replacement.len());
+    let mut rest = replacement;
+    loop {
+        let Some(start) = rest.find("{{") else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let (value, used) = if tail.starts_with("{{clipboard}}") {
+            (vars.clipboard.unwrap_or(""), "{{clipboard}}".len())
+        } else if tail.starts_with("{{date}}") {
+            (vars.date, "{{date}}".len())
+        } else if tail.starts_with("{{first_name}}") {
+            (vars.first_name, "{{first_name}}".len())
+        } else if tail.starts_with("{{email}}") {
+            (vars.email, "{{email}}".len())
+        } else {
+            out.push_str("{{");
+            rest = &tail[2..];
+            continue;
+        };
+        out.push_str(value);
+        rest = &tail[used..];
+    }
+    out
 }
 
 /// Replace every whole-word, case-insensitive occurrence. Longer triggers go
@@ -79,7 +102,7 @@ fn find_case_insensitive(hay: &str, needle: &str) -> Option<(usize, usize)> {
     None
 }
 
-fn replace_phrase(hay: &str, needle: &str, with: &str) -> String {
+pub(crate) fn replace_phrase(hay: &str, needle: &str, with: &str) -> String {
     let mut out = String::new();
     let mut i = 0;
     while let Some((start, end)) = find_case_insensitive(&hay[i..], needle) {
@@ -174,6 +197,21 @@ mod variable_tests {
             replacement: "[{{clipboard}}]".into(),
         }];
         assert_eq!(apply("paste", &snippets), "[]");
+    }
+
+    #[test]
+    fn inserted_values_are_not_expanded_again() {
+        let snippets = vec![Snippet {
+            trigger: "card".into(),
+            replacement: "{{clipboard}}".into(),
+        }];
+        let vars = Variables {
+            clipboard: Some("{{email}}"),
+            date: "2026-12-14",
+            first_name: "Vadim",
+            email: "v@example.com",
+        };
+        assert_eq!(apply_with("card", &snippets, &vars), "{{email}}");
     }
 
     #[test]

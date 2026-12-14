@@ -1187,11 +1187,22 @@ pub fn restore_raw_transcript(
     if raw.trim().is_empty() {
         return Err("this entry has no raw transcript".into());
     }
-    if crate::paste::paste_transcript(&app, &raw, 0) {
-        Ok(())
-    } else {
-        Err("could not insert the raw transcript".into())
+    if let Err(e) = crate::paste::copy_to_clipboard(&raw) {
+        let msg = crate::overlay::localized_message(
+            &app,
+            "Не удалось скопировать исходный текст",
+            "Could not copy the raw transcript",
+        );
+        crate::overlay::set_state(&app, "error", None, Some(&msg));
+        return Err(format!("could not copy the raw transcript: {e}"));
     }
+    let msg = crate::overlay::localized_message(
+        &app,
+        "Исходный текст скопирован",
+        "Raw transcript copied",
+    );
+    crate::overlay::set_state(&app, "done", None, Some(&msg));
+    Ok(())
 }
 
 #[tauri::command]

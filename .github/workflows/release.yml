@@ -39,8 +39,8 @@ jobs:
         run: |
           set -euo pipefail
           tag="${INPUT_TAG:-$REF_NAME}"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-            echo "tag must look like v0.1.107" >&2
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || {
+            echo "tag must look like v0.1.107 or v0.1.108-beta.1" >&2
             exit 1
           }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -79,10 +79,14 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
+          extra=()
+          if [[ "$VERSION" == *-* ]]; then
+            extra+=(--prerelease)
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "release $TAG already exists"
           else
-            gh release create "$TAG" --draft --title "VoiceDeck $VERSION" --generate-notes
+            gh release create "$TAG" --draft "${extra[@]}" --title "VoiceDeck $VERSION" --generate-notes
           fi
 
   windows:

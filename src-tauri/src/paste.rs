@@ -19,6 +19,11 @@ static LAST_INSERT: std::sync::Mutex<Option<(isize, std::time::Instant)>> =
     std::sync::Mutex::new(None);
 
 pub(crate) fn note_insert(window: isize) {
+    // Window 0 means the target was unknown. Recording it would let Ctrl+Z
+    // undo whatever happens to be focused later.
+    if window == 0 {
+        return;
+    }
     if let Ok(mut guard) = LAST_INSERT.lock() {
         *guard = Some((window, std::time::Instant::now()));
     }
@@ -35,8 +40,11 @@ pub fn undo_last_dictation() -> Result<(), String> {
     if at.elapsed() > std::time::Duration::from_secs(120) {
         return Err("the last insertion is too old to undo".into());
     }
+    if window == 0 {
+        return Err("the insertion target is unknown".into());
+    }
     let foreground = foreground_window();
-    if window != 0 && foreground != window {
+    if foreground != window {
         return Err("focus is not in the window where the text was inserted".into());
     }
     send_undo()
@@ -339,41 +347,55 @@ mod imp {
     /// snapshot the text and non-text formats, send Ctrl+C, wait for the
     /// target to publish the selection, then restore the previous content.
     pub fn copy_selection() -> Result<String, String> {
-        let (previous_text, keep, sequence) = unsafe {
+        // Snapshot first: clipboard_get_text opens and closes the clipboard
+        // itself, so a later snapshot would see no formats and an image or
+        // file list would be lost on restore.
+        let (keep, sequence) = unsafe {
             if OpenClipboard(None).is_err() {
                 return Err("clipboard is busy".into());
             }
-            let text = clipboard_get_text();
             let keep = snapshot_open_formats();
             let sequence = GetClipboardSequenceNumber();
             let _ = CloseClipboard();
-            (text, keep, sequence)
+            (keep, sequence)
         };
+        let previous_text = clipboard_get_text();
         if !send_ctrl_c() {
             return Err("could not send Ctrl+C".into());
         }
         let mut found = None;
+        let mut copied_sequence = None;
         for _ in 0..40 {
             std::thread::sleep(Duration::from_millis(25));
             // A sequence-number change detects the copy even when the
             // selected text is identical to the previous clipboard.
-            let changed = unsafe { GetClipboardSequenceNumber() } != sequence;
-            if changed {
+            let current = unsafe { GetClipboardSequenceNumber() };
+            if current != sequence {
                 found = clipboard_get_text().filter(|text| !text.trim().is_empty());
+                copied_sequence = Some(current);
                 break;
             }
         }
-        unsafe {
-            if OpenClipboard(None).is_ok() {
-                let _ = EmptyClipboard();
-                if let Some(text) = previous_text.as_deref() {
-                    let mut utf16: Vec<u16> = text.encode_utf16().collect();
-                    utf16.push(0);
-                    let bytes: Vec<u8> = utf16.iter().flat_map(|u| u.to_le_bytes()).collect();
-                    let _ = clipboard_set_handle(CF_UNICODETEXT, &bytes);
+        // A foreign write during the wait must survive: restore only while
+        // the clipboard still holds what our own Ctrl+C produced.
+        let current = unsafe { GetClipboardSequenceNumber() };
+        let ours = match copied_sequence {
+            Some(sequence) => current == sequence,
+            None => current == sequence,
+        };
+        if ours {
+            unsafe {
+                if OpenClipboard(None).is_ok() {
+                    let _ = EmptyClipboard();
+                    if let Some(text) = previous_text.as_deref() {
+                        let mut utf16: Vec<u16> = text.encode_utf16().collect();
+                        utf16.push(0);
+                        let bytes: Vec<u8> = utf16.iter().flat_map(|u| u.to_le_bytes()).collect();
+                        let _ = clipboard_set_handle(CF_UNICODETEXT, &bytes);
+                    }
+                    clipboard_apply_formats(&keep);
+                    let _ = CloseClipboard();
                 }
-                clipboard_apply_formats(&keep);
-                let _ = CloseClipboard();
             }
         }
         found
@@ -1468,9 +1490,16 @@ mod linux_imp {
                 }
             }
         }
-        if let Some(prev) = previous.as_deref() {
-            if get_clipboard() == found {
-                let _ = set_clipboard(prev);
+        if get_clipboard() == found {
+            match previous.as_deref() {
+                Some(prev) => {
+                    let _ = set_clipboard(prev);
+                }
+                // Restore an empty clipboard too: leaving the selection on it
+                // leaks text into the next paste.
+                None => {
+                    let _ = set_clipboard("");
+                }
             }
         }
         found

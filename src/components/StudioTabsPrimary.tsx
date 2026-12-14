@@ -124,8 +124,9 @@ export function OverviewTab({
               type="button"
               className="vd-btn"
               onClick={() => {
-                invoke("dismiss_setup").catch(() => {});
+                const previous = setup;
                 setSetup({ ...setup, onboarded: true });
+                invoke("dismiss_setup").catch(() => setSetup(previous));
               }}
             >
               {t("setup.dismiss")}

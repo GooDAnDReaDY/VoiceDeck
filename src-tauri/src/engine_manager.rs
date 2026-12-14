@@ -348,6 +348,11 @@ fn request(
                         let _ = c.kill();
                         let _ = c.wait();
                     }
+                    if let Ok(mut pending) = g.pending.lock() {
+                        for (_, tx) in pending.drain() {
+                            let _ = tx.send(Err("engine worker recycled after a timeout".into()));
+                        }
+                    }
                 }
             }
             log::error!("request {id}: timed out after {timeout:?}; worker killed");
@@ -1765,6 +1770,13 @@ pub(crate) fn kill_worker(mgr: &EngineManager) {
             let _ = child.kill();
             let _ = child.wait();
         }
+        // Requests already waiting have no reply coming; failing them now
+        // beats sleeping until each individual timeout.
+        if let Ok(mut pending) = guard.pending.lock() {
+            for (_, tx) in pending.drain() {
+                let _ = tx.send(Err("engine worker recycled".into()));
+            }
+        }
     }
 }
 
@@ -1842,6 +1854,19 @@ fn spawn_unload_timer(app: tauri::AppHandle, arc: Arc<Mutex<EngineInner>>) {
             }
         };
         if should_unload {
+            let mgr = app.state::<EngineManager>();
+            let Ok(_exclusive) = mgr.take_worker_exclusive() else {
+                continue;
+            };
+            if crate::audio_manager::CAPTURE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+                || transcription_in_flight()
+            {
+                continue;
+            }
+            let loaded = arc.lock().map(|g| g.model_path.is_some()).unwrap_or(false);
+            if !loaded {
+                continue;
+            }
             let res = request(
                 &arc,
                 id,
@@ -2198,6 +2223,18 @@ fn apply_voice_commands(text: &str) -> String {
 /// Spoken punctuation: "привет запятая мир" -> "привет, мир". User rules
 /// from the punctuation folder are applied first; the built-in table stays
 /// as a fallback so the feature works before any file exists.
+/// Placeholders that survive `split_whitespace` and become real newlines in
+/// the token loop. Without them a spoken "new line" would collapse to a space.
+const LINE_BREAK: char = '\u{1e}';
+const PARAGRAPH_BREAK: char = '\u{1f}';
+
+fn protect_newlines(value: &str) -> String {
+    value
+        .replace("\r\n", "\n")
+        .replace("\n\n", &format!(" {PARAGRAPH_BREAK} "))
+        .replace('\n', &format!(" {LINE_BREAK} "))
+}
+
 fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]) -> String {
     let mut s = text.to_string();
     for (from, to) in [
@@ -2233,16 +2270,22 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
         ("question mark", "?"),
         ("exclamation mark", "!"),
     ] {
-        s = replace_ci(&s, from, to);
+        let replacement = protect_newlines(to);
+        s = crate::snippets::replace_phrase(&s, from, &replacement);
+        let mark = to.trim();
+        if mark.starts_with([',', '.', ';', ':', '!', '?', '…', '—']) {
+            s = s.replace(&format!(" {mark}"), mark);
+        }
     }
     for rule in rules {
         let from = rule.from.trim();
         if from.contains(' ') {
-            let to = rule.to.trim();
-            s = replace_ci(&s, from, to);
-            // A punctuation mark must not keep the space the phrase left.
-            if to.starts_with([',', '.', ';', ':', '!', '?', '…', '—']) {
-                s = s.replace(&format!(" {to}"), to);
+            // Whole words only: "три точки" must not rewrite "патри точки".
+            let replacement = protect_newlines(&rule.to);
+            s = crate::snippets::replace_phrase(&s, from, &replacement);
+            let mark = rule.to.trim();
+            if mark.starts_with([',', '.', ';', ':', '!', '?', '…', '—']) {
+                s = s.replace(&format!(" {mark}"), mark);
             }
         }
     }
@@ -2252,6 +2295,24 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
     let mut i = 0usize;
     while i < tokens.len() {
         let tok = tokens[i];
+        if tok.starts_with(LINE_BREAK) {
+            while out.ends_with(' ') {
+                out.pop();
+            }
+            out.push('\n');
+            pending_space = false;
+            i += 1;
+            continue;
+        }
+        if tok.starts_with(PARAGRAPH_BREAK) {
+            while out.ends_with(' ') {
+                out.pop();
+            }
+            out.push_str("\n\n");
+            pending_space = false;
+            i += 1;
+            continue;
+        }
         let core = tok
             .trim_matches(|c: char| !c.is_alphanumeric())
             .to_lowercase();
@@ -2272,10 +2333,8 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
         }
         let custom = rules
             .iter()
-            .find(|rule| {
-                !rule.from.trim().contains(' ') && rule.from.trim().eq_ignore_ascii_case(&core)
-            })
-            .map(|rule| rule.to.trim());
+            .find(|rule| !rule.from.trim().contains(' ') && rule.from.trim().to_lowercase() == core)
+            .map(|rule| rule.to.as_str());
         let punct = custom.or(match core.as_str() {
             "запятая" | "comma" => Some(","),
             "точка" | "period" => Some("."),
@@ -2287,8 +2346,19 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
             _ => None,
         });
         if let Some(p) = punct {
-            out.push_str(p);
-            pending_space = true;
+            if p.contains('\n') {
+                while out.ends_with(' ') {
+                    out.pop();
+                }
+                out.push_str(p.trim_end_matches('\n').trim_end());
+                for _ in 0..p.matches('\n').count() {
+                    out.push('\n');
+                }
+                pending_space = false;
+            } else {
+                out.push_str(p.trim());
+                pending_space = true;
+            }
             i += 1;
             continue;
         }
@@ -2383,6 +2453,7 @@ fn number_run(tokens: &[&str], start: usize) -> Option<(u32, usize)> {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn find_ci(hay: &str, needle: &str, from: usize) -> Option<(usize, usize)> {
     if needle.is_empty() {
         return None;
@@ -2410,6 +2481,7 @@ fn find_ci(hay: &str, needle: &str, from: usize) -> Option<(usize, usize)> {
     None
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn replace_ci(hay: &str, needle: &str, to: &str) -> String {
     let mut out = String::new();
     let mut cursor = 0;
@@ -2495,6 +2567,64 @@ mod replace_tests {
         assert_eq!(
             apply_voice_commands_with("ну три точки ладно", &multi),
             "ну… ладно"
+        );
+    }
+
+    #[test]
+    fn multi_word_rules_match_whole_words_only() {
+        let rules = [crate::punct_rules::PunctRule {
+            from: "три точки".into(),
+            to: "…".into(),
+        }];
+        assert_eq!(
+            apply_voice_commands_with("патри точки", &rules),
+            "патри точки"
+        );
+        assert_eq!(
+            apply_voice_commands_with("ну три точки ладно", &rules),
+            "ну… ладно"
+        );
+    }
+
+    #[test]
+    fn newline_commands_keep_their_line_break() {
+        assert_eq!(
+            apply_voice_commands("hello new line world"),
+            "hello
+world"
+        );
+        assert_eq!(
+            apply_voice_commands("hello new paragraph world"),
+            "hello
+
+world"
+        );
+    }
+
+    #[test]
+    fn custom_rule_can_insert_newlines() {
+        let rules = [crate::punct_rules::PunctRule {
+            from: "перенос".into(),
+            to: "
+"
+            .into(),
+        }];
+        assert_eq!(
+            apply_voice_commands_with("привет перенос мир", &rules),
+            "привет
+мир"
+        );
+    }
+
+    #[test]
+    fn uppercase_cyrillic_rules_match() {
+        let rules = [crate::punct_rules::PunctRule {
+            from: "Смайлик".into(),
+            to: "🙂".into(),
+        }];
+        assert_eq!(
+            apply_voice_commands_with("привет смайлик", &rules),
+            "привет🙂"
         );
     }
 
