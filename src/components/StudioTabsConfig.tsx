@@ -59,7 +59,9 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   }, []);
   useEffect(() => {
     if (!aiBlocked) return;
-    document.getElementById("ai-master")?.scrollIntoView({ block: "center" });
+    const target =
+      aiBlocked.reason === "cloud_consent" ? "ai-cloud-consent" : "ai-master";
+    document.getElementById(target)?.scrollIntoView({ block: "center" });
     const timer = setTimeout(() => setAiBlocked(null), 10_000);
     return () => clearTimeout(timer);
   }, [aiBlocked]);
@@ -840,12 +842,14 @@ export function RulesTab({ deck }: { deck: DeckState }) {
             <div className="flex items-center justify-between gap-2 text-[10.5px]" style={{ color: "var(--vd-muted)" }}>
               <span>
                 {aiMaster
-                  ? aiStatus?.llm
-                    ? t("general.ai_status_ready", {
-                        provider: aiStatus.provider,
-                        model: aiStatus.model || "…",
-                      })
-                    : t("general.ai_need_model")
+                  ? aiStatus?.cloud_remote && aiStatus.cloud_allowed === false
+                    ? t("general.ai_cloud_blocked")
+                    : aiStatus?.llm
+                      ? t("general.ai_status_ready", {
+                          provider: aiStatus.provider,
+                          model: aiStatus.model || "…",
+                        })
+                      : t("general.ai_need_model")
                   : t("general.ai_off_hint")}
               </span>
               {aiMaster && !aiStatus?.llm && (
@@ -882,6 +886,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
             </div>
             {aiStatus?.cloud_remote && (
               <div
+                id="ai-cloud-consent"
                 className="space-y-2 rounded-lg p-2.5"
                 style={{ border: "1px solid var(--vd-border-strong)" }}
               >

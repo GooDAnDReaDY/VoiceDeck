@@ -237,6 +237,7 @@
     "post_hook_timeout": "Timeout, ms",
     "post_hook_hint": "Runs after transcription. Receives JSON on stdin, prints replacement text; empty output keeps the transcript.",
     "postprocess": "AI processing",
+    "ai_cloud_blocked": "Allow cloud processing below to use this provider",
     "ai_status_ready": "Ready: {{provider}} · {{model}}",
     "ai_need_model": "Choose a model for AI processing",
     "ai_off_hint": "AI processing is off",

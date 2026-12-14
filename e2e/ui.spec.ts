@@ -171,6 +171,7 @@ test("AI processing card exposes the master switch and blocked onboarding", asyn
       model: "",
       cloud_remote: true,
       cloud_consent: "never",
+      cloud_allowed: false,
       missing: ["master"],
     },
   });

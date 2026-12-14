@@ -353,6 +353,7 @@ export interface AiStatus {
   model: string;
   cloud_remote: boolean;
   cloud_consent: string;
+  cloud_allowed: boolean;
   missing: string[];
 }
 

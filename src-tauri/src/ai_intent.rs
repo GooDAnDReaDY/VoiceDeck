@@ -66,6 +66,8 @@ pub struct Readiness {
     pub commands: bool,
     pub llm: bool,
     pub translation: bool,
+    /// A remote provider is configured but consent does not allow the call.
+    pub cloud_blocked: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -79,6 +81,7 @@ pub struct AiStatus {
     pub model: String,
     pub cloud_remote: bool,
     pub cloud_consent: String,
+    pub cloud_allowed: bool,
     pub missing: Vec<&'static str>,
 }
 
@@ -96,6 +99,9 @@ pub fn status(app: &tauri::AppHandle, settings: &Settings) -> AiStatus {
     }
     if ready.master && !ready.translation {
         missing.push("translation");
+    }
+    if ready.master && ready.cloud_blocked {
+        missing.push("cloud_consent");
     }
     AiStatus {
         master: ready.master,
@@ -117,6 +123,7 @@ pub fn status(app: &tauri::AppHandle, settings: &Settings) -> AiStatus {
             .cloud_consent
             .clone()
             .unwrap_or_else(|| "never".into()),
+        cloud_allowed: !ready.cloud_blocked,
         missing,
     }
 }
@@ -156,6 +163,8 @@ pub fn readiness(app: &tauri::AppHandle, settings: &Settings) -> Readiness {
         commands: settings.ai_commands_enabled(),
         llm,
         translation,
+        cloud_blocked: crate::postprocess::is_remote_endpoint(settings)
+            && !crate::llm::cloud_consent_allows_settings(settings),
     }
 }
 
@@ -208,6 +217,12 @@ pub fn blocked(plan: &Plan, ready: &Readiness) -> Option<Blocked> {
     }
     match plan.requirement() {
         Requirement::Master => None,
+        Requirement::Llm if ready.cloud_blocked => Some(Blocked {
+            reason: "cloud_consent",
+            tab: "rules",
+            focus: "ai-cloud-consent",
+            model_category: None,
+        }),
         Requirement::Llm if !ready.llm => Some(Blocked {
             reason: "llm",
             tab: "slm",
@@ -215,6 +230,12 @@ pub fn blocked(plan: &Plan, ready: &Readiness) -> Option<Blocked> {
             model_category: Some("polish"),
         }),
         Requirement::Llm => None,
+        Requirement::Translation if ready.cloud_blocked => Some(Blocked {
+            reason: "cloud_consent",
+            tab: "rules",
+            focus: "ai-cloud-consent",
+            model_category: None,
+        }),
         Requirement::Translation if !ready.translation => Some(Blocked {
             reason: "translation",
             tab: "slm",
@@ -557,6 +578,18 @@ hello"
         assert_eq!(
             super::blocked(&translate, &on).unwrap().reason,
             "translation"
+        );
+        let cloud = Readiness {
+            master: true,
+            commands: true,
+            llm: true,
+            translation: true,
+            cloud_blocked: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            super::blocked(&translate, &cloud).unwrap().reason,
+            "cloud_consent"
         );
     }
 

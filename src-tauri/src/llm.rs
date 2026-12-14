@@ -66,6 +66,11 @@ pub(crate) fn set_session_cloud_consent(allowed: bool) {
     SESSION_CLOUD_CONSENT.store(allowed, std::sync::atomic::Ordering::Relaxed);
 }
 
+pub(crate) fn cloud_consent_allows_settings(s: &Settings) -> bool {
+    let target = primary(s);
+    cloud_consent_allows(s, &target.url)
+}
+
 fn cloud_consent_allows(s: &Settings, url: &str) -> bool {
     if !crate::postprocess::is_remote_url(url) {
         return true;
