@@ -203,11 +203,25 @@ fn spawn_worker_locked(
                     Ok(String::new())
                 }
                 Some("unloaded") | Some("bye") => Ok(String::new()),
-                Some("result") => Ok(v
-                    .get("text")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or_default()
-                    .to_string()),
+                Some("result") => {
+                    let text = v
+                        .get("text")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    if let (Some(audio_ms), Some(infer_ms)) = (
+                        v.get("audio_ms").and_then(|x| x.as_u64()),
+                        v.get("infer_ms").and_then(|x| x.as_u64()),
+                    ) {
+                        let model = mgr_arc
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.model_path.clone())
+                            .unwrap_or_default();
+                        crate::asr_stats::record(audio_ms, infer_ms, &model);
+                    }
+                    Ok(text)
+                }
                 Some("stream") => Ok(format!(
                     "{}\u{1f}{}",
                     v.get("committed")
@@ -1408,6 +1422,14 @@ pub(crate) fn transcribe_samples(
                     Err(rec) => log::warn!("failed dictation: salvage record failed: {rec}"),
                 }
             }
+            crate::notices::publish(
+                app,
+                "asr.failed",
+                "error",
+                &e,
+                serde_json::json!({"source": settings.source.clone().unwrap_or_else(|| "mic".into())}),
+                15_000,
+            );
             let _ = app.emit("transcribe-error", e.clone());
             crate::overlay::set_state(app, "error", None, Some(&e));
             Err(e)

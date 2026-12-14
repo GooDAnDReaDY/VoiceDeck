@@ -269,6 +269,17 @@ export interface RecoveryItem {
   expires_at: number;
 }
 
+export interface Notice {
+  id: number;
+  code: string;
+  severity: string;
+  message: string;
+  context: Record<string, unknown> | null;
+  timestamp: number;
+  count: number;
+  ttl_ms: number;
+}
+
 export interface HistoryStats {
   entries: number;
   recordings_bytes: number;

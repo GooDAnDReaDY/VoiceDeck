@@ -237,6 +237,8 @@
     "ai_commands": "Voice AI commands",
     "ai_blocked": "AI was not applied: {{reason}}",
     "ai_enable": "Enable AI processing",
+    "notice_dismiss": "Dismiss",
+    "notice_clear": "Clear",
     "ai_cat_all": "All",
     "ai_cat_polish": "Polish",
     "ai_cat_translate": "Translation",
