@@ -370,6 +370,10 @@ fn mcp_text(id: Value, text: &str, is_error: bool) -> Value {
     })
 }
 
+fn mcp_file_tool_requires_control(name: &str) -> bool {
+    matches!(name, "voicedeck_transcribe_file" | "voicedeck_file_job")
+}
+
 fn mcp_tools() -> Value {
     let tool = |name: &str, description: &str| {
         json!({
@@ -446,6 +450,13 @@ fn mcp_handle(app: &tauri::AppHandle, body: &str, control: bool) -> Value {
             let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
             let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
             log::info!("loopback api: MCP tools/call {name}");
+            if mcp_file_tool_requires_control(name) && !control {
+                return mcp_text(
+                    id,
+                    "file transcription control is disabled in VoiceDeck settings",
+                    true,
+                );
+            }
             match name {
                 "voicedeck_status" => {
                     let (recording, streaming) = app
@@ -621,6 +632,14 @@ mod tests {
         assert!(!token_matches("abc", "abd"));
         assert!(!token_matches("", ""));
         assert!(!token_matches("abc", ""));
+    }
+
+    #[test]
+    fn mcp_file_tools_need_control() {
+        assert!(mcp_file_tool_requires_control("voicedeck_transcribe_file"));
+        assert!(mcp_file_tool_requires_control("voicedeck_file_job"));
+        assert!(!mcp_file_tool_requires_control("voicedeck_status"));
+        assert!(!mcp_file_tool_requires_control("voicedeck_start_dictation"));
     }
 
     #[test]

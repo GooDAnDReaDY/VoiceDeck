@@ -134,7 +134,9 @@ fn payload_from(s: &Settings) -> SyncPayload {
         ),
         trailing_space: s.trailing_space.unwrap_or(false),
         voice_commands: s.voice_commands.unwrap_or(true),
-        assistant_voice_commands: s.assistant_voice_commands.unwrap_or(true),
+        assistant_voice_commands: s
+            .ai_commands
+            .unwrap_or_else(|| s.assistant_voice_commands.unwrap_or(true)),
         auto_route: s.auto_route.unwrap_or(false),
         island_position: s.island_position.clone().unwrap_or_else(|| "bottom".into()),
         translate_to_english: s.translate_to_english.unwrap_or(false),
@@ -217,6 +219,7 @@ fn merge(s: &mut Settings, p: SyncPayload) {
     s.trailing_space = Some(p.trailing_space);
     s.voice_commands = Some(p.voice_commands);
     s.assistant_voice_commands = Some(p.assistant_voice_commands);
+    s.ai_commands = Some(p.assistant_voice_commands);
     s.auto_route = Some(p.auto_route);
     s.island_position = Some(p.island_position);
     s.translate_to_english = Some(p.translate_to_english);

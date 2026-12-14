@@ -387,6 +387,14 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     // cloud provider on: that is a deliberate Studio action, like the hook.
     "postprocess_enabled",
     "postprocess_provider",
+    // AI switches and cloud consent are executable/privacy decisions: a
+    // bundle must never enable cloud egress.
+    "ai_processing_enabled",
+    "ai_polish",
+    "ai_commands",
+    "assistant_voice_commands",
+    "cloud_consent",
+    "file_transcription_enabled",
     "postprocess_url",
     "postprocess_model",
     "llm_fallback_enabled",
@@ -569,6 +577,13 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
         }
     }
 
+    if let Some(scope) = next.cloud_consent.as_deref() {
+        if !matches!(scope, "never" | "session" | "always") {
+            next.cloud_consent = current.cloud_consent.clone();
+            refused += 1;
+        }
+    }
+
     if let Some(level) = next.log_level.take() {
         next.log_level = Some(crate::app_commands::normalize_log_level(&level).to_string());
     }
@@ -651,23 +666,11 @@ fn migrate_settings(settings: &mut Settings) -> bool {
         // v4: cloud escalation needs explicit consent. Users who already
         // configured a non-local provider keep working; everyone else starts
         // local-only.
-        let provider = settings
-            .postprocess_provider
-            .clone()
-            .unwrap_or_else(|| "custom".into());
-        let remote_preset = !matches!(
-            provider.as_str(),
-            "voicedeck-local" | "ollama" | "lmstudio" | "custom"
-        );
-        let custom_remote = provider == "custom"
-            && settings
-                .postprocess_url
-                .as_deref()
-                .map(|url| url.starts_with("https://") && crate::postprocess::is_remote_url(url))
-                .unwrap_or(false);
-        let existing_remote =
-            settings.postprocess_enabled.unwrap_or(false) && (remote_preset || custom_remote);
-        settings.cloud_consent = Some(if existing_remote { "always" } else { "never" }.into());
+        if settings.cloud_consent.is_none() {
+            let existing_remote = settings.postprocess_enabled.unwrap_or(false)
+                && crate::postprocess::is_remote_endpoint(settings);
+            settings.cloud_consent = Some(if existing_remote { "always" } else { "never" }.into());
+        }
         changed = true;
     }
     if version < 3 {
@@ -677,8 +680,7 @@ fn migrate_settings(settings: &mut Settings) -> bool {
             .assistant_voice_commands
             .filter(|enabled| *enabled)
             .is_some();
-        let master = settings.postprocess_enabled.unwrap_or(false)
-            || (settings.postprocess_enabled.is_none() && explicit_assistant);
+        let master = settings.postprocess_enabled.unwrap_or(false) || explicit_assistant;
         settings.ai_processing_enabled = Some(master);
         settings.ai_polish = Some(true);
         settings.ai_commands = Some(settings.assistant_voice_commands.unwrap_or(true));
@@ -875,6 +877,29 @@ mod bundle_tests {
             restart_reason: Vec::new(),
         };
         assert!(!result.needs_restart);
+    }
+
+    #[test]
+    fn a_bundle_cannot_enable_ai_or_grant_cloud_consent() {
+        let imported = serde_json::json!({
+            "theme": "light",
+            "ai_processing_enabled": true,
+            "ai_polish": true,
+            "ai_commands": true,
+            "cloud_consent": "always",
+            "file_transcription_enabled": true,
+        });
+        let imported = imported.as_object().expect("object").clone();
+        let blocked = blocked_bundle_keys(&imported);
+        for key in [
+            "ai_processing_enabled",
+            "ai_polish",
+            "ai_commands",
+            "cloud_consent",
+            "file_transcription_enabled",
+        ] {
+            assert!(blocked.iter().any(|item| item == key), "missing {key}");
+        }
     }
 
     #[test]
@@ -1093,6 +1118,32 @@ mod ai_migration_tests {
         };
         migrate_settings(&mut loopback);
         assert_eq!(loopback.cloud_consent.as_deref(), Some("never"));
+    }
+
+    #[test]
+    fn assistant_only_users_with_explicit_polish_off_keep_commands() {
+        let mut s = Settings {
+            schema_version: Some(2),
+            postprocess_enabled: Some(false),
+            assistant_voice_commands: Some(true),
+            ..Default::default()
+        };
+        assert!(migrate_settings(&mut s));
+        assert_eq!(s.ai_processing_enabled, Some(true));
+        assert_eq!(s.ai_commands, Some(true));
+    }
+
+    #[test]
+    fn cloud_consent_migration_uses_an_overridden_remote_url() {
+        let mut s = Settings {
+            schema_version: Some(3),
+            postprocess_enabled: Some(true),
+            postprocess_provider: Some("ollama".into()),
+            postprocess_url: Some("https://remote.example/v1/chat/completions".into()),
+            ..Default::default()
+        };
+        assert!(migrate_settings(&mut s));
+        assert_eq!(s.cloud_consent.as_deref(), Some("always"));
     }
 
     #[test]

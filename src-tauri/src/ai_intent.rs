@@ -85,6 +85,29 @@ pub struct AiStatus {
     pub missing: Vec<&'static str>,
 }
 
+fn model_label(settings: &Settings) -> String {
+    let provider = settings
+        .postprocess_provider
+        .clone()
+        .unwrap_or_else(|| "custom".into());
+    let local = provider == "voicedeck-local"
+        || crate::postprocess::provider_needs_local(settings)
+        || crate::local_llm::is_live_endpoint(settings);
+    if local {
+        settings
+            .local_llm_model
+            .clone()
+            .or_else(|| settings.postprocess_model.clone())
+            .unwrap_or_default()
+    } else {
+        settings
+            .postprocess_model
+            .clone()
+            .filter(|model| !model.trim().is_empty())
+            .unwrap_or_else(|| crate::postprocess::preset(&provider).model.to_string())
+    }
+}
+
 pub fn status(app: &tauri::AppHandle, settings: &Settings) -> AiStatus {
     let ready = readiness(app, settings);
     let mut missing = Vec::new();
@@ -113,11 +136,7 @@ pub fn status(app: &tauri::AppHandle, settings: &Settings) -> AiStatus {
             .postprocess_provider
             .clone()
             .unwrap_or_else(|| "custom".into()),
-        model: settings
-            .local_llm_model
-            .clone()
-            .or_else(|| settings.postprocess_model.clone())
-            .unwrap_or_default(),
+        model: model_label(settings),
         cloud_remote: crate::postprocess::is_remote_endpoint(settings),
         cloud_consent: settings
             .cloud_consent
@@ -148,7 +167,9 @@ pub fn readiness(app: &tauri::AppHandle, settings: &Settings) -> Readiness {
         .postprocess_provider
         .clone()
         .unwrap_or_else(|| "custom".into());
-    let local = provider == "voicedeck-local" || crate::postprocess::provider_needs_local(settings);
+    let local = provider == "voicedeck-local"
+        || crate::postprocess::provider_needs_local(settings)
+        || crate::local_llm::is_live_endpoint(settings);
     let llm = if local {
         crate::local_llm::ready_for(settings)
     } else {
@@ -262,18 +283,25 @@ fn leading_bilingual(text: &str, settings: &Settings) -> Option<Plan> {
     ]
     .iter()
     .any(|needle| lower.contains(needle));
-    let starts = [
-        "переведи",
-        "translate",
-        "дай мне",
-        "покажи",
-        "сделай",
-        "give me",
-        "show",
+    let starts_translate = lower.starts_with("переведи") || lower.starts_with("translate");
+    let starts_request = ["дай мне", "покажи", "сделай", "give me", "show"]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix));
+    let explicit_bilingual = [
+        "и покажи",
+        "покажи оригинал",
+        "both languages",
+        "двух язык",
+        "bilingual",
+        "и переведи",
+        "original and",
+        "оригинал и",
+        "расшифровк",
     ]
     .iter()
-    .any(|prefix| lower.starts_with(prefix));
-    if !translate || !two_languages || !starts {
+    .any(|needle| lower.contains(needle));
+    if !translate || !two_languages || !(starts_request || (starts_translate && explicit_bilingual))
+    {
         return None;
     }
     Some(Plan {
@@ -340,19 +368,60 @@ pub fn detect(text: &str, settings: &Settings) -> Option<Plan> {
     detect_trailing(text, settings)
 }
 
+fn strip_command_lead(mut text: &str) -> &str {
+    loop {
+        let next = text.trim_start_matches(|c: char| {
+            c.is_whitespace() || matches!(c, ',' | ':' | ';' | '—' | '–')
+        });
+        let mut stripped = false;
+        for prefix in [
+            "и ",
+            "а ",
+            "но ",
+            "and ",
+            "then ",
+            "please ",
+            "пожалуйста ",
+            "теперь ",
+            "now ",
+        ] {
+            if let Some(rest) = next.strip_prefix(prefix) {
+                text = rest;
+                stripped = true;
+                break;
+            }
+        }
+        if !stripped {
+            return next;
+        }
+    }
+}
+
+fn starts_command(text: &str, command: &str) -> bool {
+    text.strip_prefix(command)
+        .map(|rest| {
+            rest.chars()
+                .next()
+                .map(|c| !c.is_alphanumeric())
+                .unwrap_or(true)
+        })
+        .unwrap_or(false)
+}
+
 fn detect_trailing(text: &str, settings: &Settings) -> Option<Plan> {
     let trimmed = text.trim_end_matches(['.', '!', '?', ';', ' ', '\n', '\r']);
-    let lower_all = trimmed.to_lowercase();
     // Explicit marker for a free-form instruction: "… — ассистент: …".
     // Checked before split_tail because the marker contains its own colon.
-    if let Some((marker_pos, marker)) = ["ассистент:", "assistant:"]
+    if let Some((marker_pos, marker_end, _marker)) = ["ассистент:", "assistant:"]
         .iter()
-        .filter_map(|marker| lower_all.rfind(marker).map(|pos| (pos, *marker)))
-        .max_by_key(|(pos, _)| *pos)
+        .filter_map(|marker| {
+            crate::text_case::rfind_ci(trimmed, marker).map(|(start, end)| (start, end, *marker))
+        })
+        .max_by_key(|(start, _, _)| *start)
     {
         let prefix =
             trimmed[..marker_pos].trim_end_matches([' ', '.', ',', '—', '–', ':', '\n', '\r']);
-        let instruction = trimmed[marker_pos + marker.len()..].trim();
+        let instruction = trimmed[marker_end..].trim();
         if !prefix.is_empty() && !instruction.is_empty() {
             return Some(Plan {
                 kind: Kind::Custom,
@@ -374,6 +443,7 @@ fn detect_trailing(text: &str, settings: &Settings) -> Option<Plan> {
         return None;
     }
     let lower = suffix.to_lowercase();
+    let tail = strip_command_lead(&lower);
 
     let bilingual = [
         "оригинал",
@@ -384,13 +454,19 @@ fn detect_trailing(text: &str, settings: &Settings) -> Option<Plan> {
         "расшифровк",
     ]
     .iter()
-    .any(|needle| lower.contains(needle));
-    let translate = lower.contains("переведи") || lower.contains("translate");
+    .any(|needle| tail.contains(needle));
+    let starts_translate = starts_command(tail, "переведи") || starts_command(tail, "translate");
+    let starts_show = starts_command(tail, "покажи")
+        || starts_command(tail, "show")
+        || starts_command(tail, "дай")
+        || starts_command(tail, "give");
+    let translate = starts_translate
+        || (starts_show && (tail.contains("переведи") || tail.contains("translate")));
     if translate {
-        let target = trailing_target(&lower, settings);
+        let target = trailing_target(tail, settings);
         let (kind, trigger) = if bilingual {
             (Kind::Bilingual, "bilingual")
-        } else if lower.contains("последн") || lower.contains("last dictation") {
+        } else if tail.contains("последн") || tail.contains("last dictation") {
             (Kind::TranslateLast, "translate")
         } else {
             (Kind::Translate, "translate")
@@ -410,13 +486,24 @@ fn detect_trailing(text: &str, settings: &Settings) -> Option<Plan> {
         });
     }
 
-    let (kind, trigger) = if lower.contains("конспект") || lower.contains("summar") {
+    let (kind, trigger) = if starts_command(tail, "сделай конспект")
+        || starts_command(tail, "конспект")
+        || starts_command(tail, "summarize")
+    {
         (Kind::Summary, "summary")
-    } else if lower.contains("сократи") || lower.contains("shorten") {
+    } else if starts_command(tail, "сократи")
+        || starts_command(tail, "shorten")
+        || starts_command(tail, "make it shorter")
+    {
         (Kind::Shorten, "shorten")
-    } else if lower.contains("исправь") || lower.contains("fix") {
+    } else if starts_command(tail, "исправь") || starts_command(tail, "fix") {
         (Kind::Fix, "fix")
-    } else if lower.contains("письм") || lower.contains("letter") {
+    } else if starts_command(tail, "перепиши как письмо")
+        || starts_command(tail, "напиши письмом")
+        || starts_command(tail, "напиши письмо")
+        || starts_command(tail, "rewrite as a letter")
+        || starts_command(tail, "write as an email")
+    {
         (Kind::Letter, "letter")
     } else {
         return None;
@@ -433,11 +520,11 @@ fn detect_trailing(text: &str, settings: &Settings) -> Option<Plan> {
 }
 
 fn trailing_target(lower: &str, settings: &Settings) -> Option<String> {
-    let (offset, marker_len) = if let Some(pos) = lower.find(" на ") {
+    let (offset, marker_len) = if let Some(pos) = lower.rfind(" на ") {
         (pos, " на ".len())
-    } else if let Some(pos) = lower.find(" to ") {
+    } else if let Some(pos) = lower.rfind(" to ") {
         (pos, " to ".len())
-    } else if let Some(pos) = lower.find("на ") {
+    } else if let Some(pos) = lower.rfind("на ") {
         (pos, "на ".len())
     } else {
         return settings.translate_to.clone().or_else(|| Some("en".into()));
@@ -504,6 +591,32 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_sentences_after_a_clause_are_not_commands() {
+        assert!(detect("Я проверил файл. The suffix is wrong.", &cfg()).is_none());
+        assert!(detect("Вот числа. The summary is below.", &cfg()).is_none());
+        assert!(detect("Это черновик. It is a newsletter.", &cfg()).is_none());
+        let plan = detect("Это черновик. Переведи на немецкий", &cfg()).unwrap();
+        assert_eq!(plan.kind, Kind::Translate);
+    }
+
+    #[test]
+    fn leading_bilingual_keeps_inline_source_and_uses_the_last_target() {
+        let mut settings = cfg();
+        settings.translate_to = Some("de".into());
+        let plan = detect(
+            "дай мне расшифровку на русском и переведи на английский",
+            &settings,
+        )
+        .unwrap();
+        assert_eq!(plan.kind, Kind::Bilingual);
+        assert_eq!(plan.target.as_deref(), Some("en"));
+
+        let plan = detect("переведи на английский оригинал текста", &settings).unwrap();
+        assert_eq!(plan.kind, Kind::Translate);
+        assert_eq!(plan.source, "оригинал текста");
+    }
+
+    #[test]
     fn trailing_translation_needs_a_clause_boundary() {
         assert!(detect("я говорил и переведи на английский", &cfg()).is_none());
         let plan = detect("я говорил. Переведи на английский", &cfg()).unwrap();
@@ -558,6 +671,26 @@ hello"
         assert_eq!(plan.position, Position::Leading);
         assert!(plan.source.is_empty());
         assert_eq!(plan.target.as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn the_status_model_comes_from_the_configured_provider() {
+        let mut settings = cfg();
+        settings.postprocess_provider = Some("openai".into());
+        settings.postprocess_model = Some("gpt-4o-mini".into());
+        settings.local_llm_model = Some("local.gguf".into());
+        assert_eq!(super::model_label(&settings), "gpt-4o-mini");
+
+        settings.postprocess_provider = Some("voicedeck-local".into());
+        assert_eq!(super::model_label(&settings), "local.gguf");
+    }
+
+    #[test]
+    fn unicode_case_expansion_does_not_shift_the_assistant_marker() {
+        let plan = detect("İİİİ ассистент: сократи это", &cfg()).expect("custom intent");
+        assert_eq!(plan.kind, Kind::Custom);
+        assert_eq!(plan.source, "İİİİ");
+        assert_eq!(plan.instruction.as_deref(), Some("сократи это"));
     }
 
     #[test]

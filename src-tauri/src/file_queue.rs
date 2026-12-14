@@ -15,7 +15,6 @@ const MAX_JOBS: usize = 50;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileJob {
     pub id: u64,
-    pub path: String,
     pub original_filename: String,
     /// queued | running | done | failed | cancelled
     pub status: String,
@@ -106,17 +105,21 @@ fn set_progress(id: u64, pct: u8) -> bool {
     }
 }
 
-fn ensure_worker(app: &tauri::AppHandle) {
+fn ensure_worker(app: &tauri::AppHandle) -> bool {
     if WORKER.swap(true, Ordering::SeqCst) {
-        return;
+        return true;
     }
     let app = app.clone();
     let spawned = std::thread::Builder::new()
         .name("vd-file-queue".into())
         .spawn(move || worker_loop(app));
-    if let Err(error) = spawned {
-        WORKER.store(false, Ordering::SeqCst);
-        log::error!("file queue: could not start worker: {error}");
+    match spawned {
+        Ok(_) => true,
+        Err(error) => {
+            WORKER.store(false, Ordering::SeqCst);
+            log::error!("file queue: could not start worker: {error}");
+            false
+        }
     }
 }
 
@@ -167,13 +170,7 @@ fn worker_loop(app: tauri::AppHandle) {
                 outcome.history.map(|entry| entry.id),
                 outcome.duration_ms,
             ),
-            Ok(Err(error)) => {
-                if cancelled {
-                    ("cancel", None, None, 0)
-                } else {
-                    ("fail", Some(error), None, 0)
-                }
-            }
+            Ok(Err(error)) => ("fail", Some(error), None, 0),
             Err(_) => (
                 "fail",
                 Some("file transcription panicked".to_string()),
@@ -194,14 +191,28 @@ fn worker_loop(app: tauri::AppHandle) {
                     if action == "done" {
                         entry.job.progress = 100;
                     }
-                    entry.job.error = error;
+                    entry.job.error = error.clone();
                     entry.job.history_id = history_id;
                     entry.job.duration_ms = duration_ms;
-                    entry.job.cancel_requested = cancelled;
+                    if action == "done" {
+                        entry.job.cancel_requested = false;
+                    } else {
+                        entry.job.cancel_requested = cancelled;
+                    }
                     entry.job.clone()
                 })
         };
         if let Some(job) = updated {
+            if action == "fail" {
+                crate::notices::publish(
+                    &app,
+                    "file.failed",
+                    "error",
+                    job.error.as_deref().unwrap_or("file transcription failed"),
+                    serde_json::json!({"id": job.id, "file": job.original_filename}),
+                    15_000,
+                );
+            }
             emit_job(&app, &job);
             let _ = app.emit("history-updated", ());
         }
@@ -224,7 +235,6 @@ pub fn enqueue(app: &tauri::AppHandle, path: PathBuf) -> Result<FileJob, String>
         .unwrap_or_else(|| path.to_string_lossy().to_string());
     let job = FileJob {
         id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-        path: path.to_string_lossy().to_string(),
         original_filename,
         status: "queued".into(),
         progress: 0,
@@ -251,7 +261,23 @@ pub fn enqueue(app: &tauri::AppHandle, path: PathBuf) -> Result<FileJob, String>
         prune(&mut queue);
     }
     emit_job(app, &job);
-    ensure_worker(app);
+    if !ensure_worker(app) {
+        let failed = {
+            let mut queue = lock_queue();
+            queue
+                .iter_mut()
+                .find(|entry| entry.job.id == job.id)
+                .map(|entry| {
+                    entry.job.status = "failed".into();
+                    entry.job.error = Some("could not start file queue worker".into());
+                    entry.job.clone()
+                })
+        };
+        if let Some(failed) = failed {
+            emit_job(app, &failed);
+        }
+        return Err("could not start file queue worker".into());
+    }
     WAKE.notify_one();
     Ok(job)
 }
@@ -302,8 +328,9 @@ pub async fn enqueue_file_transcription(
 }
 
 #[tauri::command]
-pub fn get_file_jobs() -> Vec<FileJob> {
-    list()
+pub fn get_file_jobs(window: tauri::Window) -> Result<Vec<FileJob>, String> {
+    crate::require_desktop(&window)?;
+    Ok(list())
 }
 
 #[tauri::command]
@@ -349,7 +376,6 @@ mod tests {
     fn job_json_exposes_the_queue_contract() {
         let job = FileJob {
             id: 7,
-            path: "/tmp/meeting.m4a".into(),
             original_filename: "meeting.m4a".into(),
             status: "queued".into(),
             progress: 0,
@@ -365,6 +391,7 @@ mod tests {
         assert_eq!(value["status"], "queued");
         assert_eq!(value["progress"], 0);
         assert!(value.get("history_id").is_some());
+        assert!(value.get("path").is_none());
         let encoded = serde_json::to_string(&job).expect("encode");
         let decoded: FileJob = serde_json::from_str(&encoded).expect("decode");
         assert_eq!(decoded, job);

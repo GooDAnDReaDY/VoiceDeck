@@ -172,7 +172,8 @@ fn wait_for_live_idle(app: &tauri::AppHandle, cancel: Option<&AtomicBool>) -> bo
             .inner
             .lock()
             .map(|inner| inner.recording || inner.streaming)
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || crate::engine_manager::transcription_in_flight();
         if !live {
             return false;
         }
@@ -428,7 +429,7 @@ fn transcribe_stream(
         let _ = app.emit("file-transcribe-warning", decode_errors);
     }
     let status = if cancelled { "cancelled" } else { "done" };
-    let history = crate::history::record_from_wav_with(
+    let history = match crate::history::record_from_wav_with(
         app,
         &path,
         duration_ms,
@@ -438,7 +439,13 @@ fn transcribe_stream(
         &tags,
         original_filename,
         Some(status),
-    )?;
+    ) {
+        Ok(entry) => entry,
+        Err(error) => {
+            let _ = std::fs::remove_file(&path);
+            return Err(error);
+        }
+    };
     Ok(FileJobOutcome {
         history: Some(history),
         cancelled,
@@ -456,6 +463,10 @@ pub fn transcribe_job(
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<FileJobOutcome, String> {
     validate_audio_path(path)?;
+    // A file job owns the worker like a live dictation: a History model
+    // swap must fail (not race) while chunks are being sent.
+    let manager = app.state::<crate::engine_manager::EngineManager>();
+    let _worker = manager.hold_worker_shared();
     let mss = media_source(path)?;
     transcribe_stream(
         app,
@@ -494,6 +505,8 @@ pub async fn transcribe_file(
         .unwrap_or_else(|| p.to_string_lossy().to_string());
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let manager = handle.state::<crate::engine_manager::EngineManager>();
+        let _worker = manager.hold_worker_shared();
         let mss = media_source(&p)?;
         transcribe_stream(
             &handle,
@@ -537,6 +550,8 @@ pub async fn transcribe_file_bytes(
     }
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let manager = handle.state::<crate::engine_manager::EngineManager>();
+        let _worker = manager.hold_worker_shared();
         let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
         transcribe_stream(
             &handle,

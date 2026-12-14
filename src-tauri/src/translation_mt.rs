@@ -112,7 +112,8 @@ fn opus_pair() -> Option<(String, String)> {
 /// True when at least one local MT package is installed. Used by the AI
 /// readiness check before a translation command is attempted.
 pub(crate) fn has_model() -> bool {
-    model_ready(OPUS_DIR) || model_ready(M2M_DIR) || model_ready(NLLB_DIR)
+    worker_exe().map(|path| path.is_file()).unwrap_or(false)
+        && (model_ready(OPUS_DIR) || model_ready(M2M_DIR) || model_ready(NLLB_DIR))
 }
 
 fn model_ready(rel: &str) -> bool {

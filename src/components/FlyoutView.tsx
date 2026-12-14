@@ -11,7 +11,7 @@ import type { HistoryEntry } from "../types";
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
 export function FlyoutView({ deck }: { deck: DeckState }) {
-  const { t, phase, recording, transcribing, fileBusy, level, audio, saveAudio, postprocess, hotkey, output, saveOutput, writing, saveWriting, activeModel, history, error, pickAudioFile, transcript, availableUpdate, updateInstalling, updateError, installAvailableUpdate, refreshSettings } = deck;
+  const { t, phase, recording, transcribing, fileBusy, fileEnqueueing, level, audio, saveAudio, postprocess, hotkey, output, saveOutput, writing, saveWriting, activeModel, history, error, pickAudioFile, transcript, availableUpdate, updateInstalling, updateError, installAvailableUpdate, refreshSettings } = deck;
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [assistantBusy, setAssistantBusy] = useState<string | null>(null);
   const [assistantResults, setAssistantResults] = useState<string[]>([]);
@@ -201,7 +201,7 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
             />
           </div>
           <div className="vd-card px-3 py-2 flex items-center justify-between gap-2 text-xs">
-            <span className="truncate">{t("flyout.polish")}</span>
+            <span className="truncate">{t("general.ai_processing")}</span>
             <Switch
               checked={!!postprocess?.enabled}
               onToggle={() =>
@@ -209,7 +209,7 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
                   .then(refreshSettings)
                   .catch(() => {})
               }
-              label={t("flyout.polish")}
+              label={t("general.ai_processing")}
             />
           </div>
           <div className="vd-card px-3 py-2 flex items-center justify-between gap-2 text-xs">
@@ -440,7 +440,7 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
       >
         <button
           type="button"
-          disabled={fileBusy}
+          disabled={fileEnqueueing}
           onClick={() => void pickAudioFile()}
           className="vd-btn text-xs"
         >

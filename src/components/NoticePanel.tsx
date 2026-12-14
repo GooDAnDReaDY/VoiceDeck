@@ -4,6 +4,17 @@ import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import type { Notice } from "../types";
 
+function mergeNotices(snapshot: Notice[], current: Notice[]): Notice[] {
+  const byId = new Map(snapshot.map((notice) => [notice.id, notice]));
+  for (const notice of current) {
+    const old = byId.get(notice.id);
+    if (!old || notice.timestamp >= old.timestamp || notice.count > old.count) {
+      byId.set(notice.id, notice);
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.id - b.id).slice(-5);
+}
+
 /** Unified notices (#268): a small stack in the corner, deduplicated by the
  * backend and auto-hidden after each notice's TTL. */
 export function NoticePanel() {
@@ -11,22 +22,37 @@ export function NoticePanel() {
   const [items, setItems] = useState<Notice[]>([]);
 
   useEffect(() => {
-    invoke<Notice[]>("get_notices")
-      .then((list) => setItems(Array.isArray(list) ? list.slice(-5) : []))
-      .catch(() => {});
-    const listener = listen<Notice>("notice", (event) => {
-      const notice = event.payload;
-      if (!notice) return;
-      setItems((prev) => {
-        const index = prev.findIndex((item) => item.id === notice.id);
-        if (index >= 0) {
-          const next = [...prev];
-          next[index] = notice;
-          return next;
-        }
-        return [...prev.slice(-4), notice];
+    let disposed = false;
+    const unsubs: (() => void)[] = [];
+    void (async () => {
+      // Register first so a notice published during the snapshot fetch is
+      // merged, not overwritten by an older list.
+      const unNotice = await listen<Notice>("notice", (event) => {
+        if (!event.payload) return;
+        setItems((prev) => mergeNotices([event.payload], prev));
       });
-    });
+      if (disposed) {
+        unNotice();
+        return;
+      }
+      unsubs.push(unNotice);
+      const unChanged = await listen<Notice[]>("notices-changed", (event) => {
+        if (Array.isArray(event.payload)) setItems(event.payload.slice(-5));
+      });
+      if (disposed) {
+        unChanged();
+        return;
+      }
+      unsubs.push(unChanged);
+      try {
+        const list = await invoke<Notice[]>("get_notices");
+        if (!disposed && Array.isArray(list)) {
+          setItems((prev) => mergeNotices(list, prev));
+        }
+      } catch {
+        // The backend may not be ready yet; the listener still updates us.
+      }
+    })();
     const timer = window.setInterval(() => {
       const now = Date.now();
       setItems((prev) =>
@@ -34,7 +60,8 @@ export function NoticePanel() {
       );
     }, 1000);
     return () => {
-      void listener.then((unlisten) => unlisten());
+      disposed = true;
+      for (const unlisten of unsubs) unlisten();
       window.clearInterval(timer);
     };
   }, []);

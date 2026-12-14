@@ -319,7 +319,13 @@ pub fn record_with_duration(
         raw_text: None,
         assistant_action: None,
     };
-    let path = index_path(app)?;
+    let path = match index_path(app) {
+        Ok(path) => path,
+        Err(error) => {
+            let _ = std::fs::remove_file(&final_path);
+            return Err(error);
+        }
+    };
     let mut entries = read_entries(&path);
     entries.push(entry.clone());
     let s = crate::settings::load(app);
@@ -378,7 +384,10 @@ pub fn record_from_wav_with(
     let (id, created_at) = new_id();
     let file = format!("vd-{id}.wav");
     let final_path = dir.join("recordings").join(&file);
-    std::fs::rename(wav_path, &final_path).map_err(|e| e.to_string())?;
+    if let Err(error) = std::fs::rename(wav_path, &final_path) {
+        let _ = std::fs::remove_file(wav_path);
+        return Err(error.to_string());
+    }
     let entry = HistoryEntry {
         id: id.clone(),
         created_at,
@@ -432,10 +441,14 @@ pub struct RecoveryItem {
 }
 
 #[tauri::command]
-pub async fn get_recovery_buffer(app: tauri::AppHandle) -> Vec<RecoveryItem> {
+pub async fn get_recovery_buffer(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+) -> Result<Vec<RecoveryItem>, String> {
+    crate::require_studio(&window)?;
     tauri::async_runtime::spawn_blocking(move || recovery_buffer_impl(app))
         .await
-        .unwrap_or_default()
+        .map_err(|error| error.to_string())
 }
 
 fn recovery_buffer_impl(app: tauri::AppHandle) -> Vec<RecoveryItem> {
@@ -461,6 +474,12 @@ pub(crate) fn build_recovery(
     let mut items = Vec::new();
     let mut successes = 0usize;
     for entry in entries.iter().rev() {
+        // File jobs have their own queue and status; keeping cancelled file
+        // records here would label a partial transcript as a successful
+        // dictation. History still offers re-transcription for them.
+        if entry.source == "file" {
+            continue;
+        }
         let Ok(created) = entry.created_at.parse::<u64>() else {
             continue;
         };
@@ -791,6 +810,14 @@ fn apply_retranscription(entry: &mut HistoryEntry, text: String) {
     if entry.text != text {
         entry.translation = None;
         entry.original_text = None;
+    }
+    // A successful retry is no longer failed or a pending salvage: it
+    // becomes a normal recent transcript in the recovery buffer.
+    entry
+        .tags
+        .retain(|tag| tag != "failed" && tag != "recovered");
+    if entry.status.is_some() {
+        entry.status = Some("done".to_string());
     }
     entry.text = text;
 }
@@ -1331,6 +1358,22 @@ mod tests {
     }
 
     #[test]
+    fn successful_retry_clears_failed_state_and_cancelled_status() {
+        let mut failed = entry("retry", 1, true, "old.wav");
+        failed.tags = vec!["failed".into()];
+        super::apply_retranscription(&mut failed, "new text".into());
+        assert_eq!(failed.text, "new text");
+        assert!(!failed.tags.iter().any(|tag| tag == "failed"));
+        assert!(!failed.tags.iter().any(|tag| tag == "recovered"));
+
+        let mut cancelled_file = entry("file-retry", 2, false, "file.wav");
+        cancelled_file.source = "file".into();
+        cancelled_file.status = Some("cancelled".into());
+        super::apply_retranscription(&mut cancelled_file, "full text".into());
+        assert_eq!(cancelled_file.status.as_deref(), Some("done"));
+    }
+
+    #[test]
     fn file_metadata_round_trips_and_legacy_rows_stay_readable() {
         let value = serde_json::json!({
             "id": "x",
@@ -1408,11 +1451,16 @@ mod recovery_buffer_tests {
         for i in 0..15 {
             entries.push(entry(&format!("ok{i}"), now - 10 - i, &[], "text"));
         }
+        let mut file = entry("file", now - 5, &[], "partial file text");
+        file.source = "file".into();
+        file.status = Some("cancelled".into());
+        entries.push(file);
         let items = build_recovery(&entries, now, &|_| true);
         assert!(items.iter().all(|item| item.id != "old"));
         assert!(items.iter().any(|item| item.id == "failed"));
         assert!(items.iter().any(|item| item.id == "recovered"));
         assert_eq!(items.iter().filter(|item| item.status == "ok").count(), 10);
+        assert!(items.iter().all(|item| item.id != "file"));
         let recovered = items.iter().find(|item| item.id == "recovered").unwrap();
         assert_eq!(recovered.expires_at, now - 30 + RECOVERY_TTL_SECS);
     }

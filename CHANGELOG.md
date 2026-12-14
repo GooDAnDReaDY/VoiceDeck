@@ -40,6 +40,12 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Cached CI builds stay on a portable x86 baseline and no longer SIGILL on a
   different runner CPU.
 - AI status reports a blocked cloud consent instead of claiming readiness.
+- Hardening after the 0.2.6 audit: AI and consent fields are blocked in
+  imported settings bundles, legacy AI toggles stay in sync with the master
+  switch, trailing commands require a real command phrase, Unicode-safe intent
+  and calculator parsing no longer depend on lowercase byte offsets, file jobs
+  hold the worker gate, MCP file tools respect read-only mode, cloud fallback
+  decisions are audited, and recovery retry/notice state stays consistent.
 
 **Русский**
 
@@ -75,6 +81,13 @@ maintained in English and Russian; the public history starts at 0.2.0.
   с SIGILL на другом процессоре runner'а.
 - Статус ИИ сообщает о заблокированном облачном согласии вместо ложной
   готовности.
+- Усиление после аудита 0.2.6: поля ИИ и согласия блокируются при импорте
+  настроек, старые переключатели ИИ синхронизированы с мастер-переключателем,
+  команды в хвосте требуют явной командной фразы, разбор интентов и
+  калькулятора безопасен для Unicode-регистра, файловые задачи удерживают
+  worker-gate, MCP-инструменты файлов уважают режим только-чтение, решения о
+  cloud-fallback пишутся в аудит, а состояния повтора и уведомлений
+  согласованы.
 
 ## 0.2.5 — 2026-12-14
 

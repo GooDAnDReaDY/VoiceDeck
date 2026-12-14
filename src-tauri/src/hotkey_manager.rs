@@ -900,7 +900,7 @@ fn begin(
             }
             // Warm the built-in cleanup model while the user speaks so
             // post-processing does not wait for the server on release.
-            if settings.postprocess_enabled.unwrap_or(false)
+            if settings.ai_polish_enabled()
                 && settings.postprocess_provider.as_deref() == Some("voicedeck-local")
             {
                 crate::local_llm::warm_start(app);
