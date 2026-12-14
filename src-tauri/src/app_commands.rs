@@ -1119,6 +1119,29 @@ pub fn get_diagnostics(
 }
 
 #[tauri::command]
+pub fn get_hf_endpoint(app: tauri::AppHandle) -> String {
+    crate::settings::load(&app).hf_endpoint.unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn set_hf_endpoint(app: tauri::AppHandle, url: String) -> Result<String, String> {
+    let normalized = if url.trim().is_empty() {
+        String::new()
+    } else {
+        crate::settings::valid_hf_endpoint(&url)
+            .ok_or("mirror must be an https URL without credentials or query")?
+    };
+    crate::settings::update(&app, |s| {
+        s.hf_endpoint = if normalized.is_empty() {
+            None
+        } else {
+            Some(normalized.clone())
+        };
+    })?;
+    Ok(normalized)
+}
+
+#[tauri::command]
 pub fn open_logs() {
     let dir = crate::logs_dir();
     let _ = std::fs::create_dir_all(&dir);

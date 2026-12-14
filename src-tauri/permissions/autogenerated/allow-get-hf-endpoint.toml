@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-hf-endpoint"
+description = "Enables the get_hf_endpoint command without any pre-configured scope."
+commands.allow = ["get_hf_endpoint"]
+
+[[permission]]
+identifier = "deny-get-hf-endpoint"
+description = "Denies the get_hf_endpoint command without any pre-configured scope."
+commands.deny = ["get_hf_endpoint"]

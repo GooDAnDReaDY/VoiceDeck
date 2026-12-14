@@ -473,6 +473,12 @@
     "copy": "Copy report",
     "close": "Close"
   },
+  "hf": {
+    "title": "Hugging Face mirror",
+    "hint": "Model downloads from huggingface.co go through this mirror. Leave empty to use huggingface.co directly. https only.",
+    "saved": "Mirror saved",
+    "cleared": "Using huggingface.co"
+  },
   "about": {
     "title": "System & Diagnostics",
     "app_section": "Application",
