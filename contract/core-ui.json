@@ -134,6 +134,7 @@
     "use_model"
   ],
   "events": [
+    "asr-silent",
     "capture-error",
     "capture-state",
     "check-updates",
