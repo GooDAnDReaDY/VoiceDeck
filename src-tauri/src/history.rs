@@ -1385,6 +1385,8 @@ mod recovery_buffer_tests {
             created_at: created.to_string(),
             duration_ms: 1_000,
             source: "mic".into(),
+            original_filename: None,
+            status: None,
             model: "test".into(),
             text: text.into(),
             translation: None,
