@@ -80,6 +80,7 @@ const APP_COMMANDS: &[&str] = &[
     "set_mcp",
     "history_chat_ask",
     "get_setup_status",
+    "set_cloud_consent",
     "get_ai_status",
     "set_ai_prefs",
     "dismiss_setup",

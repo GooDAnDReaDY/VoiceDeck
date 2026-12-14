@@ -64,6 +64,17 @@ export function RulesTab({ deck }: { deck: DeckState }) {
     return () => clearTimeout(timer);
   }, [aiBlocked]);
   const aiMaster = aiStatus?.master ?? !!postprocess?.enabled;
+  const cloudScope =
+    aiStatus?.cloud_consent === "always"
+      ? "always"
+      : aiStatus?.cloud_consent === "session"
+        ? "session"
+        : "never";
+  const saveCloud = (scope: "never" | "session" | "always") => {
+    invoke("set_cloud_consent", { scope })
+      .then(refreshAi)
+      .catch(() => {});
+  };
   const saveAi = (patch: { enabled?: boolean; polish?: boolean; commands?: boolean }) => {
     invoke("set_ai_prefs", {
       enabled: patch.enabled ?? aiMaster,
@@ -869,6 +880,36 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 ))}
               </select>
             </div>
+            {aiStatus?.cloud_remote && (
+              <div
+                className="space-y-2 rounded-lg p-2.5"
+                style={{ border: "1px solid var(--vd-border-strong)" }}
+              >
+                <div className="font-semibold">
+                  {t("general.cloud_consent_title", { provider: aiStatus.provider })}
+                </div>
+                <div style={{ color: "var(--vd-muted)" }}>
+                  {t("general.cloud_consent_hint")}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(["session", "always", "never"] as const).map((scope) => (
+                    <button
+                      key={scope}
+                      type="button"
+                      className={cloudScope === scope ? "vd-btn-cta text-[10px]" : "vd-btn text-[10px]"}
+                      onClick={() => saveCloud(scope)}
+                    >
+                      {t(`general.cloud_scope_${scope}`)}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ color: "var(--vd-muted)" }}>
+                  {t("general.cloud_consent_current", {
+                    scope: t(`general.cloud_scope_${cloudScope}`),
+                  })}
+                </div>
+              </div>
+            )}
             <div className="text-[10.5px]" style={{ color: "var(--vd-muted)" }}>
               {t("general.workflow_hint")}
             </div>

@@ -1170,6 +1170,7 @@ pub fn run() {
             history_chat::history_chat_ask,
             ai_intent::get_ai_status,
             app_commands::set_ai_prefs,
+            app_commands::set_cloud_consent,
             setup::get_setup_status,
             setup::dismiss_setup,
             app_commands::get_hf_endpoint,

@@ -98,6 +98,7 @@
     "set_app_behavior",
     "set_app_modes",
     "set_audio_prefs",
+    "set_cloud_consent",
     "set_compute_backend",
     "set_compute_device",
     "set_hf_endpoint",

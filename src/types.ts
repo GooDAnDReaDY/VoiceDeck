@@ -314,6 +314,8 @@ export interface AiStatus {
   translation: boolean;
   provider: string;
   model: string;
+  cloud_remote: boolean;
+  cloud_consent: string;
   missing: string[];
 }
 

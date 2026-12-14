@@ -77,6 +77,8 @@ pub struct AiStatus {
     pub translation: bool,
     pub provider: String,
     pub model: String,
+    pub cloud_remote: bool,
+    pub cloud_consent: String,
     pub missing: Vec<&'static str>,
 }
 
@@ -110,6 +112,11 @@ pub fn status(app: &tauri::AppHandle, settings: &Settings) -> AiStatus {
             .clone()
             .or_else(|| settings.postprocess_model.clone())
             .unwrap_or_default(),
+        cloud_remote: crate::postprocess::is_remote_endpoint(settings),
+        cloud_consent: settings
+            .cloud_consent
+            .clone()
+            .unwrap_or_else(|| "never".into()),
         missing,
     }
 }
