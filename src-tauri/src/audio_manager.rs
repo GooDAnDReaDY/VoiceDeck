@@ -375,6 +375,7 @@ pub(crate) fn start_capture(
     app: &AppHandle,
     manager: &AudioManager,
     config: CaptureConfig,
+    private: bool,
 ) -> Result<String, String> {
     let config = validate_capture_config(config)?;
     // Settings and device enumeration must not run under the audio lock: a
@@ -539,7 +540,7 @@ pub(crate) fn start_capture(
     };
 
     if let Some((session, source)) = begin_session {
-        crate::recovery::begin(session, source);
+        crate::recovery::begin(session, source, private);
     }
 
     // The audio lock is released here: the device-open wait below must not
@@ -1375,7 +1376,10 @@ pub async fn capture_start(app: AppHandle, config: CaptureConfig) -> Result<Stri
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let manager = app2.state::<AudioManager>();
-        start_capture(&app2, &manager, config)
+        let target_window = crate::paste::foreground_window();
+        let target_exe = crate::app_modes::target_exe(target_window);
+        let private = crate::app_modes::is_private_app(&crate::settings::load(&app2), &target_exe);
+        start_capture(&app2, &manager, config, private)
     })
     .await
     .map_err(|e| format!("join: {e}"))?

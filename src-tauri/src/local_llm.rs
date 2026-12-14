@@ -1277,39 +1277,43 @@ pub fn status(app: &tauri::AppHandle) -> LocalLlmStatus {
     let mgr = app.state::<LocalLlmManager>();
     let root = root().ok();
     let runtime_installed = root.as_deref().and_then(server_path).is_some();
-    // A crashed llama-server used to keep the "running" badge forever.
-    // Reap dead children on every status read (audit).
-    let mut reap = false;
-    let running = {
-        let mut dead_child = false;
-        let running = {
-            let mut guard = mgr.child.lock().ok();
-            match guard.as_mut().and_then(|c| c.as_mut()) {
-                Some(llm_child) => match llm_child.child.try_wait() {
-                    Ok(Some(_)) => {
-                        dead_child = true;
-                        false
-                    }
-                    _ => true,
-                },
-                None => false,
-            }
-        };
-        if dead_child {
-            if let Ok(mut c) = mgr.child.lock() {
-                c.take();
-                reap = true;
-            }
+    // A crashed llama-server used to keep the "running" badge forever. The
+    // reap is bound to the attempt that was actually inspected: a new launch
+    // may take the slot between the check and the removal.
+    let dead_attempt = {
+        let mut guard = mgr.child.lock().ok();
+        match guard.as_mut().and_then(|c| c.as_mut()) {
+            Some(llm_child) => match llm_child.child.try_wait() {
+                Ok(Some(_)) => Some(llm_child.attempt),
+                _ => None,
+            },
+            None => None,
         }
-        running
     };
-    if reap {
-        if let Ok(mut e) = mgr.endpoint.lock() {
-            e.clear();
+    if let Some(dead) = dead_attempt {
+        if let Ok(_op) = LOCAL_LLM_OP.lock() {
+            let (take_dead, clear_owner) = {
+                let mut slot = mgr.child.lock().ok();
+                let slot_attempt = slot
+                    .as_ref()
+                    .and_then(|s| s.as_ref().map(|child| child.attempt));
+                let decision =
+                    reap_decision(slot_attempt, mgr.attempt.load(Ordering::SeqCst), dead);
+                if decision.0 {
+                    if let Some(slot) = slot.as_mut() {
+                        slot.take();
+                    }
+                }
+                decision
+            };
+            if clear_owner {
+                clear_state(app);
+            } else if take_dead {
+                let _ = app.emit("local-llm-refresh", ());
+            }
         }
-        set_live_server(None);
-        let _ = app.emit("local-llm-refresh", ());
     }
+    let running = mgr.child.lock().map(|g| g.is_some()).unwrap_or(false);
     let endpoint = mgr
         .endpoint
         .lock()
@@ -1544,6 +1548,13 @@ fn may_replace_child(slot_attempt: Option<u64>, attempt: u64) -> bool {
 
 fn start_may_publish(slot_attempt: Option<u64>, attempt_counter: u64, attempt: u64) -> bool {
     slot_attempt == Some(attempt) && attempt_counter == attempt
+}
+
+/// What a status reap may touch: `(take the child, clear endpoint/state)`.
+/// Both are tied to the attempt whose process was inspected, so a newer
+/// launch that took the slot in between keeps its process and address.
+fn reap_decision(slot_attempt: Option<u64>, attempt_counter: u64, dead: u64) -> (bool, bool) {
+    (slot_attempt == Some(dead), attempt_counter == dead)
 }
 
 fn server_model_id(port: u16, api_key: &str) -> Option<String> {
@@ -1850,6 +1861,24 @@ pub async fn start_local_llm(
     tauri::async_runtime::spawn_blocking(move || start_blocking(&app, &id))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod status_reap_tests {
+    use super::reap_decision;
+
+    #[test]
+    fn a_stale_status_reap_never_takes_a_new_owner() {
+        // The inspected child is still the slot owner: remove and clear.
+        assert_eq!(reap_decision(Some(1), 1, 1), (true, true));
+        // A new start took the slot and the attempt counter: keep both.
+        assert_eq!(reap_decision(Some(2), 2, 1), (false, false));
+        // The slot still holds the dead child, but a newer start owns the
+        // counter: remove the dead child, keep the endpoint/state.
+        assert_eq!(reap_decision(Some(1), 2, 1), (true, false));
+        // Stop already removed the slot: only a stale endpoint may be cleared.
+        assert_eq!(reap_decision(None, 1, 1), (false, true));
+    }
 }
 
 #[cfg(test)]
