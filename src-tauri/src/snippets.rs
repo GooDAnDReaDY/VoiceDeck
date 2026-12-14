@@ -10,9 +10,33 @@ pub struct Snippet {
     pub replacement: String,
 }
 
+/// Values substituted into `{{clipboard}}`, `{{date}}`, `{{first_name}}`
+/// and `{{email}}` in a replacement (#321). Unset values expand to empty.
+#[derive(Default, Clone, Copy)]
+pub struct Variables<'a> {
+    pub clipboard: Option<&'a str>,
+    pub date: &'a str,
+    pub first_name: &'a str,
+    pub email: &'a str,
+}
+
+fn expand(replacement: &str, vars: &Variables<'_>) -> String {
+    replacement
+        .replace("{{clipboard}}", vars.clipboard.unwrap_or(""))
+        .replace("{{date}}", vars.date)
+        .replace("{{first_name}}", vars.first_name)
+        .replace("{{email}}", vars.email)
+}
+
 /// Replace every whole-word, case-insensitive occurrence. Longer triggers go
-/// first so overlapping phrases resolve deterministically.
+/// first so overlapping phrases resolve deterministically. This wrapper is
+/// for tests and tools that do not need the variables.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn apply(text: &str, snippets: &[Snippet]) -> String {
+    apply_with(text, snippets, &Variables::default())
+}
+
+pub fn apply_with(text: &str, snippets: &[Snippet], vars: &Variables<'_>) -> String {
     let mut list: Vec<&Snippet> = snippets
         .iter()
         .filter(|s| !s.trigger.trim().is_empty() && !s.replacement.is_empty())
@@ -20,7 +44,8 @@ pub fn apply(text: &str, snippets: &[Snippet]) -> String {
     list.sort_by_key(|s| std::cmp::Reverse(s.trigger.chars().count()));
     let mut out = text.to_string();
     for s in list {
-        out = replace_phrase(&out, s.trigger.trim(), &s.replacement);
+        let replacement = expand(&s.replacement, vars);
+        out = replace_phrase(&out, s.trigger.trim(), &replacement);
     }
     out
 }
@@ -117,5 +142,46 @@ mod tests {
         // U+0130 lowercases to two code points; byte indices must stay valid.
         let out = apply("İstanbul i", &snippets);
         assert!(out.ends_with("we"));
+    }
+}
+
+#[cfg(test)]
+mod variable_tests {
+    use super::*;
+
+    #[test]
+    fn snippet_variables_expand() {
+        let snippets = vec![Snippet {
+            trigger: "my card".into(),
+            replacement: "{{first_name}} {{date}} {{email}}".into(),
+        }];
+        let vars = Variables {
+            clipboard: Some("clip"),
+            date: "2026-12-14",
+            first_name: "Vadim",
+            email: "v@example.com",
+        };
+        assert_eq!(
+            apply_with("my card", &snippets, &vars),
+            "Vadim 2026-12-14 v@example.com"
+        );
+    }
+
+    #[test]
+    fn clipboard_variable_is_optional() {
+        let snippets = vec![Snippet {
+            trigger: "paste".into(),
+            replacement: "[{{clipboard}}]".into(),
+        }];
+        assert_eq!(apply("paste", &snippets), "[]");
+    }
+
+    #[test]
+    fn unknown_tokens_stay() {
+        let snippets = vec![Snippet {
+            trigger: "x".into(),
+            replacement: "{{unknown}}".into(),
+        }];
+        assert_eq!(apply("x", &snippets), "{{unknown}}");
     }
 }

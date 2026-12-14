@@ -372,6 +372,8 @@ export function useVoiceDeck(onFileTranscribed?: (entry: HistoryEntry) => void) 
       const prev = writing;
       const base: WritingPrefs = writing ?? {
         custom_words: [],
+        profile_first_name: "",
+        profile_email: "",
         remove_fillers: true,
         stop_word: "",
         custom_filler_words: [],

@@ -1,0 +1,2 @@
+{"audio": "jfk.wav", "reference": "And so my fellow Americans ask not what your country can do for you ask what you can do for your country", "hypothesis": "and so my fellow americans ask not what your country can do for you ask what you can do for your country", "duration_ms": 11000, "compute_ms": 4200}
+{"audio": "ru-short.wav", "reference": "Проверка связи один два три", "hypothesis": "проверка связи один два", "duration_ms": 3200, "compute_ms": 900}

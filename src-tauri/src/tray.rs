@@ -253,6 +253,8 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         ("fr", "Français"),
         ("zh", "中文"),
         ("ja", "日本語"),
+        ("ar", "العربية"),
+        ("he", "עברית"),
     ] {
         checks.push(CheckMenuItem::with_id(
             app,

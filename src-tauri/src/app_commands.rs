@@ -677,6 +677,8 @@ fn clean_filler_words(items: Vec<String>) -> Vec<String> {
 #[derive(Serialize, Clone)]
 pub struct WritingPrefs {
     pub custom_words: Vec<String>,
+    pub profile_first_name: String,
+    pub profile_email: String,
     pub remove_fillers: bool,
     pub stop_word: String,
     pub custom_filler_words: Vec<String>,
@@ -698,6 +700,8 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
     let s = crate::settings::load(&app);
     WritingPrefs {
         custom_words: s.custom_words.unwrap_or_default(),
+        profile_first_name: s.profile_first_name.unwrap_or_default(),
+        profile_email: s.profile_email.unwrap_or_default(),
         remove_fillers: s.remove_fillers.unwrap_or(false),
         stop_word: s.stop_word.clone().unwrap_or_default(),
         custom_filler_words: s.custom_filler_words.unwrap_or_default(),
@@ -839,6 +843,8 @@ pub fn set_writing_prefs(
     app: tauri::AppHandle,
     window: tauri::Window,
     custom_words: Vec<String>,
+    profile_first_name: String,
+    profile_email: String,
     remove_fillers: bool,
     stop_word: String,
     custom_filler_words: Vec<String>,
@@ -857,6 +863,18 @@ pub fn set_writing_prefs(
     let allow_hook = window.label() == "studio";
     crate::settings::update(&app, |s| {
         s.custom_words = Some(custom_words);
+        let first_name = profile_first_name
+            .trim()
+            .chars()
+            .take(64)
+            .collect::<String>();
+        s.profile_first_name = if first_name.is_empty() {
+            None
+        } else {
+            Some(first_name)
+        };
+        let email = profile_email.trim().chars().take(128).collect::<String>();
+        s.profile_email = if email.is_empty() { None } else { Some(email) };
         s.remove_fillers = Some(remove_fillers);
         let stop = stop_word.trim().chars().take(64).collect::<String>();
         s.stop_word = if stop.is_empty() { None } else { Some(stop) };
@@ -1101,12 +1119,63 @@ pub fn get_diagnostics(
 }
 
 #[tauri::command]
+pub fn get_hf_endpoint(app: tauri::AppHandle) -> String {
+    crate::settings::load(&app).hf_endpoint.unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn set_hf_endpoint(app: tauri::AppHandle, url: String) -> Result<String, String> {
+    let normalized = if url.trim().is_empty() {
+        String::new()
+    } else {
+        crate::settings::valid_hf_endpoint(&url)
+            .ok_or("mirror must be an https URL without credentials or query")?
+    };
+    crate::settings::update(&app, |s| {
+        s.hf_endpoint = if normalized.is_empty() {
+            None
+        } else {
+            Some(normalized.clone())
+        };
+    })?;
+    Ok(normalized)
+}
+
+#[tauri::command]
 pub fn open_logs() {
     let dir = crate::logs_dir();
     let _ = std::fs::create_dir_all(&dir);
     #[cfg(windows)]
     {
         let _ = std::process::Command::new("explorer").arg(dir).spawn();
+    }
+}
+
+/// Undo the last insertion with Ctrl+Z in the window where it happened (#324).
+#[tauri::command]
+pub fn undo_last_dictation(app: tauri::AppHandle) {
+    match crate::paste::undo_last_dictation() {
+        Ok(()) => log::info!("undo: last dictation undone"),
+        Err(e) => {
+            log::warn!("undo: {e}");
+            let msg = crate::overlay::localized_message(&app, "Нечего отменять", "Nothing to undo");
+            crate::overlay::set_state(&app, "error", Some(0), Some(&msg));
+        }
+    }
+}
+
+/// Insert the pre-cleanup transcript of a History entry (#324).
+#[tauri::command]
+pub fn restore_raw_transcript(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let entry = crate::history::get_entry(&app, &id).ok_or("history entry not found")?;
+    let raw = entry.raw_text.or(entry.original_text).unwrap_or_default();
+    if raw.trim().is_empty() {
+        return Err("this entry has no raw transcript".into());
+    }
+    if crate::paste::paste_transcript(&app, &raw, 0) {
+        Ok(())
+    } else {
+        Err("could not insert the raw transcript".into())
     }
 }
 
@@ -1375,7 +1444,7 @@ pub fn set_theme(app: tauri::AppHandle, theme: String) -> Result<String, String>
 }
 
 /// Interface locales shipped with the app (#137).
-pub(crate) const UI_LANGUAGES: &[&str] = &["en", "ru", "de", "es", "fr", "zh", "ja"];
+pub(crate) const UI_LANGUAGES: &[&str] = &["en", "ru", "de", "es", "fr", "zh", "ja", "ar", "he"];
 
 pub(crate) fn normalize_ui_language(code: &str) -> Option<String> {
     let lower = code.trim().to_ascii_lowercase();

@@ -1,0 +1,2 @@
+{"id": "jfk", "audio": "benchmarks/audio/jfk.wav", "reference": "And so my fellow Americans ask not what your country can do for you ask what you can do for your country", "duration_ms": 11000}
+{"id": "ru-short", "audio": "benchmarks/audio/ru-short.wav", "reference": "Проверка связи один два три", "duration_ms": 3200}

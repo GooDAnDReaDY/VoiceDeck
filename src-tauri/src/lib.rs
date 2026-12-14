@@ -18,6 +18,7 @@ mod autostart;
 mod chunking;
 mod command_mode;
 mod compute;
+mod crash;
 mod doctor;
 mod engine_manager;
 mod file_transcribe;
@@ -44,6 +45,7 @@ mod recovery;
 mod runtime_packages;
 mod secrets;
 mod settings;
+mod setup;
 mod snippets;
 mod status;
 mod status_file;
@@ -1150,7 +1152,18 @@ pub fn run() {
             loopback_api::get_loopback_api_state,
             loopback_api::set_loopback_api,
             loopback_api::rotate_loopback_token,
+            loopback_api::set_mcp,
             history_chat::history_chat_ask,
+            setup::get_setup_status,
+            setup::dismiss_setup,
+            app_commands::get_hf_endpoint,
+            app_commands::set_hf_endpoint,
+            app_commands::undo_last_dictation,
+            app_commands::restore_raw_transcript,
+            crash::list_crash_reports,
+            crash::read_crash_report,
+            crash::delete_crash_report,
+            crash::open_crash_report_issue,
             app_commands::get_snippets,
             app_commands::set_snippets,
             app_commands::get_diagnostics,
@@ -1279,6 +1292,7 @@ pub fn run() {
             keyboard_hook::install(app.handle().clone());
             // Background checks run every three hours; automatic updates are
             // downloaded and verified now, then installed on the next launch.
+            crate::crash::install(app.handle());
             crate::update_worker::spawn(app.handle().clone());
             crate::loopback_api::autostart(app.handle());
             crate::recovery::recover_on_startup(app.handle());

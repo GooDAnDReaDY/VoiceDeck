@@ -29,6 +29,9 @@ pub struct HistoryEntry {
     pub tags: Vec<String>,
     #[serde(default)]
     pub original_text: Option<String>,
+    /// Raw ASR text before cleanup, when it differs from `text` (#324).
+    #[serde(default)]
+    pub raw_text: Option<String>,
     #[serde(default)]
     pub assistant_action: Option<String>,
 }
@@ -46,6 +49,36 @@ fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 fn index_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(data_dir(app)?.join("history.jsonl"))
+}
+
+/// Local RFC3339-ish timestamp used by history entries and crash reports.
+pub(crate) fn now_rfc3339() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = now.as_secs();
+    // Days from civil (Howard Hinnant) for a UTC timestamp.
+    let days = (secs / 86_400) as i64;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    let rem = secs % 86_400;
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        year,
+        m,
+        d,
+        rem / 3_600,
+        (rem % 3_600) / 60,
+        rem % 60
+    )
 }
 
 fn now_secs() -> u64 {
@@ -275,6 +308,7 @@ pub fn record_with_duration(
         favorite: false,
         tags: tags.to_vec(),
         original_text: None,
+        raw_text: None,
         assistant_action: None,
     };
     let path = index_path(app)?;
@@ -323,6 +357,7 @@ pub fn record_from_wav(
         favorite: false,
         tags: tags.to_vec(),
         original_text: None,
+        raw_text: None,
         assistant_action: None,
     };
     let path = index_path(app)?;
@@ -376,6 +411,23 @@ pub fn recent_entries(app: &tauri::AppHandle, limit: usize) -> Vec<HistoryEntry>
         .filter(|entry| !entry.text.trim().is_empty())
         .take(limit)
         .collect()
+}
+
+/// Store the raw ASR text before cleanup for a History entry (#324).
+pub fn set_raw_text(app: &tauri::AppHandle, id: &str, raw: &str) -> Result<(), String> {
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.raw_text = Some(raw.to_string());
+    write_entries(&path, &entries)
+}
+
+pub fn get_entry(app: &tauri::AppHandle, id: &str) -> Option<HistoryEntry> {
+    let path = index_path(app).ok()?;
+    read_entries(&path).into_iter().find(|entry| entry.id == id)
 }
 
 /// Last dictation text (the translation when there is one) for tray actions.
@@ -1066,6 +1118,7 @@ mod tests {
                 favorite: i == 2,
                 tags: Vec::new(),
                 original_text: None,
+                raw_text: None,
                 assistant_action: None,
             })
             .collect();
@@ -1091,6 +1144,7 @@ mod tests {
             favorite,
             tags: Vec::new(),
             original_text: None,
+            raw_text: None,
             assistant_action: None,
         }
     }

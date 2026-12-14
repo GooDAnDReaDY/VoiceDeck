@@ -170,6 +170,8 @@
     "hint_record_translate": "Dictate and paste the translated text once without changing the regular translation mode.",
     "edit_selection": "Edit selection by voice",
     "hint_edit_selection": "Select text, press the shortcut, say what to change. The edited text replaces the selection; repeat to refine it.",
+    "undo_last": "Undo last dictation",
+    "hint_undo_last": "Send Ctrl+Z in the window where the last dictation was inserted (within two minutes).",
     "paste_last": "Re-paste last",
     "hint_paste_last": "Inserts the latest transcript again when the first insertion failed.",
     "hint_translate_pair": "The source is detected automatically when set to Auto; every transcript is translated into the target language.",
@@ -218,6 +220,9 @@
     "snippets": "Voice snippets",
     "snippet_trigger": "Spoken phrase",
     "snippet_replacement": "Replacement text",
+    "profile_name": "First name ({{first_name}})",
+    "profile_email": "E-mail ({{email}})",
+    "snippet_variables_hint": "Variables in a replacement: {{clipboard}}, {{date}}, {{first_name}}, {{email}}. They are filled when the snippet is spoken.",
     "add_snippet": "Add snippet",
     "post_hook": "External hook",
     "post_hook_placeholder": "python C:\\scripts\\hook.py",
@@ -396,6 +401,7 @@
     "retrying": "Retrying…",
     "audio_missing": "Audio file removed",
     "select_hint": "Select a dictation on the left to inspect or play it.",
+    "restore_raw": "Restore raw",
     "export": "Export",
     "export_done": "Exported {{count}} entries",
     "export_failed": "Export failed",
@@ -441,6 +447,9 @@
     "port": "Port",
     "bad_port": "Port must be 1024..65535",
     "copy": "Copy token",
+    "mcp": "MCP endpoint",
+    "mcp_control": "Allow dictation control",
+    "mcp_hint": "Exposes an MCP JSON-RPC endpoint at POST /mcp on the same token. Without the control switch, tools can only read status and the last transcript.",
     "copied": "Token copied",
     "rotate": "Rotate token"
   },
@@ -453,6 +462,33 @@
     "assistant": "Answer",
     "sources": "Sources",
     "thinking": "Searching the history…"
+  },
+  "crash": {
+    "title": "Crash & feedback",
+    "hint": "A crash writes a sanitized report here: home paths, e-mails and long tokens are removed. Nothing is sent automatically — preview it, copy it, or open a prefilled GitHub issue.",
+    "empty": "No crash reports.",
+    "preview": "Preview",
+    "issue": "Open issue",
+    "delete": "Delete",
+    "copy": "Copy report",
+    "close": "Close"
+  },
+  "setup": {
+    "title": "Ready to dictate?",
+    "hint": "A short checklist before the first dictation. The phrase is a guide, not a gate.",
+    "model": "Speech model",
+    "microphone": "Microphone",
+    "hotkey": "Dictation hotkey",
+    "platform": "Session",
+    "wayland": "bind `voicedeck --toggle` to a compositor key",
+    "fix": "Set up",
+    "dismiss": "Dismiss"
+  },
+  "hf": {
+    "title": "Hugging Face mirror",
+    "hint": "Model downloads from huggingface.co go through this mirror. Leave empty to use huggingface.co directly. https only.",
+    "saved": "Mirror saved",
+    "cleared": "Using huggingface.co"
   },
   "about": {
     "title": "System & Diagnostics",
