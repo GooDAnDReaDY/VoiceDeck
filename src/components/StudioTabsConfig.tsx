@@ -30,8 +30,22 @@ export function RulesTab({ deck }: { deck: DeckState }) {
     invoke<AiStatus>("get_ai_status").then(setAiStatus).catch(() => {});
   useEffect(() => {
     refreshAi();
+    try {
+      const pending = sessionStorage.getItem("vd-ai-blocked");
+      if (pending) {
+        sessionStorage.removeItem("vd-ai-blocked");
+        setAiBlocked(JSON.parse(pending));
+      }
+    } catch {
+      // Storage can be unavailable in a restricted webview.
+    }
     const listeners = [
       listen<{ reason?: string }>("ai-request-blocked", (event) => {
+        try {
+          sessionStorage.removeItem("vd-ai-blocked");
+        } catch {
+          // ignore storage errors
+        }
         setAiBlocked(event.payload);
         refreshAi();
       }),
