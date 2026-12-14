@@ -824,7 +824,7 @@ fn build_first_available(
                 if candidates.iter().any(|c| c == &candidate) {
                     continue;
                 }
-                match build_input_stream(app, &candidate, pipeline, stamp, lost) {
+                match build_input_stream(app, &candidate, session, pipeline, stamp, lost) {
                     Ok(ok) => {
                         log::info!(
                             "audio input fallback: {} (default failed)",
