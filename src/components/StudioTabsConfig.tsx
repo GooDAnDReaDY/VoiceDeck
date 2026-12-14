@@ -852,6 +852,38 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 onToggle={() => saveAi({ polish: !(aiStatus?.polish ?? true) })}
               />
             </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>{t("general.cleanup_skip_short")}</span>
+              <Switch
+                checked={postprocess?.cleanup_skip_enabled ?? true}
+                aria-label={t("general.cleanup_skip_short")}
+                onToggle={() =>
+                  invoke("set_cleanup_skip", {
+                    enabled: !(postprocess?.cleanup_skip_enabled ?? true),
+                    maxChars: postprocess?.cleanup_skip_max_chars ?? 80,
+                  }).catch(() => {})
+                }
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>{t("general.cleanup_skip_limit")}</span>
+              <select
+                className="vd-input w-24"
+                value={postprocess?.cleanup_skip_max_chars ?? 80}
+                onChange={(e) =>
+                  invoke("set_cleanup_skip", {
+                    enabled: postprocess?.cleanup_skip_enabled ?? true,
+                    maxChars: Number(e.target.value),
+                  }).catch(() => {})
+                }
+              >
+                {[40, 80, 120, 200].map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div
               id="ai-commands"
               className="flex items-center justify-between gap-2"

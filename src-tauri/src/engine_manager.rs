@@ -1199,13 +1199,30 @@ pub(crate) fn transcribe_samples(
                 }
             }
             // Optional LLM polish before the local cleanup rules. Short
-            // transcripts gain little from a model round trip; the skip is
-            // logged with its reason (#323).
-            if !assistant_applied {
-                if !polish_worth_it(&final_text) {
+            // transcripts on models that already punctuate/case skip the
+            // round trip with a recorded reason (#323).
+            let mut cleanup_skipped = false;
+            let mut cleanup_skip_reason: Option<String> = None;
+            let mut cleanup_skip_warning: Option<String> = None;
+            if !assistant_applied && settings.ai_polish_enabled() {
+                let caps = if used_multi {
+                    None
+                } else {
+                    crate::models::text_capabilities_for_path(&path)
+                };
+                if let Some(reason) = crate::cleanup_policy::skip_reason(
+                    &final_text,
+                    caps,
+                    settings.cleanup_skip_enabled(),
+                    settings.cleanup_skip_max_chars(),
+                ) {
+                    cleanup_skipped = true;
+                    cleanup_skip_reason = Some(reason.to_string());
+                    cleanup_skip_warning =
+                        crate::cleanup_policy::quality_warning(&final_text).map(str::to_string);
                     log::info!(
-                        "cleanup: LLM polish skipped for a {}-word transcript",
-                        final_text.split_whitespace().count()
+                        "cleanup: LLM polish skipped ({reason}) for {}-char transcript",
+                        final_text.trim().chars().count()
                     );
                 } else if let Some(polished) = crate::postprocess::run(&final_text, &settings) {
                     final_text = polished;
@@ -1362,6 +1379,17 @@ pub(crate) fn transcribe_samples(
                                 if let Err(e) = crate::history::set_raw_text(app, &entry.id, &text)
                                 {
                                     log::warn!("history raw text failed: {e}");
+                                }
+                            }
+                            if cleanup_skipped {
+                                if let Err(e) = crate::history::set_cleanup_meta(
+                                    app,
+                                    &entry.id,
+                                    true,
+                                    cleanup_skip_reason.as_deref(),
+                                    cleanup_skip_warning.as_deref(),
+                                ) {
+                                    log::warn!("history cleanup meta failed: {e}");
                                 }
                             }
                             let _ = app.emit("history-updated", ());
@@ -2201,14 +2229,6 @@ fn note_silent_asr(app: &tauri::AppHandle, mgr: &EngineManager) {
 
 fn reset_silent_asr() {
     SILENT_ASR.store(0, std::sync::atomic::Ordering::SeqCst);
-}
-
-/// A transcript shorter than this many words is not worth an LLM round trip
-/// (#323).
-const MIN_POLISH_WORDS: usize = 3;
-
-fn polish_worth_it(text: &str) -> bool {
-    text.split_whitespace().count() >= MIN_POLISH_WORDS
 }
 
 pub(crate) struct CleanupOptions<'a> {
@@ -3442,19 +3462,5 @@ mod audible_tests {
         assert!(!audible(&[0.001f32; 1_600]));
         let tone: Vec<f32> = (0..1_600).map(|i| (i as f32 * 0.1).sin() * 0.2).collect();
         assert!(audible(&tone));
-    }
-}
-
-#[cfg(test)]
-mod polish_floor_tests {
-    use super::polish_worth_it;
-
-    #[test]
-    fn short_transcripts_skip_the_model() {
-        assert!(!polish_worth_it("привет"));
-        assert!(!polish_worth_it("привет мир"));
-        assert!(polish_worth_it("привет мир как"));
-        assert!(polish_worth_it("hello world again"));
-        assert!(!polish_worth_it("   "));
     }
 }

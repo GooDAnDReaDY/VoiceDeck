@@ -176,6 +176,8 @@ export const fixtures: Record<string, unknown> = {
     fallback_url: "",
     fallback_model: "",
     fallback_has_api_key: false,
+    cleanup_skip_enabled: true,
+    cleanup_skip_max_chars: 80,
   },
   get_sync_state: { relay: "", code: "", last_sync: "" },
   get_compute_info: {

@@ -50,6 +50,12 @@ pub struct Capabilities {
     /// Native transcribe.cpp Stream API support (#133).
     #[serde(default)]
     pub streaming: bool,
+    /// The model's output already contains punctuation (#323).
+    #[serde(default)]
+    pub punctuation: bool,
+    /// The model's output already contains capitalization (#323).
+    #[serde(default)]
+    pub capitalization: bool,
 }
 
 #[derive(Deserialize, Clone, Serialize)]
@@ -103,6 +109,8 @@ impl CustomModel {
                 translate: false,
                 language_detection: false,
                 streaming: false,
+                punctuation: false,
+                capitalization: false,
             },
             quality_wer_pct: serde_json::json!({}),
             quality_score: serde_json::json!({}),
@@ -117,6 +125,26 @@ impl CustomModel {
             url: Some(self.url.clone()),
         }
     }
+}
+
+/// Punctuation/capitalization capabilities of an active model file.
+/// Custom and local models carry no catalog metadata: `None` means unknown
+/// (the cleanup-skip rule must treat unknown as "does not punctuate").
+pub(crate) fn text_capabilities_for_path(path: &str) -> Option<(bool, bool)> {
+    let name = std::path::Path::new(path)
+        .file_name()?
+        .to_string_lossy()
+        .to_string();
+    catalog()
+        .models
+        .iter()
+        .find(|model| model.file.filename == name)
+        .map(|model| {
+            (
+                model.capabilities.punctuation,
+                model.capabilities.capitalization,
+            )
+        })
 }
 
 pub fn catalog() -> &'static Catalog {
@@ -669,6 +697,8 @@ pub fn list_models(
                 translate: false,
                 language_detection: false,
                 streaming: false,
+                punctuation: false,
+                capitalization: false,
             },
             quality_wer_pct: serde_json::json!({}),
             quality_score: serde_json::json!({}),

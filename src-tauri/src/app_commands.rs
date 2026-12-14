@@ -1275,6 +1275,8 @@ pub struct PostprocessPrefs {
     pub fallback_url: String,
     pub fallback_model: String,
     pub fallback_has_api_key: bool,
+    pub cleanup_skip_enabled: bool,
+    pub cleanup_skip_max_chars: u32,
 }
 
 #[tauri::command]
@@ -1304,11 +1306,14 @@ pub fn get_postprocess_prefs(app: tauri::AppHandle) -> PostprocessPrefs {
             .postprocess_provider
             .clone()
             .unwrap_or_else(|| "custom".into()),
-        url: s.postprocess_url.unwrap_or_default(),
-        model: s.postprocess_model.unwrap_or_default(),
-        style: s.postprocess_style.unwrap_or_else(|| "clean".into()),
-        profiles: s.postprocess_profiles.unwrap_or_default(),
-        prompts: s.postprocess_prompts.unwrap_or_default(),
+        url: s.postprocess_url.clone().unwrap_or_default(),
+        model: s.postprocess_model.clone().unwrap_or_default(),
+        style: s
+            .postprocess_style
+            .clone()
+            .unwrap_or_else(|| "clean".into()),
+        profiles: s.postprocess_profiles.clone().unwrap_or_default(),
+        prompts: s.postprocess_prompts.clone().unwrap_or_default(),
         api_key: String::new(),
         has_api_key,
         fallback_enabled: s.llm_fallback_enabled.unwrap_or(false),
@@ -1322,6 +1327,8 @@ pub fn get_postprocess_prefs(app: tauri::AppHandle) -> PostprocessPrefs {
             s.llm_fallback_provider.as_deref().unwrap_or("openai"),
         )
         .is_some(),
+        cleanup_skip_enabled: s.cleanup_skip_enabled(),
+        cleanup_skip_max_chars: s.cleanup_skip_max_chars() as u32,
     }
 }
 
@@ -1373,6 +1380,46 @@ pub fn set_polish_mode(
 
 /// Save the AI-processing master and its sub-switches from Studio.
 /// Set the cloud-processing consent scope: never | session | always.
+#[tauri::command]
+pub fn get_end_words(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+) -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
+    crate::require_studio(&window)?;
+    Ok(crate::settings::load(&app).end_words.unwrap_or_default())
+}
+
+/// Save per-language live end words (#348).
+#[tauri::command]
+pub fn set_end_words(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    end_words: std::collections::BTreeMap<String, Vec<String>>,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let clean = crate::settings::sanitize_end_words(end_words);
+    crate::settings::update(&app, |s| s.end_words = Some(clean))?;
+    let _ = app.emit("settings-changed", ());
+    Ok(())
+}
+
+/// Save the cleanup-skip rule for short punctuated dictations (#323).
+#[tauri::command]
+pub fn set_cleanup_skip(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    enabled: bool,
+    max_chars: u32,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    crate::settings::update(&app, |s| {
+        s.cleanup_skip_enabled = Some(enabled);
+        s.cleanup_skip_max_chars = Some(max_chars.clamp(10, 2000));
+    })?;
+    let _ = app.emit("settings-changed", ());
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_cloud_consent(
     app: tauri::AppHandle,

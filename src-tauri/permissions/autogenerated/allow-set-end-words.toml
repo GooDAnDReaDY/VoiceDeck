@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-end-words"
+description = "Enables the set_end_words command without any pre-configured scope."
+commands.allow = ["set_end_words"]
+
+[[permission]]
+identifier = "deny-set-end-words"
+description = "Denies the set_end_words command without any pre-configured scope."
+commands.deny = ["set_end_words"]

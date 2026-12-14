@@ -932,6 +932,28 @@ fn begin(
     }
 }
 
+/// Clear the live-session state when the streaming thread itself ends the
+/// session (end word, #348). Called from that thread, not from the hotkey
+/// dispatcher, so it must not join the streaming session.
+pub(crate) fn finish_streaming_from_worker(app: &tauri::AppHandle) {
+    let hm = app.state::<HotkeyManager>();
+    if let Ok(mut inner) = hm.inner.lock() {
+        if inner.streaming || inner.recording {
+            inner.recording = false;
+            inner.streaming = false;
+            inner.force_postprocess = false;
+            inner.force_translate = false;
+            inner.command = false;
+            inner.edit = false;
+            inner.edit_selection = None;
+            release_cancel(app, &mut inner);
+        }
+    }
+    crate::audio_mute::restore(app);
+    let _ = app.emit("capture-state", "idle");
+    log::info!("streaming session finished from worker thread");
+}
+
 /// Re-register the session-scoped cancel key after a shortcut swap (the
 /// full re-registration releases it along with everything else). A no-op
 /// while no session is recording.
