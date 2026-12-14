@@ -7,6 +7,7 @@ import { Segmented, Switch } from "./UiControls";
 import { BUILTIN_STYLES } from "../lib/styles";
 import { HintLabel } from "./SettingsPrimitives";
 import type {
+  AiStatus,
   AppMode,
   HistoryStats,
   ProviderPreset,
@@ -23,6 +24,41 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const { i18n } = useTranslation();
   const { t, writing, saveWriting, appModes, saveAppModes, snippets, saveSnippets, postprocess, savePostprocess } =
     deck;
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
+  const [aiBlocked, setAiBlocked] = useState<{ reason?: string } | null>(null);
+  const refreshAi = () =>
+    invoke<AiStatus>("get_ai_status").then(setAiStatus).catch(() => {});
+  useEffect(() => {
+    refreshAi();
+    const listeners = [
+      listen<{ reason?: string }>("ai-request-blocked", (event) => {
+        setAiBlocked(event.payload);
+        refreshAi();
+      }),
+      listen("settings-changed", refreshAi),
+    ];
+    return () => {
+      for (const listener of listeners) {
+        void listener.then((unlisten) => unlisten());
+      }
+    };
+  }, []);
+  useEffect(() => {
+    if (!aiBlocked) return;
+    document.getElementById("ai-master")?.scrollIntoView({ block: "center" });
+    const timer = setTimeout(() => setAiBlocked(null), 10_000);
+    return () => clearTimeout(timer);
+  }, [aiBlocked]);
+  const aiMaster = aiStatus?.master ?? !!postprocess?.enabled;
+  const saveAi = (patch: { enabled?: boolean; polish?: boolean; commands?: boolean }) => {
+    invoke("set_ai_prefs", {
+      enabled: patch.enabled ?? aiMaster,
+      polish: patch.polish ?? aiStatus?.polish ?? true,
+      commands: patch.commands ?? aiStatus?.commands ?? true,
+    })
+      .then(refreshAi)
+      .catch(() => {});
+  };
   const [newWord, setNewWord] = useState("");
   const [dictStatus, setDictStatus] = useState("");
   const [newFiller, setNewFiller] = useState("");
@@ -718,15 +754,84 @@ export function RulesTab({ deck }: { deck: DeckState }) {
               </div>
             ))}
           </div>
-          <div className="vd-card p-4 space-y-3 text-xs">
+          {aiBlocked && (
+            <div
+              className="vd-card p-3 text-xs space-y-2"
+              role="status"
+              style={{ borderColor: "var(--vd-accent)" }}
+            >
+              <div>{t("general.ai_blocked", { reason: aiBlocked.reason ?? "" })}</div>
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" className="vd-btn-cta text-[11px]" onClick={() => saveAi({ enabled: true })}>
+                  {t("general.ai_enable")}
+                </button>
+                <button
+                  type="button"
+                  className="vd-btn text-[11px]"
+                  onClick={() => invoke("open_studio", { tab: "slm" }).catch(() => {})}
+                >
+                  {t("general.ai_pick_model")}
+                </button>
+              </div>
+            </div>
+          )}
+          <div
+            id="ai-master"
+            className="vd-card p-4 space-y-3 text-xs"
+            style={aiBlocked ? { outline: "2px solid var(--vd-accent)", outlineOffset: "2px" } : undefined}
+          >
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
-                {t("general.postprocess")}
+                {t("general.ai_processing")}
               </span>
               <Switch
-                checked={!!postprocess?.enabled}
-                onToggle={() => savePostprocess({ enabled: !(postprocess?.enabled ?? false) })}
+                checked={aiMaster}
+                aria-label={t("general.ai_processing")}
+                onToggle={() => {
+                  const next = !aiMaster;
+                  saveAi({ enabled: next });
+                  if (next && !aiStatus?.llm) {
+                    invoke("open_studio", { tab: "slm" }).catch(() => {});
+                  }
+                }}
               />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>{t("general.ai_polish")}</span>
+              <Switch
+                checked={aiStatus?.polish ?? true}
+                aria-label={t("general.ai_polish")}
+                onToggle={() => saveAi({ polish: !(aiStatus?.polish ?? true) })}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>{t("general.ai_commands")}</span>
+              <Switch
+                checked={aiStatus?.commands ?? true}
+                aria-label={t("general.ai_commands")}
+                onToggle={() => saveAi({ commands: !(aiStatus?.commands ?? true) })}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[10.5px]" style={{ color: "var(--vd-muted)" }}>
+              <span>
+                {aiMaster
+                  ? aiStatus?.llm
+                    ? t("general.ai_status_ready", {
+                        provider: aiStatus.provider,
+                        model: aiStatus.model || "…",
+                      })
+                    : t("general.ai_need_model")
+                  : t("general.ai_off_hint")}
+              </span>
+              {aiMaster && !aiStatus?.llm && (
+                <button
+                  type="button"
+                  className="vd-btn text-[10px]"
+                  onClick={() => invoke("open_studio", { tab: "slm" }).catch(() => {})}
+                >
+                  {t("general.ai_pick_model")}
+                </button>
+              )}
             </div>
             <div className="flex items-center justify-between gap-2">
               <span>{t("general.postprocess_style")}</span>

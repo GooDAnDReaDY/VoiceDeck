@@ -7,6 +7,7 @@
     clippy::chunks_exact_to_as_chunks
 )]
 
+mod ai_intent;
 mod app_commands;
 mod app_modes;
 mod assistant;
@@ -15,6 +16,7 @@ mod audio_cue;
 mod audio_manager;
 mod audio_mute;
 mod autostart;
+mod calc;
 mod chunking;
 mod command_mode;
 mod compute;
@@ -1154,6 +1156,8 @@ pub fn run() {
             loopback_api::rotate_loopback_token,
             loopback_api::set_mcp,
             history_chat::history_chat_ask,
+            ai_intent::get_ai_status,
+            app_commands::set_ai_prefs,
             setup::get_setup_status,
             setup::dismiss_setup,
             app_commands::get_hf_endpoint,

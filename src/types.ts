@@ -306,6 +306,17 @@ export interface RuntimePackageStatus {
   downloaded_bytes: number;
 }
 
+export interface AiStatus {
+  master: boolean;
+  polish: boolean;
+  commands: boolean;
+  llm: boolean;
+  translation: boolean;
+  provider: string;
+  model: string;
+  missing: string[];
+}
+
 export interface LocalLlmModelStatus {
   id: string;
   name: string;
@@ -317,6 +328,7 @@ export interface LocalLlmModelStatus {
   ram_bytes: number;
   /** Cleanup quality per language, 1-10. */
   ratings: [string, number][];
+  use_cases: string[];
   installed: boolean;
   downloading: boolean;
   downloaded_bytes: number;

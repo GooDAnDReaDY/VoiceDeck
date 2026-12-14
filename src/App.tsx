@@ -17,7 +17,7 @@ function detectSurface(): Surface {
   return params.get("surface") === "studio" ? "studio" : "flyout";
 }
 
-const VALID_TABS: StudioTab[] = ["overview", "history", "io", "rules", "models", "system"];
+const VALID_TABS: StudioTab[] = ["overview", "history", "chat", "io", "rules", "vocab", "models", "slm", "components", "system"];
 
 function App() {
   const [surface] = useState<Surface>(() => detectSurface());

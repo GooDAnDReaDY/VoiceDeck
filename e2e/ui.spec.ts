@@ -113,3 +113,30 @@ test("SLM models tab shows per-language ratings and the RAM estimate", async ({ 
   await page.getByRole("button", { name: "Components" }).click();
   await expect(page.getByText("T-lite IT 1.0 (8B)")).toHaveCount(0);
 });
+
+test("AI processing card exposes the master switch and blocked onboarding", async ({ page }) => {
+  await installTauriMock(page, "studio", {
+    postprocess_providers: [],
+    get_ai_status: {
+      master: false,
+      polish: true,
+      commands: true,
+      llm: false,
+      translation: false,
+      provider: "custom",
+      model: "",
+      missing: ["master"],
+    },
+  });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Dictionary & Rules" }).click();
+  await expect(page.getByText("AI processing").first()).toBeVisible();
+  await page.evaluate(
+    (detail) => {
+      window.dispatchEvent(new CustomEvent("vd-test-event", { detail }));
+    },
+    { name: "ai-request-blocked", payload: { intent: "calculate", reason: "master" } },
+  );
+  await expect(page.getByText(/AI was not applied/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Enable AI processing" })).toBeVisible();
+});

@@ -246,7 +246,7 @@ pub fn provider_needs_local(s: &Settings) -> bool {
 }
 
 pub fn run(text: &str, s: &Settings) -> Option<String> {
-    if !s.postprocess_enabled.unwrap_or(false) || text.trim().is_empty() {
+    if !s.ai_polish_enabled() || text.trim().is_empty() {
         return None;
     }
     let style = s

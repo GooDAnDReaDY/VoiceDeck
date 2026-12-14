@@ -20,7 +20,7 @@ pub struct PostprocessPrompt {
 }
 
 /// Current settings schema. Bump it when a migration is added.
-const CURRENT_SCHEMA: u32 = 2;
+const CURRENT_SCHEMA: u32 = 3;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Settings {
@@ -233,6 +233,12 @@ pub struct Settings {
     pub llm_fallback_model: Option<String>,
     /// Last local llama.cpp model selected in Components; used for autostart.
     pub local_llm_model: Option<String>,
+    /// Master switch for on-demand AI processing (polish, commands, calc).
+    pub ai_processing_enabled: Option<bool>,
+    /// Sub-switch: polish every dictation with the configured model.
+    pub ai_polish: Option<bool>,
+    /// Sub-switch: understand leading/trailing assistant commands.
+    pub ai_commands: Option<bool>,
     /// Per-app overrides (#26).
     pub app_modes: Option<Vec<crate::app_modes::AppMode>>,
     /// User-supplied GGUF models (custom download URLs).
@@ -242,6 +248,26 @@ pub struct Settings {
     pub theme: Option<String>,
     /// Interface language code (en, ru, de, es, fr, zh, ja); None = system.
     pub ui_language: Option<String>,
+}
+
+impl Settings {
+    /// Master switch; `postprocess_enabled` keeps older files working.
+    pub fn ai_enabled(&self) -> bool {
+        self.ai_processing_enabled
+            .or(self.postprocess_enabled)
+            .unwrap_or(false)
+    }
+
+    pub fn ai_polish_enabled(&self) -> bool {
+        self.ai_enabled() && self.ai_polish.unwrap_or(true)
+    }
+
+    pub fn ai_commands_enabled(&self) -> bool {
+        self.ai_enabled()
+            && self
+                .ai_commands
+                .unwrap_or(self.assistant_voice_commands.unwrap_or(true))
+    }
 }
 
 pub(crate) fn path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
@@ -617,6 +643,20 @@ fn migrate_settings(settings: &mut Settings) -> bool {
         return false;
     }
     let mut changed = false;
+    if version < 3 {
+        // v3: one master switch for on-demand AI processing. Existing users
+        // with polish or assistant commands explicitly enabled keep them.
+        let explicit_assistant = settings
+            .assistant_voice_commands
+            .filter(|enabled| *enabled)
+            .is_some();
+        let master = settings.postprocess_enabled.unwrap_or(false)
+            || (settings.postprocess_enabled.is_none() && explicit_assistant);
+        settings.ai_processing_enabled = Some(master);
+        settings.ai_polish = Some(true);
+        settings.ai_commands = Some(settings.assistant_voice_commands.unwrap_or(true));
+        changed = true;
+    }
     if version < 2 {
         // v2: the one-shot translate flag became an explicit target pair.
         if settings.translate_to_english.unwrap_or(false)
@@ -946,6 +986,45 @@ mod hf_tests {
         assert!(valid_hf_endpoint("https://user:pass@hf.example").is_none());
         assert!(valid_hf_endpoint("https://hf.example/?x=1").is_none());
         assert!(valid_hf_endpoint("   ").is_none());
+    }
+}
+
+#[cfg(test)]
+mod ai_migration_tests {
+    use super::{migrate_settings, Settings, CURRENT_SCHEMA};
+
+    #[test]
+    fn polish_users_keep_ai_processing_on() {
+        let mut s = Settings {
+            schema_version: Some(2),
+            postprocess_enabled: Some(true),
+            assistant_voice_commands: Some(true),
+            ..Default::default()
+        };
+        assert!(migrate_settings(&mut s));
+        assert_eq!(s.schema_version, Some(CURRENT_SCHEMA));
+        assert_eq!(s.ai_processing_enabled, Some(true));
+        assert_eq!(s.ai_polish, Some(true));
+        assert_eq!(s.ai_commands, Some(true));
+    }
+
+    #[test]
+    fn fresh_defaults_keep_ai_processing_off() {
+        let mut s = Settings::default();
+        assert!(migrate_settings(&mut s));
+        assert_eq!(s.ai_processing_enabled, Some(false));
+    }
+
+    #[test]
+    fn assistant_only_users_are_not_downgraded() {
+        let mut s = Settings {
+            schema_version: Some(2),
+            postprocess_enabled: None,
+            assistant_voice_commands: Some(true),
+            ..Default::default()
+        };
+        assert!(migrate_settings(&mut s));
+        assert_eq!(s.ai_processing_enabled, Some(true));
     }
 }
 

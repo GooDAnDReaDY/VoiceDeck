@@ -571,6 +571,21 @@ mod slm_catalog_tests {
     }
 }
 
+impl ModelDef {
+    /// Curated categories for the AI-processing model picker. Every LLM can
+    /// polish; a larger model rated well in both Russian and English can also
+    /// translate and produce a bilingual answer.
+    pub fn use_cases(&self) -> &'static [&'static str] {
+        let strong = self.size >= 1_000_000_000
+            && self.ratings.iter().filter(|(_, score)| *score >= 6).count() >= 2;
+        if strong {
+            &["polish", "translate", "bilingual"]
+        } else {
+            &["polish"]
+        }
+    }
+}
+
 fn model(id: &str) -> Option<&'static ModelDef> {
     MODELS.iter().find(|m| m.id == id)
 }
@@ -637,6 +652,7 @@ pub struct LocalLlmModelStatus {
     /// Estimated memory while the model runs (weights + context overhead).
     pub ram_bytes: u64,
     pub ratings: Vec<(String, u8)>,
+    pub use_cases: Vec<String>,
     pub installed: bool,
     pub downloading: bool,
     pub downloaded_bytes: u64,
@@ -889,6 +905,22 @@ fn unique_sibling(dest: &Path, prefix: &str) -> PathBuf {
         .unwrap_or(0);
     let parent = dest.parent().unwrap_or_else(|| Path::new("."));
     parent.join(format!(".{prefix}-{}-{nanos}", std::process::id()))
+}
+
+/// True when the built-in local server can serve the selected model: the
+/// runtime and the GGUF file are both installed. The server itself is
+/// started lazily by the capture warm-up.
+pub(crate) fn ready_for(settings: &crate::settings::Settings) -> bool {
+    let Some(id) = settings.local_llm_model.as_deref() else {
+        return false;
+    };
+    let Some(def) = model(id) else {
+        return false;
+    };
+    let Ok(root) = root() else {
+        return false;
+    };
+    runtime_ready(&root) && model_path(&root, def).is_file()
 }
 
 fn model_path(root: &Path, def: &ModelDef) -> PathBuf {
@@ -1365,6 +1397,11 @@ pub fn status(app: &tauri::AppHandle) -> LocalLlmStatus {
                     .ratings
                     .iter()
                     .map(|(lang, score)| ((*lang).to_string(), *score))
+                    .collect(),
+                use_cases: def
+                    .use_cases()
+                    .iter()
+                    .map(|case| (*case).to_string())
                     .collect(),
                 installed,
                 downloading,
