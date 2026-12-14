@@ -13,6 +13,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+  # ggml defaults to -march=native, which makes cached test binaries unsafe on
+  # a different runner CPU. Keep CI on the portable x86 baseline.
+  TRANSCRIBE_CMAKE_ARGS: "-DGGML_NATIVE=OFF"
+
 jobs:
   frontend:
     runs-on: ubuntu-latest
@@ -89,7 +95,7 @@ jobs:
           workspaces: |
             src-tauri -> target
             src-tauri/translate-worker -> target
-          shared-key: ci-linux
+          shared-key: ci-linux-portable
           cache-on-failure: true
       - name: Command permission guard
         run: python3 scripts/check-command-permissions.py
@@ -128,7 +134,7 @@ jobs:
           workspaces: |
             src-tauri -> target
             src-tauri/translate-worker -> target
-          shared-key: ci-windows
+          shared-key: ci-windows-portable
           cache-on-failure: true
       - run: npm ci
       - run: npm run build
@@ -239,7 +245,7 @@ jobs:
           workspaces: |
             src-tauri -> target
             src-tauri/translate-worker -> target
-          shared-key: ci-clippy
+          shared-key: ci-clippy-portable
           cache-on-failure: true
       - name: Tauri Linux dependencies
         run: |
