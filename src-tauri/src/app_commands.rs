@@ -919,6 +919,15 @@ pub fn set_app_modes(
     modes: Vec<crate::app_modes::AppMode>,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
+    let modes: Vec<crate::app_modes::AppMode> = modes
+        .into_iter()
+        .map(|mut mode| {
+            if let Some(limit) = mode.cleanup_skip_max_chars {
+                mode.cleanup_skip_max_chars = Some(limit.clamp(10, 2000));
+            }
+            mode
+        })
+        .collect();
     crate::settings::update(&app, |st| st.app_modes = Some(modes))?;
     let _ = app.emit("settings-changed", ());
     Ok(())
@@ -1386,21 +1395,24 @@ pub fn get_end_words(
     window: tauri::Window,
 ) -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
     crate::require_studio(&window)?;
-    Ok(crate::settings::load(&app).end_words.unwrap_or_default())
+    Ok(crate::settings::sanitize_end_words(
+        crate::settings::load(&app).end_words.unwrap_or_default(),
+    ))
 }
 
-/// Save per-language live end words (#348).
+/// Save per-language live end words (#348). Returns the sanitized map the
+/// editor should display so dropped/merged entries are visible immediately.
 #[tauri::command]
 pub fn set_end_words(
     app: tauri::AppHandle,
     window: tauri::Window,
     end_words: std::collections::BTreeMap<String, Vec<String>>,
-) -> Result<(), String> {
+) -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
     crate::require_studio(&window)?;
     let clean = crate::settings::sanitize_end_words(end_words);
-    crate::settings::update(&app, |s| s.end_words = Some(clean))?;
+    crate::settings::update(&app, |s| s.end_words = Some(clean.clone()))?;
     let _ = app.emit("settings-changed", ());
-    Ok(())
+    Ok(clean)
 }
 
 /// Save the cleanup-skip rule for short punctuated dictations (#323).
@@ -1465,7 +1477,7 @@ pub fn set_ai_prefs(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn set_postprocess_prefs(
     app: tauri::AppHandle,
     window: tauri::Window,
@@ -1482,6 +1494,8 @@ pub fn set_postprocess_prefs(
     fallback_url: Option<String>,
     fallback_model: Option<String>,
     fallback_api_key: Option<String>,
+    cleanup_skip_enabled: Option<bool>,
+    cleanup_skip_max_chars: Option<u32>,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
     let provider = provider.trim().to_ascii_lowercase();
@@ -1521,6 +1535,12 @@ pub fn set_postprocess_prefs(
         }
         if let Some(value) = fallback_model.clone() {
             s.llm_fallback_model = Some(value);
+        }
+        if let Some(value) = cleanup_skip_enabled {
+            s.cleanup_skip_enabled = Some(value);
+        }
+        if let Some(value) = cleanup_skip_max_chars {
+            s.cleanup_skip_max_chars = Some(value.clamp(10, 2000));
         }
     })?;
     if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
@@ -1984,7 +2004,7 @@ pub fn fix_last_dictation_impl(app: &tauri::AppHandle) -> Result<String, String>
     Ok(fixed)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn assistant_transform(
     app: tauri::AppHandle,
     text: String,

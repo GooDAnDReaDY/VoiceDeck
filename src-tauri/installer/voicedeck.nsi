@@ -29,6 +29,9 @@ UninstPage instfiles
 Section "Install"
   SetOutPath "$INSTDIR"
   StrCpy $R0 1
+  ; Rebuild the manifest on every install so stale keys from an older
+  ; build never survive an upgrade.
+  Delete "$INSTDIR\voicedeck-install.ini"
   File "${BINARY}"
   !insertmacro RECORD_INSTALLED "voicedeck.exe"
 !ifdef DLL_DIR
@@ -40,15 +43,19 @@ Section "Install"
   !insertmacro RECORD_INSTALLED "ggml.dll"
   File "${DLL_DIR}\ggml-base.dll"
   !insertmacro RECORD_INSTALLED "ggml-base.dll"
-  File "${DLL_DIR}\ggml-cpu*.dll"
-  FindFirst $1 $2 "$INSTDIR\ggml-cpu*.dll"
+  ; Record only files from our source directory, never unrelated files that
+  ; may already exist in a user-selected install folder.
+  StrLen $R2 "${DLL_DIR}\"
+  FindFirst $1 $2 "${DLL_DIR}\ggml-cpu*.dll"
   cpu_manifest_loop:
     StrCmp $2 "" cpu_manifest_done
-    !insertmacro RECORD_INSTALLED "$2"
+    StrCpy $3 $2 -1 $R2
+    !insertmacro RECORD_INSTALLED "$3"
     FindNext $1 $2
     Goto cpu_manifest_loop
   cpu_manifest_done:
   FindClose $1
+  File "${DLL_DIR}\ggml-cpu*.dll"
   File "${DLL_DIR}\msvcp140.dll"
   !insertmacro RECORD_INSTALLED "msvcp140.dll"
   File "${DLL_DIR}\vcruntime140.dll"
@@ -84,8 +91,11 @@ SectionEnd
 
 Section "Uninstall"
   ; Delete only files recorded by this installer (including future CPU
-  ; modules), plus the legacy fixed list for installs made before the
-  ; manifest existed. Never use a wildcard in an existing folder.
+  ; modules). Legacy installs made before the manifest existed use the old
+  ; fixed list; never use a wildcard in an existing folder.
+  IfFileExists "$INSTDIR\voicedeck-install.ini" manifest_present legacy_cleanup
+
+manifest_present:
   StrCpy $R1 1
   manifest_delete_loop:
     ReadINIStr $0 "$INSTDIR\voicedeck-install.ini" "files" "file$R1"
@@ -95,6 +105,9 @@ Section "Uninstall"
     Goto manifest_delete_loop
   manifest_delete_done:
   Delete "$INSTDIR\voicedeck-install.ini"
+  Goto files_done
+
+legacy_cleanup:
   Delete "$INSTDIR\voicedeck.exe"
   Delete "$INSTDIR\transcribe.dll"
   Delete "$INSTDIR\ggml.dll"
@@ -117,6 +130,8 @@ Section "Uninstall"
   Delete "$INSTDIR\cudart64_13.dll"
   Delete "$INSTDIR\cublas64_13.dll"
   Delete "$INSTDIR\cublasLt64_13.dll"
+
+files_done:
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$DESKTOP\${APPNAME}.lnk"

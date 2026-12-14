@@ -43,9 +43,9 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Short dictations on models that already punctuate and capitalize can skip
   the LLM cleanup call; the threshold and switch are configurable and the
   history records `cleanup_skipped` with its reason and a quality warning.
-- Live end words: configurable per-language terminators stop a streaming
-  dictation when they appear at the tail of the committed prefix, with
-  `stop_reason = end_word` stored on the history entry.
+- Live end words: configurable per-language terminators stop a native
+  live-streaming dictation when they appear at the tail of the committed
+  prefix, with `stop_reason = end_word` stored on the history entry.
 - `voicedeck --doctor --json` returns a versioned structured report with
   check IDs, statuses, messages and fix commands; the same check registry
   runs in the background at startup and collapses failures into one notice.
@@ -58,6 +58,14 @@ maintained in English and Russian; the public history starts at 0.2.0.
   and calculator parsing no longer depend on lowercase byte offsets, file jobs
   hold the worker gate, MCP file tools respect read-only mode, cloud fallback
   decisions are audited, and recovery retry/notice state stays consistent.
+- Hardening after the second 0.2.6 audit: end words ignore CJK/Unicode
+  punctuation and quotes, support subtagged languages and multi-word tails;
+  the streaming worker no longer races the hotkey lock and records the real
+  stop reason (limit, vad_silence); cleanup skip is limited to untranslated
+  default-style text with catalog-only model metadata; imported settings clamp
+  new fields; the settings editor shows sanitized end words; doctor reports
+  unreadable settings and bounds the startup probe; installer uninstall uses
+  only the manifest when present; Windows CLI modes attach the parent console.
 
 **Русский**
 
@@ -97,8 +105,8 @@ maintained in English and Russian; the public history starts at 0.2.0.
   могут пропускать вызов ИИ-очистки; порог и переключатель настраиваются, а
   история хранит `cleanup_skipped`, причину и предупреждение о качестве.
 - Голосовые end words: настраиваемые терминаторы по языкам останавливают
-  live-диктовку, когда слово оказывается в хвосте стабильного префикса;
-  в истории сохраняется `stop_reason = end_word`.
+  native live-диктовку, когда слово оказывается в хвосте стабильного
+  префикса; в истории сохраняется `stop_reason = end_word`.
 - `voicedeck --doctor --json` возвращает версионированный структурированный
   отчёт с id проверок, статусами, сообщениями и fix-командами; тот же реестр
   проверок запускается в фоне при старте и сворачивает ошибки в одно
@@ -113,6 +121,15 @@ maintained in English and Russian; the public history starts at 0.2.0.
   worker-gate, MCP-инструменты файлов уважают режим только-чтение, решения о
   cloud-fallback пишутся в аудит, а состояния повтора и уведомлений
   согласованы.
+- Усиление после второго аудита 0.2.6: end words игнорируют пунктуацию и
+  кавычки CJK/Unicode, поддерживают подтеги языков и длинные хвосты; потоковый
+  worker больше не гоняется с hotkey-локом и пишет реальную причину остановки
+  (limit, vad_silence); пропуск ИИ-очистки ограничен непереведённым текстом
+  со стилем по умолчанию и метаданными только каталожных моделей; импорт
+  настроек ограничивает новые поля; редактор настроек показывает очищенные
+  end words; doctor сообщает о нечитаемых настройках и ограничивает стартовую
+  проверку; uninstall использует только манифест при его наличии; CLI-режимы
+  Windows подключают консоль родителя.
 
 ## 0.2.5 — 2026-12-14
 

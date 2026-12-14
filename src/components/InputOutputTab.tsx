@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import {
@@ -45,35 +45,57 @@ export function InputOutputTab({
   const [outputs, setOutputs] = useState<DeviceInfo[]>([]);
   const [endWordsText, setEndWordsText] = useState("");
   const [endWordsStatus, setEndWordsStatus] = useState("");
+  const endWordsTouched = useRef(false);
+
+  const formatEndWords = (map: Record<string, string[]>) =>
+    Object.entries(map ?? {})
+      .map(([lang, words]) => `${lang}: ${words.join(", ")}`)
+      .join("\n");
 
   useEffect(() => {
+    let alive = true;
     invoke<Record<string, string[]>>("get_end_words")
       .then((map) => {
-        const lines = Object.entries(map ?? {}).map(
-          ([lang, words]) => `${lang}: ${words.join(", ")}`,
-        );
-        setEndWordsText(lines.join("\n"));
+        if (!alive || endWordsTouched.current) return;
+        setEndWordsText(formatEndWords(map));
       })
       .catch(() => {});
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const saveEndWords = () => {
     const map: Record<string, string[]> = {};
-    for (const rawLine of endWordsText.split(/\r?\n/)) {
+    const invalid: string[] = [];
+    endWordsText.split(/\r?\n/).forEach((rawLine, index) => {
       const line = rawLine.trim();
-      if (!line) continue;
+      if (!line) return;
       const separator = line.indexOf(":");
-      if (separator <= 0) continue;
-      const lang = line.slice(0, separator).trim().toLowerCase();
-      const words = line
-        .slice(separator + 1)
-        .split(",")
-        .map((word) => word.trim())
-        .filter(Boolean);
-      if (lang && words.length > 0) map[lang] = words;
+      const lang = separator > 0 ? line.slice(0, separator).trim().toLowerCase() : "";
+      const words =
+        separator > 0
+          ? line
+              .slice(separator + 1)
+              .split(",")
+              .map((word) => word.trim())
+              .filter(Boolean)
+          : [];
+      if (!/^[a-z-]{1,8}$/.test(lang) || words.length === 0) {
+        invalid.push(String(index + 1));
+        return;
+      }
+      map[lang] = [...(map[lang] ?? []), ...words];
+    });
+    if (invalid.length > 0) {
+      setEndWordsStatus(t("general.end_words_invalid", { lines: invalid.join(", ") }));
+      return;
     }
-    invoke("set_end_words", { endWords: map })
-      .then(() => setEndWordsStatus(t("general.end_words_saved")))
+    invoke<Record<string, string[]>>("set_end_words", { endWords: map })
+      .then((clean) => {
+        setEndWordsText(formatEndWords(clean ?? map));
+        setEndWordsStatus(t("general.end_words_saved"));
+      })
       .catch((error) => setEndWordsStatus(String(error)));
   };
 
@@ -531,7 +553,10 @@ export function InputOutputTab({
                 rows={3}
                 placeholder={"en: over, done\nru: готово"}
                 value={endWordsText}
-                onChange={(event) => setEndWordsText(event.target.value)}
+                onChange={(event) => {
+                  endWordsTouched.current = true;
+                  setEndWordsText(event.target.value);
+                }}
                 onBlur={saveEndWords}
               />
               {endWordsStatus && (

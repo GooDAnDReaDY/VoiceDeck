@@ -5,10 +5,12 @@ export function Switch({
   checked,
   onToggle,
   label,
+  "aria-label": ariaLabel,
 }: {
   checked: boolean;
   onToggle: () => void;
   label?: string;
+  "aria-label"?: string;
 }) {
   const { t } = useTranslation();
   return (
@@ -16,7 +18,7 @@ export function Switch({
       type="button"
       className={`vd-switch${checked ? " on" : ""}`}
       aria-pressed={checked}
-      aria-label={label || (checked ? t("general.on") : t("general.off"))}
+      aria-label={ariaLabel || label || (checked ? t("general.on") : t("general.off"))}
       onClick={onToggle}
     >
       <span className="knob" />

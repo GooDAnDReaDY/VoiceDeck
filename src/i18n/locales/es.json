@@ -254,6 +254,12 @@
     "streaming_dictation": "Entrada en vivo (tiempo real)",
     "streaming_hint": "Inserta palabras mientras hablas en modelos compatibles con streaming; los demás usan inserción por frases. Nunca pulsa Enter; el envío automático está desactivado.",
     "streaming_no_submit": "envío automático desactivado",
+    "cleanup_skip_short": "Omitir limpieza IA para texto corto",
+    "cleanup_skip_limit": "Umbral de texto corto (caracteres)",
+    "end_words": "Palabras finales en vivo",
+    "hint_end_words": "Un idioma por línea: en: over, done. Detiene el streaming en vivo cuando el término está al final del prefijo estable; las palabras cortas pueden activarse por accidente. Se mantiene en la transcripción.",
+    "end_words_saved": "Guardado",
+    "end_words_invalid": "Corrige las líneas no válidas: {{lines}}",
     "llm_fallback": "Fallback en línea",
     "llm_fallback_hint": "Si la LLM principal no está disponible, reintentar con este proveedor. El texto sale del equipo; desactivado por defecto.",
     "hint_remove_fillers": "Elimina muletillas como «eh», «bueno» o «o sea» del texto final.",
@@ -315,6 +321,8 @@
     "customRisk": "Descarga archivos GGUF solo de fuentes de confianza. Sin SHA-256, el archivo no se verifica antes de cargarlo en el motor nativo."
   },
   "history": {
+    "cleanup_skipped": "Limpieza IA omitida",
+    "cleanup_warning": "aviso de comprobación de limpieza",
     "title": "Historial",
     "search": "Buscar transcripciones…",
     "empty": "Aún no hay transcripciones",

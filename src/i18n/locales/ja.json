@@ -254,6 +254,12 @@
     "streaming_dictation": "ライブ入力（リアルタイム）",
     "streaming_hint": "ストリーミング対応モデルでは話しながら単語を挿入します。非対応モデルはフレーズ単位で挿入します。Enter は決して押しません。自動送信はオフです。",
     "streaming_no_submit": "自動送信はオフ",
+    "cleanup_skip_short": "短いテキストの AI 清書をスキップ",
+    "cleanup_skip_limit": "短いテキストのしきい値（文字）",
+    "end_words": "ライブ終了ワード",
+    "hint_end_words": "1 行に 1 言語: en: over, done。安定プレフィックスの末尾に用語が来たときにライブ入力を停止します。短い語は誤作動することがあります。テキストには残ります。",
+    "end_words_saved": "保存しました",
+    "end_words_invalid": "無効な行を修正してください: {{lines}}",
     "llm_fallback": "オンラインfallback",
     "llm_fallback_hint": "メイン LLM が利用できない場合、このプロバイダーで再試行します。テキストは端末外に送信されます。既定では無効です。",
     "hint_remove_fillers": "「えー」「あの」などのフィラーを最終テキストから削除します。",
@@ -315,6 +321,8 @@
     "customRisk": "GGUF ファイルは信頼できる配布元からのみダウンロードしてください。SHA-256 がない場合、ネイティブエンジンに読み込む前の検証は行われません。"
   },
   "history": {
+    "cleanup_skipped": "AI 清書をスキップ",
+    "cleanup_warning": "清書チェックの警告",
     "title": "履歴",
     "search": "文字起こしを検索…",
     "empty": "文字起こしはまだありません",

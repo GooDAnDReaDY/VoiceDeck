@@ -48,7 +48,7 @@ pub struct HistoryEntry {
     /// Heuristic warning when skipped text did not look punctuated/cased (#323).
     #[serde(default)]
     pub cleanup_skip_warning: Option<String>,
-    /// Live streaming stop reason: hotkey | end_word | limit (#348).
+    /// Live streaming stop reason: hotkey | end_word | limit | vad_silence (#348).
     #[serde(default)]
     pub stop_reason: Option<String>,
 }
@@ -861,6 +861,11 @@ fn apply_retranscription(entry: &mut HistoryEntry, text: String) {
     if entry.text != text {
         entry.translation = None;
         entry.original_text = None;
+        entry.raw_text = None;
+        entry.cleanup_skipped = false;
+        entry.cleanup_skip_reason = None;
+        entry.cleanup_skip_warning = None;
+        entry.stop_reason = None;
     }
     // A successful retry is no longer failed or a pending salvage: it
     // becomes a normal recent transcript in the recovery buffer.
@@ -873,7 +878,7 @@ fn apply_retranscription(entry: &mut HistoryEntry, text: String) {
     entry.text = text;
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn retranscribe_history(
     app: tauri::AppHandle,
     window: tauri::Window,
@@ -1380,12 +1385,24 @@ mod tests {
     }
 
     #[test]
-    fn retranscription_clears_a_stale_translation() {
+    fn retranscription_clears_a_stale_translation_and_cleanup_metadata() {
         let mut e = entry("retry", 0, false, "r.wav");
         e.translation = Some("old translation".into());
+        e.original_text = Some("old original".into());
+        e.raw_text = Some("old raw".into());
+        e.cleanup_skipped = true;
+        e.cleanup_skip_reason = Some("capability_short_text".into());
+        e.cleanup_skip_warning = Some("missing-punctuation".into());
+        e.stop_reason = Some("end_word".into());
         apply_retranscription(&mut e, "new source text".into());
         assert_eq!(e.text, "new source text");
         assert!(e.translation.is_none());
+        assert!(e.original_text.is_none());
+        assert!(e.raw_text.is_none());
+        assert!(!e.cleanup_skipped);
+        assert!(e.cleanup_skip_reason.is_none());
+        assert!(e.cleanup_skip_warning.is_none());
+        assert!(e.stop_reason.is_none());
     }
 
     #[test]

@@ -130,21 +130,46 @@ impl CustomModel {
 /// Punctuation/capitalization capabilities of an active model file.
 /// Custom and local models carry no catalog metadata: `None` means unknown
 /// (the cleanup-skip rule must treat unknown as "does not punctuate").
-pub(crate) fn text_capabilities_for_path(path: &str) -> Option<(bool, bool)> {
-    let name = std::path::Path::new(path)
-        .file_name()?
-        .to_string_lossy()
-        .to_string();
-    catalog()
+pub(crate) fn text_capabilities_for_path(
+    app: &tauri::AppHandle,
+    path: &str,
+) -> Option<(bool, bool)> {
+    let dir = models_dir(app).ok()?;
+    let custom: Vec<String> = crate::settings::load(app)
+        .custom_models
+        .unwrap_or_default()
+        .into_iter()
+        .map(|model| model.filename)
+        .collect();
+    catalog_capabilities_for_path(&dir, &custom, std::path::Path::new(path))
+}
+
+fn catalog_capabilities_for_path(
+    dir: &std::path::Path,
+    custom_filenames: &[String],
+    path: &std::path::Path,
+) -> Option<(bool, bool)> {
+    let name = path.file_name()?.to_string_lossy().to_string();
+    let model = catalog()
         .models
         .iter()
-        .find(|model| model.file.filename == name)
-        .map(|model| {
-            (
-                model.capabilities.punctuation,
-                model.capabilities.capitalization,
-            )
-        })
+        .find(|model| model.file.filename == name)?;
+    // Only the exact catalog path in the managed models directory carries
+    // catalog metadata: a local/cache copy with the same basename is unknown.
+    let expected = dir.join(&model.file.filename);
+    if !same_path(&canonical_path(path), &canonical_path(&expected)) {
+        return None;
+    }
+    if custom_filenames
+        .iter()
+        .any(|filename| filename == &model.file.filename)
+    {
+        return None;
+    }
+    Some((
+        model.capabilities.punctuation,
+        model.capabilities.capitalization,
+    ))
 }
 
 pub fn catalog() -> &'static Catalog {
@@ -1900,6 +1925,36 @@ mod model_path_tests {
         assert!(deletion_clears_active(&equivalent.to_string_lossy(), &file));
         assert!(deletion_clears_active(&file.to_string_lossy(), &file));
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn cleanup_capabilities_only_match_the_exact_catalog_path() {
+        let root = temp_root("capabilities");
+        let dir = root.join("models");
+        std::fs::create_dir_all(&dir).unwrap();
+        let model = catalog()
+            .models
+            .iter()
+            .find(|model| model.capabilities.punctuation && model.capabilities.capitalization)
+            .expect("punctuating catalog model");
+        let exact = dir.join(&model.file.filename);
+        std::fs::write(&exact, b"catalog").unwrap();
+        assert_eq!(
+            catalog_capabilities_for_path(&dir, &[], &exact),
+            Some((true, true))
+        );
+
+        let cache = root
+            .join("cache")
+            .join("snapshot")
+            .join(&model.file.filename);
+        std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        std::fs::write(&cache, b"local").unwrap();
+        assert_eq!(catalog_capabilities_for_path(&dir, &[], &cache), None);
+        assert_eq!(
+            catalog_capabilities_for_path(&dir, std::slice::from_ref(&model.file.filename), &exact),
+            None
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

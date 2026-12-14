@@ -910,6 +910,7 @@ pub(crate) fn transcribe_samples(
                 && (settings.translate_to_english.unwrap_or(false) || force_translate);
             let target = settings.translate_to.clone().unwrap_or_else(|| "en".into());
             let mut final_text = text.clone();
+            let mut translated_stage = false;
             if let Some(res) = preset_text {
                 final_text = res;
             }
@@ -923,6 +924,7 @@ pub(crate) fn transcribe_samples(
                     .unwrap_or_else(|| "auto".into());
                 if let Some(mt) = crate::translation_mt::translate(&text, &mt_source, &target) {
                     final_text = mt;
+                    translated_stage = true;
                 } else if target == "en" {
                     let source_lang = settings
                         .translate_from
@@ -960,10 +962,12 @@ pub(crate) fn transcribe_samples(
                     }
                     if !failed && !translated.is_empty() {
                         final_text = translated;
+                        translated_stage = true;
                     } else if settings.allow_remote_translate_fallback.unwrap_or(false) {
                         if let Some(t) = crate::postprocess::translate(&text, "en", &settings) {
                             log::warn!("translation: using remote LLM fallback (explicit consent)");
                             final_text = t;
+                            translated_stage = true;
                         }
                     } else {
                         log::warn!(
@@ -977,6 +981,7 @@ pub(crate) fn transcribe_samples(
                                 "translation: using remote LLM fallback to {target} (explicit consent)"
                             );
                             final_text = t;
+                            translated_stage = true;
                         }
                         None => log::warn!("translation to {target} unavailable; keeping source"),
                     }
@@ -1205,21 +1210,26 @@ pub(crate) fn transcribe_samples(
             let mut cleanup_skip_reason: Option<String> = None;
             let mut cleanup_skip_warning: Option<String> = None;
             if !assistant_applied && settings.ai_polish_enabled() {
-                let caps = if used_multi {
-                    None
+                let skip_allowed =
+                    !translated_stage && !force_postprocess && cleanup_style_is_default(&settings);
+                let skip = if skip_allowed {
+                    let caps = if used_multi {
+                        None
+                    } else {
+                        crate::models::text_capabilities_for_path(app, &path)
+                    };
+                    crate::cleanup_policy::skip_reason(
+                        &final_text,
+                        caps,
+                        settings.cleanup_skip_enabled(),
+                        settings.cleanup_skip_max_chars(),
+                    )
                 } else {
-                    crate::models::text_capabilities_for_path(&path)
+                    None
                 };
-                if let Some(reason) = crate::cleanup_policy::skip_reason(
-                    &final_text,
-                    caps,
-                    settings.cleanup_skip_enabled(),
-                    settings.cleanup_skip_max_chars(),
-                ) {
+                if let Some(reason) = skip {
                     cleanup_skipped = true;
                     cleanup_skip_reason = Some(reason.to_string());
-                    cleanup_skip_warning =
-                        crate::cleanup_policy::quality_warning(&final_text).map(str::to_string);
                     log::info!(
                         "cleanup: LLM polish skipped ({reason}) for {}-char transcript",
                         final_text.trim().chars().count()
@@ -1332,6 +1342,12 @@ pub(crate) fn transcribe_samples(
                 );
                 crate::overlay::set_state(app, "no_speech", Some(0), Some(&msg));
                 return Ok(String::new());
+            }
+            if cleanup_skipped {
+                // The warning describes what the user actually receives after
+                // local punctuation/snippet cleanup and the external hook.
+                cleanup_skip_warning =
+                    crate::cleanup_policy::quality_warning(&out_text).map(str::to_string);
             }
             reset_silent_asr();
             // History: translate-last updates the previous entry instead of
@@ -1965,6 +1981,27 @@ impl Drop for TranscribeActiveGuard {
     fn drop(&mut self) {
         TRANSCRIBE_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
     }
+}
+
+pub(crate) fn cleanup_style_is_default(settings: &crate::settings::Settings) -> bool {
+    let style = settings
+        .postprocess_style
+        .as_deref()
+        .map(str::trim)
+        .filter(|style| !style.is_empty())
+        .unwrap_or("clean");
+    if style != "clean" {
+        return false;
+    }
+    // A custom prompt that shadows "clean" is still a user formatting request.
+    !settings
+        .postprocess_prompts
+        .as_ref()
+        .is_some_and(|prompts| {
+            prompts
+                .iter()
+                .any(|prompt| prompt.id == style && !prompt.prompt.trim().is_empty())
+        })
 }
 
 pub(crate) fn transcribe_last_core(
@@ -3462,5 +3499,34 @@ mod audible_tests {
         assert!(!audible(&[0.001f32; 1_600]));
         let tone: Vec<f32> = (0..1_600).map(|i| (i as f32 * 0.1).sin() * 0.2).collect();
         assert!(audible(&tone));
+    }
+}
+
+#[cfg(test)]
+mod cleanup_style_tests {
+    use super::cleanup_style_is_default;
+    use crate::settings::{PostprocessPrompt, Settings};
+
+    #[test]
+    fn skip_requires_the_default_clean_style_without_a_custom_clean_prompt() {
+        let mut settings = Settings::default();
+        assert!(cleanup_style_is_default(&settings));
+
+        settings.postprocess_style = Some("clean".into());
+        assert!(cleanup_style_is_default(&settings));
+
+        settings.postprocess_style = Some("letter".into());
+        assert!(!cleanup_style_is_default(&settings));
+
+        settings.postprocess_style = Some("clean,letter".into());
+        assert!(!cleanup_style_is_default(&settings));
+
+        settings.postprocess_style = Some("clean".into());
+        settings.postprocess_prompts = Some(vec![PostprocessPrompt {
+            id: "clean".into(),
+            name: "Custom clean".into(),
+            prompt: "Rewrite this as a poem".into(),
+        }]);
+        assert!(!cleanup_style_is_default(&settings));
     }
 }

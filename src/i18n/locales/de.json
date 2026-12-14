@@ -254,6 +254,12 @@
     "streaming_dictation": "Live-Eingabe (Echtzeit)",
     "streaming_hint": "Fügt Wörter während des Sprechens für streamingfähige Modelle ein; andere Modelle nutzen die phrasenweise Einfügung. Enter wird nie gedrückt; Auto-Senden ist deaktiviert.",
     "streaming_no_submit": "Auto-Senden deaktiviert",
+    "cleanup_skip_short": "KI-Bereinigung bei kurzem Text überspringen",
+    "cleanup_skip_limit": "Schwellwert für kurzen Text (Zeichen)",
+    "end_words": "Live-Endwörter",
+    "hint_end_words": "Eine Sprache pro Zeile: en: over, done. Beendet das Live-Streaming, wenn der Begriff am Ende des stabilen Präfixes steht; kurze Wörter können versehentlich auslösen. Bleibt im Transkript erhalten.",
+    "end_words_saved": "Gespeichert",
+    "end_words_invalid": "Ungültige Zeilen korrigieren: {{lines}}",
     "llm_fallback": "Online-Fallback",
     "llm_fallback_hint": "Wenn die primäre LLM nicht erreichbar ist, Anfrage über diesen Anbieter wiederholen. Der Text verlässt den Rechner; standardmäßig aus.",
     "hint_remove_fillers": "Entfernt Füllwörter wie „äh“, „also“ und „quasi“ aus dem fertigen Text.",
@@ -315,6 +321,8 @@
     "customRisk": "Laden Sie GGUF-Dateien nur aus vertrauenswürdigen Quellen. Ohne SHA-256 wird die Datei vor dem Laden in die native Engine nicht geprüft."
   },
   "history": {
+    "cleanup_skipped": "KI-Bereinigung übersprungen",
+    "cleanup_warning": "Warnung der Bereinigungsprüfung",
     "title": "Verlauf",
     "search": "Transkripte durchsuchen…",
     "empty": "Noch keine Transkriptionen",

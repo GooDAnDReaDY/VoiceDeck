@@ -19,6 +19,7 @@ const MAX_SESSION_SAMPLES: usize = SAMPLE_RATE * 600;
 struct Session {
     stop: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
+    reason: Arc<Mutex<Option<&'static str>>>,
     join: std::thread::JoinHandle<()>,
 }
 
@@ -27,7 +28,12 @@ pub struct StreamingManager {
     session: Mutex<Option<Session>>,
 }
 
-pub fn start(app: &AppHandle, target_window: isize, target_exe: &str) -> Result<(), String> {
+pub fn start(
+    app: &AppHandle,
+    target_window: isize,
+    target_exe: &str,
+    session: u64,
+) -> Result<(), String> {
     log::info!("streaming: start requested");
     let mgr = app.state::<StreamingManager>();
     {
@@ -43,13 +49,30 @@ pub fn start(app: &AppHandle, target_window: isize, target_exe: &str) -> Result<
     }
     let stop = Arc::new(AtomicBool::new(false));
     let cancel = Arc::new(AtomicBool::new(false));
+    let reason = Arc::new(Mutex::new(None));
     let app2 = app.clone();
     let stop2 = Arc::clone(&stop);
     let cancel2 = Arc::clone(&cancel);
+    let reason2 = Arc::clone(&reason);
     let target_exe = target_exe.to_string();
-    let join = std::thread::spawn(move || run(app2, stop2, cancel2, target_window, target_exe));
+    let join = std::thread::spawn(move || {
+        run(
+            app2,
+            stop2,
+            cancel2,
+            reason2,
+            target_window,
+            target_exe,
+            session,
+        )
+    });
     let mut guard = mgr.session.lock().map_err(|_| "streaming state poisoned")?;
-    *guard = Some(Session { stop, cancel, join });
+    *guard = Some(Session {
+        stop,
+        cancel,
+        reason,
+        join,
+    });
     Ok(())
 }
 
@@ -86,8 +109,13 @@ fn join_with_deadline(app: &AppHandle, session: Session, timeout: Duration) {
     let _ = session.join.join();
 }
 
-pub fn stop(app: &AppHandle) {
+pub fn stop_with_reason(app: &AppHandle, reason: &'static str) {
     if let Some(session) = take_session(app) {
+        if let Ok(mut current) = session.reason.lock() {
+            if current.is_none() {
+                *current = Some(reason);
+            }
+        }
         session.stop.store(true, Ordering::Relaxed);
         join_with_deadline(app, session, Duration::from_secs(5));
     }
@@ -591,6 +619,8 @@ fn run_stream(
     app: &AppHandle,
     stop: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
+    reason: Arc<Mutex<Option<&'static str>>>,
+    session: u64,
     target_window: isize,
     target_exe: &str,
 ) -> Result<(), String> {
@@ -619,7 +649,8 @@ fn run_stream(
     let mut committed = String::new();
     let mut failure: Option<String> = None;
     let mut stop_reason: Option<&'static str> = None;
-    let end_words = settings.end_words.clone().unwrap_or_default();
+    let end_words =
+        crate::settings::sanitize_end_words(settings.end_words.clone().unwrap_or_default());
     // Explicit dictation language scopes the list; auto searches all
     // configured languages (the streaming worklet has no detected code yet).
     let end_language = settings
@@ -731,8 +762,14 @@ fn run_stream(
         std::thread::sleep(Duration::from_millis(120));
     }
 
-    if !cancel.load(Ordering::Relaxed) && stop_reason.is_none() {
-        stop_reason = Some("hotkey");
+    if !cancel.load(Ordering::Relaxed) && stop_reason.is_none() && stop.load(Ordering::Relaxed) {
+        stop_reason = Some(
+            reason
+                .lock()
+                .ok()
+                .and_then(|current| *current)
+                .unwrap_or("hotkey"),
+        );
     }
     if cancel.load(Ordering::Relaxed) {
         crate::engine_manager::stream_cancel(&em);
@@ -787,6 +824,12 @@ fn run_stream(
             Err(e) => failure = Some(e),
         }
     }
+    if cancel.load(Ordering::Relaxed) {
+        crate::engine_manager::stream_cancel(&em);
+        crate::overlay::set_state(app, "hidden", None, None);
+        log::info!("streaming: stream cancelled before final insert");
+        return Ok(());
+    }
     let mut insert_state = InsertState::NotAttempted;
     if failure.is_none() && !cancel.load(Ordering::Relaxed) {
         match insert_committed(&committed, &mut typed_chars, target_window, &cancel) {
@@ -800,6 +843,13 @@ fn run_stream(
                 failure = Some(e);
             }
         }
+    }
+
+    if cancel.load(Ordering::Relaxed) {
+        crate::engine_manager::stream_cancel(&em);
+        crate::overlay::set_state(app, "hidden", None, None);
+        log::info!("streaming: stream cancelled during final insertion");
+        return Ok(());
     }
 
     // Salvage: if streaming failed but audio was captured, fall back to
@@ -849,6 +899,13 @@ fn run_stream(
             }
         }
     }
+    if cancel.load(Ordering::Relaxed) {
+        crate::engine_manager::stream_cancel(&em);
+        crate::overlay::set_state(app, "hidden", None, None);
+        log::info!("streaming: stream cancelled during salvage");
+        return Ok(());
+    }
+
     let text = strip_trailing_hallucination(committed.trim());
     if !text.is_empty() && !all_samples.is_empty() {
         let source = settings.source.clone().unwrap_or_else(|| "mic".into());
@@ -910,7 +967,7 @@ fn run_stream(
         crate::overlay::set_state(app, "done", Some(text.chars().count() as u64), None);
     }
     if stop_reason == Some("end_word") {
-        crate::hotkey_manager::finish_streaming_from_worker(app);
+        crate::hotkey_manager::finish_streaming_from_worker(app, session);
     }
     log::info!("streaming: stream stopped, {} chars", text.chars().count());
     Ok(())
@@ -920,8 +977,10 @@ fn run(
     app: AppHandle,
     stop: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
+    reason: Arc<Mutex<Option<&'static str>>>,
     target_window: isize,
     target_exe: String,
+    session: u64,
 ) {
     log::info!("streaming: run enter");
     // The streaming session owns the worker until it is done; a History
@@ -936,6 +995,8 @@ fn run(
             &app,
             Arc::clone(&stop),
             Arc::clone(&cancel),
+            Arc::clone(&reason),
+            session,
             target_window,
             &target_exe,
         ) {
@@ -950,16 +1011,20 @@ fn run(
         }
     }
     log::info!("streaming: phrase fallback path");
-    run_phrases(app, stop, cancel, target_window, &target_exe);
+    run_phrases(app, stop, cancel, reason, target_window, &target_exe);
 }
 
 fn run_phrases(
     app: AppHandle,
     stop: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
+    reason: Arc<Mutex<Option<&'static str>>>,
     target_window: isize,
     target_exe: &str,
 ) {
+    // Phrase segments are inserted as they arrive, so end-word detection is
+    // intentionally native-streaming only (#348). The stop reason still
+    // records how the session ended.
     log::info!("streaming: session started");
     let am = app.state::<crate::audio_manager::AudioManager>();
     let settings = crate::settings::load(&app);
@@ -1063,19 +1128,30 @@ fn run_phrases(
         };
         if crate::app_modes::is_private_app(&settings, &target_exe) {
             log::info!("history: private app, streaming translation not recorded");
-        } else if let Err(e) = crate::history::record_with_duration(
-            &app,
-            &all_samples,
-            duration_ms,
-            &source_all,
-            translation,
-            &source,
-            "streaming",
-            &tags,
-        ) {
-            log::warn!("streaming: history record failed: {e}");
         } else {
-            let _ = app.emit("history-updated", ());
+            match crate::history::record_with_duration(
+                &app,
+                &all_samples,
+                duration_ms,
+                &source_all,
+                translation,
+                &source,
+                "streaming",
+                &tags,
+            ) {
+                Ok(entry) => {
+                    let stop_reason = reason
+                        .lock()
+                        .ok()
+                        .and_then(|current| *current)
+                        .unwrap_or("hotkey");
+                    if let Err(e) = crate::history::set_stop_reason(&app, &entry.id, stop_reason) {
+                        log::warn!("streaming: stop reason update failed: {e}");
+                    }
+                    let _ = app.emit("history-updated", ());
+                }
+                Err(e) => log::warn!("streaming: history record failed: {e}"),
+            }
         }
         if let Some(translation) = translation {
             crate::translation::show(&app, &source_all, translation);

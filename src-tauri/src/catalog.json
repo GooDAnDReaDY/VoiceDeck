@@ -2006,8 +2006,8 @@
         "translate": true,
         "languageDetection": true,
         "streaming": false,
-        "punctuation": true,
-        "capitalization": true
+        "punctuation": false,
+        "capitalization": false
       },
       "quality_wer_pct": {
         "en": 4.1,

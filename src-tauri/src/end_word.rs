@@ -2,11 +2,13 @@
 //!
 //! Only the tail of the stable committed prefix is inspected. The terminator
 //! is left in the transcript; matching is case-insensitive and ignores
-//! trailing punctuation. CJK terminators match without a word boundary.
+//! surrounding punctuation and quotes. CJK terminators match without a word
+//! boundary when attached to preceding CJK text.
 
 use std::collections::BTreeMap;
 
-/// Number of trailing whitespace-separated tokens inspected.
+/// Minimum number of trailing whitespace-separated tokens inspected. Longer
+/// configured terms widen the window dynamically so they can still match.
 pub(crate) const TAIL_TOKENS: usize = 5;
 
 fn is_cjk(ch: char) -> bool {
@@ -20,31 +22,71 @@ fn is_cjk(ch: char) -> bool {
     )
 }
 
+fn is_edge_punctuation(ch: char) -> bool {
+    ch.is_whitespace()
+        || matches!(
+            ch,
+            '.' | ','
+                | '!'
+                | '?'
+                | ';'
+                | ':'
+                | '…'
+                | '。'
+                | '、'
+                | '，'
+                | '！'
+                | '？'
+                | '；'
+                | '：'
+                | '"'
+                | '\''
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '«'
+                | '»'
+                | '“'
+                | '”'
+                | '‘'
+                | '’'
+                | '„'
+                | '‟'
+                | '「'
+                | '」'
+                | '『'
+                | '』'
+                | '（'
+                | '）'
+        )
+}
+
 fn normalize(text: &str) -> String {
-    let trimmed = text
-        .trim()
-        .trim_end_matches(|c: char| {
-            c.is_whitespace() || matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | '…')
-        })
-        .to_lowercase();
     let mut out = String::new();
-    for word in trimmed.split_whitespace() {
+    for word in text.split_whitespace() {
+        let word = word.trim_matches(is_edge_punctuation);
+        if word.is_empty() {
+            continue;
+        }
         if !out.is_empty() {
             out.push(' ');
         }
-        out.push_str(
-            word.trim_matches(|c: char| {
-                matches!(c, '"' | '\'' | '(' | ')' | '[' | ']' | '«' | '»')
-            }),
-        );
+        out.push_str(&word.to_lowercase());
     }
     out
 }
 
-fn tail_window(normalized: &str) -> String {
+fn tail_window(normalized: &str, max_tokens: usize) -> String {
     let words: Vec<&str> = normalized.split_whitespace().collect();
-    let start = words.len().saturating_sub(TAIL_TOKENS);
+    let start = words.len().saturating_sub(max_tokens.max(1));
     words[start..].join(" ")
+}
+
+fn is_cjk_term(term: &str) -> bool {
+    term.chars().any(is_cjk) && term.chars().all(|ch| is_cjk(ch) || ch.is_whitespace())
 }
 
 fn suffix_matches(candidate: &str, term: &str) -> bool {
@@ -55,19 +97,20 @@ fn suffix_matches(candidate: &str, term: &str) -> bool {
     if prefix_len == 0 {
         return true;
     }
-    if term.chars().any(is_cjk) {
+    let prev = candidate[..prefix_len].chars().next_back();
+    if prev.is_none_or(|ch| !ch.is_alphanumeric()) {
         return true;
     }
-    candidate[..prefix_len]
-        .chars()
-        .next_back()
-        .map(|ch| !ch.is_alphanumeric())
-        .unwrap_or(true)
+    // CJK text is not space-delimited, so an all-CJK terminator may start
+    // directly after another CJK character. Mixed-script terms still need
+    // a real boundary.
+    is_cjk_term(term) && prev.is_some_and(is_cjk)
 }
 
 /// Returns the matched terminator in the tail of `text`, if any.
-/// When `language` is known only that language's list is consulted; when it
-/// is unknown or `auto`, all configured lists are checked.
+/// When `language` is known only that language's list is consulted (with a
+/// base-subtag fallback such as `zh-hans` -> `zh`); when it is unknown or
+/// `auto`, all configured lists are checked.
 pub(crate) fn detect(
     text: &str,
     end_words: &BTreeMap<String, Vec<String>>,
@@ -80,20 +123,34 @@ pub(crate) fn detect(
     if normalized.is_empty() {
         return None;
     }
-    let candidate = tail_window(&normalized);
     let check = |words: &[String]| -> Option<String> {
-        for term in words {
-            let term = normalize(term);
-            if suffix_matches(&candidate, &term) {
-                return Some(term);
-            }
+        let terms: Vec<String> = words
+            .iter()
+            .map(|term| normalize(term))
+            .filter(|term| !term.is_empty())
+            .collect();
+        if terms.is_empty() {
+            return None;
         }
-        None
+        let max_tokens = terms
+            .iter()
+            .map(|term| term.split_whitespace().count())
+            .max()
+            .unwrap_or(TAIL_TOKENS)
+            .max(TAIL_TOKENS);
+        let candidate = tail_window(&normalized, max_tokens);
+        terms
+            .into_iter()
+            .find(|term| suffix_matches(&candidate, term))
     };
     if let Some(language) = language {
-        let language = language.trim().to_ascii_lowercase();
+        let language = language.trim().to_ascii_lowercase().replace('_', "-");
         if !language.is_empty() && language != "auto" {
-            return end_words.get(&language).and_then(|words| check(words));
+            let base = language.split_once('-').map(|(base, _)| base);
+            let words = end_words
+                .get(&language)
+                .or_else(|| base.and_then(|base| end_words.get(base)));
+            return words.and_then(|words| check(words));
         }
     }
     for words in end_words.values() {
@@ -113,7 +170,10 @@ mod tests {
         let mut map = BTreeMap::new();
         map.insert("en".into(), vec!["over".into()]);
         map.insert("ru".into(), vec!["готово".into()]);
-        map.insert("zh".into(), vec!["完毕".into(), "以上".into()]);
+        map.insert(
+            "zh".into(),
+            vec!["完毕".into(), "以上".into(), "完了".into()],
+        );
         map
     }
 
@@ -127,7 +187,15 @@ mod tests {
         assert_eq!(detect("let's go over the plan", &map, Some("en")), None);
         assert_eq!(detect("Over.", &map, Some("en")), Some("over".to_string()));
         assert_eq!(
+            detect("\"over.\"", &map, Some("en")),
+            Some("over".to_string())
+        );
+        assert_eq!(
             detect("это готово", &map, Some("ru")),
+            Some("готово".to_string())
+        );
+        assert_eq!(
+            detect("«готово!»", &map, Some("ru")),
             Some("готово".to_string())
         );
     }
@@ -140,10 +208,43 @@ mod tests {
             Some("完毕".to_string())
         );
         assert_eq!(
+            detect("已经完毕。", &map, Some("zh")),
+            Some("完毕".to_string())
+        );
+        assert_eq!(detect("完了！", &map, Some("zh")), Some("完了".to_string()));
+        assert_eq!(
             detect("就这样以上", &map, Some("zh")),
             Some("以上".to_string())
         );
         assert_eq!(detect("完毕以后再说", &map, Some("zh")), None);
+    }
+
+    #[test]
+    fn mixed_script_and_non_cjk_boundaries_stay_strict() {
+        let map = words();
+        assert_eq!(detect("abc完毕", &map, Some("zh")), None);
+        assert_eq!(detect("x完毕", &map, Some("zh")), None);
+        let mut mixed = BTreeMap::new();
+        mixed.insert("en".into(), vec!["done完毕".into()]);
+        assert_eq!(detect("已经done完毕", &mixed, Some("en")), None);
+        assert_eq!(
+            detect("ok!done完毕", &mixed, Some("en")),
+            Some("done完毕".to_string())
+        );
+    }
+
+    #[test]
+    fn language_subtag_falls_back_to_base_language() {
+        let map = words();
+        assert_eq!(
+            detect("已经完毕。", &map, Some("zh-Hans")),
+            Some("完毕".to_string())
+        );
+        assert_eq!(
+            detect("this is over", &map, Some("en-US")),
+            Some("over".to_string())
+        );
+        assert_eq!(detect("this is over", &map, Some("ru-RU")), None);
     }
 
     #[test]
@@ -156,14 +257,21 @@ mod tests {
     }
 
     #[test]
-    fn tail_window_is_bounded() {
+    fn tail_window_is_bounded_but_widens_for_long_terms() {
         let mut map = BTreeMap::new();
         map.insert(
             "en".into(),
             vec!["one two three four five six".into(), "over".into()],
         );
         let long_phrase = "one two three four five six";
-        assert_eq!(detect(long_phrase, &map, Some("en")), None);
+        assert_eq!(
+            detect(long_phrase, &map, Some("en")),
+            Some(long_phrase.to_string())
+        );
+        assert_eq!(
+            detect("one two three four five six seven", &map, Some("en")),
+            None
+        );
         let with_tail = "alpha beta gamma delta epsilon zeta over";
         assert_eq!(
             detect(with_tail, &map, Some("en")),

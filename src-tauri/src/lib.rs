@@ -924,6 +924,11 @@ fn arg_value(argv: &[String], flag: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+fn is_doctor_command(argv: &[String]) -> bool {
+    argv.get(1).is_some_and(|arg| arg == "doctor")
+        || argv.iter().skip(1).any(|arg| arg == "--doctor")
+}
+
 fn print_cli_help() {
     println!(
         "VoiceDeck {}\n\nUsage: voicedeck [OPTIONS]\n\nOptions:\n  --toggle, --toggle-transcription  Start or stop dictation\n  --doctor [--json]                 Print diagnostics (JSON with --json)\n  --record-start                    Start dictation (Wayland key press)\n  --record-stop                     Stop dictation and insert text (Wayland key release)\n  --cancel                          Cancel the active dictation\n  --toggle-post-process             Toggle LLM post-processing\n  --studio                          Open VoiceDeck Studio\n  --start-hidden                    Start with the flyout hidden\n  --no-tray                         Run without a tray icon\n  --debug                           Enable debug logging for this run\n  --set-language <code>             Set the dictation language\n  --add-word <word>                 Add a custom vocabulary word\n  --set-model <path>                Activate a local GGUF model\n  -h, --help                        Show this help\n  -V, --version                     Show the version",
@@ -961,8 +966,8 @@ pub fn run() {
         println!("VoiceDeck {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    if argv.iter().any(|a| a == "--doctor" || a == "doctor") {
-        crate::doctor::run(argv.iter().any(|a| a == "--json"));
+    if is_doctor_command(&argv) {
+        crate::doctor::run(argv.iter().skip(1).any(|a| a == "--json"));
         return;
     }
     let cli_debug = argv.iter().any(|a| a == "--debug");
@@ -1468,6 +1473,40 @@ pub fn run() {
                 shutdown_cleanup(app_handle);
             }
         });
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::is_doctor_command;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| item.to_string()).collect()
+    }
+
+    #[test]
+    fn doctor_is_only_leading_positional_or_an_option() {
+        assert!(is_doctor_command(&args(&["voicedeck", "doctor"])));
+        assert!(is_doctor_command(&args(&[
+            "voicedeck",
+            "--doctor",
+            "--json"
+        ])));
+        assert!(!is_doctor_command(&args(&[
+            "voicedeck",
+            "--add-word",
+            "doctor"
+        ])));
+        assert!(!is_doctor_command(&args(&[
+            "voicedeck",
+            "--set-language",
+            "doctor"
+        ])));
+        assert!(!is_doctor_command(&args(&[
+            "voicedeck",
+            "--set-model",
+            "doctor"
+        ])));
+    }
 }
 
 #[cfg(test)]

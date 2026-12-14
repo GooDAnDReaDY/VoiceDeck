@@ -294,8 +294,9 @@ impl Settings {
 pub(crate) fn sanitize_end_words(
     map: std::collections::BTreeMap<String, Vec<String>>,
 ) -> std::collections::BTreeMap<String, Vec<String>> {
-    let mut out = std::collections::BTreeMap::new();
-    for (language, words) in map.into_iter().take(16) {
+    let mut merged: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for (language, words) in map {
         let language = language.trim().to_ascii_lowercase();
         if language.is_empty()
             || language.len() > 8
@@ -305,29 +306,27 @@ pub(crate) fn sanitize_end_words(
         {
             continue;
         }
-        let mut kept: Vec<String> = Vec::new();
+        let entry = merged.entry(language).or_default();
         for word in words {
             let word = word.trim();
             let chars = word.chars().count();
             if !(2..=40).contains(&chars) {
                 continue;
             }
-            let duplicate = kept
+            let duplicate = entry
                 .iter()
                 .any(|existing| existing.to_lowercase() == word.to_lowercase());
-            if duplicate {
+            if duplicate || entry.len() >= 16 {
                 continue;
             }
-            kept.push(word.to_string());
-            if kept.len() >= 16 {
-                break;
-            }
-        }
-        if !kept.is_empty() {
-            out.insert(language, kept);
+            entry.push(word.to_string());
         }
     }
-    out
+    merged
+        .into_iter()
+        .filter(|(_, words)| !words.is_empty())
+        .take(16)
+        .collect()
 }
 
 pub(crate) fn path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
@@ -450,6 +449,7 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     "ai_commands",
     "assistant_voice_commands",
     "cloud_consent",
+    "cleanup_skip_enabled",
     "file_transcription_enabled",
     "postprocess_url",
     "postprocess_model",
@@ -637,6 +637,23 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
         if !matches!(scope, "never" | "session" | "always") {
             next.cloud_consent = current.cloud_consent.clone();
             refused += 1;
+        }
+    }
+    if let Some(words) = next.end_words.take() {
+        next.end_words = Some(sanitize_end_words(words));
+    }
+    if let Some(limit) = next.cleanup_skip_max_chars {
+        next.cleanup_skip_max_chars = Some(limit.clamp(10, 2000));
+    }
+    if let Some(modes) = next.app_modes.as_mut() {
+        for mode in modes.iter_mut() {
+            if mode.cleanup_skip_enabled.is_some() {
+                mode.cleanup_skip_enabled = None;
+                refused += 1;
+            }
+            if let Some(limit) = mode.cleanup_skip_max_chars {
+                mode.cleanup_skip_max_chars = Some(limit.clamp(10, 2000));
+            }
         }
     }
 
@@ -951,6 +968,7 @@ mod bundle_tests {
             "ai_processing_enabled": true,
             "ai_polish": true,
             "ai_commands": true,
+            "cleanup_skip_enabled": false,
             "cloud_consent": "always",
             "file_transcription_enabled": true,
         });
@@ -960,6 +978,7 @@ mod bundle_tests {
             "ai_processing_enabled",
             "ai_polish",
             "ai_commands",
+            "cleanup_skip_enabled",
             "cloud_consent",
             "file_transcription_enabled",
         ] {
@@ -975,12 +994,30 @@ mod bundle_tests {
             vec!["Over".into(), "over".into(), "x".into(), "done".into()],
         );
         map.insert("".into(), vec!["oops".into()]);
+        map.insert("123".into(), vec!["oops".into()]);
         let clean = sanitize_end_words(map);
         assert_eq!(
             clean.get("en").map(|v| v.as_slice()),
             Some(["Over".to_string(), "done".to_string()].as_slice())
         );
         assert!(!clean.contains_key(""));
+    }
+
+    #[test]
+    fn end_words_merge_case_colliding_languages_and_skip_invalid_before_cap() {
+        let mut map = std::collections::BTreeMap::new();
+        for i in 0..20 {
+            map.insert(format!("{}", i), vec!["bad".into()]);
+        }
+        map.insert("".into(), vec!["bad".into()]);
+        map.insert("EN".into(), vec!["Over".into(), "over".into()]);
+        map.insert("en".into(), vec!["done".into(), "OVER".into()]);
+        let clean = sanitize_end_words(map);
+        assert_eq!(clean.len(), 1);
+        assert_eq!(
+            clean.get("en").map(|v| v.as_slice()),
+            Some(["Over".to_string(), "done".to_string()].as_slice())
+        );
     }
 
     #[test]
@@ -1002,6 +1039,7 @@ mod bundle_tests {
         assert!(blocked_bundle_keys(plain.as_object().expect("object")).is_empty());
     }
 
+    #[test]
     fn the_sync_pairing_code_never_leaves_the_device() {
         let dir = std::env::temp_dir().join(format!("vd-bundle-sync-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");

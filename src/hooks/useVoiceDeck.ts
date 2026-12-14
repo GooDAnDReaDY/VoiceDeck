@@ -521,6 +521,8 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         fallback_url: "",
         fallback_model: "",
         fallback_has_api_key: false,
+        cleanup_skip_enabled: true,
+        cleanup_skip_max_chars: 80,
       };
       const next = { ...base, ...patch };
       setPostprocess(next);
