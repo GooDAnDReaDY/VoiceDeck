@@ -741,61 +741,141 @@ fn runtime_ready_dir(dest: &Path) -> bool {
     true
 }
 
-/// Hash cache keyed by (size, mtime) so repeated starts do not re-hash the
-/// large server binary unless it changed (audit L4).
-static RUNTIME_HASH_CACHE: Mutex<Option<(u64, u64, String)>> = Mutex::new(None);
+/// Hash cache keyed by the file path and its (size, mtime) so repeated
+/// starts do not re-hash large runtime files unless one changed (audit L4).
+type RuntimeHashCache = std::collections::HashMap<PathBuf, (u64, u128, String)>;
+
+static RUNTIME_HASH_CACHE: Mutex<Option<RuntimeHashCache>> = Mutex::new(None);
+
+/// SHA-256 of one runtime file, cached while its path, size and mtime stay
+/// the same.
+fn cached_file_hash(path: &Path) -> Result<String, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    if let Ok(cache) = RUNTIME_HASH_CACHE.lock() {
+        if let Some((len, mt, hash)) = cache.as_ref().and_then(|c| c.get(path)) {
+            if *len == meta.len() && *mt == mtime {
+                return Ok(hash.clone());
+            }
+        }
+    }
+    let hash = sha256_file(path)?;
+    if let Ok(mut cache) = RUNTIME_HASH_CACHE.lock() {
+        cache
+            .get_or_insert_with(Default::default)
+            .insert(path.to_path_buf(), (meta.len(), mtime, hash.clone()));
+    }
+    Ok(hash)
+}
+
+/// Hash every file of a runtime directory (relative path -> sha256), skipping
+/// the version marker itself. One manifest then covers the server and every
+/// DLL it loads.
+fn runtime_file_manifest(dir: &Path) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        out: &mut serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), String> {
+        for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path();
+            if path.is_dir() {
+                walk(root, &path, out)?;
+            } else if path.is_file() {
+                if path.file_name().and_then(|n| n.to_str()) == Some(RUNTIME_MARKER) {
+                    continue;
+                }
+                let rel = path
+                    .strip_prefix(root)
+                    .map_err(|e| e.to_string())?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.insert(rel, serde_json::Value::String(cached_file_hash(&path)?));
+            }
+        }
+        Ok(())
+    }
+    let mut out = serde_json::Map::new();
+    walk(dir, dir, &mut out)?;
+    Ok(out)
+}
+
+/// Compare every file recorded at install time with the file on disk.
+fn verify_runtime_files(
+    dir: &Path,
+    files: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    for (rel, want) in files {
+        let Some(want) = want.as_str() else {
+            continue;
+        };
+        let path = dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let got = cached_file_hash(&path).map_err(|_| {
+            format!("local LLM runtime was modified ({rel} is missing); reinstall it in Components")
+        })?;
+        if !got.eq_ignore_ascii_case(want) {
+            return Err(format!(
+                "local LLM runtime was modified ({rel} hash mismatch); reinstall it in Components"
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// Verify the installed llama-server binary against the hash recorded at
 /// install time. Old installations are trusted once (TOFU) and get the hash
 /// recorded on first use (audit L4).
 fn verify_runtime_dir(dest: &Path) -> Result<(), String> {
     let server = server_in(dest).ok_or_else(|| "local LLM runtime is not installed".to_string())?;
-    let meta = std::fs::metadata(&server).map_err(|e| e.to_string())?;
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let cached = RUNTIME_HASH_CACHE.lock().ok().and_then(|c| {
-        c.as_ref()
-            .filter(|(len, mt, _)| *len == meta.len() && *mt == mtime)
-            .map(|(_, _, hash)| hash.clone())
-    });
-    let hash = match cached {
-        Some(hash) => hash,
-        None => {
-            let hash = sha256_file(&server)?;
-            if let Ok(mut c) = RUNTIME_HASH_CACHE.lock() {
-                *c = Some((meta.len(), mtime, hash.clone()));
-            }
-            hash
-        }
-    };
+    let hash = cached_file_hash(&server)?;
     let marker_path = dest.join(RUNTIME_MARKER);
     let mut marker: serde_json::Value = std::fs::read_to_string(&marker_path)
         .ok()
         .and_then(|body| serde_json::from_str(&body).ok())
         .unwrap_or_else(|| serde_json::json!({}));
+    let mut dirty = false;
     match marker.get("server_sha256").and_then(|v| v.as_str()) {
-        Some(want) if !want.eq_ignore_ascii_case(&hash) => Err(
-            "local LLM runtime was modified (server hash mismatch); reinstall it in Components"
-                .into(),
-        ),
-        Some(_) => Ok(()),
+        Some(want) if !want.eq_ignore_ascii_case(&hash) => {
+            return Err(
+                "local LLM runtime was modified (server hash mismatch); reinstall it in Components"
+                    .into(),
+            )
+        }
+        Some(_) => {}
+        None => dirty = true,
+    }
+    match marker.get("files").and_then(|v| v.as_object()) {
+        Some(files) => verify_runtime_files(dest, files)?,
         None => {
-            if let Some(obj) = marker.as_object_mut() {
-                obj.insert(
-                    "version".into(),
-                    serde_json::Value::String(RUNTIME_TAG.into()),
-                );
-                obj.insert("server_sha256".into(), serde_json::Value::String(hash));
-                let body = serde_json::to_string(&marker).unwrap_or_default();
-                let _ = std::fs::write(&marker_path, body);
-            }
-            Ok(())
+            // Installations from before the manifest are trusted once (TOFU)
+            // and get their files recorded, like the server hash above.
+            dirty = true;
         }
     }
+    if dirty {
+        if let Some(obj) = marker.as_object_mut() {
+            obj.insert(
+                "version".into(),
+                serde_json::Value::String(RUNTIME_TAG.into()),
+            );
+            obj.insert("server_sha256".into(), serde_json::Value::String(hash));
+            if obj.get("files").and_then(|v| v.as_object()).is_none() {
+                obj.insert(
+                    "files".into(),
+                    serde_json::Value::Object(runtime_file_manifest(dest)?),
+                );
+            }
+            let body = serde_json::to_string(&marker).unwrap_or_default();
+            let _ = std::fs::write(&marker_path, body);
+        }
+    }
+    Ok(())
 }
 
 fn verify_runtime_server(root: &Path) -> Result<(), String> {
@@ -1068,11 +1148,27 @@ fn install_runtime_blocking(app: &tauri::AppHandle) -> Result<(), String> {
         }
         let server = server_in(&staging)
             .ok_or_else(|| "llama runtime archive has no server binary".to_string())?;
-        let server_sha256 = sha256_file(&server)?;
+        // Record the server and every DLL it loads, so a later replacement of
+        // any runtime file is rejected at start, not just a missing file.
+        let files = runtime_file_manifest(&staging)?;
+        let server_rel = server
+            .strip_prefix(&staging)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let server_sha256 = match files
+            .get(&server_rel)
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            Some(hash) => hash.to_string(),
+            None => sha256_file(&server)?,
+        };
         let marker = staging.join(RUNTIME_MARKER);
         let marker_body = serde_json::json!({
             "version": RUNTIME_TAG,
             "server_sha256": server_sha256,
+            "files": files,
         });
         std::fs::write(&marker, marker_body.to_string()).map_err(|e| format!("marker: {e}"))?;
         if !runtime_ready_dir(&staging) {
@@ -1817,6 +1913,30 @@ mod tests {
         // Tamper with the recorded hash: verification must fail.
         std::fs::write(dir.join(RUNTIME_MARKER), "{\"server_sha256\":\"00\"}").unwrap();
         assert!(verify_runtime_dir(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn runtime_files_detect_a_modified_dll() {
+        let dir = std::env::temp_dir().join(format!("vd-llmfiles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = if cfg!(windows) {
+            dir.join("llama-server.exe")
+        } else {
+            dir.join("llama-server")
+        };
+        std::fs::write(&server, b"server-binary").unwrap();
+        std::fs::write(dir.join("ggml.dll"), b"original-dll").unwrap();
+        std::fs::write(dir.join(RUNTIME_MARKER), "{\"version\":\"test\"}").unwrap();
+        // The first run records the manifest (TOFU).
+        assert!(verify_runtime_dir(&dir).is_ok());
+        let marker = std::fs::read_to_string(dir.join(RUNTIME_MARKER)).unwrap();
+        assert!(marker.contains("files"), "manifest must be recorded");
+        // A file changed after the manifest was recorded must fail.
+        std::fs::write(dir.join("ggml.dll"), b"tampered-dll-with-other-size").unwrap();
+        let err = verify_runtime_dir(&dir).unwrap_err();
+        assert!(err.contains("modified"), "unexpected error: {err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

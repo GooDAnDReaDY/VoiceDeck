@@ -142,6 +142,21 @@ fn pick(source: &str, target: &str) -> Option<(&'static str, PathBuf)> {
 
 fn spawn(engine: &str, dir: &PathBuf) -> Result<Worker, String> {
     let exe = worker_exe().ok_or_else(|| "platform data directory is not available".to_string())?;
+    #[cfg(windows)]
+    {
+        // The worker runs with the user's rights and receives every text we
+        // translate: an installer hash must still match the file on disk.
+        let expected = crate::runtime_packages::translate_worker_sha256();
+        let found = crate::hash::sha256_file(&exe)
+            .map_err(|e| format!("translate worker integrity check failed: {e}"))?;
+        if !found.eq_ignore_ascii_case(expected) {
+            log::error!("local MT: translate worker hash mismatch");
+            return Err(
+                "translate worker was modified; reinstall the local translation engine in Components"
+                    .into(),
+            );
+        }
+    }
     let mut cmd = Command::new(&exe);
     cmd.arg(dir)
         .arg(engine)
