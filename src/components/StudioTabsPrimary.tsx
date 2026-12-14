@@ -91,6 +91,21 @@ export function OverviewTab({
     setTimeout(() => setCopied(false), 1200);
   };
 
+  const [setup, setSetup] = useState<{
+    ready: boolean;
+    onboarded: boolean;
+    checks: { id: string; ok: boolean; detail: string }[];
+  } | null>(null);
+  useEffect(() => {
+    invoke<{
+      ready: boolean;
+      onboarded: boolean;
+      checks: { id: string; ok: boolean; detail: string }[];
+    }>("get_setup_status")
+      .then(setSetup)
+      .catch(() => {});
+  }, []);
+
   const micLabel =
     audio?.mic_device && audio.mic_device.length > 0
       ? audio.mic_device
@@ -98,6 +113,48 @@ export function OverviewTab({
 
   return (
     <div className="space-y-4">
+      {setup && !setup.ready && !setup.onboarded && (
+        <div
+          className="vd-card p-4 space-y-2"
+          style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-accent)" }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-sm">{t("setup.title")}</span>
+            <button
+              type="button"
+              className="vd-btn"
+              onClick={() => {
+                invoke("dismiss_setup").catch(() => {});
+                setSetup({ ...setup, onboarded: true });
+              }}
+            >
+              {t("setup.dismiss")}
+            </button>
+          </div>
+          <p className="text-xs m-0" style={{ color: "var(--vd-muted)" }}>
+            {t("setup.hint")}
+          </p>
+          {setup.checks.map((check) => (
+            <div key={check.id} className="flex items-center justify-between gap-2 text-[11px]">
+              <span style={{ color: check.ok ? "var(--vd-success)" : "var(--vd-danger)" }}>
+                {check.ok ? "✓" : "•"} {t(`setup.${check.id}`)}
+                {check.id === "platform" && check.detail === "wayland"
+                  ? ` — ${t("setup.wayland")}`
+                  : ""}
+              </span>
+              {!check.ok && (
+                <button
+                  type="button"
+                  className="vd-btn text-[11px]"
+                  onClick={() => onNavigate(check.id === "model" ? "models" : "io")}
+                >
+                  {t("setup.fix")}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       {notice && (
         <div
           className="vd-card p-4 space-y-2"

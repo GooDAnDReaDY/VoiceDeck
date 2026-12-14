@@ -127,6 +127,9 @@ pub struct Settings {
     pub hf_endpoint: Option<String>,
     /// First name used by snippet variables ({{first_name}}) (#321).
     pub profile_first_name: Option<String>,
+    /// The setup checklist was dismissed (#275); separate from the welcome
+    /// notice so either can be dismissed on its own.
+    pub setup_dismissed: Option<bool>,
     /// E-mail used by snippet variables ({{email}}) (#321).
     pub profile_email: Option<String>,
     /// Suggestion words the user dismissed on the Vocabulary page (#311).

@@ -232,6 +232,10 @@ fn settings_path(app: &tauri::AppHandle) -> Option<PathBuf> {
         .map(|p| p.join("hotkey.json"))
 }
 
+pub(crate) fn current_config(app: &tauri::AppHandle) -> HotkeyConfig {
+    load_cfg(app)
+}
+
 fn load_cfg(app: &tauri::AppHandle) -> HotkeyConfig {
     match settings_path(app).and_then(|p| std::fs::read_to_string(p).ok()) {
         Some(text) => serde_json::from_str(&text).unwrap_or_default(),

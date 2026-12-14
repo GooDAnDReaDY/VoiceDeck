@@ -90,6 +90,8 @@
     "allow-rotate-loopback-token",
     "allow-set-mcp",
     "allow-history-chat-ask",
+    "allow-get-setup-status",
+    "allow-dismiss-setup",
     "allow-get-hf-endpoint",
     "allow-set-hf-endpoint",
     "allow-undo-last-dictation",
