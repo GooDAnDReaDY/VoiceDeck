@@ -50,9 +50,15 @@ impl Drop for CheckGuard {
     }
 }
 
-const STABLE_ENDPOINT: &str =
+/// Updates are checked through the project domain first: the redirect behind
+/// it can be repointed without shipping a new build. GitHub Releases stays as
+/// the fallback for site outages and for installs made before the site
+/// endpoints existed.
+const STABLE_SITE: &str = "https://voicedeck.dev/updates/latest.json";
+const BETA_SITE: &str = "https://voicedeck.dev/updates/beta.json";
+const STABLE_GITHUB: &str =
     "https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest/download/latest.json";
-const BETA_ENDPOINT: &str =
+const BETA_GITHUB: &str =
     "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/beta/beta.json";
 const RELEASES_API: &str =
     "https://api.github.com/repos/GooDAnDReaDY/VoiceDeck/releases?per_page=30";
@@ -64,18 +70,28 @@ fn channel(app: &AppHandle) -> String {
     }
 }
 
-fn endpoint_for(channel: &str) -> &'static str {
+/// Manifest endpoints in the order they are tried: the site first, GitHub as
+/// the fallback. The updater plugin walks the list itself.
+fn endpoints_for(channel: &str) -> Vec<&'static str> {
     if channel == "beta" {
-        BETA_ENDPOINT
+        vec![BETA_SITE, BETA_GITHUB]
     } else {
-        STABLE_ENDPOINT
+        vec![STABLE_SITE, STABLE_GITHUB]
     }
 }
 
-fn build_updater(app: &AppHandle, endpoint: &str) -> Result<tauri_plugin_updater::Updater, String> {
-    let url = tauri::Url::parse(endpoint).map_err(|e| format!("update endpoint: {e}"))?;
+fn build_updater(
+    app: &AppHandle,
+    endpoints: &[&str],
+) -> Result<tauri_plugin_updater::Updater, String> {
+    let urls = endpoints
+        .iter()
+        .map(|endpoint| {
+            tauri::Url::parse(endpoint).map_err(|e| format!("update endpoint {endpoint}: {e}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     app.updater_builder()
-        .endpoints(vec![url])
+        .endpoints(urls)
         .map_err(|e| e.to_string())?
         .build()
         .map_err(|e| e.to_string())
@@ -83,9 +99,9 @@ fn build_updater(app: &AppHandle, endpoint: &str) -> Result<tauri_plugin_updater
 
 fn check_on(
     app: &AppHandle,
-    endpoint: &str,
+    endpoints: &[&str],
 ) -> Result<Option<tauri_plugin_updater::Update>, String> {
-    let updater = build_updater(app, endpoint)?;
+    let updater = build_updater(app, endpoints)?;
     tauri::async_runtime::block_on(updater.check()).map_err(|e| e.to_string())
 }
 
@@ -93,11 +109,11 @@ fn check_on(
 /// and falls back to stable when the beta build is not newer.
 fn check_any(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
     if channel(app) == "beta" {
-        if let Some(update) = check_on(app, endpoint_for("beta"))? {
+        if let Some(update) = check_on(app, &endpoints_for("beta"))? {
             return Ok(Some(update));
         }
     }
-    check_on(app, endpoint_for("stable"))
+    check_on(app, &endpoints_for("stable"))
 }
 
 /// Staged rollout: the manifest may carry `"rollout": N` (0..=100). Each
@@ -659,7 +675,17 @@ mod tests {
 
     #[test]
     fn channels_pick_their_manifest() {
-        assert!(endpoint_for("stable").ends_with("/releases/latest/download/latest.json"));
-        assert!(endpoint_for("beta").ends_with("/releases/download/beta/beta.json"));
+        let stable = endpoints_for("stable");
+        assert_eq!(stable.first().copied(), Some(STABLE_SITE));
+        assert!(stable
+            .last()
+            .unwrap()
+            .ends_with("/releases/latest/download/latest.json"));
+        let beta = endpoints_for("beta");
+        assert_eq!(beta.first().copied(), Some(BETA_SITE));
+        assert!(beta
+            .last()
+            .unwrap()
+            .ends_with("/releases/download/beta/beta.json"));
     }
 }
