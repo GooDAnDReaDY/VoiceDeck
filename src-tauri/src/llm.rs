@@ -90,6 +90,7 @@ fn audit_cloud(provider: &str, url: &str, chars: usize, allowed: bool) {
         return;
     };
     let _ = std::fs::create_dir_all(&dir);
+    let _ = crate::paths::ensure_private_dir(&dir);
     let host = url::Url::parse(url)
         .ok()
         .and_then(|u| u.host_str().map(str::to_string))
