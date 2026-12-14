@@ -117,7 +117,7 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
+          toolchain: "1.99.1"
       - run: npm ci
       - run: npm run build
       - name: Check Tauri crate (Windows)
@@ -200,7 +200,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
+          toolchain: "1.99.1"
           components: rustfmt
       - name: rustfmt (main crate and translation worker)
         run: |
@@ -217,7 +217,7 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
+          toolchain: "1.99.1"
           components: clippy
       - name: Tauri Linux dependencies
         run: |
@@ -257,7 +257,7 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
+          toolchain: "1.99.1"
       - run: npm ci
       - run: npm run build
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml --lib

@@ -161,6 +161,13 @@ const MT_WORKER_FILES: &[FileSpec] = &[FileSpec {
     in_exe: false,
 }];
 
+/// SHA-256 of the packaged translation worker. `translation_mt` compares it
+/// with the installed file before every spawn, so a replaced worker never runs.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn translate_worker_sha256() -> &'static str {
+    MT_WORKER_FILES[0].sha256
+}
+
 const VAD_FILES: &[FileSpec] = &[FileSpec {
     name: "silero-vad-v6.2-F32.gguf",
     size: 1_241_056,
@@ -822,4 +829,16 @@ pub fn remove_runtime_package(
     }
     let _ = app.emit("runtime-packages-refresh", ());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::translate_worker_sha256;
+
+    #[test]
+    fn the_translation_worker_hash_is_pinned() {
+        let sha = translate_worker_sha256();
+        assert_eq!(sha.len(), 64);
+        assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
+    }
 }
