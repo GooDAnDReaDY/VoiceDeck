@@ -1248,6 +1248,33 @@ mod tests {
     }
 
     #[test]
+    fn file_metadata_round_trips_and_legacy_rows_stay_readable() {
+        let value = serde_json::json!({
+            "id": "x",
+            "created_at": "1",
+            "duration_ms": 1000,
+            "source": "file",
+            "model": "m",
+            "text": "hello",
+            "audio_file": "a.wav",
+            "original_filename": "talk.m4a",
+            "status": "done"
+        });
+        let entry: super::HistoryEntry = serde_json::from_value(value.clone()).expect("file entry");
+        assert_eq!(entry.original_filename.as_deref(), Some("talk.m4a"));
+        assert_eq!(entry.status.as_deref(), Some("done"));
+        let mut legacy = value;
+        legacy
+            .as_object_mut()
+            .expect("object")
+            .remove("original_filename");
+        legacy.as_object_mut().expect("object").remove("status");
+        let entry: super::HistoryEntry = serde_json::from_value(legacy).expect("legacy entry");
+        assert!(entry.original_filename.is_none());
+        assert!(entry.status.is_none());
+    }
+
+    #[test]
     fn count_limit_below_favorites_keeps_every_favorite() {
         let mut entries = vec![
             entry("fav-a", 40, true, "a.wav"),
