@@ -1422,6 +1422,14 @@ pub(crate) fn transcribe_samples(
                     Err(rec) => log::warn!("failed dictation: salvage record failed: {rec}"),
                 }
             }
+            crate::notices::publish(
+                app,
+                "asr.failed",
+                "error",
+                &e,
+                serde_json::json!({"source": settings.source.clone().unwrap_or_else(|| "mic".into())}),
+                15_000,
+            );
             let _ = app.emit("transcribe-error", e.clone());
             crate::overlay::set_state(app, "error", None, Some(&e));
             Err(e)
