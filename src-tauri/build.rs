@@ -81,6 +81,7 @@ const APP_COMMANDS: &[&str] = &[
     "history_chat_ask",
     "get_setup_status",
     "get_recovery_buffer",
+    "set_cloud_consent",
     "get_notices",
     "dismiss_notice",
     "clear_notices",

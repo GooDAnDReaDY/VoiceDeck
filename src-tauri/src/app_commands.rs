@@ -1367,6 +1367,24 @@ pub fn set_polish_mode(
 }
 
 /// Save the AI-processing master and its sub-switches from Studio.
+/// Set the cloud-processing consent scope: never | session | always.
+#[tauri::command]
+pub fn set_cloud_consent(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    scope: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let scope = match scope.as_str() {
+        "never" | "session" | "always" => scope,
+        _ => return Err("invalid cloud consent scope".into()),
+    };
+    crate::settings::update(&app, |s| s.cloud_consent = Some(scope.clone()))?;
+    crate::llm::set_session_cloud_consent(scope == "session");
+    let _ = app.emit("settings-changed", ());
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_ai_prefs(
     app: tauri::AppHandle,

@@ -12,6 +12,38 @@ const DEFAULT_MODEL: &str = "qwen2.5:3b-instruct";
 
 /// API keys may only travel over TLS. Loopback HTTP is allowed for local
 /// providers (Ollama, LM Studio) where the key never leaves the machine.
+/// True when the URL points outside this machine. Used by the cloud-consent
+/// gate and the AI settings status.
+pub(crate) fn is_remote_url(raw: &str) -> bool {
+    let Ok(url) = url::Url::parse(raw.trim()) else {
+        return true;
+    };
+    match url.host() {
+        Some(url::Host::Domain(host)) => !host.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => !ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => !ip.is_loopback(),
+        None => true,
+    }
+}
+
+/// True when the configured post-processing provider is remote.
+pub(crate) fn is_remote_endpoint(s: &Settings) -> bool {
+    let provider = s
+        .postprocess_provider
+        .clone()
+        .unwrap_or_else(|| "custom".into());
+    if provider == "voicedeck-local" {
+        return false;
+    }
+    let p = preset(&provider);
+    let url = s
+        .postprocess_url
+        .clone()
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| p.url.to_string());
+    is_remote_url(&url)
+}
+
 pub(crate) fn endpoint_allows_key(raw: &str) -> bool {
     let Ok(url) = url::Url::parse(raw.trim()) else {
         return false;
@@ -401,6 +433,17 @@ pub fn translate(text: &str, target: &str, s: &Settings) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_hosts_are_separated_from_loopback() {
+        assert!(!is_remote_url("http://127.0.0.1:11434/v1/chat"));
+        assert!(!is_remote_url("http://127.0.0.2/v1/chat"));
+        assert!(!is_remote_url("http://localhost:1234/v1/chat"));
+        assert!(!is_remote_url("http://[::1]:1234/v1/chat"));
+        assert!(is_remote_url("https://api.openai.com/v1/chat"));
+        assert!(is_remote_url("https://localhost.evil.com/v1/chat"));
+        assert!(is_remote_url("not a url"));
+    }
 
     #[test]
     fn workflow_chain_folds_steps_and_stops_at_the_first_failure() {

@@ -1172,6 +1172,7 @@ pub fn run() {
             ai_intent::get_ai_status,
             app_commands::set_ai_prefs,
             history::get_recovery_buffer,
+            app_commands::set_cloud_consent,
             notices::get_notices,
             notices::dismiss_notice,
             notices::clear_notices,

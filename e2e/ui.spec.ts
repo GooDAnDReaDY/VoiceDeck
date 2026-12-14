@@ -125,6 +125,8 @@ test("AI processing card exposes the master switch and blocked onboarding", asyn
       translation: false,
       provider: "custom",
       model: "",
+      cloud_remote: true,
+      cloud_consent: "never",
       missing: ["master"],
     },
   });
@@ -141,4 +143,8 @@ test("AI processing card exposes the master switch and blocked onboarding", asyn
   await expect(page.getByText("AI processing").first()).toBeVisible();
   await expect(page.getByText(/AI was not applied/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Enable AI processing" })).toBeVisible();
+  await expect(page.getByText("Cloud provider: custom")).toBeVisible();
+  await expect(page.getByRole("button", { name: "This session" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Always" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Never" })).toBeVisible();
 });

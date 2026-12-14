@@ -92,6 +92,7 @@
     "allow-history-chat-ask",
     "allow-get-setup-status",
     "allow-get-recovery-buffer",
+    "allow-set-cloud-consent",
     "allow-get-notices",
     "allow-dismiss-notice",
     "allow-clear-notices",
