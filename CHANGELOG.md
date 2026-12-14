@@ -6,7 +6,7 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
-## 0.2.6 — Unreleased
+## 0.2.6 — 2026-12-14
 
 **English**
 
