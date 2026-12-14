@@ -473,6 +473,17 @@
     "copy": "Copy report",
     "close": "Close"
   },
+  "setup": {
+    "title": "Ready to dictate?",
+    "hint": "A short checklist before the first dictation. The phrase is a guide, not a gate.",
+    "model": "Speech model",
+    "microphone": "Microphone",
+    "hotkey": "Dictation hotkey",
+    "platform": "Session",
+    "wayland": "bind `voicedeck --toggle` to a compositor key",
+    "fix": "Set up",
+    "dismiss": "Dismiss"
+  },
   "hf": {
     "title": "Hugging Face mirror",
     "hint": "Model downloads from huggingface.co go through this mirror. Leave empty to use huggingface.co directly. https only.",
