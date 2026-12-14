@@ -1966,6 +1966,8 @@ fn note_silent_asr(app: &tauri::AppHandle, mgr: &EngineManager) {
 
 fn reset_silent_asr() {
     SILENT_ASR.store(0, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// A transcript shorter than this many words is not worth an LLM round trip
 /// (#323).
 const MIN_POLISH_WORDS: usize = 3;
@@ -3100,6 +3102,10 @@ mod audible_tests {
         assert!(!audible(&[0.001f32; 1_600]));
         let tone: Vec<f32> = (0..1_600).map(|i| (i as f32 * 0.1).sin() * 0.2).collect();
         assert!(audible(&tone));
+    }
+}
+
+#[cfg(test)]
 mod polish_floor_tests {
     use super::polish_worth_it;
 
