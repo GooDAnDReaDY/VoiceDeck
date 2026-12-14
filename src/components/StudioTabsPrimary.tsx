@@ -1085,7 +1085,8 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                       {copiedId === activeEntry.id ? <Check size={12} /> : <Copy size={12} />}
                       <span>{copiedId === activeEntry.id ? t("history.copied") : t("history.copy")}</span>
                     </button>
-                    {(activeEntry.raw_text || activeEntry.original_text) && (
+                    {((activeEntry.raw_text ?? activeEntry.original_text) ?? "").trim() !==
+                      "" && (
                       <button
                         type="button"
                         onClick={() =>
