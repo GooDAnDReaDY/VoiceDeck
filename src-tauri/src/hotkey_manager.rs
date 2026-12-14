@@ -5,7 +5,7 @@
 //! commands in milestone #12.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -124,6 +124,9 @@ pub struct HotkeyManager {
     pub(crate) inner: Mutex<HotkeyInner>,
     events: Mutex<Option<Sender<HotkeyEvent>>>,
     pub(crate) mouse_button: AtomicU8,
+    /// Whether the main shortcuts are currently registered with the OS.
+    registered: AtomicBool,
+    registration_error: Mutex<Option<String>>,
 }
 
 pub(crate) fn mouse_button_code(value: &str) -> u8 {
@@ -223,6 +226,8 @@ impl Default for HotkeyManager {
             }),
             events: Mutex::new(None),
             mouse_button: AtomicU8::new(0),
+            registered: AtomicBool::new(false),
+            registration_error: Mutex::new(None),
         }
     }
 }
@@ -236,6 +241,26 @@ fn settings_path(app: &tauri::AppHandle) -> Option<PathBuf> {
 
 pub(crate) fn current_config(app: &tauri::AppHandle) -> HotkeyConfig {
     load_cfg(app)
+}
+
+fn record_registration(app: &tauri::AppHandle, result: &Result<(), String>) {
+    let hm = app.state::<HotkeyManager>();
+    hm.registered.store(result.is_ok(), Ordering::Relaxed);
+    if let Ok(mut error) = hm.registration_error.lock() {
+        *error = result.as_ref().err().cloned();
+    };
+}
+
+/// Actual shortcut registration state for the setup checklist (#290/#350).
+pub(crate) fn registration_status(app: &tauri::AppHandle) -> (bool, Option<String>) {
+    let hm = app.state::<HotkeyManager>();
+    let registered = hm.registered.load(Ordering::Relaxed);
+    let error = hm
+        .registration_error
+        .lock()
+        .ok()
+        .and_then(|err| err.clone());
+    (registered, error)
 }
 
 fn load_cfg(app: &tauri::AppHandle) -> HotkeyConfig {
@@ -289,7 +314,9 @@ pub fn init(app: &tauri::AppHandle) -> Result<(), String> {
         .store(mouse_button_code(&cfg.mouse_button), Ordering::Relaxed);
     #[cfg(windows)]
     crate::mouse_hook::set_button(mouse_button_code(&cfg.mouse_button));
-    register_main(app, &cfg)
+    let result = register_main(app, &cfg);
+    record_registration(app, &result);
+    result
 }
 
 fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), String> {
@@ -1234,12 +1261,16 @@ pub fn set_hotkey_config(
             }
             if let Err(rollback) = register_main(&app, &old) {
                 log::error!("hotkey rollback failed: {rollback}");
+                record_registration(&app, &Err(rollback));
+            } else {
+                record_registration(&app, &Ok(()));
             }
             // The rollback path loses the session-scoped cancel key just
             // like a successful swap; put it back here as well.
             restore_session_cancel(&app);
             return Err(e);
         }
+        record_registration(&app, &Ok(()));
         // A session that is recording right now lost its session-scoped
         // cancel key in the swap; put it back.
         restore_session_cancel(&app);

@@ -1256,8 +1256,15 @@ pub(crate) fn transcribe_samples(
                     .map(|f| f.to_string_lossy().to_string())
                     .unwrap_or_else(|| path.clone())
             };
-            // Optional cleanup before the text leaves the app.
-            let punct_rules = crate::punct_rules::load(app);
+            // Optional cleanup before the text leaves the app. Rule files
+            // tagged with a language follow the active dictation language.
+            let punct_language = settings
+                .dictation_language
+                .clone()
+                .filter(|value| !value.trim().is_empty() && !value.eq_ignore_ascii_case("auto"))
+                .or_else(|| language_hint.clone())
+                .or_else(|| settings.model_language.clone());
+            let punct_rules = crate::punct_rules::load_for_language(app, punct_language.as_deref());
             let out_text = if assistant_applied {
                 let mut t = final_text.trim().to_string();
                 if settings.trailing_space.unwrap_or(false) && !t.is_empty() && !t.ends_with(' ') {
@@ -2241,6 +2248,7 @@ pub(crate) const DEFAULT_WORD_CORRECTION_THRESHOLD: f32 = 0.18;
 /// Consecutive audible-but-empty transcripts before the worker is recycled
 /// (#284).
 const SILENT_ASR_LIMIT: u32 = 2;
+const SILENT_ASR_REASON: &str = "empty_transcript";
 static SILENT_ASR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Roughly -40 dBFS: a recording above this carries something audible.
@@ -2255,11 +2263,38 @@ fn audible(samples: &[f32]) -> bool {
 
 fn note_silent_asr(app: &tauri::AppHandle, mgr: &EngineManager) {
     let count = SILENT_ASR.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    log::warn!("asr: audible speech but an empty transcript ({count}/{SILENT_ASR_LIMIT})");
+    log::warn!(
+        "asr: reason={SILENT_ASR_REASON} audible speech but an empty transcript ({count}/{SILENT_ASR_LIMIT})"
+    );
+    crate::notices::publish(
+        app,
+        "asr.empty_transcript",
+        "warn",
+        "Audio was captured but the speech model returned no text.",
+        serde_json::json!({
+            "reason": SILENT_ASR_REASON,
+            "count": count,
+            "threshold": SILENT_ASR_LIMIT,
+        }),
+        12_000,
+    );
     if count >= SILENT_ASR_LIMIT {
         SILENT_ASR.store(0, std::sync::atomic::Ordering::SeqCst);
-        log::error!("asr: recycling the worker after repeated silent transcripts");
+        log::error!(
+            "asr: reason={SILENT_ASR_REASON} recycling the worker after repeated silent transcripts"
+        );
         kill_worker(mgr);
+        crate::notices::publish(
+            app,
+            "asr.worker_recycled",
+            "error",
+            "The speech model returned no text repeatedly; the engine worker was restarted.",
+            serde_json::json!({
+                "reason": SILENT_ASR_REASON,
+                "action": "worker_recycled",
+            }),
+            30_000,
+        );
         let _ = app.emit("asr-silent", ());
     }
 }

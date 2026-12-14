@@ -18,10 +18,38 @@ pub struct PunctRule {
 #[derive(Serialize, Deserialize)]
 struct RuleFile {
     #[serde(default)]
-    #[allow(dead_code)]
     language: String,
     #[serde(default)]
     rules: Vec<PunctRule>,
+}
+
+#[derive(Clone)]
+struct ParsedFile {
+    /// Normalized base language from the file; `None` means apply to all.
+    language: Option<String>,
+    rules: Vec<PunctRule>,
+}
+
+fn normalize_language(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().to_ascii_lowercase().replace('_', "-");
+    if trimmed.is_empty() || trimmed == "auto" {
+        return None;
+    }
+    Some(
+        trimmed
+            .split('-')
+            .next()
+            .unwrap_or(trimmed.as_str())
+            .to_string(),
+    )
+}
+
+fn file_matches_language(file: &ParsedFile, requested: Option<&str>) -> bool {
+    let requested = requested.and_then(normalize_language);
+    match (&file.language, requested.as_deref()) {
+        (Some(file_language), Some(requested)) => file_language == requested,
+        _ => true,
+    }
 }
 
 const MAX_FILE_BYTES: u64 = 64 * 1024;
@@ -70,25 +98,33 @@ pub fn ensure_defaults(app: &tauri::AppHandle) {
     }
 }
 
-fn parse_file(path: &Path) -> Vec<PunctRule> {
+fn parse_file(path: &Path) -> ParsedFile {
+    let empty = ParsedFile {
+        language: None,
+        rules: Vec::new(),
+    };
     let Ok(meta) = std::fs::metadata(path) else {
-        return Vec::new();
+        return empty;
     };
     if meta.len() == 0 || meta.len() > MAX_FILE_BYTES {
-        return Vec::new();
+        return empty;
     }
     let Ok(raw) = std::fs::read_to_string(path) else {
-        return Vec::new();
+        return empty;
     };
-    parse_rules(&raw)
+    parse_rule_file(&raw)
 }
 
 /// Parse and validate one rule file; bad entries are dropped, not fatal.
-fn parse_rules(raw: &str) -> Vec<PunctRule> {
+fn parse_rule_file(raw: &str) -> ParsedFile {
     let Ok(file) = serde_json::from_str::<RuleFile>(raw) else {
-        return Vec::new();
+        return ParsedFile {
+            language: None,
+            rules: Vec::new(),
+        };
     };
-    file.rules
+    let rules = file
+        .rules
         .into_iter()
         .filter(|rule| {
             let from = rule.from.trim();
@@ -98,7 +134,16 @@ fn parse_rules(raw: &str) -> Vec<PunctRule> {
                 && (!rule.to.trim().is_empty() || rule.to.contains('\n'))
         })
         .take(MAX_RULES)
-        .collect()
+        .collect();
+    ParsedFile {
+        language: normalize_language(&file.language),
+        rules,
+    }
+}
+
+#[cfg(test)]
+fn parse_rules(raw: &str) -> Vec<PunctRule> {
+    parse_rule_file(raw).rules
 }
 
 fn file_stamp(path: &Path) -> Option<(u64, u64)> {
@@ -112,7 +157,7 @@ fn file_stamp(path: &Path) -> Option<(u64, u64)> {
     Some((mtime, meta.len()))
 }
 
-type CacheEntry = (PathBuf, (u64, u64), Vec<PunctRule>);
+type CacheEntry = (PathBuf, (u64, u64), ParsedFile);
 
 static CACHE: Mutex<Vec<CacheEntry>> = Mutex::new(Vec::new());
 
@@ -120,6 +165,17 @@ static CACHE: Mutex<Vec<CacheEntry>> = Mutex::new(Vec::new());
 /// re-read on the next call (hot reload), so the folder is the source of
 /// truth; the in-code defaults remain as a fallback for voice commands.
 pub fn load(app: &tauri::AppHandle) -> Vec<PunctRule> {
+    load_filtered(app, None)
+}
+
+/// Rules for the active dictation language. Files without a language (or
+/// with `"auto"`) always apply; files tagged with a different base language
+/// are skipped so the Russian and English defaults do not collide.
+pub fn load_for_language(app: &tauri::AppHandle, language: Option<&str>) -> Vec<PunctRule> {
+    load_filtered(app, language.and_then(normalize_language))
+}
+
+fn load_filtered(app: &tauri::AppHandle, requested: Option<String>) -> Vec<PunctRule> {
     let Some(dir) = rules_dir(app) else {
         return Vec::new();
     };
@@ -143,11 +199,14 @@ pub fn load(app: &tauri::AppHandle) -> Vec<PunctRule> {
             cache
                 .iter()
                 .find(|(p, s, _)| p == &path && s == &stamp)
-                .map(|(_, _, rules)| rules.clone())
+                .map(|(_, _, parsed)| parsed.clone())
         });
-        let rules = hit.unwrap_or_else(|| parse_file(&path));
-        next_cache.push((path, stamp, rules.clone()));
-        out.extend(rules);
+        let parsed = hit.unwrap_or_else(|| parse_file(&path));
+        let matched = file_matches_language(&parsed, requested.as_deref());
+        next_cache.push((path, stamp, parsed.clone()));
+        if matched {
+            out.extend(parsed.rules);
+        }
     }
     if out.len() > MAX_RULES {
         log::warn!(
@@ -219,6 +278,27 @@ mod tests {
         );
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].from, "ok");
+    }
+
+    #[test]
+    fn language_tags_filter_rules_by_base_language() {
+        assert_eq!(normalize_language("zh-Hans"), Some("zh".to_string()));
+        assert_eq!(normalize_language(" en_US "), Some("en".to_string()));
+        assert_eq!(normalize_language("auto"), None);
+        assert_eq!(normalize_language(""), None);
+
+        let russian = parse_rule_file(r#"{"language":"ru","rules":[{"from":"запятая","to":","}]}"#);
+        let english =
+            parse_rule_file(r#"{"language":"en-US","rules":[{"from":"comma","to":","}]}"#);
+        let general = parse_rule_file(r#"{"rules":[{"from":"newline","to":"\n"}]}"#);
+
+        assert!(file_matches_language(&russian, Some("ru")));
+        assert!(file_matches_language(&russian, Some("ru-RU")));
+        assert!(!file_matches_language(&russian, Some("en")));
+        assert!(file_matches_language(&english, Some("en")));
+        assert!(!file_matches_language(&english, Some("ru")));
+        assert!(file_matches_language(&general, Some("ru")));
+        assert!(file_matches_language(&russian, None));
     }
 
     #[test]

@@ -285,7 +285,12 @@ fn finalize_segment(
         first_name: settings.profile_first_name.as_deref().unwrap_or(""),
         email: settings.profile_email.as_deref().unwrap_or(""),
     };
-    let punct_rules = crate::punct_rules::load(app);
+    let punct_language = settings
+        .dictation_language
+        .clone()
+        .filter(|value| !value.trim().is_empty() && !value.eq_ignore_ascii_case("auto"))
+        .or_else(|| settings.model_language.clone());
+    let punct_rules = crate::punct_rules::load_for_language(app, punct_language.as_deref());
     let cleaned = crate::engine_manager::postprocess(
         &text,
         &crate::engine_manager::CleanupOptions {

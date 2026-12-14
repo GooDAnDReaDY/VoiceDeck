@@ -17,14 +17,21 @@ pub struct SetupStatus {
     pub checks: Vec<SetupCheck>,
 }
 
+#[cfg(target_os = "linux")]
+fn platform_check_for(session: Option<&str>) -> (bool, String) {
+    if session.is_some_and(|value| value.eq_ignore_ascii_case("wayland")) {
+        // Wayland global shortcuts depend on the compositor; the CLI toggle
+        // is the supported path, so the checklist must not call it ready.
+        return (false, "wayland".to_string());
+    }
+    (true, "x11".to_string())
+}
+
 fn platform_check() -> (bool, String) {
     #[cfg(target_os = "linux")]
     {
-        let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
-        if session.eq_ignore_ascii_case("wayland") {
-            return (true, "wayland".to_string());
-        }
-        return (true, "x11".to_string());
+        let session = std::env::var("XDG_SESSION_TYPE").ok();
+        return platform_check_for(session.as_deref());
     }
     #[cfg(windows)]
     {
@@ -61,10 +68,16 @@ fn build(app: &tauri::AppHandle) -> SetupStatus {
     });
 
     let hotkey = crate::hotkey_manager::current_config(app);
+    let (registered, registration_error) = crate::hotkey_manager::registration_status(app);
+    let hotkey_detail = if registered {
+        hotkey.transcribe.clone()
+    } else {
+        registration_error.unwrap_or_else(|| hotkey.transcribe.clone())
+    };
     checks.push(SetupCheck {
         id: "hotkey".into(),
-        ok: !hotkey.transcribe.trim().is_empty(),
-        detail: hotkey.transcribe.clone(),
+        ok: !hotkey.transcribe.trim().is_empty() && registered,
+        detail: hotkey_detail,
     });
 
     let (platform_ok, detail) = platform_check();
@@ -106,7 +119,19 @@ mod tests {
     #[test]
     fn the_platform_check_reports_a_session() {
         let (ok, detail) = platform_check();
-        assert!(ok);
         assert!(!detail.is_empty());
+        if detail == "wayland" {
+            assert!(!ok);
+        } else {
+            assert!(ok);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(platform_check_for(Some("x11")), (true, "x11".to_string()));
+            assert_eq!(
+                platform_check_for(Some("wayland")),
+                (false, "wayland".to_string())
+            );
+        }
     }
 }
