@@ -129,14 +129,16 @@ test("AI processing card exposes the master switch and blocked onboarding", asyn
     },
   });
   await page.goto(root);
-  await page.getByRole("button", { name: "Dictionary & Rules" }).click();
-  await expect(page.getByText("AI processing").first()).toBeVisible();
+  // The event arrives while another tab is open; Studio remembers it until
+  // the Rules tab mounts and can scroll to the master switch.
   await page.evaluate(
     (detail) => {
       window.dispatchEvent(new CustomEvent("vd-test-event", { detail }));
     },
     { name: "ai-request-blocked", payload: { intent: "calculate", reason: "master" } },
   );
+  await page.getByRole("button", { name: "Dictionary & Rules" }).click();
+  await expect(page.getByText("AI processing").first()).toBeVisible();
   await expect(page.getByText(/AI was not applied/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Enable AI processing" })).toBeVisible();
 });

@@ -43,9 +43,17 @@ function App() {
       setStudioTab("system");
       setCheckTick((n) => n + 1);
     });
+    const unBlocked = listen<unknown>("ai-request-blocked", (e) => {
+      try {
+        sessionStorage.setItem("vd-ai-blocked", JSON.stringify(e.payload));
+      } catch {
+        // Storage can be unavailable in a restricted webview.
+      }
+    });
     return () => {
       unNav.then((f) => f());
       unUpd.then((f) => f());
+      unBlocked.then((f) => f());
     };
   }, [surface]);
 
