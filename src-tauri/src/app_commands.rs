@@ -1119,12 +1119,63 @@ pub fn get_diagnostics(
 }
 
 #[tauri::command]
+pub fn get_hf_endpoint(app: tauri::AppHandle) -> String {
+    crate::settings::load(&app).hf_endpoint.unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn set_hf_endpoint(app: tauri::AppHandle, url: String) -> Result<String, String> {
+    let normalized = if url.trim().is_empty() {
+        String::new()
+    } else {
+        crate::settings::valid_hf_endpoint(&url)
+            .ok_or("mirror must be an https URL without credentials or query")?
+    };
+    crate::settings::update(&app, |s| {
+        s.hf_endpoint = if normalized.is_empty() {
+            None
+        } else {
+            Some(normalized.clone())
+        };
+    })?;
+    Ok(normalized)
+}
+
+#[tauri::command]
 pub fn open_logs() {
     let dir = crate::logs_dir();
     let _ = std::fs::create_dir_all(&dir);
     #[cfg(windows)]
     {
         let _ = std::process::Command::new("explorer").arg(dir).spawn();
+    }
+}
+
+/// Undo the last insertion with Ctrl+Z in the window where it happened (#324).
+#[tauri::command]
+pub fn undo_last_dictation(app: tauri::AppHandle) {
+    match crate::paste::undo_last_dictation() {
+        Ok(()) => log::info!("undo: last dictation undone"),
+        Err(e) => {
+            log::warn!("undo: {e}");
+            let msg = crate::overlay::localized_message(&app, "Нечего отменять", "Nothing to undo");
+            crate::overlay::set_state(&app, "error", Some(0), Some(&msg));
+        }
+    }
+}
+
+/// Insert the pre-cleanup transcript of a History entry (#324).
+#[tauri::command]
+pub fn restore_raw_transcript(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let entry = crate::history::get_entry(&app, &id).ok_or("history entry not found")?;
+    let raw = entry.raw_text.or(entry.original_text).unwrap_or_default();
+    if raw.trim().is_empty() {
+        return Err("this entry has no raw transcript".into());
+    }
+    if crate::paste::paste_transcript(&app, &raw, 0) {
+        Ok(())
+    } else {
+        Err("could not insert the raw transcript".into())
     }
 }
 

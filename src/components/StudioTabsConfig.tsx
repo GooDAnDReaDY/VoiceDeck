@@ -1181,6 +1181,11 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     invoke<HistoryStats>("get_history_stats").then(setStats).catch(() => {});
   }, []);
   const [updateStatus, setUpdateStatus] = useState("");
+  const [hfEndpoint, setHfEndpoint] = useState("");
+  const [hfStatus, setHfStatus] = useState("");
+  useEffect(() => {
+    invoke<string>("get_hf_endpoint").then(setHfEndpoint).catch(() => {});
+  }, []);
   const [loopback, setLoopback] = useState<{
     enabled: boolean;
     port: number;
@@ -1735,6 +1740,35 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
               </button>
             </div>
           </div>
+        )}
+      </div>
+
+      <div className="vd-card p-4 space-y-2 text-xs">
+        <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+          {t("hf.title")}
+        </div>
+        <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+          {t("hf.hint")}
+        </p>
+        <input
+          className="vd-input mono w-full"
+          placeholder="https://huggingface.co"
+          value={hfEndpoint}
+          onChange={(e) => setHfEndpoint(e.target.value)}
+          onBlur={() => {
+            setHfStatus("");
+            invoke<string>("set_hf_endpoint", { url: hfEndpoint })
+              .then((normalized) => {
+                setHfEndpoint(normalized);
+                setHfStatus(normalized ? t("hf.saved") : t("hf.cleared"));
+              })
+              .catch((e) => setHfStatus(String(e)));
+          }}
+        />
+        {hfStatus && (
+          <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+            {hfStatus}
+          </p>
         )}
       </div>
 
