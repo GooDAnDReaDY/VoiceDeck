@@ -40,6 +40,7 @@ mod media_pause;
 mod models;
 #[cfg(windows)]
 mod mouse_hook;
+mod notices;
 mod overlay;
 mod paste;
 mod paths;
@@ -1174,6 +1175,9 @@ pub fn run() {
             history_chat::history_chat_ask,
             ai_intent::get_ai_status,
             app_commands::set_ai_prefs,
+            notices::get_notices,
+            notices::dismiss_notice,
+            notices::clear_notices,
             setup::get_setup_status,
             setup::dismiss_setup,
             app_commands::get_hf_endpoint,

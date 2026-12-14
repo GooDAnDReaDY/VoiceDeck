@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { FlyoutView } from "./components/FlyoutView";
+import { NoticePanel } from "./components/NoticePanel";
 import { StudioView } from "./components/StudioView";
 import { useVoiceDeck } from "./hooks/useVoiceDeck";
 import type { StudioTab, Surface } from "./types";
@@ -59,16 +60,24 @@ function App() {
 
   if (surface === "studio") {
     return (
-      <StudioView
-        deck={deck}
-        tab={studioTab}
-        setTab={setStudioTab}
-        checkTick={checkTick}
-      />
+      <>
+        <NoticePanel />
+        <StudioView
+          deck={deck}
+          tab={studioTab}
+          setTab={setStudioTab}
+          checkTick={checkTick}
+        />
+      </>
     );
   }
 
-  return <FlyoutView deck={deck} />;
+  return (
+    <>
+      <NoticePanel />
+      <FlyoutView deck={deck} />
+    </>
+  );
 }
 
 export default App;
