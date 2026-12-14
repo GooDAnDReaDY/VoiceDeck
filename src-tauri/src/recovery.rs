@@ -133,12 +133,18 @@ fn spawn_writer(
 }
 
 /// Arm the spool for one dictation session. Any previous spool is discarded
-/// first: a stop and a new start can never share a file.
-pub fn begin(session: u64, source: &str) {
+/// first: a stop and a new start can never share a file. A private-app
+/// session is never armed, so a crash cannot persist its audio.
+pub fn begin(session: u64, source: &str, private: bool) {
+    discard();
     if session == 0 {
         return;
     }
-    discard();
+    if private {
+        CURRENT_SESSION.store(0, Ordering::SeqCst);
+        log::info!("recovery: private session ({source}); crash spool disabled");
+        return;
+    }
     CURRENT_SESSION.store(session, Ordering::SeqCst);
     log::info!("recovery: spool armed for session {session} ({source})");
 }
@@ -148,6 +154,17 @@ pub fn begin(session: u64, source: &str) {
 /// they touch the filesystem.
 pub fn append(
     app: &tauri::AppHandle,
+    session: u64,
+    source: &str,
+    samples: &[f32],
+    rate: u32,
+    channels: u16,
+) {
+    append_to(dir(app), session, source, samples, rate, channels);
+}
+
+fn append_to(
+    dir: Option<PathBuf>,
     session: u64,
     source: &str,
     samples: &[f32],
@@ -164,7 +181,7 @@ pub fn append(
         return;
     };
     if guard.is_none() {
-        let Some(dir) = dir(app) else {
+        let Some(dir) = dir else {
             return;
         };
         let id = format!("{}-{}", now_ms(), rand::random::<u32>());
@@ -360,6 +377,60 @@ mod writer_tests {
         handle.join().unwrap();
         assert!(!pcm.exists());
         assert!(!meta.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+
+    #[test]
+    fn a_private_session_leaves_no_spool_after_a_simulated_crash() {
+        let dir = std::env::temp_dir().join(format!("vd-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        begin(9_001, "mic", true);
+        assert_eq!(CURRENT_SESSION.load(Ordering::SeqCst), 0);
+        append_to(
+            Some(dir.clone()),
+            9_001,
+            "mic",
+            &vec![0.25f32; 3_200],
+            16_000,
+            1,
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            0,
+            "a private session must not create a recovery file"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_public_session_still_arms_and_discards_a_spool() {
+        let dir = std::env::temp_dir().join(format!("vd-public-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        begin(9_002, "mic", false);
+        append_to(
+            Some(dir.clone()),
+            9_002,
+            "mic",
+            &vec![0.25f32; 3_200],
+            16_000,
+            1,
+        );
+        for _ in 0..200 {
+            if std::fs::read_dir(&dir).unwrap().count() > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(std::fs::read_dir(&dir).unwrap().count() > 0);
+        discard();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
