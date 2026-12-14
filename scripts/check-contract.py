@@ -38,6 +38,13 @@ def commands():
     return sorted(set(COMMAND_RE.findall(raw[start:end])))
 
 
+def handlers():
+    raw = read(os.path.join(ROOT, "src-tauri", "src", "lib.rs"))
+    start = raw.index("generate_handler![") + len("generate_handler![")
+    end = raw.index("])", start)
+    return sorted(set(re.findall(r"([a-z0-9_]+)\s*,", raw[start:end])))
+
+
 def rust_events():
     found = set()
     base = os.path.join(ROOT, "src-tauri", "src")
@@ -63,6 +70,7 @@ def ui_events():
 def main():
     want_write = "--write" in sys.argv
     built = commands()
+    registered = handlers()
     emitted = rust_events()
     listened = ui_events()
     events = sorted(emitted | listened)
@@ -91,6 +99,10 @@ def main():
             errors.append("event not in contract: %s" % name)
     for name in sorted(stored_events - set(events)):
         errors.append("stale event in contract: %s" % name)
+    for name in sorted(set(registered) - set(built)):
+        errors.append("command registered but missing from APP_COMMANDS: %s" % name)
+    for name in sorted(set(built) - set(registered)):
+        errors.append("command in APP_COMMANDS but not registered: %s" % name)
     if errors:
         for error in errors:
             print(error)

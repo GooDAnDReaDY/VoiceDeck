@@ -230,17 +230,53 @@ pub fn list_output_devices() -> Result<Vec<DeviceInfo>, String> {
     Ok(out)
 }
 
+/// Enumerating ALSA devices opens every PCM definition, so the UI must never
+/// wait for it on the command thread. The short cache also keeps the setup
+/// check and the Input tab from probing the same devices twice in a row.
 #[tauri::command]
-pub fn list_mics() -> Result<Vec<DeviceInfo>, String> {
+pub async fn list_mics() -> Result<Vec<DeviceInfo>, String> {
+    tauri::async_runtime::spawn_blocking(list_mics_blocking)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(crate) fn list_mics_blocking() -> Result<Vec<DeviceInfo>, String> {
+    if let Ok(cache) = MICS_CACHE.lock() {
+        if let Some((at, list)) = cache.as_ref() {
+            if at.elapsed() < std::time::Duration::from_secs(3) {
+                return Ok(list.clone());
+            }
+        }
+    }
+    let list = enumerate_mics()?;
+    if let Ok(mut cache) = MICS_CACHE.lock() {
+        *cache = Some((std::time::Instant::now(), list.clone()));
+    }
+    Ok(list)
+}
+
+static MICS_CACHE: Mutex<Option<(std::time::Instant, Vec<DeviceInfo>)>> = Mutex::new(None);
+
+fn enumerate_mics() -> Result<Vec<DeviceInfo>, String> {
     let host = cpal::default_host();
     let default_name = host.default_input_device().and_then(|d| d.name().ok());
     let mut out = Vec::new();
     for d in host.input_devices().map_err(|e| e.to_string())? {
         let name = d.name().map_err(|e| e.to_string())?;
-        let (max_channels, default_rate) = d
-            .default_input_config()
-            .map(|c| (c.channels(), c.sample_rate().0))
-            .unwrap_or((0, 0));
+        let (max_channels, default_rate) = match d.default_input_config() {
+            Ok(c) => (c.channels(), c.sample_rate().0),
+            Err(e) => {
+                // ALSA lists playback-only PCMs (dmix, surround, ...) among
+                // "input" hints. They cannot capture: keep them out of the
+                // list instead of showing devices that always fail.
+                if cfg!(target_os = "linux") {
+                    log::debug!("input {name}: not a capture device ({e})");
+                    continue;
+                }
+                let _ = e;
+                (0, 0)
+            }
+        };
         out.push(DeviceInfo {
             is_default: default_name.as_deref() == Some(name.as_str()),
             max_channels,
@@ -381,6 +417,7 @@ pub(crate) fn start_capture(
         ),
     }
 
+    let mut begin_session: Option<(u64, &'static str)> = None;
     let (sys_setup, mic_setup) = {
         let mut inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
         inner.vad_enabled = prefs.vad_enabled.unwrap_or(true);
@@ -404,6 +441,9 @@ pub(crate) fn start_capture(
             if reuse {
                 (Some(SystemSetup::Reuse), None)
             } else {
+                let session = inner.session.wrapping_add(1);
+                inner.session = session;
+                begin_session = Some((session, "system"));
                 let stop = Arc::new(AtomicBool::new(false));
                 let stop_thread = Arc::clone(&stop);
                 let pipeline = Arc::new(Mutex::new(AudioPipeline::new(&config, 48_000, 2)));
@@ -419,14 +459,18 @@ pub(crate) fn start_capture(
                             }
                             cb_stamp.store(now_ms(), Ordering::Relaxed);
                             if let Ok(mut pl) = cb_pipeline.lock() {
+                                let spool = pl.is_recording() && !pl.is_muted();
                                 pl.push_interleaved(samples);
-                                crate::recovery::append(
-                                    &cb_app,
-                                    "system",
-                                    samples,
-                                    pl.input_rate(),
-                                    pl.input_channels(),
-                                );
+                                if spool {
+                                    crate::recovery::append(
+                                        &cb_app,
+                                        session,
+                                        "system",
+                                        samples,
+                                        pl.input_rate(),
+                                        pl.input_channels(),
+                                    );
+                                }
                             }
                             true
                         },
@@ -456,6 +500,9 @@ pub(crate) fn start_capture(
             if reuse {
                 (None, Some(MicSetup::Reuse))
             } else {
+                let session = inner.session.wrapping_add(1);
+                inner.session = session;
+                begin_session = Some((session, "mic"));
                 // The real rate/channels are negotiated by the audio thread;
                 // this placeholder is replaced before the first callback.
                 let pipeline = Arc::new(Mutex::new(AudioPipeline::new(&config, 48_000, 1)));
@@ -473,6 +520,7 @@ pub(crate) fn start_capture(
                     run_audio_thread(
                         &cb_app,
                         candidates,
+                        session,
                         cb_pipeline,
                         stamp,
                         cb_device,
@@ -489,6 +537,10 @@ pub(crate) fn start_capture(
             }
         }
     };
+
+    if let Some((session, source)) = begin_session {
+        crate::recovery::begin(session, source);
+    }
 
     // The audio lock is released here: the device-open wait below must not
     // block capture_state, capture_stop or the watchdog.
@@ -605,7 +657,6 @@ pub(crate) fn start_capture(
         }
         inner.recording = true;
         CAPTURE_ACTIVE.store(true, Ordering::Relaxed);
-        inner.session = inner.session.wrapping_add(1);
         if !system && pause_media {
             app.state::<crate::media_pause::MediaPause>().pause();
             inner.media_paused = true;
@@ -629,6 +680,7 @@ pub(crate) fn start_capture(
 fn build_input_stream(
     app: &tauri::AppHandle,
     candidate: &Option<String>,
+    session: u64,
     pipeline: &Arc<Mutex<AudioPipeline>>,
     stamp: &Arc<AtomicU64>,
     lost: &Arc<AtomicBool>,
@@ -666,14 +718,18 @@ fn build_input_stream(
                 move |d: &[f32], _| {
                     st.store(now_ms(), Ordering::Relaxed);
                     if let Ok(mut p) = pl.lock() {
+                        let spool = p.is_recording() && !p.is_muted();
                         p.push_interleaved(d);
-                        crate::recovery::append(
-                            &cb_app,
-                            "mic",
-                            d,
-                            p.input_rate(),
-                            p.input_channels(),
-                        );
+                        if spool {
+                            crate::recovery::append(
+                                &cb_app,
+                                session,
+                                "mic",
+                                d,
+                                p.input_rate(),
+                                p.input_channels(),
+                            );
+                        }
                     }
                 },
                 move |err| {
@@ -695,14 +751,18 @@ fn build_input_stream(
                     st.store(now_ms(), Ordering::Relaxed);
                     let f: Vec<f32> = d.iter().map(|s| *s as f32 / 32768.0).collect();
                     if let Ok(mut p) = pl.lock() {
+                        let spool = p.is_recording() && !p.is_muted();
                         p.push_interleaved(&f);
-                        crate::recovery::append(
-                            &cb_app,
-                            "mic",
-                            &f,
-                            p.input_rate(),
-                            p.input_channels(),
-                        );
+                        if spool {
+                            crate::recovery::append(
+                                &cb_app,
+                                session,
+                                "mic",
+                                &f,
+                                p.input_rate(),
+                                p.input_channels(),
+                            );
+                        }
                     }
                 },
                 move |err| {
@@ -725,6 +785,7 @@ fn build_input_stream(
 fn build_first_available(
     app: &tauri::AppHandle,
     candidates: &[Option<String>],
+    session: u64,
     skip: Option<&str>,
     pipeline: &Arc<Mutex<AudioPipeline>>,
     stamp: &Arc<AtomicU64>,
@@ -740,12 +801,42 @@ fn build_first_available(
             if skipped_for_recovery(candidate, skip, skip_current) {
                 continue;
             }
-            match build_input_stream(app, candidate, pipeline, stamp, lost) {
+            match build_input_stream(app, candidate, session, pipeline, stamp, lost) {
                 Ok(ok) => return Ok(ok),
                 Err(e) => errors.push(format!(
                     "{}: {e}",
                     candidate.as_deref().unwrap_or("system default")
                 )),
+            }
+        }
+    }
+    // ALSA's "default" PCM can point at a playback-only device while a real
+    // capture device exists under another name. Try the rest of the
+    // enumerated inputs before reporting that no microphone works.
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(devices) = cpal::default_host().input_devices() {
+            for device in devices {
+                let Ok(name) = device.name() else {
+                    continue;
+                };
+                let candidate = Some(name);
+                if candidates.iter().any(|c| c == &candidate) {
+                    continue;
+                }
+                match build_input_stream(app, &candidate, session, pipeline, stamp, lost) {
+                    Ok(ok) => {
+                        log::info!(
+                            "audio input fallback: {} (default failed)",
+                            candidate.as_deref().unwrap_or("")
+                        );
+                        return Ok(ok);
+                    }
+                    Err(e) => errors.push(format!(
+                        "{}: {e}",
+                        candidate.as_deref().unwrap_or("system default")
+                    )),
+                }
             }
         }
     }
@@ -768,6 +859,7 @@ fn skipped_for_recovery(candidate: &Option<String>, skip: Option<&str>, first_pa
 fn run_audio_thread(
     app: &tauri::AppHandle,
     candidates: Vec<Option<String>>,
+    session: u64,
     pipeline: Arc<Mutex<AudioPipeline>>,
     stamp: Arc<AtomicU64>,
     device_name: Arc<Mutex<String>>,
@@ -777,7 +869,7 @@ fn run_audio_thread(
     reply_tx: std::sync::mpsc::Sender<Result<String, String>>,
 ) {
     let (stream, name) =
-        match build_first_available(app, &candidates, None, &pipeline, &stamp, &lost) {
+        match build_first_available(app, &candidates, session, None, &pipeline, &stamp, &lost) {
             Ok(ok) => ok,
             Err(e) => {
                 let _ = reply_tx.send(Err(e));
@@ -817,6 +909,7 @@ fn run_audio_thread(
         match build_first_available(
             app,
             &candidates,
+            session,
             failed.as_deref(),
             &pipeline,
             &stamp,
@@ -883,7 +976,6 @@ fn finish_capture(
         resume_media_if_paused(app, &mut inner);
         return Ok(0);
     }
-    crate::recovery::discard();
     let pipeline = inner.pipeline.clone();
     let mut stored = 0usize;
     if let Some(p) = pipeline {
@@ -910,6 +1002,9 @@ fn finish_capture(
     inner.last_stop_ms.store(now_ms(), Ordering::Relaxed);
     resume_media_if_paused(app, &mut inner);
     drop(inner);
+    // Joining the spool writer must not run under the audio lock: a slow
+    // disk would otherwise block capture_state, pause and the next start.
+    crate::recovery::discard();
 
     // Validation + fsync of the status file must stay outside the audio lock.
     crate::status_file::write(app, "idle");

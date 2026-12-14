@@ -195,7 +195,7 @@ fn candidates(
     let known: Vec<String> = known.iter().map(|w| w.trim().to_lowercase()).collect();
     let ignored: Vec<String> = ignored.iter().map(|w| w.trim().to_lowercase()).collect();
     // word -> (count, shape): acronym 3, mixed case 2, digits 1, plain 0.
-    let mut counts: HashMap<String, (u32, u32)> = HashMap::new();
+    let mut counts: HashMap<String, (u32, u32, String)> = HashMap::new();
     for text in texts {
         for raw in text.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_' || c == '.'))
         {
@@ -228,15 +228,17 @@ fn candidates(
             } else {
                 0
             };
-            let entry = counts.entry(word.to_string()).or_insert((0, 0));
+            let entry = counts
+                .entry(lower.clone())
+                .or_insert((0, 0, word.to_string()));
             entry.0 += 1;
             entry.1 = entry.1.max(shape);
         }
     }
     let mut out: Vec<(VocabSuggestion, u32)> = counts
         .into_iter()
-        .filter(|(_, (count, _))| *count >= 2)
-        .map(|(word, (count, shape))| {
+        .filter(|(_, (count, _, _))| *count >= 2)
+        .map(|(_, (count, shape, word))| {
             let reason = match shape {
                 3 => "acronym",
                 2 => "name",
@@ -303,8 +305,10 @@ fn refine_with_model(
 #[tauri::command]
 pub async fn suggest_vocabulary(
     app: tauri::AppHandle,
+    window: tauri::Window,
     ai: bool,
 ) -> Result<Vec<VocabSuggestion>, String> {
+    crate::require_studio(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let settings = crate::settings::load(&app);
         let texts = crate::history::recent_texts(&app, 300);
@@ -318,8 +322,9 @@ pub async fn suggest_vocabulary(
             return Ok(candidates.into_iter().take(12).collect());
         }
         match refine_with_model(&candidates, &settings) {
-            Some(ranked) => {
+            Some(mut ranked) => {
                 log::info!("vocab: model ranked {} term(s)", ranked.len());
+                ranked.truncate(12);
                 Ok(ranked)
             }
             None => {
@@ -333,7 +338,12 @@ pub async fn suggest_vocabulary(
 }
 
 #[tauri::command]
-pub fn ignore_vocabulary_word(app: tauri::AppHandle, word: String) -> Result<(), String> {
+pub fn ignore_vocabulary_word(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    word: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
     let word = word.trim();
     if word.is_empty() || word.chars().count() > 64 {
         return Err("invalid word".into());

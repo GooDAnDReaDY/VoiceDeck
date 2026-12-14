@@ -5,9 +5,11 @@
 //! The audio callback only converts samples and hands them to a bounded
 //! channel: disk I/O happens on a writer thread, never inside the callback.
 
+use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,6 +19,10 @@ use tauri::{Emitter, Manager};
 
 /// Two hours of raw input is the spool ceiling.
 const MAX_SECONDS: u64 = 2 * 60 * 60;
+/// Restoring a crash clip keeps the most recent ten minutes: a full spool is
+/// decoded in blocks, never slurped into memory at once.
+const MAX_RESTORE_SECONDS: u64 = 10 * 60;
+const MAX_RESTORE_MONO: usize = MAX_RESTORE_SECONDS as usize * 16_000;
 /// Backpressure budget: 64 callbacks of a few hundred samples each.
 const QUEUE_DEPTH: usize = 64;
 
@@ -34,12 +40,19 @@ enum Msg {
 }
 
 struct Active {
+    session: u64,
+    rate: u32,
+    channels: u16,
     tx: SyncSender<Msg>,
     handle: std::thread::JoinHandle<()>,
-    full_logged: std::sync::atomic::AtomicBool,
+    full_logged: AtomicBool,
+    format_logged: AtomicBool,
 }
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
+/// The session that may write to the spool. Zero means no session: callbacks
+/// that outlive a stop (keep-alive, lazy close) must not create a new file.
+static CURRENT_SESSION: AtomicU64 = AtomicU64::new(0);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -57,13 +70,32 @@ fn spool_cap(rate: u32, channels: u16) -> u64 {
 }
 
 fn spawn_writer(
-    mut file: File,
     pcm: PathBuf,
     meta: PathBuf,
+    meta_bytes: Vec<u8>,
     cap: u64,
 ) -> (SyncSender<Msg>, std::thread::JoinHandle<()>) {
     let (tx, rx) = sync_channel::<Msg>(QUEUE_DEPTH);
     let handle = std::thread::spawn(move || {
+        // All disk I/O belongs to this thread: the caller runs in the audio
+        // callback and must never wait on the filesystem.
+        let created = (|| -> std::io::Result<File> {
+            if let Some(parent) = pcm.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let file = OpenOptions::new().create_new(true).write(true).open(&pcm)?;
+            std::fs::write(&meta, &meta_bytes)?;
+            Ok(file)
+        })();
+        let mut file = match created {
+            Ok(file) => file,
+            Err(e) => {
+                log::warn!("recovery: could not create the spool: {e}");
+                let _ = std::fs::remove_file(&pcm);
+                let _ = std::fs::remove_file(&meta);
+                return;
+            }
+        };
         let mut written = 0u64;
         let mut capped = false;
         while let Ok(message) = rx.recv() {
@@ -100,10 +132,32 @@ fn spawn_writer(
     (tx, handle)
 }
 
-/// Append interleaved input to the active spool. The spool is created on the
-/// first sample, when the device rate/channels are final.
-pub fn append(app: &tauri::AppHandle, source: &str, samples: &[f32], rate: u32, channels: u16) {
+/// Arm the spool for one dictation session. Any previous spool is discarded
+/// first: a stop and a new start can never share a file.
+pub fn begin(session: u64, source: &str) {
+    if session == 0 {
+        return;
+    }
+    discard();
+    CURRENT_SESSION.store(session, Ordering::SeqCst);
+    log::info!("recovery: spool armed for session {session} ({source})");
+}
+
+/// Append interleaved input to the active spool. Callbacks from an older
+/// session, a stopped stream, or a different input format are dropped before
+/// they touch the filesystem.
+pub fn append(
+    app: &tauri::AppHandle,
+    session: u64,
+    source: &str,
+    samples: &[f32],
+    rate: u32,
+    channels: u16,
+) {
     if samples.is_empty() || rate < 8_000 || channels == 0 {
+        return;
+    }
+    if session == 0 || CURRENT_SESSION.load(Ordering::SeqCst) != session {
         return;
     }
     let Ok(mut guard) = ACTIVE.lock() else {
@@ -113,15 +167,9 @@ pub fn append(app: &tauri::AppHandle, source: &str, samples: &[f32], rate: u32, 
         let Some(dir) = dir(app) else {
             return;
         };
-        if std::fs::create_dir_all(&dir).is_err() {
-            return;
-        }
         let id = format!("{}-{}", now_ms(), rand::random::<u32>());
         let pcm = dir.join(format!("{id}.pcm"));
         let meta = dir.join(format!("{id}.json"));
-        let Ok(file) = OpenOptions::new().create_new(true).write(true).open(&pcm) else {
-            return;
-        };
         let meta_bytes = serde_json::to_vec(&Meta {
             source: source.to_string(),
             rate,
@@ -129,33 +177,47 @@ pub fn append(app: &tauri::AppHandle, source: &str, samples: &[f32], rate: u32, 
             started_at: now_ms(),
         })
         .unwrap_or_default();
-        let _ = std::fs::write(&meta, meta_bytes);
-        let (tx, handle) = spawn_writer(file, pcm, meta, spool_cap(rate, channels));
+        let (tx, handle) = spawn_writer(pcm, meta, meta_bytes, spool_cap(rate, channels));
         *guard = Some(Active {
+            session,
+            rate,
+            channels,
             tx,
             handle,
-            full_logged: std::sync::atomic::AtomicBool::new(false),
+            full_logged: AtomicBool::new(false),
+            format_logged: AtomicBool::new(false),
         });
         log::info!("recovery: spool created for {source} at {rate} Hz, {channels} ch");
     }
     let Some(active) = guard.as_ref() else {
         return;
     };
+    if active.session != session {
+        return;
+    }
+    if active.rate != rate || active.channels != channels {
+        if !active.format_logged.swap(true, Ordering::Relaxed) {
+            log::warn!(
+                "recovery: input format changed to {rate} Hz/{channels} ch; keeping the first spool format"
+            );
+        }
+        return;
+    }
     let values: Vec<i16> = samples
         .iter()
         .map(|sample| (sample.clamp(-1.0, 1.0) * 32767.0) as i16)
         .collect();
     if active.tx.try_send(Msg::Samples(values)).is_err()
-        && !active
-            .full_logged
-            .swap(true, std::sync::atomic::Ordering::Relaxed)
+        && !active.full_logged.swap(true, Ordering::Relaxed)
     {
         log::warn!("recovery: writer queue is full; dropping samples");
     }
 }
 
-/// A clean stop or a cancel discards the spool: nothing to recover.
+/// A clean stop or a cancel discards the spool: nothing to recover. Callbacks
+/// still in flight see session zero and stop writing.
 pub fn discard() {
+    CURRENT_SESSION.store(0, Ordering::SeqCst);
     if let Some(active) = ACTIVE.lock().ok().and_then(|mut guard| guard.take()) {
         let _ = active.tx.send(Msg::Discard);
         drop(active.tx);
@@ -163,16 +225,61 @@ pub fn discard() {
     }
 }
 
-fn read_interleaved(path: &std::path::Path) -> Option<Vec<f32>> {
-    let raw = std::fs::read(path).ok()?;
-    if raw.len() < 2 {
+/// Decode a spool in fixed blocks and keep the last ten minutes of mono
+/// audio. A two-hour spool never materializes as one multi-gigabyte Vec.
+fn decode_spool(path: &std::path::Path, meta: &Meta) -> Option<Vec<f32>> {
+    if meta.rate < 8_000 || meta.channels == 0 {
         return None;
     }
-    Some(
-        raw.chunks_exact(2)
-            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0)
-            .collect(),
-    )
+    let file = File::open(path).ok()?;
+    let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
+    let mut pipeline = vd_core::audio::AudioPipeline::new(
+        &vd_core::audio::CaptureConfig::default(),
+        meta.rate,
+        meta.channels,
+    );
+    pipeline.set_recording(true);
+    let channels = meta.channels as usize;
+    let mut pending: Vec<f32> = Vec::with_capacity(32 * 1024);
+    let mut mono: VecDeque<f32> = VecDeque::with_capacity(MAX_RESTORE_MONO);
+    let mut raw = [0u8; 64 * 1024];
+    let mut carry: Option<u8> = None;
+    loop {
+        let n = reader.read(&mut raw).ok()?;
+        if n == 0 {
+            break;
+        }
+        for &byte in &raw[..n] {
+            match carry.take() {
+                None => carry = Some(byte),
+                Some(lo) => pending.push(i16::from_le_bytes([lo, byte]) as f32 / 32768.0),
+            }
+        }
+        if pending.len() >= 16_384 {
+            let keep = pending.len() - pending.len() % channels;
+            pipeline.push_interleaved(&pending[..keep]);
+            pending.drain(..keep);
+            for sample in pipeline.take_store().drain() {
+                if mono.len() == MAX_RESTORE_MONO {
+                    mono.pop_front();
+                }
+                mono.push_back(sample);
+            }
+        }
+    }
+    if !pending.is_empty() {
+        let keep = pending.len() - pending.len() % channels;
+        if keep > 0 {
+            pipeline.push_interleaved(&pending[..keep]);
+        }
+    }
+    for sample in pipeline.take_store().drain() {
+        if mono.len() == MAX_RESTORE_MONO {
+            mono.pop_front();
+        }
+        mono.push_back(sample);
+    }
+    Some(mono.into_iter().collect())
 }
 
 /// Turn leftover spools into History entries. Runs once at startup.
@@ -197,28 +304,23 @@ pub fn recover_on_startup(app: &tauri::AppHandle) {
             continue;
         };
         let pcm = path.with_extension("pcm");
-        let samples = read_interleaved(&pcm);
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(&pcm);
-        let Some(samples) = samples else {
+        let Some(mono) = decode_spool(&pcm, &meta) else {
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(&pcm);
             continue;
         };
-        if samples.len() < 3_200 {
-            continue;
-        }
-        let mut pipeline = vd_core::audio::AudioPipeline::new(
-            &vd_core::audio::CaptureConfig::default(),
-            meta.rate,
-            meta.channels,
-        );
-        pipeline.set_recording(true);
-        pipeline.push_interleaved(&samples);
-        let mono = pipeline.take_store().drain();
         if mono.len() < 1_600 {
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(&pcm);
             continue;
         }
         match crate::history::record_recovered(app, &mono, &meta.source) {
             Ok(_) => {
+                // The spool is removed only after History owns the audio: a
+                // failed write must leave the crash recording for the next
+                // launch instead of losing it.
+                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_file(&pcm);
                 recovered += 1;
                 log::info!(
                     "recovery: restored a {:.1}s recording from an unexpected exit",
@@ -234,6 +336,35 @@ pub fn recover_on_startup(app: &tauri::AppHandle) {
 }
 
 #[cfg(test)]
+mod writer_tests {
+    use super::{spawn_writer, Msg};
+
+    #[test]
+    fn writer_creates_and_discards_the_spool_off_thread() {
+        let dir = std::env::temp_dir().join(format!("vd-recovery-writer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pcm = dir.join("a.pcm");
+        let meta = dir.join("a.json");
+        let (tx, handle) = spawn_writer(pcm.clone(), meta.clone(), b"{}".to_vec(), 1024);
+        for _ in 0..200 {
+            if meta.is_file() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(pcm.is_file());
+        assert!(meta.is_file());
+        tx.send(Msg::Samples(vec![1, 2, 3])).unwrap();
+        tx.send(Msg::Discard).unwrap();
+        drop(tx);
+        handle.join().unwrap();
+        assert!(!pcm.exists());
+        assert!(!meta.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -245,25 +376,36 @@ mod tests {
     }
 
     #[test]
-    fn interleaved_pcm_round_trips() {
-        let dir = std::env::temp_dir().join(format!("vd-recovery-{}", std::process::id()));
+    fn interleaved_pcm_decodes_in_blocks() {
+        let dir = std::env::temp_dir().join(format!("vd-recovery-decode-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("a.pcm");
-        let values = [0.0f32, 0.5, -0.5, 1.0, -1.0];
         let mut bytes = Vec::new();
-        for value in values {
+        for index in 0..800 {
+            let value = if index % 2 == 0 { 0.5f32 } else { -0.5 };
             bytes.extend_from_slice(&((value * 32767.0) as i16).to_le_bytes());
         }
         std::fs::write(&path, &bytes).expect("write pcm");
-        let restored = read_interleaved(&path).expect("read pcm");
-        assert_eq!(restored.len(), values.len());
-        assert!((restored[1] - 0.5).abs() < 0.001);
-        assert!((restored[2] + 0.5).abs() < 0.001);
+        let meta = Meta {
+            source: "mic".into(),
+            rate: 16_000,
+            channels: 1,
+            started_at: 0,
+        };
+        let restored = decode_spool(&path, &meta).expect("decode pcm");
+        assert!(!restored.is_empty());
+        assert!(restored.iter().any(|sample| sample.abs() > 0.3));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn missing_pcm_is_ignored() {
-        assert!(read_interleaved(std::path::Path::new("/nonexistent/none.pcm")).is_none());
+        let meta = Meta {
+            source: "mic".into(),
+            rate: 16_000,
+            channels: 1,
+            started_at: 0,
+        };
+        assert!(decode_spool(std::path::Path::new("/nonexistent/none.pcm"), &meta).is_none());
     }
 }

@@ -242,8 +242,17 @@ fn finalize_segment(
     let fillers = settings.custom_filler_words.clone().unwrap_or_default();
     let date = crate::history::now_rfc3339();
     let date = date.get(..10).unwrap_or("").to_string();
+    let snippets = settings.snippets.clone().unwrap_or_default();
+    let needs_clipboard = snippets
+        .iter()
+        .any(|snippet| snippet.replacement.contains("{{clipboard}}"));
+    let clipboard = if needs_clipboard {
+        crate::paste::current_clipboard_text()
+    } else {
+        None
+    };
     let snippet_vars = crate::snippets::Variables {
-        clipboard: None,
+        clipboard: clipboard.as_deref(),
         date: &date,
         first_name: settings.profile_first_name.as_deref().unwrap_or(""),
         email: settings.profile_email.as_deref().unwrap_or(""),
@@ -260,7 +269,7 @@ fn finalize_segment(
             remove_fillers: settings.remove_fillers.unwrap_or(true),
             trailing_space: false,
             voice_commands: settings.voice_commands.unwrap_or(true),
-            snippets: &settings.snippets.clone().unwrap_or_default(),
+            snippets: &snippets,
             snippet_vars: &snippet_vars,
             punct_rules: &punct_rules,
         },

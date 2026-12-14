@@ -1068,8 +1068,12 @@ pub(crate) fn custom_model_ok(model: &CustomModel) -> bool {
 
 fn normalize_custom_url(raw: &str) -> Result<String, String> {
     let url = raw.trim();
-    if !url.starts_with("https://") {
+    let parsed = url::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
+    if parsed.scheme() != "https" || parsed.host().is_none() {
         return Err("URL must use https://".into());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("URL must not contain credentials".into());
     }
     // Hugging Face file pages are not direct downloads; resolve links are.
     Ok(url.replace("/blob/", "/resolve/"))

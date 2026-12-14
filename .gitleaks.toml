@@ -1,3 +1,8 @@
+# Extend the default ruleset: a config with only an allowlist section would
+# otherwise disable every built-in rule and make the CI job a no-op.
+[extend]
+useDefault = true
+
 # Fake credentials that exist only in sanitizer tests are allowed here.
 # Keep this list tight: exact commit ids, never a whole path.
 [allowlist]

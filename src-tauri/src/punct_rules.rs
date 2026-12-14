@@ -92,7 +92,10 @@ fn parse_rules(raw: &str) -> Vec<PunctRule> {
         .into_iter()
         .filter(|rule| {
             let from = rule.from.trim();
-            !from.is_empty() && from.chars().count() <= 64 && rule.to.chars().count() <= 32
+            !from.is_empty()
+                && from.chars().count() <= 64
+                && rule.to.chars().count() <= 32
+                && (!rule.to.trim().is_empty() || rule.to.contains('\n'))
         })
         .take(MAX_RULES)
         .collect()
@@ -126,11 +129,15 @@ pub fn load(app: &tauri::AppHandle) -> Vec<PunctRule> {
     let mut out = Vec::new();
     let mut next_cache = Vec::new();
     let mut cached = CACHE.lock().ok();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("json"))
+        .collect();
+    // read_dir order is filesystem-dependent; a stable order keeps the
+    // per-file cap from dropping a different file on each run.
+    paths.sort();
+    for path in paths {
         let stamp = file_stamp(&path).unwrap_or((0, 0));
         let hit = cached.as_ref().and_then(|cache| {
             cache
@@ -141,6 +148,12 @@ pub fn load(app: &tauri::AppHandle) -> Vec<PunctRule> {
         let rules = hit.unwrap_or_else(|| parse_file(&path));
         next_cache.push((path, stamp, rules.clone()));
         out.extend(rules);
+    }
+    if out.len() > MAX_RULES {
+        log::warn!(
+            "punctuation: {} rules across files; keeping the first {MAX_RULES}",
+            out.len()
+        );
     }
     out.truncate(MAX_RULES);
     if let Some(cache) = cached.as_mut() {

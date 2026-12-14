@@ -320,6 +320,12 @@ pub fn run_edit(selection: &str, instruction: &str, s: &Settings) -> Option<Stri
     if selection.trim().is_empty() || instruction.trim().is_empty() {
         return None;
     }
+    // A selection is arbitrary text from any app; do not turn an accidental
+    // select-all into a multi-megabyte model request.
+    if selection.chars().count() > 20_000 {
+        log::warn!("voice edit: selection is too large; not sending it");
+        return None;
+    }
     let system = "You are a precise text editor. Apply the user's instruction to the text. \
                   Reply with the edited text only: no quotes, no explanations, no preamble. \
                   Keep the language of the text unless the instruction says otherwise.";

@@ -536,7 +536,7 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
                 if inner.recording {
                     end(app, &mut inner, EndMode::Finish);
                 } else {
-                    begin(app, &mut inner, false, false, false, false);
+                    begin(app, &mut inner, false, false, false, false, None);
                 }
             };
         }
@@ -544,7 +544,7 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
             let hm = app.state::<HotkeyManager>();
             if let Ok(mut inner) = hm.inner.lock() {
                 if !inner.recording && !inner.streaming {
-                    begin(app, &mut inner, false, false, false, false);
+                    begin(app, &mut inner, false, false, false, false, None);
                 }
             };
         }
@@ -661,6 +661,25 @@ fn handle_main_worker(
     command: bool,
     edit: bool,
 ) {
+    // Copying the selection takes up to a second; do it before the hotkey
+    // lock so Escape, the watchdog and the CLI are never serialized behind it.
+    let selection = if pressed && edit {
+        match crate::paste::copy_selection() {
+            Ok(text) => Some(text),
+            Err(e) => {
+                log::info!("edit: no selection to edit: {e}");
+                let msg = crate::overlay::localized_message(
+                    app,
+                    "Выделите текст для голосовой правки",
+                    "Select some text to edit by voice",
+                );
+                crate::overlay::set_state(app, "error", Some(0), Some(&msg));
+                return;
+            }
+        }
+    } else {
+        None
+    };
     let hm = app.state::<HotkeyManager>();
     let mut inner = match hm.inner.lock() {
         Ok(g) => g,
@@ -676,6 +695,7 @@ fn handle_main_worker(
                     force_translate,
                     command,
                     edit,
+                    selection.clone(),
                 );
             } else {
                 end(app, &mut inner, EndMode::Finish);
@@ -703,6 +723,7 @@ fn handle_main_worker(
                         force_translate,
                         command,
                         edit,
+                        selection.clone(),
                     );
                 }
             }
@@ -731,6 +752,7 @@ fn handle_main_worker(
                         force_translate,
                         command,
                         edit,
+                        selection.clone(),
                     );
                 }
             } else if inner.recording {
@@ -767,12 +789,17 @@ fn begin(
     force_translate: bool,
     command: bool,
     edit: bool,
+    selection: Option<String>,
 ) {
     if inner.recording {
         return;
     }
     if edit {
-        match crate::paste::copy_selection() {
+        let copied = match selection {
+            Some(text) => Ok(text),
+            None => crate::paste::copy_selection(),
+        };
+        match copied {
             Ok(text) => {
                 inner.edit = true;
                 inner.edit_selection = Some(text);

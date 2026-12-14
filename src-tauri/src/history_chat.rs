@@ -64,6 +64,32 @@ const STOP_WORDS: &[&str] = &[
     "нужно",
 ];
 
+/// Render a History epoch-seconds value as RFC3339, which both the prompt
+/// and the UI can read (the UI's date formatter rejects bare epoch strings).
+fn display_time(raw: &str) -> String {
+    let Ok(secs) = raw.parse::<u64>() else {
+        return raw.to_string();
+    };
+    let days = (secs / 86_400) as i64;
+    let sod = secs % 86_400;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        sod / 3_600,
+        (sod % 3_600) / 60,
+        sod % 60
+    )
+}
+
 #[derive(Serialize, Clone)]
 pub struct ChatSource {
     pub entry_id: String,
@@ -131,8 +157,10 @@ fn clip(text: &str, max: usize) -> String {
 #[tauri::command]
 pub async fn history_chat_ask(
     app: tauri::AppHandle,
+    window: tauri::Window,
     question: String,
 ) -> Result<ChatAnswer, String> {
+    crate::require_studio(&window)?;
     let question = question.trim().to_string();
     if question.is_empty() {
         return Err("question is empty".into());
@@ -166,7 +194,7 @@ pub async fn history_chat_ask(
             .iter()
             .map(|(idx, _)| ChatSource {
                 entry_id: entries[*idx].id.clone(),
-                created_at: entries[*idx].created_at.clone(),
+                created_at: display_time(&entries[*idx].created_at),
                 snippet: snippet(&entries[*idx].text),
             })
             .collect();
@@ -175,7 +203,7 @@ pub async fn history_chat_ask(
             numbered.push_str(&format!(
                 "[{}] {} — {}\n",
                 position + 1,
-                entries[*idx].created_at,
+                display_time(&entries[*idx].created_at),
                 clip(&entries[*idx].text, MAX_PROMPT_TEXT)
             ));
         }
@@ -206,6 +234,13 @@ pub async fn history_chat_ask(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn epoch_seconds_render_as_rfc3339() {
+        assert_eq!(display_time("0"), "1970-01-01T00:00:00Z");
+        assert_eq!(display_time("1765400000"), "2025-12-10T20:53:20Z");
+        assert_eq!(display_time("not a number"), "not a number");
+    }
 
     fn entry(id: &str, text: &str) -> HistoryEntry {
         HistoryEntry {

@@ -45,7 +45,8 @@ fn collect() -> DoctorInput {
 /// The capture inputs the audio layer records from. Without a working audio
 /// server the backend error is kept: that is not the same as "no microphone".
 fn list_microphones() -> Result<Vec<String>, String> {
-    crate::audio_manager::list_mics().map(|mics| mics.into_iter().map(|mic| mic.name).collect())
+    crate::audio_manager::list_mics_blocking()
+        .map(|mics| mics.into_iter().map(|mic| mic.name).collect())
 }
 
 /// `settings.json`, where the app persists its settings.

@@ -53,7 +53,7 @@ fn build(app: &tauri::AppHandle) -> SetupStatus {
         detail: settings.active_model.clone().unwrap_or_default(),
     });
 
-    let mics = crate::audio_manager::list_mics().unwrap_or_default();
+    let mics = crate::audio_manager::list_mics_blocking().unwrap_or_default();
     checks.push(SetupCheck {
         id: "microphone".into(),
         ok: !mics.is_empty(),
@@ -94,7 +94,8 @@ pub async fn get_setup_status(app: tauri::AppHandle) -> SetupStatus {
 }
 
 #[tauri::command]
-pub fn dismiss_setup(app: tauri::AppHandle) -> Result<(), String> {
+pub fn dismiss_setup(app: tauri::AppHandle, window: tauri::Window) -> Result<(), String> {
+    crate::require_studio(&window)?;
     crate::settings::update(&app, |settings| settings.setup_dismissed = Some(true))
 }
 

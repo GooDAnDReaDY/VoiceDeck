@@ -18,6 +18,7 @@ const MAX_BODY: usize = 64 * 1024;
 
 struct LoopbackHandle {
     stop: Arc<AtomicBool>,
+    join: std::thread::JoinHandle<()>,
 }
 
 static SERVER: Mutex<Option<LoopbackHandle>> = Mutex::new(None);
@@ -64,6 +65,11 @@ pub fn state(app: &tauri::AppHandle) -> LoopbackState {
 pub fn stop() {
     if let Some(handle) = SERVER.lock().ok().and_then(|mut guard| guard.take()) {
         handle.stop.store(true, Ordering::Relaxed);
+        // Joining releases the listener before a new start binds the same
+        // port: an unjoined thread would keep it busy for up to one poll.
+        if handle.join.join().is_err() {
+            log::warn!("loopback api: server thread panicked");
+        }
     }
 }
 
@@ -81,7 +87,7 @@ pub fn start(app: &tauri::AppHandle, port: u16) -> Result<(), String> {
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = stop.clone();
     let app = app.clone();
-    std::thread::spawn(move || {
+    let join = std::thread::spawn(move || {
         log::info!("loopback api: listening on 127.0.0.1:{port}");
         while !stop_thread.load(Ordering::Relaxed) {
             match listener.accept() {
@@ -98,7 +104,7 @@ pub fn start(app: &tauri::AppHandle, port: u16) -> Result<(), String> {
         log::info!("loopback api: stopped");
     });
     if let Ok(mut guard) = SERVER.lock() {
-        *guard = Some(LoopbackHandle { stop });
+        *guard = Some(LoopbackHandle { stop, join });
     }
     Ok(())
 }
@@ -411,16 +417,22 @@ fn mcp_handle(app: &tauri::AppHandle, body: &str, control: bool) -> Value {
 }
 
 #[tauri::command]
-pub fn get_loopback_api_state(app: tauri::AppHandle) -> LoopbackState {
-    state(&app)
+pub fn get_loopback_api_state(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+) -> Result<LoopbackState, String> {
+    crate::require_studio(&window)?;
+    Ok(state(&app))
 }
 
 #[tauri::command]
 pub fn set_loopback_api(
     app: tauri::AppHandle,
+    window: tauri::Window,
     enabled: bool,
     port: u16,
 ) -> Result<LoopbackState, String> {
+    crate::require_studio(&window)?;
     if !(1024..=65535).contains(&port) {
         return Err("loopback API port must be 1024..=65535".into());
     }
@@ -439,9 +451,11 @@ pub fn set_loopback_api(
 #[tauri::command]
 pub fn set_mcp(
     app: tauri::AppHandle,
+    window: tauri::Window,
     enabled: bool,
     allow_control: bool,
 ) -> Result<LoopbackState, String> {
+    crate::require_studio(&window)?;
     crate::settings::update(&app, |s| {
         s.mcp_enabled = Some(enabled);
         s.mcp_allow_control = Some(allow_control);
@@ -450,7 +464,11 @@ pub fn set_mcp(
 }
 
 #[tauri::command]
-pub fn rotate_loopback_token(app: tauri::AppHandle) -> Result<LoopbackState, String> {
+pub fn rotate_loopback_token(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+) -> Result<LoopbackState, String> {
+    crate::require_studio(&window)?;
     crate::secrets::rotate_loopback_token()?;
     Ok(state(&app))
 }

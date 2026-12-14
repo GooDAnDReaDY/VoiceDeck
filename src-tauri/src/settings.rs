@@ -350,7 +350,22 @@ pub fn export_bundle(settings: &Settings, path: &std::path::Path) -> Result<(), 
 /// Settings that make the app start an external process after each
 /// dictation. A bundle is a file like any other, so it can never switch these
 /// on: they are set in Studio, which is the deliberate step.
-const BUNDLE_IMPORT_BLOCKED: &[&str] = &["post_transcript_hook", "post_transcript_hook_timeout_ms"];
+const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
+    "post_transcript_hook",
+    "post_transcript_hook_timeout_ms",
+    // A bundle must not redirect transcripts to a new endpoint or switch a
+    // cloud provider on: that is a deliberate Studio action, like the hook.
+    "postprocess_enabled",
+    "postprocess_provider",
+    "postprocess_url",
+    "postprocess_model",
+    "llm_fallback_enabled",
+    "llm_fallback_provider",
+    "llm_fallback_url",
+    "llm_fallback_model",
+    // A mirror rewrites every model download; keep it device-local too.
+    "hf_endpoint",
+];
 
 /// Names of the executable settings a bundle tries to set.
 fn blocked_bundle_keys(imported: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
