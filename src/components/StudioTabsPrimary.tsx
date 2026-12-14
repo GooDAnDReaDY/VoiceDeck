@@ -69,13 +69,20 @@ export function OverviewTab({
     hotkey,
     stats,
     fileBusy,
+    fileEnqueueing,
+    fileJobs,
     pickAudioFile,
+    cancelFileJob,
     availableUpdate,
     updateInstalling,
     updateError,
     installAvailableUpdate,
   } = deck;
   const [copied, setCopied] = useState(false);
+  const activeJob = (status: string) => status === "queued" || status === "running";
+  const visibleFileJobs = [...fileJobs]
+    .sort((a, b) => Number(activeJob(b.status)) - Number(activeJob(a.status)) || b.id - a.id)
+    .slice(0, 5);
   const todayKey = new Date().toISOString().slice(0, 10);
   const todayCount = stats?.daily.find((d) => d.date === todayKey)?.count ?? 0;
   useEffect(() => {
@@ -342,12 +349,75 @@ export function OverviewTab({
           </div>
           <button
             type="button"
-            disabled={fileBusy}
+            disabled={fileEnqueueing}
             onClick={() => void pickAudioFile()}
             className="vd-btn mt-1"
           >
-            {fileBusy ? t("status.files") : t("overview.file_pick")}
+            {fileEnqueueing ? t("status.files") : t("overview.file_pick")}
           </button>
+          {visibleFileJobs.length > 0 && (
+            <div className="mt-2 w-full space-y-1.5 text-left">
+              {visibleFileJobs.map((job) => (
+                <div
+                  key={job.id}
+                  className="rounded-md px-2 py-1.5 space-y-1"
+                  style={{ border: "1px solid var(--vd-border)" }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[11px] font-medium">
+                      {job.original_filename}
+                    </span>
+                    <span className="shrink-0 text-[10px]" style={{ color: "var(--vd-muted)" }}>
+                      {t(`overview.file_status_${job.status}`)}
+                    </span>
+                  </div>
+                  {activeJob(job.status) && (
+                    <div
+                      className="h-1 overflow-hidden rounded"
+                      style={{ background: "var(--vd-border)" }}
+                    >
+                      <div
+                        className="h-full transition-all"
+                        style={{ width: `${job.progress}%`, background: "var(--vd-accent)" }}
+                      />
+                    </div>
+                  )}
+                  <div
+                    className="flex items-center justify-between gap-2 text-[10px]"
+                    style={{ color: "var(--vd-muted)" }}
+                  >
+                    <span className="truncate">
+                      {job.status === "failed"
+                        ? job.error
+                        : job.duration_ms > 0
+                          ? `${Math.round(job.duration_ms / 1000)} s`
+                          : `${job.progress}%`}
+                    </span>
+                    {activeJob(job.status) ? (
+                      <button
+                        type="button"
+                        className="vd-btn shrink-0 text-[10px]"
+                        disabled={job.cancel_requested}
+                        onClick={() => void cancelFileJob(job.id)}
+                      >
+                        {job.cancel_requested
+                          ? t("overview.file_cancelling")
+                          : t("overview.file_cancel")}
+                      </button>
+                    ) : job.status === "done" ? (
+                      <button
+                        type="button"
+                        className="vd-btn shrink-0 text-[10px]"
+                        onClick={() => onNavigate("history")}
+                      >
+                        {t("overview.file_open")}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -903,6 +973,12 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                           ? "File"
                           : t("overview.mic")}{" "}
                       · <span className="mono">{activeEntry.model}</span>
+                      {activeEntry.original_filename
+                        ? ` · ${activeEntry.original_filename}`
+                        : ""}
+                      {activeEntry.status === "cancelled"
+                        ? ` · ${t("overview.file_status_cancelled")}`
+                        : ""}
                     </div>
                     <button
                       type="button"

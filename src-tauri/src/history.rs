@@ -17,7 +17,13 @@ pub struct HistoryEntry {
     pub id: String,
     pub created_at: String, // RFC3339-ish local time string
     pub duration_ms: u64,
-    pub source: String, // mic | system
+    pub source: String, // mic | system | file
+    /// Original file name for `source == "file"` records (#345).
+    #[serde(default)]
+    pub original_filename: Option<String>,
+    /// Processing status for file records: done | cancelled.
+    #[serde(default)]
+    pub status: Option<String>,
     pub model: String,
     pub text: String,
     #[serde(default)]
@@ -301,6 +307,8 @@ pub fn record_with_duration(
         created_at,
         duration_ms,
         source: source.to_string(),
+        original_filename: None,
+        status: None,
         model: model.to_string(),
         text: text.to_string(),
         translation: translation.map(|t| t.to_string()),
@@ -339,6 +347,32 @@ pub fn record_from_wav(
     model: &str,
     tags: &[String],
 ) -> Result<HistoryEntry, String> {
+    record_from_wav_with(
+        app,
+        wav_path,
+        duration_ms,
+        text,
+        source,
+        model,
+        tags,
+        None,
+        None,
+    )
+}
+
+/// File records carry the original name and processing status (#345).
+#[allow(clippy::too_many_arguments)]
+pub fn record_from_wav_with(
+    app: &tauri::AppHandle,
+    wav_path: &std::path::Path,
+    duration_ms: u64,
+    text: &str,
+    source: &str,
+    model: &str,
+    tags: &[String],
+    original_filename: Option<&str>,
+    status: Option<&str>,
+) -> Result<HistoryEntry, String> {
     let dir = data_dir(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let (id, created_at) = new_id();
@@ -350,6 +384,8 @@ pub fn record_from_wav(
         created_at,
         duration_ms,
         source: source.to_string(),
+        original_filename: original_filename.map(str::to_string),
+        status: status.map(str::to_string),
         model: model.to_string(),
         text: text.to_string(),
         translation: None,
@@ -1201,6 +1237,8 @@ mod tests {
                 created_at: (1_700_000_000u64 + i).to_string(),
                 duration_ms: 1000,
                 source: "mic".into(),
+                original_filename: None,
+                status: None,
                 model: "m".into(),
                 text: format!("text {i}"),
                 translation: None,
@@ -1227,6 +1265,8 @@ mod tests {
             created_at: now_secs().saturating_sub(age_days * 86_400).to_string(),
             duration_ms: 1_000,
             source: "mic".into(),
+            original_filename: None,
+            status: None,
             model: "test".into(),
             text: id.into(),
             translation: None,
@@ -1288,6 +1328,33 @@ mod tests {
         assert_eq!(plan.delete_files, vec!["plain.wav".to_string()]);
         let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(ids, vec!["old-favorite", "new"]);
+    }
+
+    #[test]
+    fn file_metadata_round_trips_and_legacy_rows_stay_readable() {
+        let value = serde_json::json!({
+            "id": "x",
+            "created_at": "1",
+            "duration_ms": 1000,
+            "source": "file",
+            "model": "m",
+            "text": "hello",
+            "audio_file": "a.wav",
+            "original_filename": "talk.m4a",
+            "status": "done"
+        });
+        let entry: super::HistoryEntry = serde_json::from_value(value.clone()).expect("file entry");
+        assert_eq!(entry.original_filename.as_deref(), Some("talk.m4a"));
+        assert_eq!(entry.status.as_deref(), Some("done"));
+        let mut legacy = value;
+        legacy
+            .as_object_mut()
+            .expect("object")
+            .remove("original_filename");
+        legacy.as_object_mut().expect("object").remove("status");
+        let entry: super::HistoryEntry = serde_json::from_value(legacy).expect("legacy entry");
+        assert!(entry.original_filename.is_none());
+        assert!(entry.status.is_none());
     }
 
     #[test]

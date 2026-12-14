@@ -24,6 +24,7 @@ mod compute;
 mod crash;
 mod doctor;
 mod engine_manager;
+mod file_queue;
 mod file_transcribe;
 mod hash;
 mod history;
@@ -1141,6 +1142,9 @@ pub fn run() {
             history::set_history_tags,
             history::export_history,
             history::get_history_stats,
+            file_queue::enqueue_file_transcription,
+            file_queue::get_file_jobs,
+            file_queue::cancel_file_job,
             file_transcribe::transcribe_file,
             file_transcribe::transcribe_file_bytes,
             tray::open_studio,
