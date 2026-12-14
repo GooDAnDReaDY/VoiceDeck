@@ -83,6 +83,9 @@ fn cloud_consent_allows(s: &Settings, url: &str) -> bool {
 }
 
 fn audit_cloud(provider: &str, url: &str, chars: usize, allowed: bool) {
+    if !crate::postprocess::is_remote_url(url) {
+        return;
+    }
     let Some(dir) = crate::paths::app_data_dir() else {
         return;
     };
