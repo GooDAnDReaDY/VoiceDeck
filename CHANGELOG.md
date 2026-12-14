@@ -43,17 +43,41 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - The engine keeps the active model loaded while a recording or
   transcription is in progress, so a long session never pays for a
   reload of the same model.
+- Snippet variables: `{{clipboard}}`, `{{date}}`, `{{first_name}}`
+  and `{{email}}` expand inside snippets; the name and e-mail live in
+  the cleanup settings.
+- A setup checklist on the Overview: model, microphone, hotkey and
+  session are checked after launch, with a one-click fix link and a
+  dismiss button. The checklist is a guide, not a gate.
+- Undo the last dictation with Ctrl+Alt+Z, and restore the raw
+  transcript of the last insertion (without cleanup) from the flyout.
+- A reproducible speech-to-text benchmark harness
+  (`scripts/stt-bench.py`) with WER/CER and RTF, plus a Benchmarks
+  section in the README.
+- A Hugging Face mirror setting: model downloads can go through an
+  https mirror while the catalog keeps its original URLs.
+- License labels on model cards, so the license of every downloadable
+  model is visible before the download.
 
 ### Changed
 
 - The Tauri commands and events shared by the core and the UI are
   checked against a single contract in CI.
+- Very short phrases (fewer than three words) and models without the
+  cleanup capability skip the cleanup round-trip instead of paying for
+  a request that cannot improve them.
+- Settings now carry an explicit schema version; older files migrate
+  the legacy `translate_to_english` flag to `translate_to` on the first
+  load and are rewritten once.
 
 ### Fixed
 
 - Linux release builds now use a portable SSE4.2/AVX/F16C CPU floor and
   CI refuses native C/C++ builds. The 0.2.4 Linux binary could crash
   with "Illegal instruction" on CPUs without AVX-512.
+- The engine now recycles the worker after repeated silent
+  transcripts, so a wedged decoder no longer produces empty dictations
+  until the app is restarted.
 
 **Русский**
 
@@ -90,17 +114,39 @@ maintained in English and Russian; the public history starts at 0.2.0.
   модели восстанавливается при ошибке обновления.
 - Движок не выгружает активную модель, пока идёт запись или
   транскрипция, поэтому долгая сессия не платит за повторную загрузку.
+- Переменные сниппетов: `{{clipboard}}`, `{{date}}`,
+  `{{first_name}}` и `{{email}}` раскрываются внутри сниппета; имя и
+  e-mail задаются в настройках очистки.
+- Чеклист настройки на «Обзоре»: модель, микрофон, хоткей и сессия
+  проверяются после запуска, рядом ссылка «Настроить» и кнопка
+  «Скрыть». Чеклист — подсказка, а не блокировка.
+- Отмена последней диктовки по Ctrl+Alt+Z и восстановление исходного
+  текста последней вставки (без очистки) из пульта.
+- Воспроизводимый бенчмарк распознавания речи (`scripts/stt-bench.py`)
+  с WER/CER и RTF, а также раздел Benchmarks в README.
+- Настройка зеркала Hugging Face: загрузки моделей могут идти через
+  https-зеркало, а каталог сохраняет исходные ссылки.
+- Метки лицензий на карточках моделей: лицензия видна до скачивания.
 
 ### Изменено
 
 - Команды и события, общие для ядра и интерфейса, проверяются в CI по
   единому контракту.
+- Очень короткие фразы (меньше трёх слов) и модели без поддержки
+  очистки пропускают запрос очистки вместо оплаты заведомо
+  бесполезного прохода.
+- У настроек появилась явная версия схемы; старые файлы при первом
+  чтении переносят устаревший флаг `translate_to_english` в
+  `translate_to` и один раз перезаписываются.
 
 ### Исправлено
 
 - Linux-сборки используют переносимый CPU-порог SSE4.2/AVX/F16C, а CI
   запрещает native-сборку C/C++. Бинарник 0.2.4 на Linux мог падать с
   "Illegal instruction" на процессорах без AVX-512.
+- Движок пересоздаёт worker после нескольких пустых распознаваний,
+  поэтому «залипший» декодер больше не даёт пустые диктовки до
+  перезапуска приложения.
 
 ## 0.2.4 — 2026-12-12
 
