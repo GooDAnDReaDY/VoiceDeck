@@ -137,7 +137,7 @@ export function LocalLlmCard() {
                     {active && <span className="vd-subcard px-2 py-0.5 rounded-full text-[10px]">{t("local_llm.active")}</span>}
                     {ramFits(model.ram_bytes) === false && (
                       <span className="vd-subcard px-2 py-0.5 rounded-full text-[10px]" style={{ color: "var(--vd-accent-text)" }}>
-                        {t("local_llm.heavyRam")}
+                        {t("models.heavyRam")}
                       </span>
                     )}
                   </div>

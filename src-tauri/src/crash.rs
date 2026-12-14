@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
 const MAX_REPORTS: usize = 20;
-const MAX_LOG_BYTES: u64 = 64 * 1024;
 const MAX_BODY: usize = 16 * 1024;
 const ISSUE_BODY_LIMIT: usize = 5_000;
 
@@ -107,25 +106,6 @@ fn sanitize(text: &str) -> String {
     out
 }
 
-fn log_tail() -> String {
-    let path = crate::logs_dir().join("voice.log");
-    let Ok(meta) = std::fs::metadata(&path) else {
-        return String::new();
-    };
-    let len = meta.len();
-    let skip = len.saturating_sub(MAX_LOG_BYTES);
-    let Ok(mut file) = std::fs::File::open(&path) else {
-        return String::new();
-    };
-    use std::io::{Read, Seek, SeekFrom};
-    if file.seek(SeekFrom::Start(skip)).is_err() {
-        return String::new();
-    }
-    let mut text = String::new();
-    let _ = file.read_to_string(&mut text);
-    text
-}
-
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -144,8 +124,7 @@ fn build_body(app: &tauri::AppHandle, message: &str, location: &str) -> String {
     ));
     body.push_str(&format!("panic: {message}\n"));
     body.push_str(&format!("location: {location}\n\n"));
-    body.push_str("Log tail:\n");
-    body.push_str(&log_tail());
+    body.push_str("The local log file is attached manually: it can contain paths and user text.\n");
     let body = sanitize(&body);
     take_chars(&body, MAX_BODY)
 }
@@ -162,7 +141,7 @@ fn write_report(app: &tauri::AppHandle, report: &StoredReport) {
     };
     let path = dir.join(format!("{}.json", report.id));
     if let Ok(json) = serde_json::to_vec_pretty(report) {
-        let _ = std::fs::write(&path, json);
+        let _ = crate::atomic_file::write_atomic(&path, &json);
     }
     prune_reports(&dir);
 }
@@ -197,10 +176,17 @@ fn prune_reports(dir: &std::path::Path) {
 }
 
 /// Install the panic hook once, early in the setup.
+static PANIC_HOOK_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn install(app: &tauri::AppHandle) {
     let handle = app.clone();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // A panic raised inside the logger (or inside this hook) must not
+        // re-enter the same non-reentrant mutex and freeze the thread.
+        if PANIC_HOOK_ACTIVE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         let message = if let Some(text) = info.payload().downcast_ref::<&str>() {
             (*text).to_string()
         } else if let Some(text) = info.payload().downcast_ref::<String>() {
@@ -212,7 +198,12 @@ pub fn install(app: &tauri::AppHandle) {
             .location()
             .map(|loc| format!("{}:{}", loc.file(), loc.line()))
             .unwrap_or_else(|| "unknown".to_string());
-        let id = format!("{}-{}", now_ms(), std::process::id());
+        let id = format!(
+            "{}-{}-{:08x}",
+            now_ms(),
+            std::process::id(),
+            rand::random::<u32>()
+        );
         let report = StoredReport {
             id: id.clone(),
             created_at: crate::history::now_rfc3339(),
@@ -220,8 +211,8 @@ pub fn install(app: &tauri::AppHandle) {
             message: sanitize(&message).chars().take(300).collect(),
             body: build_body(&handle, &message, &location),
         };
-        log::error!("crash: report {id} written");
         write_report(&handle, &report);
+        PANIC_HOOK_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
         previous(info);
     }));
 }
@@ -270,7 +261,12 @@ pub fn read_crash_report(app: tauri::AppHandle, id: String) -> Result<StoredRepo
 }
 
 #[tauri::command]
-pub fn delete_crash_report(app: tauri::AppHandle, id: String) -> Result<(), String> {
+pub fn delete_crash_report(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
     if !valid_id(&id) {
         return Err("invalid report id".into());
     }
@@ -279,6 +275,29 @@ pub fn delete_crash_report(app: tauri::AppHandle, id: String) -> Result<(), Stri
 }
 
 /// Percent-encode a URL component (RFC 3986 unreserved characters stay).
+/// Percent-encode `value`, stopping at a character boundary once the encoded
+/// form reaches `limit` bytes.
+fn encode_limited(value: &str, limit: usize) -> String {
+    let mut out = String::with_capacity(limit.min(value.len()));
+    for ch in value.chars() {
+        let mut raw = [0u8; 4];
+        let mut piece = String::new();
+        for byte in ch.encode_utf8(&mut raw).bytes() {
+            match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    piece.push(byte as char)
+                }
+                _ => piece.push_str(&format!("%{byte:02X}")),
+            }
+        }
+        if out.len() + piece.len() > limit {
+            break;
+        }
+        out.push_str(&piece);
+    }
+    out
+}
+
 fn encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.as_bytes() {
@@ -320,15 +339,24 @@ fn open_url(url: &str) -> Result<(), String> {
 /// Open a prefilled GitHub issue with the sanitized report. The user still
 /// reviews and submits it in the browser.
 #[tauri::command]
-pub fn open_crash_report_issue(app: tauri::AppHandle, id: String) -> Result<(), String> {
+pub fn open_crash_report_issue(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
     let report = load(&app, &id)?;
     let title = format!("crash in {}", report.version);
     let mut body = take_chars(&report.body, ISSUE_BODY_LIMIT);
     body.push_str("\n\n---\nSent from the VoiceDeck crash reporter after a preview.");
+    // `cmd /C start` on Windows rejects command lines over 8191 characters,
+    // and non-ASCII text triples in percent-encoding: keep the body budget
+    // below that limit instead of letting the issue page silently fail.
+    let encoded_body = encode_limited(&body, 6_000);
     let url = format!(
         "https://github.com/GooDAnDReaDY/VoiceDeck/issues/new?title={}&body={}",
         encode(&title),
-        encode(&body)
+        encoded_body
     );
     open_url(&url)
 }
@@ -336,6 +364,15 @@ pub fn open_crash_report_issue(app: tauri::AppHandle, id: String) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encoded_issue_body_stops_at_the_limit() {
+        let body = "я".repeat(5_000);
+        let encoded = encode_limited(&body, 6_000);
+        assert!(encoded.len() <= 6_000);
+        assert!(!encoded.ends_with('%'));
+        assert!(encoded.ends_with("%8F"));
+    }
 
     #[test]
     fn home_paths_are_replaced() {

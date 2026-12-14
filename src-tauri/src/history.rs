@@ -389,7 +389,7 @@ pub fn record_recovered(
     let tmp = dir.join(format!("vd-{id}-recovered.wav"));
     write_wav(&tmp, samples)?;
     let duration_ms = (samples.len() as u64).saturating_mul(1_000) / 16_000;
-    record_from_wav(
+    let result = record_from_wav(
         app,
         &tmp,
         duration_ms,
@@ -397,7 +397,14 @@ pub fn record_recovered(
         source,
         "recovered",
         &["recovered".to_string()],
-    )
+    );
+    if result.is_err() {
+        // record_from_wav only removes the final file on an index failure;
+        // a missing recordings directory or a failed rename would leave an
+        // unreferenced WAV in the data root forever.
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// Entries with text, newest first, for the local history chat (#310).
