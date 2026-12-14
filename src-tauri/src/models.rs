@@ -873,7 +873,19 @@ pub fn download_model(
                             log::error!("model load after download failed: {e}");
                             release_download_state(&sm, &job.id);
                             let _ = app2.emit("models-refresh", ());
-                            let _ = app2.emit("model-download-error", serde_json::json!({"id": job.id, "msg": format!("load after download: {e}")}));
+                            let msg = format!("load after download: {e}");
+                            crate::notices::publish(
+                                &app2,
+                                "model.load-failed",
+                                "error",
+                                &msg,
+                                serde_json::json!({"id": job.id}),
+                                15_000,
+                            );
+                            let _ = app2.emit(
+                                "model-download-error",
+                                serde_json::json!({"id": job.id, "msg": msg}),
+                            );
                         }
                     }
                 }
@@ -881,6 +893,14 @@ pub fn download_model(
                     log::error!("model download failed: {e}");
                     release_download_state(&sm, &job.id);
                     let _ = app2.emit("models-refresh", ());
+                    crate::notices::publish(
+                        &app2,
+                        "model.download-failed",
+                        "error",
+                        &e,
+                        serde_json::json!({"id": job.id}),
+                        15_000,
+                    );
                     let _ = app2.emit(
                         "model-download-error",
                         serde_json::json!({"id": job.id, "msg": e}),
