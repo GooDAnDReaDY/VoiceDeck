@@ -85,6 +85,10 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Crash recovery writes only the active session and never while the
   microphone is muted; a recovered clip is stored before its spool is
   removed, and a crash report no longer embeds the log tail.
+- A private-app dictation never creates a crash-recovery spool, so its
+  audio cannot appear in History after an unexpected exit.
+- A local-LLM status check removes only the dead process it inspected;
+  a newer launch keeps its process and endpoint.
 
 ### Fixed
 
@@ -176,6 +180,11 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Восстановление после краха пишет только активную сессию и никогда —
   при выключенном микрофоне; клип сохраняется до удаления spool, а
   отчёт о крахе больше не содержит хвост лога.
+- Диктовка в приватном приложении не создаёт spool аварийного
+  восстановления, поэтому её аудио не может попасть в историю после
+  неожиданного выхода.
+- Проверка статуса локальной LLM удаляет только тот мёртвый процесс,
+  который она проверила; новый запуск сохраняет процесс и адрес.
 
 ### Исправлено
 
