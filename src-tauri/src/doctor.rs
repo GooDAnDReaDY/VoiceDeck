@@ -51,15 +51,14 @@ pub fn run(json: bool) {
     let code = if report.ok { 0 } else { 1 };
     if json {
         match serde_json::to_string_pretty(&report) {
-            Ok(text) => println!("{text}"),
-            Err(_) => println!(
-                "{}",
-                serde_json::json!({"schema_version": 1, "ok": false, "checks": []})
+            Ok(text) => write_stdout(&text),
+            Err(_) => write_stdout(
+                &serde_json::json!({"schema_version": 1, "ok": false, "checks": []}).to_string(),
             ),
         }
     } else {
         for line in format_lines(&findings) {
-            println!("{line}");
+            write_stdout(&line);
         }
     }
     if code != 0 {
@@ -67,13 +66,21 @@ pub fn run(json: bool) {
     }
 }
 
+fn write_stdout(text: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{text}");
+}
+
 /// Run the same checks in the background at startup and collapse failures
-/// into one notice with the first actionable fix (#308).
+/// into one notice with the first actionable fix (#308). The microphone
+/// probe is bounded by STARTUP_BUDGET_MS so a hung audio backend cannot
+/// delay or suppress the notice; a timeout is reported as the audio failure.
 pub fn spawn_startup_check(app: &tauri::AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
-        let input = collect();
+        let input = collect_with_microphones(probe_microphones_bounded(STARTUP_BUDGET_MS));
         let findings = findings(&input);
         let report = report_from(&findings);
         let failed: Vec<&Check> = report
@@ -94,7 +101,7 @@ pub fn spawn_startup_check(app: &tauri::AppHandle) {
                 serde_json::json!({
                     "checks": failed.iter().map(|check| check.id).collect::<Vec<_>>(),
                 }),
-                20_000,
+                0,
             );
         }
         let elapsed = started.elapsed().as_millis() as u64;
@@ -107,12 +114,34 @@ pub fn spawn_startup_check(app: &tauri::AppHandle) {
 /// Gathers the facts from this machine. Every location is resolved the way
 /// the app itself resolves it, not relative to the logs directory.
 fn collect() -> DoctorInput {
+    collect_with_microphones(list_microphones())
+}
+
+fn collect_with_microphones(microphones: Result<Vec<String>, String>) -> DoctorInput {
     DoctorInput {
-        microphones: list_microphones(),
+        microphones,
         logs_dir: crate::paths::logs_dir(),
         settings_path: settings_path(),
         llm_root: crate::local_llm::root().ok(),
     }
+}
+
+fn run_probe_bounded<F>(budget_ms: u64, probe: F) -> Result<Vec<String>, String>
+where
+    F: FnOnce() -> Result<Vec<String>, String> + Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(probe());
+    });
+    match rx.recv_timeout(std::time::Duration::from_millis(budget_ms)) {
+        Ok(result) => result,
+        Err(_) => Err(format!("audio device probe exceeded {budget_ms} ms")),
+    }
+}
+
+fn probe_microphones_bounded(budget_ms: u64) -> Result<Vec<String>, String> {
+    run_probe_bounded(budget_ms, list_microphones)
 }
 
 /// The capture inputs the audio layer records from. Without a working audio
@@ -229,8 +258,24 @@ fn check_logs(dir: &Path) -> Finding {
 /// Settings only exist after the first launch; a missing file is fine, a
 /// broken one is not.
 fn check_settings(path: Option<&Path>) -> Finding {
-    let raw = match path.and_then(|path| std::fs::read_to_string(path).ok()) {
-        Some(raw) => raw,
+    let raw = match path {
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Finding::warn(
+                    "settings.file",
+                    "No settings file yet",
+                    "Run VoiceDeck once and configure a model in Studio → Models",
+                )
+            }
+            Err(e) => {
+                return Finding::fail(
+                    "settings.file",
+                    format!("Settings unreadable: {e}"),
+                    "Fix permissions or locking on settings.json, then run: voicedeck --doctor",
+                )
+            }
+        },
         None => {
             return Finding::warn(
                 "settings.file",
@@ -559,6 +604,33 @@ mod tests {
             .iter()
             .any(|line| line.starts_with("[FAIL] Settings parse: ")));
         assert_eq!(code, 1);
+    }
+
+    #[test]
+    fn unreadable_settings_fail_instead_of_looking_missing() {
+        let home = Scratch::new("unreadable-settings");
+        let input = installed(home.path());
+        let settings = input.settings_path.as_deref().unwrap();
+        // A directory where the file should be cannot be read as settings.
+        std::fs::create_dir_all(settings).unwrap();
+
+        let (lines, code) = evaluate(&input);
+
+        assert!(lines
+            .iter()
+            .any(|line| line.starts_with("[FAIL] Settings unreadable: ")));
+        assert_eq!(code, 1);
+    }
+
+    #[test]
+    fn startup_microphone_probe_is_bounded() {
+        let slow = run_probe_bounded(10, || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            Ok(vec!["late".to_string()])
+        });
+        assert!(slow.unwrap_err().contains("exceeded 10 ms"));
+        let fast = run_probe_bounded(500, || Ok(vec!["Mic".to_string()]));
+        assert_eq!(fast.unwrap(), vec!["Mic".to_string()]);
     }
 
     #[test]

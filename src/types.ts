@@ -208,6 +208,8 @@ export interface AppMode {
   formatting_enabled?: boolean | null;
   style?: string | null;
   prompt_id?: string | null;
+  cleanup_skip_enabled?: boolean | null;
+  cleanup_skip_max_chars?: number | null;
 }
 
 export interface Snippet {

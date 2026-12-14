@@ -118,6 +118,7 @@ machine-readable report:
 
 Check status is `ok`, `warn` or `fail`; `ok` in the top-level report is true
 unless a check failed (warnings do not change the exit code, failures exit 1).
-The same registry runs in a detached background thread at startup within a
-1500 ms budget and publishes one aggregated `doctor.problems` notice when a
-check fails.
+The same registry runs in a detached background thread at startup. The
+microphone probe is bounded by the 1500 ms startup budget (a timeout is
+reported as an audio failure) and a failed check publishes one sticky
+`doctor.problems` notice until dismissed.

@@ -1196,7 +1196,7 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                             vd_core::audio::MAX_CAPTURE_SECONDS / 60
                         ),
                     );
-                    let handled = crate::hotkey_manager::finish_from_limit(&app);
+                    let handled = crate::hotkey_manager::finish_from_limit(&app, "limit");
                     if !handled {
                         let am = app.state::<AudioManager>();
                         let _ = stop_capture(&app, &am);
@@ -1222,7 +1222,7 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                     if speech_seen && started.elapsed().as_millis() as u32 >= auto_stop_ms {
                         auto_stop_done = true;
                         log::info!("capture: auto-stop after {} ms of silence", auto_stop_ms);
-                        let handled = crate::hotkey_manager::finish_from_limit(&app);
+                        let handled = crate::hotkey_manager::finish_from_limit(&app, "vad_silence");
                         if !handled {
                             let am = app.state::<AudioManager>();
                             let _ = stop_capture(&app, &am);

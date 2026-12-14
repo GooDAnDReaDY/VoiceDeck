@@ -26,6 +26,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
     deck;
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const [aiBlocked, setAiBlocked] = useState<{ reason?: string } | null>(null);
+  const [cleanupLimit, setCleanupLimit] = useState("80");
   const refreshAi = () =>
     invoke<AiStatus>("get_ai_status").then(setAiStatus).catch(() => {});
   useEffect(() => {
@@ -148,6 +149,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
 
   useEffect(() => {
     if (postprocess) {
+      setCleanupLimit(String(postprocess.cleanup_skip_max_chars ?? 80));
       setPpUrl(postprocess.url || "http://127.0.0.1:11434/v1/chat/completions");
       setPpModel(postprocess.model || "qwen2.5:3b-instruct");
       setPpKey(postprocess.api_key ?? "");
@@ -729,6 +731,52 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                     ))}
                   </select>
                 </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                    {t("general.cleanup_skip_short")}
+                  </span>
+                  <select
+                    className="vd-input text-xs"
+                    value={
+                      m.cleanup_skip_enabled === true
+                        ? "on"
+                        : m.cleanup_skip_enabled === false
+                          ? "off"
+                          : "inherit"
+                    }
+                    onChange={(e) =>
+                      updateMode(i, {
+                        cleanup_skip_enabled:
+                          e.target.value === "inherit"
+                            ? null
+                            : e.target.value === "on",
+                      })
+                    }
+                  >
+                    <option value="inherit">{t("general.inherit")}</option>
+                    <option value="on">{t("general.on")}</option>
+                    <option value="off">{t("general.off")}</option>
+                  </select>
+                  <input
+                    key={`cleanup-limit-${i}-${m.cleanup_skip_max_chars ?? "inherit"}`}
+                    type="number"
+                    min={10}
+                    max={2000}
+                    className="vd-input w-20 text-xs"
+                    placeholder={t("general.cleanup_skip_limit")}
+                    defaultValue={m.cleanup_skip_max_chars ?? ""}
+                    onBlur={(e) => {
+                      const raw = e.target.value.trim();
+                      const value =
+                        raw === ""
+                          ? null
+                          : Math.min(2000, Math.max(10, Number(raw) || 80));
+                      if (value !== (m.cleanup_skip_max_chars ?? null)) {
+                        updateMode(i, { cleanup_skip_max_chars: value });
+                      }
+                    }}
+                  />
+                </div>
               </div>
             ))}
           </div>
@@ -857,32 +905,42 @@ export function RulesTab({ deck }: { deck: DeckState }) {
               <Switch
                 checked={postprocess?.cleanup_skip_enabled ?? true}
                 aria-label={t("general.cleanup_skip_short")}
-                onToggle={() =>
-                  invoke("set_cleanup_skip", {
-                    enabled: !(postprocess?.cleanup_skip_enabled ?? true),
-                    maxChars: postprocess?.cleanup_skip_max_chars ?? 80,
-                  }).catch(() => {})
-                }
+                onToggle={() => {
+                  if (!postprocess) return;
+                  savePostprocess({
+                    cleanup_skip_enabled: !(postprocess.cleanup_skip_enabled ?? true),
+                  });
+                }}
               />
             </div>
             <div className="flex items-center justify-between gap-2">
               <span>{t("general.cleanup_skip_limit")}</span>
-              <select
+              <input
+                type="number"
+                min={10}
+                max={2000}
                 className="vd-input w-24"
-                value={postprocess?.cleanup_skip_max_chars ?? 80}
-                onChange={(e) =>
-                  invoke("set_cleanup_skip", {
-                    enabled: postprocess?.cleanup_skip_enabled ?? true,
-                    maxChars: Number(e.target.value),
-                  }).catch(() => {})
-                }
-              >
-                {[40, 80, 120, 200].map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
+                aria-label={t("general.cleanup_skip_limit")}
+                value={cleanupLimit}
+                disabled={!postprocess}
+                onChange={(event) => setCleanupLimit(event.target.value)}
+                onBlur={() => {
+                  if (!postprocess) return;
+                  const parsed = Math.min(
+                    2000,
+                    Math.max(10, Number(cleanupLimit) || 80),
+                  );
+                  setCleanupLimit(String(parsed));
+                  if (parsed !== (postprocess.cleanup_skip_max_chars ?? 80)) {
+                    savePostprocess({ cleanup_skip_max_chars: parsed });
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    (event.target as HTMLInputElement).blur();
+                  }
+                }}
+              />
             </div>
             <div
               id="ai-commands"

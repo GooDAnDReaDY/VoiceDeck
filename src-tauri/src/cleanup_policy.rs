@@ -36,16 +36,55 @@ pub(crate) fn quality_warning(text: &str) -> Option<&'static str> {
     if trimmed.chars().count() < 12 {
         return None;
     }
-    let has_punctuation = trimmed
-        .chars()
-        .any(|c| matches!(c, '.' | '!' | '?' | ',' | ';' | ':' | '…'));
+    let has_punctuation = trimmed.chars().any(is_punctuation);
     if !has_punctuation {
         return Some("missing-punctuation");
     }
-    if trimmed.chars().next().is_some_and(char::is_lowercase) {
+    if missing_capitalization(trimmed) {
         return Some("missing-capitalization");
     }
     None
+}
+
+fn is_punctuation(c: char) -> bool {
+    matches!(
+        c,
+        '.' | '!'
+            | '?'
+            | ','
+            | ';'
+            | ':'
+            | '…'
+            | '—'
+            | '–'
+            | '。'
+            | '、'
+            | '，'
+            | '！'
+            | '？'
+            | '；'
+            | '：'
+            | '،'
+            | '؛'
+            | '؟'
+            | '٫'
+            | '٬'
+    )
+}
+
+fn missing_capitalization(text: &str) -> bool {
+    let Some((start, first)) = text.char_indices().find(|(_, c)| c.is_alphabetic()) else {
+        return false;
+    };
+    if !first.is_lowercase() {
+        return false;
+    }
+    // Preserve intentional mixed-case names such as iPhone/eBay.
+    let word: Vec<char> = text[start..]
+        .chars()
+        .take_while(|c| c.is_alphabetic() || matches!(c, '\'' | '-'))
+        .collect();
+    !word.iter().skip(1).any(|c| c.is_uppercase())
 }
 
 #[cfg(test)]
@@ -89,7 +128,22 @@ mod tests {
             quality_warning("привет, мир как дела."),
             Some("missing-capitalization")
         );
+        assert_eq!(
+            quality_warning("\"привет, мир как дела.\""),
+            Some("missing-capitalization")
+        );
         assert_eq!(quality_warning("Привет, мир."), None);
+        assert_eq!(quality_warning("iPhone работает отлично."), None);
         assert_eq!(quality_warning("Коротко"), None);
+    }
+
+    #[test]
+    fn quality_warning_recognizes_unicode_punctuation() {
+        assert_eq!(quality_warning("你好，世界。今天天气很好。"), None);
+        assert_eq!(quality_warning("مرحبا، كيف حالك اليوم؟"), None);
+        assert_eq!(
+            quality_warning("你好世界今天天气很好啊真的很好"),
+            Some("missing-punctuation")
+        );
     }
 }

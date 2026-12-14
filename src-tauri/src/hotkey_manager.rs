@@ -165,6 +165,8 @@ enum HotkeyEvent {
     /// unbound stop (a user's key release) ends whatever is recording.
     Stop {
         session: Option<u64>,
+        /// Session end origin recorded as `stop_reason` in History.
+        reason: &'static str,
     },
 }
 
@@ -548,7 +550,7 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
                 }
             };
         }
-        HotkeyEvent::Stop { session } => {
+        HotkeyEvent::Stop { session, reason } => {
             let hm = app.state::<HotkeyManager>();
             if let Ok(mut inner) = hm.inner.lock() {
                 let active = inner.recording || inner.streaming;
@@ -556,7 +558,7 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
                 // the session it belongs to ended is a no-op, and a Stop
                 // queued behind a not-yet-started session still ends it.
                 if stop_applies(session, inner.session, active) {
-                    end(app, &mut inner, EndMode::Finish);
+                    end_with_reason(app, &mut inner, EndMode::Finish, reason);
                 }
             };
         }
@@ -622,7 +624,7 @@ pub(crate) fn start_from_cli(app: &tauri::AppHandle) {
 /// Stop the active dictation session from the capture watchdog (the
 /// recording limit or auto-stop). The stop is bound to the session that is
 /// running when it fires, so it cannot end a session started later.
-pub(crate) fn finish_from_limit(app: &tauri::AppHandle) -> bool {
+pub(crate) fn finish_from_limit(app: &tauri::AppHandle, reason: &'static str) -> bool {
     let hm = app.state::<HotkeyManager>();
     let session = hm
         .inner
@@ -634,6 +636,7 @@ pub(crate) fn finish_from_limit(app: &tauri::AppHandle) -> bool {
             app,
             HotkeyEvent::Stop {
                 session: Some(session.1),
+                reason,
             },
         );
     }
@@ -645,7 +648,13 @@ pub(crate) fn finish_from_limit(app: &tauri::AppHandle) -> bool {
 /// release that overtakes a queued press still ends that session, and a
 /// release while idle is a no-op.
 pub(crate) fn stop_from_cli(app: &tauri::AppHandle) {
-    enqueue(app, HotkeyEvent::Stop { session: None });
+    enqueue(
+        app,
+        HotkeyEvent::Stop {
+            session: None,
+            reason: "hotkey",
+        },
+    );
 }
 
 /// Cancel the active session from a launcher (`voicedeck --cancel`).
@@ -910,7 +919,8 @@ fn begin(
                 && !command;
             log::info!("streaming setting: {stream_ok}");
             if stream_ok {
-                match crate::streaming::start(app, target_window, &inner.target_exe) {
+                match crate::streaming::start(app, target_window, &inner.target_exe, inner.session)
+                {
                     Ok(()) => inner.streaming = true,
                     Err(e) => log::warn!("streaming dictation unavailable: {e}"),
                 }
@@ -932,26 +942,49 @@ fn begin(
     }
 }
 
-/// Clear the live-session state when the streaming thread itself ends the
-/// session (end word, #348). Called from that thread, not from the hotkey
-/// dispatcher, so it must not join the streaming session.
-pub(crate) fn finish_streaming_from_worker(app: &tauri::AppHandle) {
-    let hm = app.state::<HotkeyManager>();
-    if let Ok(mut inner) = hm.inner.lock() {
-        if inner.streaming || inner.recording {
-            inner.recording = false;
-            inner.streaming = false;
-            inner.force_postprocess = false;
-            inner.force_translate = false;
-            inner.command = false;
-            inner.edit = false;
-            inner.edit_selection = None;
-            release_cancel(app, &mut inner);
-        }
+fn finish_streaming_state(app: &tauri::AppHandle, inner: &mut HotkeyInner, session: u64) -> bool {
+    if inner.session != session || !(inner.streaming || inner.recording) {
+        return false;
     }
+    inner.recording = false;
+    inner.streaming = false;
+    inner.force_postprocess = false;
+    inner.force_translate = false;
+    inner.command = false;
+    inner.edit = false;
+    inner.edit_selection = None;
+    release_cancel(app, inner);
     crate::audio_mute::restore(app);
     let _ = app.emit("capture-state", "idle");
     log::info!("streaming session finished from worker thread");
+    true
+}
+
+/// Clear the live-session state when the streaming thread itself ends the
+/// session (end word, #348). Called from that thread, not from the hotkey
+/// dispatcher, so it must not join the streaming session.
+///
+/// The hotkey dispatcher holds `inner` while it joins this thread, so a
+/// blocking lock here can deadlock. Try the lock once and defer cleanup to
+/// a detached helper if the dispatcher is unwinding the session. The session
+/// id check keeps a stale worker from clearing a newer session.
+pub(crate) fn finish_streaming_from_worker(app: &tauri::AppHandle, session: u64) {
+    let hm = app.state::<HotkeyManager>();
+    if let Ok(mut inner) = hm.inner.try_lock() {
+        finish_streaming_state(app, &mut inner, session);
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for _ in 0..200 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            let hm = app.state::<HotkeyManager>();
+            if let Ok(mut inner) = hm.inner.try_lock() {
+                finish_streaming_state(&app, &mut inner, session);
+                return;
+            };
+        }
+    });
 }
 
 /// Re-register the session-scoped cancel key after a shortcut swap (the
@@ -1037,6 +1070,15 @@ fn release_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
 }
 
 fn end(app: &tauri::AppHandle, inner: &mut HotkeyInner, mode: EndMode) {
+    end_with_reason(app, inner, mode, "hotkey");
+}
+
+fn end_with_reason(
+    app: &tauri::AppHandle,
+    inner: &mut HotkeyInner,
+    mode: EndMode,
+    reason: &'static str,
+) {
     if !inner.recording {
         release_cancel(app, inner);
         if mode == EndMode::Cancel {
@@ -1057,7 +1099,7 @@ fn end(app: &tauri::AppHandle, inner: &mut HotkeyInner, mode: EndMode) {
         if mode == EndMode::Cancel {
             crate::streaming::cancel(app);
         } else {
-            crate::streaming::stop(app);
+            crate::streaming::stop_with_reason(app, reason);
         }
         // The stream thread may have aborted before closing capture. Always
         // close the audio session and dismiss a stuck island in that case.

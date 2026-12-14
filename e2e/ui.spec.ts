@@ -193,3 +193,31 @@ test("AI processing card exposes the master switch and blocked onboarding", asyn
   await expect(page.getByRole("button", { name: "Always" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Never" })).toBeVisible();
 });
+
+test("cleanup skip controls save their state and threshold", async ({ page }) => {
+  await installTauriMock(page, "studio", { postprocess_providers: [] });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Dictionary & Rules" }).click();
+  const toggle = page.getByRole("button", { name: "Skip AI cleanup for short text" });
+  const threshold = page.getByLabel("Short-text threshold (chars)");
+  await expect(toggle).toBeVisible();
+  await expect(threshold).toHaveValue("80");
+
+  await toggle.click();
+  await threshold.fill("150");
+  await threshold.blur();
+
+  const calls = await recordedCalls(page);
+  expect(
+    calls.some(
+      (c) =>
+        c.cmd === "set_postprocess_prefs" && c.args?.["cleanup_skip_enabled"] === false,
+    ),
+  ).toBeTruthy();
+  expect(
+    calls.some(
+      (c) =>
+        c.cmd === "set_postprocess_prefs" && c.args?.["cleanup_skip_max_chars"] === 150,
+    ),
+  ).toBeTruthy();
+});

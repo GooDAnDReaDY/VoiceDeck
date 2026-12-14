@@ -254,6 +254,12 @@
     "streaming_dictation": "实时输入（实时）",
     "streaming_hint": "支持流式的模型会在说话时逐词插入；其他模型使用逐句插入。绝不会按 Enter；自动发送已关闭。",
     "streaming_no_submit": "自动发送已关闭",
+    "cleanup_skip_short": "短文本跳过 AI 清理",
+    "cleanup_skip_limit": "短文本阈值（字符）",
+    "end_words": "实时结束词",
+    "hint_end_words": "每行一种语言：en: over, done。当词语出现在稳定前缀末尾时停止实时输入；短词可能误触发。词语保留在文本中。",
+    "end_words_saved": "已保存",
+    "end_words_invalid": "请修正无效行：{{lines}}",
     "llm_fallback": "在线回退",
     "llm_fallback_hint": "主 LLM 不可用时，改用此提供商重试。文本会离开本机；默认关闭。",
     "hint_remove_fillers": "从最终文本中删除「嗯」「就是」等口头禅。",
@@ -315,6 +321,8 @@
     "customRisk": "请只从可信来源下载 GGUF 文件。未提供 SHA-256 时，文件在加载到原生引擎前不会经过校验。"
   },
   "history": {
+    "cleanup_skipped": "已跳过 AI 清理",
+    "cleanup_warning": "清理检查警告",
     "title": "历史记录",
     "search": "搜索转写…",
     "empty": "还没有转写",
