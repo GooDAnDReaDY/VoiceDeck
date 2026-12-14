@@ -15,6 +15,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+  TRANSCRIBE_CMAKE_ARGS: "-DGGML_NATIVE=OFF"
+
 jobs:
   linux:
     runs-on: ubuntu-22.04
@@ -32,7 +36,7 @@ jobs:
           workspaces: |
             src-tauri -> target
             src-tauri/translate-worker -> target
-          shared-key: release-${{ runner.os }}
+          shared-key: release-${{ runner.os }}-portable
           cache-on-failure: true
       - name: Tauri Linux dependencies
         run: |

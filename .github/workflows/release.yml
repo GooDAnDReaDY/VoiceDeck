@@ -19,6 +19,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  TRANSCRIBE_CMAKE_ARGS: "-DGGML_NATIVE=OFF"
 
 jobs:
   prepare:
@@ -112,7 +113,7 @@ jobs:
           workspaces: |
             src-tauri -> target
             src-tauri/translate-worker -> target
-          shared-key: release-${{ runner.os }}
+          shared-key: release-${{ runner.os }}-portable
           cache-on-failure: true
       - run: npm ci
       - run: npm run build
