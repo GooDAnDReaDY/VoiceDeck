@@ -16,8 +16,11 @@ done
 cp "$tmp"/*.dll "$tmp/dll/"
 
 cd "$root/src-tauri/installer"
+unix_dll="$tmp/dll"
+wine_dll="Z:$(printf '%s' "$unix_dll" | tr '/' '\\')"
 makensis -V2 -DVERSION=0.0.0-smoke \
-  -DBINARY="$tmp/voicedeck.exe" -DDLL_DIR="$tmp/dll" voicedeck.nsi
+  -DBINARY="$tmp/voicedeck.exe" -DDLL_DIR="$unix_dll" \
+  -DDLL_MANIFEST_DIR="$wine_dll" voicedeck.nsi
 installer="$root/src-tauri/installer/VoiceDeck_0.0.0-smoke_x64-setup.exe"
 [ -f "$installer" ] || { echo "installer was not produced" >&2; exit 1; }
 

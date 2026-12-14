@@ -8,6 +8,13 @@ Unicode true
 !ifndef BINARY
 !define BINARY "..\target\x86_64-pc-windows-msvc\release\voicedeck.exe"
 !endif
+; Runtime path used to enumerate CPU modules for the install manifest.
+; Production builds use DLL_DIR; the Wine smoke test passes a Z: path.
+!ifdef DLL_DIR
+!ifndef DLL_MANIFEST_DIR
+!define DLL_MANIFEST_DIR "${DLL_DIR}"
+!endif
+!endif
 Name "${APPNAME}"
 OutFile "VoiceDeck_${VERSION}_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\${APPNAME}"
@@ -45,8 +52,8 @@ Section "Install"
   !insertmacro RECORD_INSTALLED "ggml-base.dll"
   ; Record only files from our source directory, never unrelated files that
   ; may already exist in a user-selected install folder.
-  StrLen $R2 "${DLL_DIR}\"
-  FindFirst $1 $2 "${DLL_DIR}\ggml-cpu*.dll"
+  StrLen $R2 "${DLL_MANIFEST_DIR}\"
+  FindFirst $1 $2 "${DLL_MANIFEST_DIR}\ggml-cpu*.dll"
   cpu_manifest_loop:
     StrCmp $2 "" cpu_manifest_done
     StrCpy $3 $2 -1 $R2
