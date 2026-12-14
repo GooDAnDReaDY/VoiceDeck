@@ -52,14 +52,10 @@ Section "Install"
   !insertmacro RECORD_INSTALLED "ggml-base.dll"
   ; Record only files from our source directory, never unrelated files that
   ; may already exist in a user-selected install folder.
-  StrLen $R2 "${DLL_MANIFEST_DIR}\"
   FindFirst $1 $2 "${DLL_MANIFEST_DIR}\ggml-cpu*.dll"
   cpu_manifest_loop:
     StrCmp $2 "" cpu_manifest_done
-    StrLen $R3 $2
-    IntOp $R3 $R3 - $R2
-    StrCpy $3 $2 $R3 $R2
-    !insertmacro RECORD_INSTALLED "$3"
+    !insertmacro RECORD_INSTALLED "$2"
     FindNext $1 $2
     Goto cpu_manifest_loop
   cpu_manifest_done:
