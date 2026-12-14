@@ -28,6 +28,7 @@
     "export_dict_bundle",
     "export_history",
     "export_settings_bundle",
+    "get_ai_status",
     "get_app_behavior",
     "get_app_modes",
     "get_audio_prefs",
@@ -93,6 +94,7 @@
     "retranscribe_history",
     "rotate_loopback_token",
     "search_history",
+    "set_ai_prefs",
     "set_app_behavior",
     "set_app_modes",
     "set_audio_prefs",
@@ -134,6 +136,7 @@
     "use_model"
   ],
   "events": [
+    "ai-request-blocked",
     "asr-silent",
     "capture-error",
     "capture-state",
@@ -162,6 +165,7 @@
     "settings-changed",
     "stream-preview",
     "streaming-audio-truncated",
+    "studio-focus",
     "studio-navigate",
     "theme-changed",
     "transcribe-error",

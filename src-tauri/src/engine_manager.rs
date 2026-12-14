@@ -856,9 +856,28 @@ pub(crate) fn transcribe_samples(
                 preset_text = Some(styled.unwrap_or(body));
                 spoken_style = Some(style);
             }
+            // One deterministic intent layer for on-demand AI processing.
+            // It runs before the automatic translation stage so a spoken
+            // command is not swallowed by the translate-everything mode.
+            let ai_plan = if spoken_style.is_none() && edit_selection.is_none() {
+                crate::ai_intent::detect(&text, &settings)
+            } else {
+                None
+            };
+            let ai_readiness = ai_plan
+                .as_ref()
+                .map(|_| crate::ai_intent::readiness(app, &settings));
+            let ai_blocked = match (ai_plan.as_ref(), ai_readiness.as_ref()) {
+                (Some(plan), Some(ready)) => crate::ai_intent::blocked(plan, ready),
+                _ => None,
+            };
+            let mut ai_handled = false;
+            let mut assistant_translation: Option<(String, String)> = None;
+
             // Independent translation stage: a separate lightweight whisper
             // model translates the same audio; the ASR model stays untouched.
             let translate_enabled = spoken_style.is_none()
+                && ai_plan.is_none()
                 && (settings.translate_to_english.unwrap_or(false) || force_translate);
             let target = settings.translate_to.clone().unwrap_or_else(|| "en".into());
             let mut final_text = text.clone();
@@ -938,17 +957,142 @@ pub(crate) fn transcribe_samples(
                     );
                 }
             }
+            let mut translated_last = false;
+            let mut translation_source: Option<String> = None;
+            let mut translation_target_id: Option<String> = None;
+            if let (Some(plan), None) = (ai_plan.as_ref(), ai_blocked.as_ref()) {
+                let target = plan
+                    .target
+                    .clone()
+                    .or_else(|| settings.translate_to.clone())
+                    .unwrap_or_else(|| "en".into());
+                match plan.kind {
+                    crate::ai_intent::Kind::Calculate => {
+                        if let Some(result) = plan.result.clone() {
+                            final_text = result;
+                            ai_handled = true;
+                        }
+                    }
+                    crate::ai_intent::Kind::TranslateLast => {
+                        if let Some((entry_id, source)) = crate::history::latest_source_entry(app) {
+                            match crate::assistant::transform(
+                                &source,
+                                "translate",
+                                &target,
+                                0,
+                                &settings,
+                            ) {
+                                Ok(res) => {
+                                    log::info!("ai: translate last dictation -> {target}");
+                                    translation_source = Some(source);
+                                    translation_target_id = Some(entry_id);
+                                    final_text = res;
+                                    ai_handled = true;
+                                    translated_last = true;
+                                }
+                                Err(e) => log::warn!("ai: translate last failed: {e}"),
+                            }
+                        }
+                    }
+                    crate::ai_intent::Kind::Translate | crate::ai_intent::Kind::Bilingual => {
+                        let source = if plan.source.trim().is_empty() {
+                            crate::history::latest_text(app).unwrap_or_default()
+                        } else {
+                            plan.source.clone()
+                        };
+                        if !source.trim().is_empty() {
+                            match crate::assistant::transform(
+                                &source,
+                                "translate",
+                                &target,
+                                0,
+                                &settings,
+                            ) {
+                                Ok(res) if !res.trim().is_empty() => {
+                                    let source_label = settings
+                                        .translate_from
+                                        .clone()
+                                        .filter(|v| v != "auto" && !v.is_empty())
+                                        .or_else(|| language_hint.clone())
+                                        .or_else(|| settings.model_language.clone())
+                                        .unwrap_or_else(|| "Original".into());
+                                    if plan.kind == crate::ai_intent::Kind::Bilingual {
+                                        final_text = crate::ai_intent::bilingual_text(
+                                            &source,
+                                            &res,
+                                            &source_label,
+                                            &target,
+                                        );
+                                    } else {
+                                        final_text = res.clone();
+                                    }
+                                    assistant_translation = Some((source, res));
+                                    ai_handled = true;
+                                }
+                                Ok(_) => log::warn!("ai: translation returned an empty result"),
+                                Err(e) => log::warn!("ai: translation failed: {e}"),
+                            }
+                        }
+                    }
+                    crate::ai_intent::Kind::Letter
+                    | crate::ai_intent::Kind::Shorten
+                    | crate::ai_intent::Kind::Summary
+                    | crate::ai_intent::Kind::Fix => {
+                        let source = if plan.source.trim().is_empty() {
+                            crate::history::latest_text(app).unwrap_or_default()
+                        } else {
+                            plan.source.clone()
+                        };
+                        if !source.trim().is_empty() {
+                            let action = match plan.kind {
+                                crate::ai_intent::Kind::Letter => "letter",
+                                crate::ai_intent::Kind::Shorten => "short",
+                                crate::ai_intent::Kind::Summary => "summary",
+                                _ => "fix",
+                            };
+                            match crate::assistant::transform(
+                                &source, action, &target, 0, &settings,
+                            ) {
+                                Ok(res) if !res.trim().is_empty() => {
+                                    log::info!("ai: voice command '{action}' applied");
+                                    final_text = res;
+                                    ai_handled = true;
+                                }
+                                Ok(_) => log::warn!("ai: command returned an empty result"),
+                                Err(e) => log::warn!("ai: voice command failed: {e}"),
+                            }
+                        }
+                    }
+                    crate::ai_intent::Kind::Custom => {
+                        let instruction = plan.instruction.as_deref().unwrap_or("");
+                        if !plan.source.trim().is_empty() && !instruction.trim().is_empty() {
+                            match crate::assistant::transform_custom(
+                                &plan.source,
+                                instruction,
+                                &settings,
+                            ) {
+                                Ok(res) => {
+                                    log::info!("ai: custom instruction applied");
+                                    final_text = res;
+                                    ai_handled = true;
+                                }
+                                Err(e) => log::warn!("ai: custom instruction failed: {e}"),
+                            }
+                        }
+                    }
+                }
+            }
+
             // Voice-triggered assistant: "перепиши как письмо", "сократи",
             // "переведи на немецкий" — the command is replaced by its result.
             // A preset already produced the final text: skip the assistant
             // commands and the rule-based cleanup for this dictation.
-            let mut assistant_applied = spoken_style.is_some();
-            let mut translated_last = false;
-            let mut translation_source: Option<String> = None;
-            let mut translation_target_id: Option<String> = None;
-            if spoken_style.is_none()
+            let mut assistant_applied = spoken_style.is_some() || ai_handled;
+            if !ai_handled
+                && ai_blocked.is_none()
+                && spoken_style.is_none()
                 && edit_selection.is_none()
-                && settings.assistant_voice_commands.unwrap_or(true)
+                && settings.ai_commands_enabled()
             {
                 if let Some((action, rest, target)) = crate::assistant::detect_command(&text)
                     .or_else(|| crate::assistant::detect_command(&final_text))
@@ -1157,13 +1301,16 @@ pub(crate) fn transcribe_samples(
                 // the one that has the focus by now.
                 let session_app = session_app_exe(target_exe, target_window);
                 let skip_history = crate::app_modes::is_private_app(&settings, &session_app);
-                let (hist_text, translation) = if assistant_applied {
-                    (out_text.clone(), None)
-                } else if translate_enabled && final_text != text {
-                    (source_text.clone(), Some(out_text.clone()))
-                } else {
-                    (out_text.clone(), None)
-                };
+                let (hist_text, translation) =
+                    if let Some((source, translation)) = assistant_translation.as_ref() {
+                        (source.clone(), Some(translation.clone()))
+                    } else if assistant_applied {
+                        (out_text.clone(), None)
+                    } else if translate_enabled && final_text != text {
+                        (source_text.clone(), Some(out_text.clone()))
+                    } else {
+                        (out_text.clone(), None)
+                    };
                 if skip_history {
                     // Skip recording entirely: no entry, no audio file.
                     log::info!("history: private app, not recorded");
@@ -1193,8 +1340,27 @@ pub(crate) fn transcribe_samples(
                 if let Some(source) = translation_source.as_deref() {
                     crate::translation::show(app, source, &out_text);
                 }
+            } else if let Some((source, translation)) = assistant_translation.as_ref() {
+                crate::translation::show(app, source, translation);
             } else if !assistant_applied && translate_enabled && final_text != text {
                 crate::translation::show(app, &source_text, &out_text);
+            }
+            if let Some(blocked) = ai_blocked {
+                let _ = app.emit(
+                    "ai-request-blocked",
+                    serde_json::json!({
+                        "intent": ai_plan.as_ref().map(|p| crate::ai_intent::kind_name(p.kind)),
+                        "reason": blocked.reason,
+                        "tab": blocked.tab,
+                        "focus": blocked.focus,
+                        "model_category": blocked.model_category,
+                    }),
+                );
+                crate::tray::show_studio(app, Some(blocked.tab.into()));
+                let _ = app.emit(
+                    "studio-focus",
+                    serde_json::json!({"tab": blocked.tab, "focus": blocked.focus}),
+                );
             }
             let _ = app.emit("transcript-ready", serde_json::json!({"text": out_text}));
             // The whole point of the app: put the text at the cursor, or

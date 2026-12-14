@@ -14,6 +14,7 @@ export function LocalLlmCard() {
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [runtimeProgress, setRuntimeProgress] = useState(0);
+  const [caseFilter, setCaseFilter] = useState("all");
 
   const refresh = () =>
     invoke<LocalLlmStatus>("list_local_llm")
@@ -121,8 +122,23 @@ export function LocalLlmCard() {
         </div>
       )}
 
+      <div className="flex flex-wrap gap-1.5">
+        {["all", "polish", "translate", "bilingual"].map((value) => (
+          <button
+            key={value}
+            type="button"
+            className={caseFilter === value ? "vd-btn-cta text-[10px]" : "vd-btn text-[10px]"}
+            onClick={() => setCaseFilter(value)}
+          >
+            {t(`general.ai_cat_${value}`)}
+          </button>
+        ))}
+      </div>
+
       <div className="space-y-2">
-        {status.models.map((model) => {
+        {status.models
+          .filter((model) => caseFilter === "all" || (model.use_cases ?? []).includes(caseFilter))
+          .map((model) => {
           const pct =
             model.downloading && model.size_bytes > 0
               ? Math.min(100, Math.round((model.downloaded_bytes / model.size_bytes) * 100))
@@ -135,6 +151,11 @@ export function LocalLlmCard() {
                   <div className="font-semibold flex items-center gap-2 flex-wrap">
                     {model.name}
                     {active && <span className="vd-subcard px-2 py-0.5 rounded-full text-[10px]">{t("local_llm.active")}</span>}
+                    {(model.use_cases ?? []).includes("translate") && (
+                      <span className="vd-subcard px-2 py-0.5 rounded-full text-[10px]">
+                        {t("general.ai_badge_translate")}
+                      </span>
+                    )}
                     {ramFits(model.ram_bytes) === false && (
                       <span className="vd-subcard px-2 py-0.5 rounded-full text-[10px]" style={{ color: "var(--vd-accent-text)" }}>
                         {t("models.heavyRam")}

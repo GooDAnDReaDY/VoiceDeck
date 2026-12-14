@@ -91,6 +91,8 @@
     "allow-set-mcp",
     "allow-history-chat-ask",
     "allow-get-setup-status",
+    "allow-get-ai-status",
+    "allow-set-ai-prefs",
     "allow-dismiss-setup",
     "allow-get-hf-endpoint",
     "allow-set-hf-endpoint",

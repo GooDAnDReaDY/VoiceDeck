@@ -21,6 +21,29 @@ fn prompt(action: &str, target: &str) -> String {
     }
 }
 
+/// Apply a free-form instruction to a transcript through the configured
+/// model. Used by the explicit `ассистент: …` tail.
+pub fn transform_custom(text: &str, instruction: &str, s: &Settings) -> Result<String, String> {
+    let text = text.trim();
+    let instruction = instruction.trim();
+    if text.is_empty() || instruction.is_empty() {
+        return Err("nothing to process".into());
+    }
+    if text.chars().count() > MAX_CHARS {
+        return Err(format!("text is too long (max {MAX_CHARS} chars)"));
+    }
+    let system = "You are a precise text assistant. Apply the user's instruction to the text.                   Keep the language of the text unless the instruction says otherwise.                   Return only the finished text, without explanations.";
+    let user = format!("Instruction: {instruction}\n\nText:\n{text}");
+    let reply = crate::llm::complete(system, &user, s, Duration::from_secs(180), 0.2)
+        .map_err(|e| e.to_string())?;
+    let out = reply.text.trim().to_string();
+    if out.is_empty() {
+        Err("the model returned an empty result".into())
+    } else {
+        Ok(out)
+    }
+}
+
 pub fn transform(
     text: &str,
     action: &str,
@@ -84,7 +107,7 @@ pub fn transform(
 }
 
 /// Language names -> ISO codes for "переведи на немецкий".
-fn language_code(name: &str) -> Option<&'static str> {
+pub(crate) fn language_code(name: &str) -> Option<&'static str> {
     let n = name
         .trim()
         .trim_matches(|c: char| !c.is_alphanumeric())

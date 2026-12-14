@@ -282,7 +282,10 @@ pub(crate) fn toggle_postprocess_cli(app: &tauri::AppHandle) {
     let enabled = !crate::settings::load(app)
         .postprocess_enabled
         .unwrap_or(false);
-    if let Err(e) = crate::settings::update(app, |s| s.postprocess_enabled = Some(enabled)) {
+    if let Err(e) = crate::settings::update(app, |s| {
+        s.ai_processing_enabled = Some(enabled);
+        s.postprocess_enabled = Some(enabled);
+    }) {
         log::error!("could not save post-processing toggle: {e}");
         return;
     }
@@ -1338,6 +1341,7 @@ pub fn set_polish_mode(
         None => None,
     };
     crate::settings::update(&app, |s| {
+        s.ai_processing_enabled = Some(enabled);
         s.postprocess_enabled = Some(enabled);
         if let Some(style) = &style {
             s.postprocess_style = Some(style.clone());
@@ -1353,6 +1357,35 @@ pub fn set_polish_mode(
             if let Some(smallest) = crate::local_llm::smallest_installed_model() {
                 s.local_llm_model = Some(smallest);
             }
+        }
+    })?;
+    let _ = app.emit("settings-changed", ());
+    if enabled {
+        crate::local_llm::warm_start(&app);
+    }
+    Ok(())
+}
+
+/// Save the AI-processing master and its sub-switches from Studio.
+#[tauri::command]
+pub fn set_ai_prefs(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    enabled: bool,
+    polish: bool,
+    commands: bool,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    crate::settings::update(&app, |s| {
+        s.ai_processing_enabled = Some(enabled);
+        s.postprocess_enabled = Some(enabled);
+        s.ai_polish = Some(polish);
+        s.ai_commands = Some(commands);
+        s.assistant_voice_commands = Some(commands);
+        if enabled && crate::postprocess::provider_needs_local(s) {
+            s.postprocess_provider = Some("voicedeck-local".into());
+            s.postprocess_url = None;
+            s.postprocess_model = None;
         }
     })?;
     let _ = app.emit("settings-changed", ());
@@ -1399,6 +1432,7 @@ pub fn set_postprocess_prefs(
         );
     }
     crate::settings::update(&app, |s| {
+        s.ai_processing_enabled = Some(enabled);
         s.postprocess_enabled = Some(enabled);
         s.postprocess_provider = Some(provider.clone());
         s.postprocess_url = Some(url);
