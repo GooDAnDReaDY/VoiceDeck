@@ -6,6 +6,76 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.6 — Unreleased
+
+**English**
+
+### Added
+
+- One AI processing switch now covers dictation cleanup, assistant commands,
+  a deterministic inline calculator and bilingual answers. Cleanup models
+  advertise polish / translate / both, and the picker filters by category.
+- Session ASR throughput: p50/p95/max real-time factor, audio and inference
+  seconds via `GET /asr-stats` and the `voicedeck_asr_stats` MCP tool.
+- Recovery buffer: failed and recent successful dictations stay available for
+  24 hours with retry, copy and delete.
+- Unified notices: inference, capture, model-download and paste problems share
+  one deduplicated, dismissible stream.
+- Cloud consent: a remote AI provider requires Never / This session / Always;
+  local endpoints never ask, and every decision is recorded in a local audit
+  log.
+- File transcription queue: drop or pick audio and video files, follow progress,
+  cancel between chunks, and get a History entry with the original filename
+  and status. The token-protected `POST /v1/transcriptions`,
+  `GET /v1/transcriptions/{id}` endpoints and matching MCP tools are available.
+
+### Changed
+
+- Live dictation pauses queued file chunks at chunk boundaries.
+- The file picker accepts video containers, and the queue stays usable while
+  another file is running.
+
+### Fixed
+
+- Cached CI builds stay on a portable x86 baseline and no longer SIGILL on a
+  different runner CPU.
+- AI status reports a blocked cloud consent instead of claiming readiness.
+
+**Русский**
+
+### Добавлено
+
+- Единый переключатель обработки ИИ теперь охватывает полировку диктовки,
+  команды ассистента, детерминированный калькулятор прямо в тексте и
+  двуязычные ответы. Модели помечаются как полировка / перевод / оба, а
+  выбор модели фильтруется по категории.
+- Статистика ASR за сессию: p50/p95/max RTF, секунды аудио и инференса через
+  `GET /asr-stats` и MCP-инструмент `voicedeck_asr_stats`.
+- Буфер восстановления: неудачные и последние успешные диктовки доступны
+  24 часа с повтором, копированием и удалением.
+- Единый канал уведомлений: проблемы инференса, захвата, загрузки моделей и
+  вставки собраны в один поток с дедупликацией и скрытием.
+- Согласие на облако: удалённый AI-провайдер требует выбора «Никогда / Эта
+  сессия / Всегда»; локальные адреса не спрашивают, а все решения пишутся в
+  локальный журнал аудита.
+- Очередь расшифровки файлов: перетащите или выберите аудио/видео, следите за
+  прогрессом, отменяйте между чанками и получайте запись истории с исходным
+  именем файла и статусом. Доступны защищённые токеном
+  `POST /v1/transcriptions`, `GET /v1/transcriptions/{id}` и MCP-инструменты.
+
+### Изменено
+
+- Живая диктовка приостанавливает файловые чанки на границе чанка.
+- Выбор файла принимает видеоконтейнеры, а очередь остаётся доступной, пока
+  обрабатывается другой файл.
+
+### Исправлено
+
+- Кэшированные CI-сборки используют переносимый x86-базис и больше не падают
+  с SIGILL на другом процессоре runner'а.
+- Статус ИИ сообщает о заблокированном облачном согласии вместо ложной
+  готовности.
+
 ## 0.2.5 — 2026-12-14
 
 **English**
