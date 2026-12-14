@@ -113,7 +113,7 @@ jobs:
           workspaces: |
             src-tauri -> target
             src-tauri/translate-worker -> target
-          shared-key: release-${{ runner.os }}-portable-portable
+          shared-key: release-${{ runner.os }}-portable
           cache-on-failure: true
       - run: npm ci
       - run: npm run build
