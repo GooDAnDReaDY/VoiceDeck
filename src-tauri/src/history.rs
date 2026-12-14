@@ -29,6 +29,9 @@ pub struct HistoryEntry {
     pub tags: Vec<String>,
     #[serde(default)]
     pub original_text: Option<String>,
+    /// Raw ASR text before cleanup, when it differs from `text` (#324).
+    #[serde(default)]
+    pub raw_text: Option<String>,
     #[serde(default)]
     pub assistant_action: Option<String>,
 }
@@ -305,6 +308,7 @@ pub fn record_with_duration(
         favorite: false,
         tags: tags.to_vec(),
         original_text: None,
+        raw_text: None,
         assistant_action: None,
     };
     let path = index_path(app)?;
@@ -353,6 +357,7 @@ pub fn record_from_wav(
         favorite: false,
         tags: tags.to_vec(),
         original_text: None,
+        raw_text: None,
         assistant_action: None,
     };
     let path = index_path(app)?;
@@ -406,6 +411,23 @@ pub fn recent_entries(app: &tauri::AppHandle, limit: usize) -> Vec<HistoryEntry>
         .filter(|entry| !entry.text.trim().is_empty())
         .take(limit)
         .collect()
+}
+
+/// Store the raw ASR text before cleanup for a History entry (#324).
+pub fn set_raw_text(app: &tauri::AppHandle, id: &str, raw: &str) -> Result<(), String> {
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.raw_text = Some(raw.to_string());
+    write_entries(&path, &entries)
+}
+
+pub fn get_entry(app: &tauri::AppHandle, id: &str) -> Option<HistoryEntry> {
+    let path = index_path(app).ok()?;
+    read_entries(&path).into_iter().find(|entry| entry.id == id)
 }
 
 /// Last dictation text (the translation when there is one) for tray actions.
@@ -1096,6 +1118,7 @@ mod tests {
                 favorite: i == 2,
                 tags: Vec::new(),
                 original_text: None,
+                raw_text: None,
                 assistant_action: None,
             })
             .collect();
@@ -1121,6 +1144,7 @@ mod tests {
             favorite,
             tags: Vec::new(),
             original_text: None,
+            raw_text: None,
             assistant_action: None,
         }
     }

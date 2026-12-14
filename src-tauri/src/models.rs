@@ -936,7 +936,8 @@ fn run_download(
             .timeout_per_read(Some(Duration::from_secs(60)))
             .build(),
     );
-    let mut req = agent.get(&job.url);
+    let target_url = crate::settings::hf_url(&crate::settings::load(app), &job.url);
+    let mut req = agent.get(&target_url);
     if start > 0 {
         req = req.header("Range", &format!("bytes={start}-"));
     }

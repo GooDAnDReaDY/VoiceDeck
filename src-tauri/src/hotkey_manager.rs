@@ -56,6 +56,9 @@ pub struct HotkeyConfig {
     /// Voice edit: copy the selection, dictate an instruction, replace it.
     #[serde(default = "default_edit")]
     pub edit: String,
+    /// Undo the last insertion with Ctrl+Z (#324).
+    #[serde(default = "default_undo")]
+    pub undo: String,
 }
 
 fn default_mouse_button() -> String {
@@ -86,6 +89,10 @@ fn default_edit() -> String {
     "ctrl+alt+e".into()
 }
 
+fn default_undo() -> String {
+    "ctrl+alt+z".into()
+}
+
 /// Audio kept from just before the hotkey press (ms).
 const PRE_ROLL_MS: u32 = 500;
 
@@ -108,6 +115,7 @@ impl Default for HotkeyConfig {
             search: default_search(),
             paste_last: default_paste_last(),
             edit: default_edit(),
+            undo: default_undo(),
         }
     }
 }
@@ -337,6 +345,39 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
         app.global_shortcut()
             .on_shortcut(ed, |app, _shortcut, event| {
                 handle_main(app, event, false, false, false, true);
+            })
+            .map_err(|e| e.to_string())?;
+    }
+
+    // Undo the last insertion with Ctrl+Z (#324).
+    let undo = cfg.undo.trim();
+    if !undo.is_empty()
+        && undo != cfg.transcribe
+        && undo != post
+        && undo != cfg.translate
+        && undo != cfg.command
+        && undo != cfg.paste_last
+        && undo != cfg.search
+        && undo != cfg.pause
+        && undo != cfg.edit
+    {
+        let un: Shortcut = undo
+            .parse()
+            .map_err(|e| format!("invalid undo hotkey '{undo}': {e}"))?;
+        app.global_shortcut()
+            .on_shortcut(un, |app, _shortcut, event| {
+                if event.state() != ShortcutState::Pressed {
+                    return;
+                }
+                if let Err(e) = crate::paste::undo_last_dictation() {
+                    log::warn!("undo: {e}");
+                    let msg = crate::overlay::localized_message(
+                        app,
+                        "Нечего отменять",
+                        "Nothing to undo",
+                    );
+                    crate::overlay::set_state(app, "error", Some(0), Some(&msg));
+                }
             })
             .map_err(|e| e.to_string())?;
     }
@@ -910,6 +951,7 @@ fn changed_shortcut_roles(old: &HotkeyConfig, new: &HotkeyConfig) -> Vec<&'stati
         ("search", old.search.trim(), new.search.trim()),
         ("pause", old.pause.trim(), new.pause.trim()),
         ("edit", old.edit.trim(), new.edit.trim()),
+        ("undo", old.undo.trim(), new.undo.trim()),
     ];
     roles
         .iter()
@@ -1129,6 +1171,7 @@ mod rebind_tests {
                 "search" => cfg.search = value.to_string(),
                 "pause" => cfg.pause = value.to_string(),
                 "edit" => cfg.edit = value.to_string(),
+                "undo" => cfg.undo = value.to_string(),
                 other => panic!("unknown field {other}"),
             }
         }
@@ -1166,13 +1209,15 @@ mod rebind_tests {
             ("search", "ctrl+shift+5"),
             ("pause", "ctrl+shift+6"),
             ("edit", "ctrl+shift+7"),
+            ("undo", "ctrl+shift+8"),
         ]);
         let changed = changed_shortcut_roles(&old, &new);
-        assert_eq!(changed.len(), 7, "{changed:?}");
+        assert_eq!(changed.len(), 8, "{changed:?}");
         assert!(changed.contains(&"pause"));
         assert!(changed.contains(&"search"));
         assert!(changed.contains(&"command"));
         assert!(changed.contains(&"edit"));
+        assert!(changed.contains(&"undo"));
     }
 }
 

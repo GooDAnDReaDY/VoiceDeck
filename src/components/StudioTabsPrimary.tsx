@@ -1084,6 +1084,18 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                       {copiedId === activeEntry.id ? <Check size={12} /> : <Copy size={12} />}
                       <span>{copiedId === activeEntry.id ? t("history.copied") : t("history.copy")}</span>
                     </button>
+                    {(activeEntry.raw_text || activeEntry.original_text) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          invoke("restore_raw_transcript", { id: activeEntry.id }).catch(() => {})
+                        }
+                        className="vd-btn"
+                      >
+                        <RotateCcw size={12} />
+                        <span>{t("history.restore_raw")}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </>

@@ -34,6 +34,7 @@
     "get_available_update",
     "get_compute_info",
     "get_diagnostics",
+    "get_hf_endpoint",
     "get_history_audio",
     "get_history_prefs",
     "get_history_stats",
@@ -88,6 +89,7 @@
     "remove_runtime_package",
     "restart_engine",
     "restore_history_text",
+    "restore_raw_transcript",
     "retranscribe_history",
     "rotate_loopback_token",
     "search_history",
@@ -96,6 +98,7 @@
     "set_audio_prefs",
     "set_compute_backend",
     "set_compute_device",
+    "set_hf_endpoint",
     "set_history_favorite",
     "set_history_prefs",
     "set_history_tags",
@@ -127,6 +130,7 @@
     "transcribe_file_bytes",
     "transcribe_last",
     "translation_hide",
+    "undo_last_dictation",
     "use_model"
   ],
   "events": [
