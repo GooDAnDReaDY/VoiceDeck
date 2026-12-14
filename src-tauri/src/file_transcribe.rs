@@ -165,6 +165,29 @@ fn vad_ranges(
 
 /// Process all complete chunks currently buffered. With `eof` the remaining
 /// buffer is flushed too.
+fn wait_for_live_idle(app: &tauri::AppHandle, cancel: Option<&AtomicBool>) -> bool {
+    let manager = app.state::<crate::hotkey_manager::HotkeyManager>();
+    loop {
+        let live = manager
+            .inner
+            .lock()
+            .map(|inner| inner.recording || inner.streaming)
+            .unwrap_or(false);
+        if !live {
+            return false;
+        }
+        if cancel
+            .map(|flag| flag.load(Ordering::Relaxed))
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        // A file chunk is never started while live dictation owns the
+        // microphone or the streaming path.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 fn drain_chunks(
     app: &tauri::AppHandle,
     pending: &mut Vec<f32>,
@@ -173,6 +196,7 @@ fn drain_chunks(
     vad: &mut Option<transcribe_cpp::VadSession>,
     eof: bool,
     cancel: Option<&AtomicBool>,
+    live_priority: bool,
 ) -> Result<bool, String> {
     let mgr = app.state::<crate::engine_manager::EngineManager>();
     while eof || pending.len() > MAX_BUFFER {
@@ -180,6 +204,9 @@ fn drain_chunks(
             .map(|flag| flag.load(Ordering::Relaxed))
             .unwrap_or(false)
         {
+            return Ok(true);
+        }
+        if live_priority && wait_for_live_idle(app, cancel) {
             return Ok(true);
         }
         if pending.is_empty() {
@@ -233,6 +260,7 @@ fn transcribe_stream(
     original_filename: Option<&str>,
     cancel: Option<&AtomicBool>,
     mut progress: Option<&mut dyn FnMut(u64, u64)>,
+    live_priority: bool,
 ) -> Result<FileJobOutcome, String> {
     let mut hint = Hint::new();
     if let Some(ext) = ext {
@@ -358,6 +386,7 @@ fn transcribe_stream(
             &mut vad,
             false,
             cancel,
+            live_priority,
         )? {
             cancelled = true;
             break;
@@ -372,6 +401,7 @@ fn transcribe_stream(
             &mut vad,
             true,
             cancel,
+            live_priority,
         )?;
     }
     let decoded_ms = wav.samples * 1000 / SR as u64;
@@ -434,6 +464,7 @@ pub fn transcribe_job(
         Some(original_filename),
         Some(cancel),
         Some(progress),
+        true,
     )
 }
 
@@ -471,6 +502,7 @@ pub async fn transcribe_file(
             Some(&original_filename),
             None,
             None,
+            false,
         )?
         .history
         .ok_or_else(|| "empty transcript".to_string())
@@ -506,9 +538,17 @@ pub async fn transcribe_file_bytes(
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
-        transcribe_stream(&handle, ext.as_deref(), mss, Some(&filename), None, None)?
-            .history
-            .ok_or_else(|| "empty transcript".to_string())
+        transcribe_stream(
+            &handle,
+            ext.as_deref(),
+            mss,
+            Some(&filename),
+            None,
+            None,
+            false,
+        )?
+        .history
+        .ok_or_else(|| "empty transcript".to_string())
     })
     .await
     .map_err(|e| e.to_string())?
