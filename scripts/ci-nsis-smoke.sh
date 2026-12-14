@@ -18,6 +18,7 @@ cp "$tmp"/*.dll "$tmp/dll/"
 cd "$root/src-tauri/installer"
 unix_dll="$tmp/dll"
 wine_dll="Z:$(printf '%s' "$unix_dll" | tr '/' '\\')"
+echo "wine_dll=$wine_dll"
 makensis -V2 -DVERSION=0.0.0-smoke \
   -DBINARY="$tmp/voicedeck.exe" -DDLL_DIR="$unix_dll" \
   -DDLL_MANIFEST_DIR="$wine_dll" voicedeck.nsi
@@ -42,10 +43,17 @@ target="$WINEPREFIX/drive_c/users/$(whoami)/AppData/Local/VoiceDeck"
 [ -f "$target/voicedeck.exe" ] || { echo "install did not place voicedeck.exe" >&2; exit 1; }
 manifest="$target/voicedeck-install.ini"
 [ -f "$manifest" ] || { echo "install did not write the manifest" >&2; exit 1; }
-grep -q "=voicedeck.exe" "$manifest" || { echo "manifest misses voicedeck.exe" >&2; exit 1; }
-grep -q "=ggml-cpu-x64.dll" "$manifest" || { echo "manifest misses ggml-cpu-x64.dll" >&2; exit 1; }
-grep -q "=ggml-cpu-future.dll" "$manifest" || { echo "manifest misses ggml-cpu-future.dll" >&2; exit 1; }
-grep -q "=ggml-cpu-second.dll" "$manifest" || { echo "manifest misses ggml-cpu-second.dll" >&2; exit 1; }
+manifest_has() {
+  grep -q "$1" "$manifest" || {
+    echo "manifest misses $1" >&2
+    sed -n l "$manifest" >&2
+    exit 1
+  }
+}
+manifest_has "=voicedeck.exe"
+manifest_has "=ggml-cpu-x64.dll"
+manifest_has "=ggml-cpu-future.dll"
+manifest_has "=ggml-cpu-second.dll"
 
 # User files matching CPU/legacy names must survive uninstall, and a stale
 # manifest key must disappear when the installer rewrites the manifest.
