@@ -37,6 +37,14 @@ maintained in English and Russian; the public history starts at 0.2.0.
 
 ### Fixed
 
+- Punctuation rule files now honor their `language` field: rules tagged with
+  another base language are skipped while untagged/`auto` files always apply;
+  `zh-hans`/`en-US` match their base language.
+- The setup checklist reports the real global-hotkey registration state and
+  marks Wayland sessions as experimental instead of ready.
+- Repeated audible-but-empty transcripts publish structured
+  `asr.empty_transcript` / `asr.worker_recycled` notices with the
+  `empty_transcript` reason and restart the engine worker.
 - Cached CI builds stay on a portable x86 baseline and no longer SIGILL on a
   different runner CPU.
 - AI status reports a blocked cloud consent instead of claiming readiness.
@@ -97,6 +105,14 @@ maintained in English and Russian; the public history starts at 0.2.0.
 
 ### Исправлено
 
+- JSON-файлы правил пунктуации теперь учитывают поле `language`: правила с
+  другим базовым языком пропускаются, а файлы без языка и `auto` применяются
+  всегда; `zh-hans`/`en-US` сопоставляются с базовым языком.
+- Чеклист настройки показывает реальное состояние регистрации глобального
+  хоткея, а Wayland-сессия помечается как экспериментальная, а не готовая.
+- Повторные «аудио есть, текста нет» публикуют структурированные уведомления
+  `asr.empty_transcript` / `asr.worker_recycled` с причиной `empty_transcript`
+  и перезапускают worker движка.
 - Кэшированные CI-сборки используют переносимый x86-базис и больше не падают
   с SIGILL на другом процессоре runner'а.
 - Статус ИИ сообщает о заблокированном облачном согласии вместо ложной
