@@ -1113,35 +1113,181 @@ fn download_into(
     Ok(())
 }
 
-fn extract_runtime(archive: &Path, dest: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dest).map_err(|e| format!("runtime dir: {e}"))?;
-    #[cfg(windows)]
-    {
-        let file = File::open(archive).map_err(|e| format!("open archive: {e}"))?;
-        let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("zip: {e}"))?;
-        for i in 0..zip.len() {
-            let mut entry = zip.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
-            let Some(rel) = entry.enclosed_name() else {
-                continue;
-            };
-            let out = dest.join(rel);
-            if entry.is_dir() {
-                std::fs::create_dir_all(&out).map_err(|e| format!("mkdir: {e}"))?;
-            } else {
-                if let Some(parent) = out.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| format!("mkdir: {e}"))?;
-                }
-                let mut f = File::create(&out).map_err(|e| format!("create: {e}"))?;
-                std::io::copy(&mut entry, &mut f).map_err(|e| format!("extract: {e}"))?;
+/// Validate one archive member path before creating any directory or file.
+fn validate_relative_path(rel: &Path) -> Result<(), String> {
+    if rel.as_os_str().is_empty() {
+        return Err("archive entry has an empty path".into());
+    }
+    for component in rel.components() {
+        match component {
+            std::path::Component::Normal(_) | std::path::Component::CurDir => {}
+            _ => {
+                return Err(format!(
+                    "unsafe path in archive (traversal or absolute path): {}",
+                    rel.display()
+                ));
             }
         }
     }
-    #[cfg(not(windows))]
-    {
+    Ok(())
+}
+
+fn ensure_no_symlinks(root: &Path) -> Result<(), String> {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(|e| format!("read dir: {e}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("read entry: {e}"))?;
+            let path = entry.path();
+            let meta = std::fs::symlink_metadata(&path).map_err(|e| format!("stat: {e}"))?;
+            let file_type = meta.file_type();
+            if file_type.is_symlink() {
+                return Err(format!(
+                    "symlink in archive is not allowed: {}",
+                    path.display()
+                ));
+            }
+            if file_type.is_dir() {
+                stack.push(path);
+            } else if !file_type.is_file() {
+                return Err(format!(
+                    "special file in archive is not allowed: {}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn create_archive_file(out: &Path, archive_path: &str) -> Result<File, String> {
+    if let Some(parent) = out.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("mkdir: {e}"))?;
+        if let Ok(meta) = std::fs::symlink_metadata(parent) {
+            if meta.file_type().is_symlink() {
+                return Err(format!("symlink parent in archive: {}", archive_path));
+            }
+        }
+    }
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(out)
+        .map_err(|e| format!("create {}: {e}", out.display()))
+}
+
+#[cfg(unix)]
+fn set_entry_mode(path: &Path, mode: Option<u32>) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(mode) = mode {
+        let mut permissions = std::fs::metadata(path)
+            .map_err(|e| format!("stat {}: {e}", path.display()))?
+            .permissions();
+        permissions.set_mode(mode & 0o7777);
+        std::fs::set_permissions(path, permissions)
+            .map_err(|e| format!("chmod {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn set_entry_mode(_path: &Path, _mode: Option<u32>) -> Result<(), String> {
+    Ok(())
+}
+
+fn extract_zip_archive(file: File, dest: &Path) -> Result<(), String> {
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("zip: {e}"))?;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
+        let raw_name = entry
+            .name()
+            .map_err(|e| format!("zip name: {e}"))?
+            .to_string();
+        let rel = entry
+            .enclosed_name()
+            .ok_or_else(|| format!("unsafe path in zip archive: {raw_name}"))?;
+        validate_relative_path(&rel)?;
+        let mode = entry.unix_mode();
+        if let Some(mode) = mode {
+            let kind = mode & 0o170000;
+            if kind == 0o120000 {
+                return Err(format!("symlink in zip archive is not allowed: {raw_name}"));
+            }
+            if kind != 0 && kind != 0o100000 && kind != 0o040000 {
+                return Err(format!(
+                    "special file in zip archive is not allowed: {raw_name}"
+                ));
+            }
+        }
+        let out = dest.join(&rel);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out).map_err(|e| format!("mkdir: {e}"))?;
+            continue;
+        }
+        let mut f = create_archive_file(&out, &raw_name)?;
+        std::io::copy(&mut entry, &mut f).map_err(|e| format!("extract {raw_name}: {e}"))?;
+        set_entry_mode(&out, mode)?;
+    }
+    ensure_no_symlinks(dest)
+}
+
+fn extract_tar_archive(file: File, dest: &Path) -> Result<(), String> {
+    let decoder = flate2::read::GzDecoder::new(file);
+    let mut archive = tar::Archive::new(decoder);
+    for entry in archive.entries().map_err(|e| format!("tar: {e}"))? {
+        let mut entry = entry.map_err(|e| format!("tar entry: {e}"))?;
+        let entry_type = entry.header().entry_type();
+        let path = entry
+            .path()
+            .map_err(|e| format!("tar path: {e}"))?
+            .into_owned();
+        let raw_name = path.display().to_string();
+        if !(entry_type.is_file() || entry_type.is_dir()) {
+            return Err(format!(
+                "unsupported tar entry type (link/special) rejected: {raw_name}"
+            ));
+        }
+        validate_relative_path(&path)?;
+        let out = dest.join(&path);
+        if entry_type.is_dir() {
+            std::fs::create_dir_all(&out).map_err(|e| format!("mkdir: {e}"))?;
+            continue;
+        }
+        let mode = entry.header().mode().ok();
+        let mut f = create_archive_file(&out, &raw_name)?;
+        std::io::copy(&mut entry, &mut f).map_err(|e| format!("extract {raw_name}: {e}"))?;
+        drop(f);
+        set_entry_mode(&out, mode)?;
+    }
+    ensure_no_symlinks(dest)
+}
+
+/// Extract an archive into a fresh staging directory. Every member path is
+/// validated before writing; links/special files and traversal are rejected,
+/// and a failed extraction removes all partially written files.
+fn extract_runtime(archive: &Path, dest: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dest).map_err(|e| format!("runtime dir: {e}"))?;
+    let result = (|| -> Result<(), String> {
         let file = File::open(archive).map_err(|e| format!("open archive: {e}"))?;
-        let decoder = flate2::read::GzDecoder::new(file);
-        let mut tar = tar::Archive::new(decoder);
-        tar.unpack(dest).map_err(|e| format!("tar: {e}"))?;
+        let name = archive
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if name.ends_with(".zip") {
+            extract_zip_archive(file, dest)
+        } else if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+            extract_tar_archive(file, dest)
+        } else {
+            Err(format!(
+                "unsupported runtime archive type: {}",
+                archive.display()
+            ))
+        }
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_dir_all(dest);
+        return Err(error);
     }
     Ok(())
 }
@@ -2126,5 +2272,123 @@ mod tests {
         }
         assert!(runtime_ready_dir(&dir));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_archive_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "voicedeck-extract-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn archive_paths_reject_traversal_and_absolute_paths() {
+        assert!(validate_relative_path(Path::new("llama-server")).is_ok());
+        assert!(validate_relative_path(Path::new("lib/libggml.so")).is_ok());
+        assert!(validate_relative_path(Path::new("../escape")).is_err());
+        assert!(validate_relative_path(Path::new("/etc/passwd")).is_err());
+        assert!(validate_relative_path(Path::new("a/../b")).is_err());
+        assert!(validate_relative_path(Path::new("")).is_err());
+    }
+
+    fn raw_tar(entries: &[(&str, u8, &str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (name, kind, target, data) in entries {
+            let mut header = [0u8; 512];
+            let name_bytes = name.as_bytes();
+            header[..name_bytes.len().min(100)]
+                .copy_from_slice(&name_bytes[..name_bytes.len().min(100)]);
+            let mode = b"0000644\0";
+            header[100..108].copy_from_slice(mode);
+            header[108..116].copy_from_slice(b"0000000\0");
+            header[116..124].copy_from_slice(b"0000000\0");
+            let size = format!("{:011o}\0", data.len());
+            header[124..136].copy_from_slice(size.as_bytes());
+            header[136..148].copy_from_slice(b"00000000000\0");
+            header[148..156].copy_from_slice(b"        ");
+            header[156] = *kind;
+            if !target.is_empty() {
+                let t = target.as_bytes();
+                header[157..157 + t.len().min(100)].copy_from_slice(&t[..t.len().min(100)]);
+            }
+            let sum: u32 = header.iter().map(|b| *b as u32).sum();
+            let checksum = format!("{:06o}\0 ", sum);
+            header[148..156].copy_from_slice(checksum.as_bytes());
+            out.extend_from_slice(&header);
+            out.extend_from_slice(data);
+            let pad = (512 - (data.len() % 512)) % 512;
+            out.extend(std::iter::repeat_n(0u8, pad));
+        }
+        out.extend(std::iter::repeat_n(0u8, 1024));
+        out
+    }
+
+    fn gzip_bytes(bytes: &[u8], path: &Path) {
+        use std::io::Write;
+        let mut encoder = flate2::write::GzEncoder::new(
+            File::create(path).unwrap(),
+            flate2::Compression::default(),
+        );
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap();
+    }
+
+    #[test]
+    fn tar_extraction_rejects_traversal_and_links() {
+        let root = temp_archive_dir("tar");
+        let dest = root.join("dest");
+        let outside = root.join("outside.txt");
+        let bad = root.join("bad.tar.gz");
+        gzip_bytes(&raw_tar(&[("../outside.txt", b'0', "", b"evil")]), &bad);
+        let err = extract_runtime(&bad, &dest).unwrap_err();
+        assert!(err.contains("unsafe path"), "unexpected error: {err}");
+        assert!(!outside.exists());
+        assert!(!dest.exists(), "failed extraction must clean staging");
+
+        let link_archive = root.join("link.tar.gz");
+        gzip_bytes(&raw_tar(&[("link", b'2', "target", b"")]), &link_archive);
+        let dest = root.join("dest-link");
+        let err = extract_runtime(&link_archive, &dest).unwrap_err();
+        assert!(err.contains("link/special"), "unexpected error: {err}");
+        assert!(!dest.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn zip_extraction_rejects_traversal_and_accepts_files() {
+        use std::io::Write;
+        let root = temp_archive_dir("zip");
+        let dest = root.join("dest");
+        let good = root.join("good.zip");
+        {
+            let mut writer = zip::ZipWriter::new(File::create(&good).unwrap());
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("llama-server", options).unwrap();
+            writer.write_all(b"binary").unwrap();
+            writer.finish().unwrap();
+        }
+        extract_runtime(&good, &dest).unwrap();
+        assert_eq!(std::fs::read(dest.join("llama-server")).unwrap(), b"binary");
+
+        let bad = root.join("bad.zip");
+        {
+            let mut writer = zip::ZipWriter::new(File::create(&bad).unwrap());
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("../evil.txt", options).unwrap();
+            writer.write_all(b"evil").unwrap();
+            writer.finish().unwrap();
+        }
+        let dest_bad = root.join("dest-bad");
+        let err = extract_runtime(&bad, &dest_bad).unwrap_err();
+        assert!(err.contains("unsafe path"), "unexpected error: {err}");
+        assert!(!dest_bad.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
