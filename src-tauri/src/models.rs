@@ -172,6 +172,21 @@ fn catalog_capabilities_for_path(
     ))
 }
 
+/// Languages declared for a catalog model file; custom/local models have no
+/// catalog language metadata and return an empty list.
+pub(crate) fn catalog_languages_for_path(path: &str) -> Vec<String> {
+    let Some(name) = std::path::Path::new(path).file_name() else {
+        return Vec::new();
+    };
+    let name = name.to_string_lossy();
+    catalog()
+        .models
+        .iter()
+        .find(|model| model.file.filename == name)
+        .map(|model| model.languages.clone())
+        .unwrap_or_default()
+}
+
 pub fn catalog() -> &'static Catalog {
     use std::sync::OnceLock;
     static CATALOG: OnceLock<Catalog> = OnceLock::new();

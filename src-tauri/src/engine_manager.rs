@@ -757,6 +757,8 @@ pub(crate) fn transcribe_samples(
     let vocabulary = settings.custom_words.clone().unwrap_or_default();
     let preferred = settings.spoken_languages.clone().unwrap_or_default();
     let (mut language_hint, language_prompt) = selected_language(&settings);
+    let mut language_source: Option<String> =
+        language_hint.as_ref().map(|_| "explicit".to_string());
     let long_form = settings.long_form_chunking.unwrap_or(true);
     let overlap_secs = if long_form {
         settings.chunk_overlap_secs.unwrap_or(1).min(5)
@@ -797,6 +799,7 @@ pub(crate) fn transcribe_samples(
                             if model_supports_language(&path, &lang) {
                                 log::info!("language: detected {lang} (p={p:.2}, mass={mass:.2})");
                                 language_hint = Some(lang.clone());
+                                language_source = Some("detector".into());
                             } else {
                                 log::warn!(
                                     "language: detected {lang} is not supported by the active model"
@@ -811,6 +814,15 @@ pub(crate) fn transcribe_samples(
                 }
             }
             Err(e) => log::warn!("language: detector load failed ({e}); keeping manual choice"),
+        }
+    }
+    if language_hint.is_none() {
+        if let Some(default_language) = single_model_language(&path) {
+            log::info!(
+                "language: single-language model defaults to {default_language} (no detector match)"
+            );
+            language_hint = Some(default_language);
+            language_source = Some("model".into());
         }
     }
     let language_prompt = if is_whisper(&path) {
@@ -1567,6 +1579,16 @@ pub(crate) fn transcribe_samples(
                                     log::warn!("history cleanup meta failed: {e}");
                                 }
                             }
+                            if language_hint.is_some() || language_source.is_some() {
+                                if let Err(e) = crate::history::set_language_decision(
+                                    app,
+                                    &entry.id,
+                                    language_hint.as_deref(),
+                                    language_source.as_deref(),
+                                ) {
+                                    log::warn!("history language meta failed: {e}");
+                                }
+                            }
                             let _ = app.emit("history-updated", ());
                         }
                         Err(e) => log::warn!("history record failed: {e}"),
@@ -1698,6 +1720,20 @@ fn resolve_translator(
         log::warn!("translator: no installed translate-capable model for lang={source_lang:?}");
     }
     choice
+}
+
+/// The declared language of a single-language catalog model, if any. A
+/// multilingual model or a custom/local model returns None.
+fn single_model_language(path: &str) -> Option<String> {
+    let languages = crate::models::catalog_languages_for_path(path);
+    let mut concrete: Vec<String> = languages
+        .into_iter()
+        .map(|lang| lang.to_ascii_lowercase())
+        .filter(|lang| !lang.is_empty() && lang != "multilingual" && lang != "auto")
+        .collect();
+    concrete.sort();
+    concrete.dedup();
+    (concrete.len() == 1).then(|| concrete.remove(0))
 }
 
 fn model_is_multilingual(path: &str) -> bool {
@@ -3682,6 +3718,24 @@ mod unload_tests {
             Duration::from_secs(3_600),
             300
         ));
+    }
+}
+
+#[cfg(test)]
+mod single_language_tests {
+    use super::single_model_language;
+
+    #[test]
+    fn single_language_models_are_detected_from_the_catalog() {
+        assert_eq!(
+            single_model_language("gigaam-v3-e2e-rnnt-Q5_K_M.gguf"),
+            Some("ru".to_string())
+        );
+        assert_eq!(
+            single_model_language("gigaam-v4-e2e-rnnt-Q5_K_M.gguf"),
+            None
+        );
+        assert_eq!(single_model_language("custom.gguf"), None);
     }
 }
 

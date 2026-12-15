@@ -265,6 +265,8 @@ mod tests {
             stop_reason: None,
             post_insert_action: None,
             post_insert_result: None,
+            language: None,
+            language_source: None,
         }
     }
 

@@ -197,6 +197,8 @@ export interface HistoryEntry {
   cleanup_skip_reason?: string | null;
   cleanup_skip_warning?: string | null;
   stop_reason?: string | null;
+  language?: string | null;
+  language_source?: string | null;
 }
 
 export interface AppMode {
