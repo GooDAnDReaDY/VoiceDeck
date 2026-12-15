@@ -104,13 +104,19 @@ export function OverviewTab({
     checks: { id: string; ok: boolean; detail: string }[];
   } | null>(null);
   useEffect(() => {
-    invoke<{
-      ready: boolean;
-      onboarded: boolean;
-      checks: { id: string; ok: boolean; detail: string }[];
-    }>("get_setup_status")
-      .then(setSetup)
-      .catch(() => {});
+    const refreshSetup = () =>
+      invoke<{
+        ready: boolean;
+        onboarded: boolean;
+        checks: { id: string; ok: boolean; detail: string }[];
+      }>("get_setup_status")
+        .then((status) => setSetup({ ...status, onboarded: false }))
+        .catch(() => {});
+    refreshSetup();
+    const unBlocked = listen("dictation-blocked", refreshSetup);
+    return () => {
+      void unBlocked.then((unlisten) => unlisten());
+    };
   }, []);
 
   const micLabel =

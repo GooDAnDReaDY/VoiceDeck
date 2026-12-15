@@ -152,6 +152,7 @@
     "capture-error",
     "capture-state",
     "check-updates",
+    "dictation-blocked",
     "file-job-updated",
     "file-transcribe-warning",
     "history-updated",
