@@ -6,6 +6,138 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.7 — 2026-12-15
+
+**English**
+
+### Added
+
+- Per-app post-insert keystroke profiles: Return, Tab or Esc after paste with
+  a configurable delay; blocked in private apps, secure prompts and when the
+  target window changed.
+- History re-transcription: pick another installed model, watch per-chunk
+  progress, cancel between chunks and keep the previous transcript/model as
+  a revision.
+- Pre-flight dictation gate blocks a session with a structured notice when no
+  speech model is installed or no microphone is available, and opens the
+  relevant Studio tab.
+- Auto language decision metadata (`language`, `language_source`) is stored
+  on History entries, including single-language model defaults.
+- Dictionary edits are recorded on History entries (`dictionary_applied`,
+  `applied_dictionary_rules`) with term, before/after text and spans in the
+  final transcript.
+- Distribution: one-command installers for Windows and Linux, a signed APT
+  repository, Homebrew tap automation, winget manifest workflow, SourceForge
+  mirror, interactive GitHub Pages demo, Nix derivation and a Flatpak
+  source-build manifest.
+- Signed ASR model catalog registry (minisign signature verified at startup)
+  and a central outbound endpoint policy for AI providers, downloads and
+  update manifests.
+- Per-operation LLM time budgets (dictation, explicit commands, long tasks)
+  configurable in settings; provider prompt-cache markers and cached-token
+  metrics; a stable sorted glossary prefix for better prompt caching.
+
+### Changed
+
+- Windows and Linux builds are distributed under GPL-3.0-or-later; README,
+  site and packaging metadata updated.
+- Local streaming previews use LocalAgreement-2: only the common prefix of
+  consecutive hypotheses is committed while tentative text stays in the island.
+- An explicitly selected microphone is a strict binding: if it is unavailable,
+  dictation fails with a clear message instead of silently using another
+  microphone; the actual device is stored on the History entry.
+- Linux capture uses a native ALSA backend that lists capture hints without
+  opening every PCM and filters playback-only devices.
+- Long-form overlap stitching never concatenates a word cut at a chunk
+  boundary and avoids duplicating a single repeated word at the seam.
+- Structured startup warmup and silent-ASR reason notices
+  (`asr.model_load_failed`, `asr.warmup_failed`, `asr.decoder_stalled`,
+  `asr.empty_transcript`).
+
+### Fixed
+
+- Runtime archive extraction rejects path traversal, absolute paths, symlinks,
+  hardlinks and special files, strips setuid/setgid bits and cleans partial
+  staging directories on failure.
+- Dictionary application respects whole-token boundaries with punctuation,
+  symbols, hyphenated and multi-word terms, CJK substring rules and Latin-only
+  fuzzy correction; edit offsets match the final cleaned History text.
+- Post-insert keystrokes re-check the target window and secure input after the
+  configured delay.
+- A model that fails startup warmup resets the worker so the next dictation
+  re-loads and re-probes it instead of reusing a broken decoder.
+- The llama-server bearer key is written atomically to a unique 0600 temporary
+  file and removed on stop; it is passed through `--api-key-file` when the
+  server supports it.
+
+**Русский**
+
+### Добавлено
+
+- Профили пост-вставки для приложений: Return, Tab или Esc после вставки с
+  настраиваемой задержкой; блокируются в приватных приложениях, защищённом
+  вводе и при смене целевого окна.
+- Повторная расшифровка из истории: выбор другой установленной модели,
+  прогресс по чанкам, отмена между чанками и сохранение прежнего текста и
+  модели как ревизии.
+- Предполётная проверка диктовки блокирует сессию структурированным
+  уведомлением, если нет модели или микрофона, и открывает нужную вкладку
+  Studio.
+- Метаданные автовыбора языка (`language`, `language_source`) сохраняются в
+  истории, включая значения по умолчанию для одноязычных моделей.
+- Правки словаря записываются в историю (`dictionary_applied`,
+  `applied_dictionary_rules`) с термином, текстом до/после и позициями в
+  итоговой расшифровке.
+- Дистрибуция: установщики одной командой для Windows и Linux, подписанный
+  APT-репозиторий, автоматизация Homebrew tap, workflow манифестов winget,
+  зеркало SourceForge, интерактивное демо на GitHub Pages, Nix-деривация и
+  манифест сборки из исходников для Flatpak.
+- Подписанный реестр каталога ASR-моделей (проверка подписи minisign при
+  запуске) и единая политика исходящих эндпоинтов для AI-провайдеров,
+  загрузок и манифестов обновлений.
+- Бюджеты времени LLM на операцию (диктовка, явные команды, длинные задачи)
+  с настройкой в параметрах; маркеры prompt cache провайдеров и метрика
+  кэшированных токенов; стабильный отсортированный глоссарий в префиксе
+  промпта для лучшего кэширования.
+
+### Изменено
+
+- Сборки Windows и Linux распространяются под GPL-3.0-or-later; README, сайт
+  и метаданные пакетов обновлены.
+- Предпросмотр локального стриминга использует LocalAgreement-2: фиксируется
+  только общий префикс соседних гипотез, а предположительный текст остаётся
+  в острове.
+- Явно выбранный микрофон привязывается строго: если он недоступен, диктовка
+  завершается понятной ошибкой, а не переключается молча на другой микрофон;
+  фактическое устройство сохраняется в истории.
+- Захват на Linux использует нативный бэкенд ALSA, который перечисляет
+  подсказки захвата без открытия каждого PCM и отфильтровывает устройства
+  только для воспроизведения.
+- Сшивание overlap при длинных расшифровках больше не склеивает слово,
+  разрезанное на границе чанка, и не дублирует одиночное повторяющееся слово
+  на стыке.
+- Структурированные уведомления о прогреве при старте и причинах тихой ASR
+  (`asr.model_load_failed`, `asr.warmup_failed`, `asr.decoder_stalled`,
+  `asr.empty_transcript`).
+
+### Исправлено
+
+- Распаковка runtime-архивов отклоняет path traversal, абсолютные пути,
+  симлинки, жёсткие ссылки и специальные файлы, снимает биты setuid/setgid и
+  удаляет частичный staging-каталог при ошибке.
+- Применение словаря учитывает границы целых токенов со знаками препинания,
+  символами, дефисами и многословными терминами, правила CJK-подстрок и
+  нечёткую коррекцию только для латиницы; смещения правок совпадают с
+  итоговым очищенным текстом истории.
+- Пост-вставка клавиши повторно проверяет целевое окно и защищённый ввод
+  после настроенной задержки.
+- Модель, провалившая прогрев при старте, сбрасывает worker, поэтому
+  следующая диктовка заново загружает и проверяет её, а не использует
+  сломанный декодер.
+- Bearer-ключ llama-server записывается атомарно в уникальный временный файл
+  с правами 0600 и удаляется при остановке; передаётся через `--api-key-file`,
+  если сервер это поддерживает.
+
 ## 0.2.6 — 2026-12-14
 
 **English**
