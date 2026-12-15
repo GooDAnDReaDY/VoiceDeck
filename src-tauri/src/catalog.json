@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "attribution": "File names, sizes, SHA-256 hashes and revisions derived from the MIT-licensed Handy model catalog (github.com/cjpais/Handy).",
+  "attribution": "File names, sizes, SHA-256 hashes and revisions derived from the MIT-licensed Handy model catalog (github.com/cjpais/Handy). GigaAM-Dev / GigaAM-Dev 10K entries are a community MIT fine-tune by alesha-pro (huggingface.co/alesha-pro/GigaAM-Dev-GGUF).",
   "models": [
     {
       "id": "gigaam-v4-e2e-rnnt",
@@ -38,6 +38,80 @@
         "filename": "gigaam-v4-e2e-rnnt-Q5_K_M.gguf",
         "size": 171524096,
         "sha256": "2b9cbe16df68637047b7037ba705c6a7ddec44c04a258f97b9e09454f0dfa9f9"
+      }
+    },
+    {
+      "id": "gigaam-dev",
+      "name": "GigaAM-Dev (IT terms, RU + EN)",
+      "description": "Community GigaAM v4 fine-tune for developers and AI engineers: IT terms, CLI tools and code-switching in Russian and English speech; MIT, trained on synthetic speech.",
+      "family": "gigaam",
+      "license": "MIT",
+      "parameters": "~220M",
+      "languages": [
+        "ru",
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false,
+        "punctuation": true,
+        "capitalization": true
+      },
+      "quality_wer_pct": {
+        "ru": 3.66,
+        "en": null
+      },
+      "quality_score": {
+        "ru": 8,
+        "en": 8
+      },
+      "recommended_for": [
+        "ru"
+      ],
+      "file": {
+        "repository": "alesha-pro/GigaAM-Dev-GGUF",
+        "revision": "102584fc3d286fb9bbfdffdec223141fe8000a2f",
+        "filename": "GigaAM-Dev-Q8_0.gguf",
+        "size": 255076352,
+        "sha256": "058bf20a7e3ad2184b25178aa4ec00fcaf6f7622d4563641521d0e98f6b7448b"
+      }
+    },
+    {
+      "id": "gigaam-dev-10k",
+      "name": "GigaAM-Dev 10K (IT terms, experimental)",
+      "description": "Experimental GigaAM v4 fine-tune with +10,000 technical spellings; stronger recall on rare libraries and CLI flags, may over-Latinize mixed or ordinary speech.",
+      "family": "gigaam",
+      "license": "MIT",
+      "parameters": "~220M",
+      "languages": [
+        "ru",
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false,
+        "punctuation": true,
+        "capitalization": true
+      },
+      "quality_wer_pct": {
+        "ru": 3.62,
+        "en": null
+      },
+      "quality_score": {
+        "ru": 7,
+        "en": 6
+      },
+      "recommended_for": [
+        "ru"
+      ],
+      "file": {
+        "repository": "alesha-pro/GigaAM-Dev-GGUF",
+        "revision": "102584fc3d286fb9bbfdffdec223141fe8000a2f",
+        "filename": "GigaAM-Dev-10K-Q8_0.gguf",
+        "size": 255076352,
+        "sha256": "357dd506d0b4420600d8167e0beccdfceadc522a018622a406a3a03d9d22cc85"
       }
     },
     {
