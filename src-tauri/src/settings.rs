@@ -245,6 +245,14 @@ pub struct Settings {
     pub cleanup_skip_enabled: Option<bool>,
     /// Character threshold for the cleanup skip (10..2000, default 80) (#323).
     pub cleanup_skip_max_chars: Option<u32>,
+    /// Cleanup LLM budget for automatic dictation polish (#282).
+    pub cleanup_budget_dictation_ms: Option<u32>,
+    /// Cleanup LLM budget for explicit voice commands/styles (#282).
+    pub cleanup_budget_command_ms: Option<u32>,
+    /// Cleanup LLM budget for long tasks: workflows, translation, edit (#282).
+    pub cleanup_budget_long_ms: Option<u32>,
+    /// Warm up the built-in cleanup server while recording (#282).
+    pub cleanup_warmup: Option<bool>,
     /// Voice end words per language for live streaming sessions (#348).
     pub end_words: Option<std::collections::BTreeMap<String, Vec<String>>>,
     /// Cloud-processing consent: "never" | "session" | "always".
@@ -287,6 +295,10 @@ impl Settings {
         self.cleanup_skip_max_chars
             .unwrap_or(crate::cleanup_policy::DEFAULT_MAX_CHARS as u32)
             .clamp(10, 2000) as usize
+    }
+
+    pub fn cleanup_warmup_enabled(&self) -> bool {
+        self.cleanup_warmup.unwrap_or(true)
     }
 }
 
@@ -644,6 +656,15 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
     }
     if let Some(limit) = next.cleanup_skip_max_chars {
         next.cleanup_skip_max_chars = Some(limit.clamp(10, 2000));
+    }
+    for slot in [
+        &mut next.cleanup_budget_dictation_ms,
+        &mut next.cleanup_budget_command_ms,
+        &mut next.cleanup_budget_long_ms,
+    ] {
+        if let Some(limit) = slot.as_mut() {
+            *limit = (*limit).clamp(crate::budgets::MIN_MS, crate::budgets::MAX_MS);
+        }
     }
     if let Some(modes) = next.app_modes.as_mut() {
         for mode in modes.iter_mut() {

@@ -1286,6 +1286,10 @@ pub struct PostprocessPrefs {
     pub fallback_has_api_key: bool,
     pub cleanup_skip_enabled: bool,
     pub cleanup_skip_max_chars: u32,
+    pub cleanup_budget_dictation_ms: u32,
+    pub cleanup_budget_command_ms: u32,
+    pub cleanup_budget_long_ms: u32,
+    pub cleanup_warmup: bool,
 }
 
 #[tauri::command]
@@ -1338,6 +1342,10 @@ pub fn get_postprocess_prefs(app: tauri::AppHandle) -> PostprocessPrefs {
         .is_some(),
         cleanup_skip_enabled: s.cleanup_skip_enabled(),
         cleanup_skip_max_chars: s.cleanup_skip_max_chars() as u32,
+        cleanup_budget_dictation_ms: crate::budgets::OpKind::Dictation.timeout_ms(&s),
+        cleanup_budget_command_ms: crate::budgets::OpKind::Command.timeout_ms(&s),
+        cleanup_budget_long_ms: crate::budgets::OpKind::Long.timeout_ms(&s),
+        cleanup_warmup: s.cleanup_warmup_enabled(),
     }
 }
 
@@ -1496,6 +1504,10 @@ pub fn set_postprocess_prefs(
     fallback_api_key: Option<String>,
     cleanup_skip_enabled: Option<bool>,
     cleanup_skip_max_chars: Option<u32>,
+    cleanup_budget_dictation_ms: Option<u32>,
+    cleanup_budget_command_ms: Option<u32>,
+    cleanup_budget_long_ms: Option<u32>,
+    cleanup_warmup: Option<bool>,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
     let provider = provider.trim().to_ascii_lowercase();
@@ -1541,6 +1553,21 @@ pub fn set_postprocess_prefs(
         }
         if let Some(value) = cleanup_skip_max_chars {
             s.cleanup_skip_max_chars = Some(value.clamp(10, 2000));
+        }
+        if let Some(value) = cleanup_budget_dictation_ms {
+            s.cleanup_budget_dictation_ms =
+                Some(value.clamp(crate::budgets::MIN_MS, crate::budgets::MAX_MS));
+        }
+        if let Some(value) = cleanup_budget_command_ms {
+            s.cleanup_budget_command_ms =
+                Some(value.clamp(crate::budgets::MIN_MS, crate::budgets::MAX_MS));
+        }
+        if let Some(value) = cleanup_budget_long_ms {
+            s.cleanup_budget_long_ms =
+                Some(value.clamp(crate::budgets::MIN_MS, crate::budgets::MAX_MS));
+        }
+        if let Some(value) = cleanup_warmup {
+            s.cleanup_warmup = Some(value);
         }
     })?;
     if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
