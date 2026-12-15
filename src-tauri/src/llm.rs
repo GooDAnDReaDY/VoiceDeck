@@ -6,6 +6,7 @@
 //! retried to avoid silently sending text to another provider.
 
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::settings::Settings;
@@ -239,7 +240,11 @@ fn request(
             "model": target.model,
             "max_tokens": max_tokens,
             "temperature": temperature,
-            "system": system,
+            "system": [{
+                "type": "text",
+                "text": system,
+                "cache_control": {"type": "ephemeral"}
+            }],
             "messages": [{"role": "user", "content": user}]
         })
     } else {
@@ -325,6 +330,14 @@ fn request(
     }
     let v: serde_json::Value = serde_json::from_str(&raw)
         .map_err(|e| LlmError::Transient(format!("{}: некорректный JSON: {e}", target.provider)))?;
+    let cached = parse_cached_tokens(&v, is_anthropic);
+    if cached > 0 {
+        SESSION_CACHED_TOKENS.fetch_add(cached, Ordering::Relaxed);
+        log::info!(
+            "llm: cached prompt tokens={cached} provider={}",
+            target.provider
+        );
+    }
 
     let out = if is_anthropic {
         v["content"]
@@ -352,6 +365,28 @@ fn request(
         )));
     }
     Ok(out)
+}
+
+static SESSION_CACHED_TOKENS: AtomicU64 = AtomicU64::new(0);
+
+/// Provider-specific prompt-cache usage in the current process/session (#294).
+fn parse_cached_tokens(value: &serde_json::Value, anthropic: bool) -> u64 {
+    if anthropic {
+        value["usage"]["cache_read_input_tokens"]
+            .as_u64()
+            .unwrap_or(0)
+            + value["usage"]["cache_creation_input_tokens"]
+                .as_u64()
+                .unwrap_or(0)
+    } else {
+        value["usage"]["prompt_tokens_details"]["cached_tokens"]
+            .as_u64()
+            .unwrap_or(0)
+    }
+}
+
+pub(crate) fn session_cached_tokens() -> u64 {
+    SESSION_CACHED_TOKENS.load(Ordering::Relaxed)
 }
 
 /// Call the primary provider, then the optional fallback for transient errors.
@@ -537,6 +572,15 @@ mod tests {
     }
 
     #[test]
+    fn prompt_cache_usage_is_parsed_per_provider() {
+        let openai = serde_json::json!({"usage":{"prompt_tokens_details":{"cached_tokens":123}}});
+        assert_eq!(parse_cached_tokens(&openai, false), 123);
+        let anthropic = serde_json::json!({"usage":{"cache_read_input_tokens":400,"cache_creation_input_tokens":56}});
+        assert_eq!(parse_cached_tokens(&anthropic, true), 456);
+        assert_eq!(parse_cached_tokens(&serde_json::json!({}), false), 0);
+    }
+
+    #[test]
     fn anthropic_request_uses_messages_format() {
         let (url, rx) = serve_once(
             "200 OK",
@@ -555,6 +599,8 @@ mod tests {
         assert!(raw.contains("x-api-key: test-key"));
         assert!(raw.contains("anthropic-version: 2023-06-01"));
         assert!(raw.contains("\"system\""));
+        assert!(raw.contains("cache_control"));
+        assert!(raw.contains("ephemeral"));
     }
 
     #[test]

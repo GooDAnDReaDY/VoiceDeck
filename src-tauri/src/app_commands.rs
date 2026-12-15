@@ -980,6 +980,7 @@ pub struct Diagnostics {
     pub log_tail: String,
     pub model: Option<String>,
     pub worker_alive: bool,
+    pub llm_cached_tokens: u64,
 }
 
 fn read_log_tail(path: &std::path::Path, max_bytes: u64) -> Result<String, String> {
@@ -1132,6 +1133,7 @@ pub fn get_diagnostics(
         log_tail: tail,
         model,
         worker_alive,
+        llm_cached_tokens: crate::llm::session_cached_tokens(),
     })
 }
 
