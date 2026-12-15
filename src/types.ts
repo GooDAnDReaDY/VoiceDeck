@@ -201,6 +201,14 @@ export interface HistoryEntry {
   language_source?: string | null;
   previous_text?: string | null;
   previous_model?: string | null;
+  dictionary_applied?: boolean;
+  applied_dictionary_rules?: {
+    term: string;
+    start: number;
+    end: number;
+    before: string;
+    after: string;
+  }[];
 }
 
 export interface AppMode {

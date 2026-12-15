@@ -24,6 +24,7 @@ mod cleanup_policy;
 mod command_mode;
 mod compute;
 mod crash;
+mod dictionary;
 mod doctor;
 mod egress;
 mod end_word;
