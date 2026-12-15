@@ -135,6 +135,46 @@ pub fn cancel(app: &AppHandle) {
     }
 }
 
+fn common_prefix(left: &str, right: &str) -> String {
+    let mut out = String::new();
+    for (a, b) in left.chars().zip(right.chars()) {
+        if a != b {
+            break;
+        }
+        out.push(a);
+    }
+    out
+}
+
+/// LocalAgreement-2 for live previews (#286): commit only the longest common
+/// prefix of two consecutive hypotheses; the rest stays tentative.
+#[derive(Default)]
+struct LocalAgreement {
+    previous: String,
+    committed: String,
+}
+
+impl LocalAgreement {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn update(&mut self, raw_committed: &str, tentative: &str) -> (String, String) {
+        let full = format!("{raw_committed}{tentative}");
+        let prefix = common_prefix(&self.previous, &full);
+        if prefix.chars().count() > self.committed.chars().count() {
+            self.committed = prefix;
+        }
+        self.previous = full.clone();
+        let pending = if full.starts_with(&self.committed) {
+            full[self.committed.len()..].to_string()
+        } else {
+            String::new()
+        };
+        (self.committed.clone(), pending)
+    }
+}
+
 fn normalize_segment(samples: &mut [f32]) {
     let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
     if peak > 0.0005 && peak < 0.7 {
@@ -652,6 +692,7 @@ fn run_stream(
     let mut truncated = false;
     let mut typed_chars = 0usize;
     let mut committed = String::new();
+    let mut agreement = LocalAgreement::new();
     let mut failure: Option<String> = None;
     let mut stop_reason: Option<&'static str> = None;
     let end_words =
@@ -684,9 +725,10 @@ fn run_stream(
                     }
                     match crate::engine_manager::stream_feed(&em, &samples) {
                         Ok((text, tentative)) => {
-                            // Live mode shows tentative words in the island.
-                            let _ = app.emit("stream-preview", &tentative);
-                            committed = text;
+                            let (agreed, pending) = agreement.update(&text, &tentative);
+                            // Live mode shows only the uncommitted suffix.
+                            let _ = app.emit("stream-preview", &pending);
+                            committed = agreed;
                             if cancel.load(Ordering::Relaxed) {
                                 break;
                             }
@@ -719,8 +761,9 @@ fn run_stream(
                             if reload_stream_model(app, &em).is_ok() {
                                 match crate::engine_manager::stream_feed(&em, &samples) {
                                     Ok((text, tentative)) => {
-                                        let _ = app.emit("stream-preview", &tentative);
-                                        committed = text;
+                                        let (agreed, pending) = agreement.update(&text, &tentative);
+                                        let _ = app.emit("stream-preview", &pending);
+                                        committed = agreed;
                                         if cancel.load(Ordering::Relaxed) {
                                             break;
                                         }
@@ -1177,6 +1220,36 @@ fn run_phrases(
         source_all.chars().count(),
         all_samples.len()
     );
+}
+
+#[cfg(test)]
+mod local_agreement_tests {
+    use super::LocalAgreement;
+
+    #[test]
+    fn commits_only_the_common_prefix_of_consecutive_hypotheses() {
+        let mut agreement = LocalAgreement::new();
+        assert_eq!(
+            agreement.update("", "helo"),
+            ("".to_string(), "helo".to_string())
+        );
+        assert_eq!(
+            agreement.update("", "hello"),
+            ("hel".to_string(), "lo".to_string())
+        );
+        assert_eq!(
+            agreement.update("", "hello wor"),
+            ("hello".to_string(), " wor".to_string())
+        );
+        assert_eq!(
+            agreement.update("", "hello world"),
+            ("hello wor".to_string(), "ld".to_string())
+        );
+        // A later correction cannot shrink an already committed prefix.
+        let (committed, pending) = agreement.update("", "hullo world");
+        assert_eq!(committed, "hello wor");
+        assert_eq!(pending, "");
+    }
 }
 
 #[cfg(test)]
