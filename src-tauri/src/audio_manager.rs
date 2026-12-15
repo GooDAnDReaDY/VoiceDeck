@@ -1375,6 +1375,11 @@ pub async fn capture_start(app: AppHandle, config: CaptureConfig) -> Result<Stri
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
+        let preflight_app = app2.clone();
+        if let Err(block) = crate::setup::dictation_preflight(&preflight_app) {
+            crate::setup::report_blocked(&preflight_app, &block);
+            return Err(format!("{}: {}", block.reason, block.detail));
+        }
         let manager = app2.state::<AudioManager>();
         let target_window = crate::paste::foreground_window();
         let target_exe = crate::app_modes::target_exe(target_window);

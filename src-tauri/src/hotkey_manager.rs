@@ -830,6 +830,10 @@ fn begin(
     if inner.recording {
         return;
     }
+    if let Err(block) = crate::setup::dictation_preflight(app) {
+        crate::setup::report_blocked(app, &block);
+        return;
+    }
     if edit {
         let copied = match selection {
             Some(text) => Ok(text),
