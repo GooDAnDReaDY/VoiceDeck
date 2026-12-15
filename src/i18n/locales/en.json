@@ -453,6 +453,7 @@
     "retry_current": "Current model",
     "retry_model_hint": "Pick a model for re-transcription — empty uses the current model",
     "retrying": "Retrying…",
+    "cancel_retry": "Cancel",
     "audio_missing": "Audio file removed",
     "select_hint": "Select a dictation on the left to inspect or play it.",
     "restore_raw": "Copy raw text",

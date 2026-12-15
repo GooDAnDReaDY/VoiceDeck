@@ -2004,13 +2004,36 @@ pub(crate) fn transcribe_chunk_only(
 }
 
 pub(crate) fn transcribe_clip_only(mgr: &EngineManager, samples: &[f32]) -> Result<String, String> {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    transcribe_clip_progress(mgr, samples, &cancel, &|_, _| {})
+}
+
+/// Transcribe a saved recording in chunks with cancellation and progress
+/// callbacks; used by History re-transcription (#309).
+pub(crate) fn transcribe_clip_progress(
+    mgr: &EngineManager,
+    samples: &[f32],
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &dyn Fn(usize, usize),
+) -> Result<String, String> {
     let chunks = crate::chunking::split_chunks(samples, 1, None);
+    let total = samples.len();
+    progress(0, total);
     let mut merged = String::new();
+    let mut done = 0usize;
     for (a, b) in chunks {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("retranscription cancelled".into());
+        }
         let part = transcribe_chunk_only(mgr, &samples[a..b])?;
+        done = done.saturating_add(b.saturating_sub(a));
+        progress(done.min(total), total);
         if !part.trim().is_empty() {
             crate::chunking::append_part(&mut merged, part.trim(), true);
         }
+    }
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("retranscription cancelled".into());
     }
     Ok(merged)
 }

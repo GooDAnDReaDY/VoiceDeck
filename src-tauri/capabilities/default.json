@@ -56,6 +56,7 @@
     "allow-set-history-favorite",
     "allow-get-history-audio",
     "allow-retranscribe-history",
+    "allow-cancel-retranscribe",
     "allow-search-history",
     "allow-set-history-tags",
     "allow-export-history",

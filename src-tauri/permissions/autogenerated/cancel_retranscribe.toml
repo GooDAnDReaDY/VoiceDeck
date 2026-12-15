@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cancel-retranscribe"
+description = "Enables the cancel_retranscribe command without any pre-configured scope."
+commands.allow = ["cancel_retranscribe"]
+
+[[permission]]
+identifier = "deny-cancel-retranscribe"
+description = "Denies the cancel_retranscribe command without any pre-configured scope."
+commands.deny = ["cancel_retranscribe"]

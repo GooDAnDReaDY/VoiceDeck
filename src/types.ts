@@ -199,6 +199,8 @@ export interface HistoryEntry {
   stop_reason?: string | null;
   language?: string | null;
   language_source?: string | null;
+  previous_text?: string | null;
+  previous_model?: string | null;
 }
 
 export interface AppMode {

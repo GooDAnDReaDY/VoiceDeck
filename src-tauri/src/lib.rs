@@ -1160,6 +1160,7 @@ pub fn run() {
             history::set_history_favorite,
             history::get_history_audio,
             history::retranscribe_history,
+            history::cancel_retranscribe,
             history::search_history,
             history::set_history_tags,
             history::export_history,

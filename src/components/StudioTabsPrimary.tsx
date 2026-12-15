@@ -584,7 +584,21 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   }, []);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [retryProgress, setRetryProgress] = useState(0);
   const [recoveryError, setRecoveryError] = useState("");
+  useEffect(() => {
+    const un = listen<{ id: string; progress: number }>(
+      "history-retranscribe-progress",
+      (event) => {
+        if (event.payload.id === retryingId) {
+          setRetryProgress(event.payload.progress);
+        }
+      },
+    );
+    return () => {
+      void un.then((off) => off());
+    };
+  }, [retryingId]);
   const [audioError, setAudioError] = useState("");
   const [playing, setPlaying] = useState(false);
   const [curTime, setCurTime] = useState(0);
@@ -749,11 +763,19 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
 
   const retryEntry = (entry: HistoryEntry) => {
     if (retryingId) return;
+    setRetryProgress(0);
     setRetryingId(entry.id);
     invoke<HistoryEntry>("retranscribe_history", { id: entry.id, model_id: rtModel || null })
       .then(refreshHistory)
       .catch(() => {})
-      .finally(() => setRetryingId(null));
+      .finally(() => {
+        setRetryingId(null);
+        setRetryProgress(0);
+      });
+  };
+
+  const cancelRetry = (id: string) => {
+    invoke("cancel_retranscribe", { id }).catch(() => {});
   };
 
   const addTag = () => {
@@ -800,6 +822,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
 
   const retryRecovery = (item: RecoveryItem) => {
     if (retryingId || !item.has_audio) return;
+    setRetryProgress(0);
     setRetryingId(item.id);
     setRecoveryError("");
     invoke("retranscribe_history", { id: item.id, model_id: rtModel || null })
@@ -808,7 +831,10 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
         refreshRecovery();
       })
       .catch((error) => setRecoveryError(String(error)))
-      .finally(() => setRetryingId(null));
+      .finally(() => {
+        setRetryingId(null);
+        setRetryProgress(0);
+      });
   };
 
   const dismissRecovery = (item: RecoveryItem) => {
@@ -842,15 +868,28 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
               </span>
               <div className="flex gap-1.5 shrink-0">
                 {item.status !== "ok" && (
-                  <button
-                    type="button"
-                    className="vd-btn text-[10px]"
-                    disabled={retryingId !== null || !item.has_audio}
-                    title={!item.has_audio ? t("history.recovery_no_audio") : undefined}
-                    onClick={() => retryRecovery(item)}
-                  >
-                    {retryingId === item.id ? t("history.retrying") : t("history.retry")}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="vd-btn text-[10px]"
+                      disabled={retryingId !== null || !item.has_audio}
+                      title={!item.has_audio ? t("history.recovery_no_audio") : undefined}
+                      onClick={() => retryRecovery(item)}
+                    >
+                      {retryingId === item.id
+                        ? `${t("history.retrying")} ${retryProgress}%`
+                        : t("history.retry")}
+                    </button>
+                    {retryingId === item.id && (
+                      <button
+                        type="button"
+                        onClick={() => cancelRetry(item.id)}
+                        className="vd-btn-danger text-[10px]"
+                      >
+                        {t("history.cancel_retry")}
+                      </button>
+                    )}
+                  </>
                 )}
                 {item.text.trim() && (
                   <button
@@ -1268,9 +1307,20 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                     >
                       <RotateCcw size={12} />
                       <span>
-                        {retryingId === activeEntry.id ? t("history.retrying") : t("history.retry")}
+                        {retryingId === activeEntry.id
+                          ? `${t("history.retrying")} ${retryProgress}%`
+                          : t("history.retry")}
                       </span>
                     </button>
+                    {retryingId === activeEntry.id && (
+                      <button
+                        type="button"
+                        onClick={() => cancelRetry(activeEntry.id)}
+                        className="vd-btn-danger"
+                      >
+                        {t("history.cancel_retry")}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {

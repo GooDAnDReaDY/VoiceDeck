@@ -45,6 +45,7 @@ const APP_COMMANDS: &[&str] = &[
     "set_history_favorite",
     "get_history_audio",
     "retranscribe_history",
+    "cancel_retranscribe",
     "search_history",
     "set_history_tags",
     "export_history",

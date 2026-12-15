@@ -267,6 +267,8 @@ mod tests {
             post_insert_result: None,
             language: None,
             language_source: None,
+            previous_text: None,
+            previous_model: None,
         }
     }
 
