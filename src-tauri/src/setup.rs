@@ -2,6 +2,7 @@
 //! before dictation works, shown on the Overview until the user dismisses it.
 
 use serde::Serialize;
+use tauri::Emitter;
 
 #[derive(Serialize, Clone)]
 pub struct SetupCheck {
@@ -15,6 +16,103 @@ pub struct SetupStatus {
     pub ready: bool,
     pub onboarded: bool,
     pub checks: Vec<SetupCheck>,
+}
+
+/// Structured reason why dictation cannot start right now (#290).
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct DictationBlock {
+    pub reason: &'static str,
+    pub detail: String,
+    pub fix_tab: &'static str,
+}
+
+fn evaluate_preflight(
+    model: Option<&str>,
+    model_exists: bool,
+    source_is_system: bool,
+    mics: Result<Vec<String>, String>,
+) -> Result<(), DictationBlock> {
+    if !model_exists {
+        return Err(DictationBlock {
+            reason: "no_model",
+            detail: model.unwrap_or("").to_string(),
+            fix_tab: "models",
+        });
+    }
+    if !source_is_system {
+        match mics {
+            Ok(list) if !list.is_empty() => {}
+            Ok(_) => {
+                return Err(DictationBlock {
+                    reason: "mic_denied",
+                    detail: String::new(),
+                    fix_tab: "io",
+                })
+            }
+            Err(error) => {
+                return Err(DictationBlock {
+                    reason: "mic_denied",
+                    detail: error,
+                    fix_tab: "io",
+                })
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Pre-flight gate before capture starts (#290): a missing model or a mic
+/// with no working input blocks the session with a structured reason.
+pub fn dictation_preflight(app: &tauri::AppHandle) -> Result<(), DictationBlock> {
+    let settings = crate::settings::load(app);
+    let model = settings.active_model.as_deref();
+    let model_exists = model
+        .map(|path| std::path::Path::new(path).is_file())
+        .unwrap_or(false);
+    let source_is_system = settings.source.as_deref() == Some("system");
+    let mics = if source_is_system {
+        Ok(Vec::new())
+    } else {
+        crate::audio_manager::list_mics_blocking()
+            .map(|list| list.into_iter().map(|mic| mic.name).collect())
+    };
+    evaluate_preflight(model, model_exists, source_is_system, mics)
+}
+
+/// Publish a blocked pre-flight attempt and point the UI at the fix.
+pub fn report_blocked(app: &tauri::AppHandle, block: &DictationBlock) {
+    let (ru, en) = match block.reason {
+        "no_model" => (
+            "Диктовка недоступна: выберите модель распознавания",
+            "Dictation unavailable: choose a speech model first",
+        ),
+        "mic_denied" => (
+            "Диктовка недоступна: микрофон не найден",
+            "Dictation unavailable: no working microphone found",
+        ),
+        _ => ("Диктовка недоступна", "Dictation unavailable"),
+    };
+    let message = crate::overlay::localized_message(app, ru, en);
+    log::warn!(
+        "preflight blocked dictation: reason={} detail={}",
+        block.reason,
+        block.detail
+    );
+    crate::overlay::set_state(app, "error", Some(0), Some(&message));
+    crate::notices::publish(
+        app,
+        "dictation.blocked",
+        "error",
+        &message,
+        serde_json::json!({
+            "reason": block.reason,
+            "detail": block.detail,
+            "fix_tab": block.fix_tab,
+        }),
+        15_000,
+    );
+    let _ = app.emit("dictation-blocked", block);
+    crate::tray::show_studio(app, Some(block.fix_tab.to_string()));
 }
 
 #[cfg(target_os = "linux")]
@@ -115,6 +213,31 @@ pub fn dismiss_setup(app: tauri::AppHandle, window: tauri::Window) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preflight_blocks_missing_model_and_microphone() {
+        let ok = evaluate_preflight(Some("model.gguf"), true, false, Ok(vec!["Mic".into()]));
+        assert!(ok.is_ok());
+        assert_eq!(
+            evaluate_preflight(None, false, false, Ok(vec!["Mic".into()]))
+                .unwrap_err()
+                .reason,
+            "no_model"
+        );
+        assert_eq!(
+            evaluate_preflight(Some("m"), true, false, Ok(Vec::new()))
+                .unwrap_err()
+                .reason,
+            "mic_denied"
+        );
+        assert_eq!(
+            evaluate_preflight(Some("m"), true, false, Err("no audio".into()))
+                .unwrap_err()
+                .reason,
+            "mic_denied"
+        );
+        assert!(evaluate_preflight(Some("m"), true, true, Ok(Vec::new())).is_ok());
+    }
 
     #[test]
     fn the_platform_check_reports_a_session() {
