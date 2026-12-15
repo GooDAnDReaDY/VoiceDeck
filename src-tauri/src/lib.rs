@@ -57,6 +57,7 @@ mod punct_rules;
 mod recovery;
 mod runtime_packages;
 mod secrets;
+mod session_outcome;
 mod settings;
 mod setup;
 mod snippets;
