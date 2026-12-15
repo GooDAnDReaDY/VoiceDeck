@@ -5,6 +5,9 @@ Unicode true
 !ifndef VERSION
 !define VERSION "0.0.0-dev"
 !endif
+!ifndef PRODUCT_VERSION
+!define PRODUCT_VERSION "0.0.0.0"
+!endif
 !ifndef BINARY
 !define BINARY "..\target\x86_64-pc-windows-msvc\release\voicedeck.exe"
 !endif
@@ -17,6 +20,15 @@ Unicode true
 !endif
 Name "${APPNAME}"
 OutFile "VoiceDeck_${VERSION}_x64-setup.exe"
+; Windows version resource: required by SignPath metadata restrictions and
+; shown by Explorer and SmartScreen. PRODUCT_VERSION is numeric x.x.x.x.
+VIProductVersion "${PRODUCT_VERSION}"
+VIAddVersionKey "ProductName" "${APPNAME}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "FileDescription" "VoiceDeck installer"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "CompanyName" "GooDAnDReaDY"
+VIAddVersionKey "LegalCopyright" "GPL-3.0-or-later"
 InstallDir "$LOCALAPPDATA\${APPNAME}"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma

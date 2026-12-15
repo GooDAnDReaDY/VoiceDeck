@@ -50,7 +50,7 @@ Press or hold a global shortcut and speak — the finished text lands at the cur
   <img src=".github/assets/demo-en.gif" alt="Hold Ctrl+Space and speak — VoiceDeck types at the cursor" width="80%" />
 </p>
 
-Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The current release ships after repeated security audits covering IPC permissions, runtime checksum verification, and signed, downgrade-protected update manifests. Windows is the primary platform, Linux X11 is a working preview, Wayland depends on compositor key bindings, and macOS builds are not currently released. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing).
+Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The current release ships after repeated security audits covering IPC permissions, runtime checksum verification, and signed, downgrade-protected update manifests. Windows is the primary platform, Linux X11 is a working preview, Wayland depends on compositor key bindings, and macOS builds are not currently released. Windows installers are unsigned until the SignPath Foundation project is accepted, so SmartScreen may display a warning — see the [code signing policy](#code-signing-policy).
 
 ## What you can do
 
@@ -139,6 +139,8 @@ For X11 cursor paste install `xdotool` and `xclip` or `xsel`. For Wayland instal
 - LAN sync is opt-in and has no public relay configured by default. The relay receives an opaque lookup id and an AES-256-GCM container, not the pairing code or plaintext settings.
 - No analytics, crash reporting or background telemetry.
 
+See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
+
 ## Platform support
 
 | | Windows 10/11 (x64) | Linux (x64) |
@@ -183,9 +185,19 @@ Contributions of any size are welcome: code, documentation, translations, testin
 
 For security issues use the private advisory flow in [SECURITY.md](SECURITY.md), not a public issue.
 
-## Code signing
+## Code signing policy
 
-Windows installers and Linux packages are not code-signed yet, so SmartScreen or antivirus software may show a warning. Free code signing through [SignPath.io](https://about.signpath.io/) (certificate by the SignPath Foundation) is planned for upcoming releases, along with post-quantum ML-DSA-65 signatures for installers and update manifests next to the current minisign updater signatures.
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+Signing is being set up through the SignPath Foundation's open-source program and is not active yet: Windows installers and Linux packages remain unsigned until the Foundation accepts the project and issues its release certificate, so SmartScreen or antivirus software may show a warning.
+
+Only files built from this repository by its GitHub Actions [release workflow](.github/workflows/release.yml) are signed, and every release is approved by hand before it is signed. Programs from other projects that ship alongside VoiceDeck are not signed by us.
+
+- **Artifacts:** `voicedeck.exe` and the Windows NSIS installer `VoiceDeck_<version>_x64-setup.exe` built by the release workflow (artifact configurations in [.signpath/](.signpath/)). Signing runs only when the SignPath project credentials are configured; releases remain unsigned otherwise.
+- **Committers, reviewers and signing approvers:** [GooDAnDReaDY](https://github.com/GooDAnDReaDY) (Vadim). Pull requests from other contributors are reviewed before merging.
+- **Privacy:** VoiceDeck has no telemetry. It does not transfer information to other networked systems unless requested by the user or the person installing or operating it. See the [privacy policy](PRIVACY.md).
+
+Linux packages and update manifests continue to use the existing minisign signatures; post-quantum ML-DSA-65 signatures for installers and update manifests are planned next to them.
 
 ## License
 

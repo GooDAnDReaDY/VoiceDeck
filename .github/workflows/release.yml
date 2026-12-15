@@ -16,6 +16,8 @@ concurrency:
 
 permissions:
   contents: write
+  # SignPath reads uploaded unsigned artifacts back through the Actions API.
+  actions: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -96,6 +98,15 @@ jobs:
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
+      # Code signing through SignPath Foundation (see .signpath/ and the
+      # README's "Code signing policy"). Disabled until the repository has
+      # vars.SIGNPATH_POLICY plus SIGNPATH_ORGANIZATION_ID / SIGNPATH_PROJECT
+      # and the secrets.SIGNPATH_API_TOKEN secret; without them the release is
+      # built unsigned. Every signing request waits for manual approval.
+      SIGNPATH_API_TOKEN: ${{ vars.SIGNPATH_POLICY != '' && secrets.SIGNPATH_API_TOKEN || '' }}
+      SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+      SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT || 'voicedeck' }}
+      SIGNPATH_POLICY: ${{ vars.SIGNPATH_POLICY }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -119,6 +130,44 @@ jobs:
       - run: npm run build
       - name: Build application with the public configuration
         run: npx tauri build --no-bundle --config src-tauri/tauri.public.conf.json --features "custom-protocol dynamic-backends"
+      - name: Stage application for SignPath
+        if: env.SIGNPATH_API_TOKEN != ''
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path unsigned-binaries | Out-Null
+          Copy-Item "src-tauri\target\release\voicedeck.exe" "unsigned-binaries\voicedeck.exe" -Force
+      - name: Upload application for SignPath
+        id: unsigned-binaries
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-binaries
+          path: unsigned-binaries
+          retention-days: 1
+      - name: Sign application with SignPath
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ env.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: binaries
+          github-artifact-id: ${{ steps.unsigned-binaries.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(needs.prepare.outputs.version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 21600
+          output-artifact-directory: signed-binaries
+      - name: Use signed application
+        if: env.SIGNPATH_API_TOKEN != ''
+        shell: pwsh
+        run: |
+          $signed = "signed-binaries\voicedeck.exe"
+          if (-not (Test-Path $signed)) { throw "SignPath did not return voicedeck.exe" }
+          $status = Get-AuthenticodeSignature $signed
+          if (-not $status.SignerCertificate) { throw "signed voicedeck.exe has no signer: $($status.Status)" }
+          Copy-Item $signed "src-tauri\target\release\voicedeck.exe" -Force
       - name: Stage backend DLLs and VC runtime
         shell: pwsh
         run: |
@@ -159,8 +208,10 @@ jobs:
             # quotes. Windows makensis resolves File arguments only through
             # backslash separators; the script's ${DLL_DIR} lines append the
             # separator itself, so pass plain backslash paths here.
+            $productVersion = if ($env:VERSION -match '^\d+\.\d+\.\d+$') { "$($env:VERSION).0" } else { "0.0.0.0" }
             $defines = @(
               "-DVERSION=$env:VERSION",
+              "-DPRODUCT_VERSION=$productVersion",
               "-DBINARY=$exe",
               "-DDLL_DIR=$env:VD_DLL_DIR"
             )
@@ -169,6 +220,44 @@ jobs:
             Pop-Location
           }
           if (-not (Test-Path $installer)) { throw "installer was not produced" }
+      - name: Stage installer for SignPath
+        if: env.SIGNPATH_API_TOKEN != ''
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path unsigned-installers | Out-Null
+          Copy-Item "src-tauri\installer\VoiceDeck_${env:VERSION}_x64-setup.exe" "unsigned-installers\VoiceDeck-setup.exe" -Force
+      - name: Upload installer for SignPath
+        id: unsigned-installers
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-installers
+          path: unsigned-installers
+          retention-days: 1
+      - name: Sign installer with SignPath
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ env.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: installers
+          github-artifact-id: ${{ steps.unsigned-installers.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(needs.prepare.outputs.version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 21600
+          output-artifact-directory: signed-installers
+      - name: Use signed installer
+        if: env.SIGNPATH_API_TOKEN != ''
+        shell: pwsh
+        run: |
+          $signed = "signed-installers\VoiceDeck-setup.exe"
+          if (-not (Test-Path $signed)) { throw "SignPath did not return VoiceDeck-setup.exe" }
+          $status = Get-AuthenticodeSignature $signed
+          if (-not $status.SignerCertificate) { throw "signed installer has no signer: $($status.Status)" }
+          Move-Item $signed "src-tauri\installer\VoiceDeck_${env:VERSION}_x64-setup.exe" -Force
       - name: Sign updater artifact
         shell: pwsh
         env:
@@ -391,6 +480,9 @@ jobs:
       needs.linux.result == 'success' &&
       (needs.macos.result == 'success' || needs.macos.result == 'skipped')
     runs-on: ubuntu-latest
+    environment:
+      name: release
+      url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.prepare.outputs.tag }}
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -399,10 +491,22 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.tag }}
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Download Windows release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: windows
           path: artifacts
-          merge-multiple: true
+      - name: Download Linux release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: artifacts
+      - name: Download macOS release artifacts
+        if: vars.VD_ENABLE_MACOS == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos
+          path: artifacts
       - name: Generate updater manifest
         run: |
           set -euo pipefail
