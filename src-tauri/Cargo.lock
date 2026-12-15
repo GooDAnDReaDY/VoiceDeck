@@ -5641,8 +5641,10 @@ name = "voicedeck"
 version = "0.2.6"
 dependencies = [
  "aes-gcm",
+ "alsa",
  "argon2",
  "base64 0.22.1",
+ "cc",
  "cpal",
  "flate2",
  "keyring",

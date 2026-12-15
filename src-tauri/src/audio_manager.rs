@@ -10,10 +10,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(not(target_os = "linux"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use vd_core::audio::{AudioPipeline, CaptureConfig, DeviceInfo, Source};
+
+#[cfg(target_os = "linux")]
+use crate::linux_audio;
 
 pub struct AudioManager {
     pub(crate) inner: Arc<Mutex<Inner>>,
@@ -211,23 +215,30 @@ pub(crate) fn vad_segments(manager: &AudioManager, samples: &[f32]) -> Option<Ve
 /// Render devices for the start/stop cue and audio feedback (#136).
 #[tauri::command]
 pub fn list_output_devices() -> Result<Vec<DeviceInfo>, String> {
-    let host = cpal::default_host();
-    let default_name = host.default_output_device().and_then(|d| d.name().ok());
-    let mut out = Vec::new();
-    for d in host.output_devices().map_err(|e| e.to_string())? {
-        let name = d.name().map_err(|e| e.to_string())?;
-        let (max_channels, default_rate) = d
-            .default_output_config()
-            .map(|c| (c.channels(), c.sample_rate().0))
-            .unwrap_or((0, 0));
-        out.push(DeviceInfo {
-            is_default: default_name.as_deref() == Some(name.as_str()),
-            max_channels,
-            default_rate,
-            name,
-        });
+    #[cfg(target_os = "linux")]
+    {
+        Ok(linux_audio::output_devices())
     }
-    Ok(out)
+    #[cfg(not(target_os = "linux"))]
+    {
+        let host = cpal::default_host();
+        let default_name = host.default_output_device().and_then(|d| d.name().ok());
+        let mut out = Vec::new();
+        for d in host.output_devices().map_err(|e| e.to_string())? {
+            let name = d.name().map_err(|e| e.to_string())?;
+            let (max_channels, default_rate) = d
+                .default_output_config()
+                .map(|c| (c.channels(), c.sample_rate().0))
+                .unwrap_or((0, 0));
+            out.push(DeviceInfo {
+                is_default: default_name.as_deref() == Some(name.as_str()),
+                max_channels,
+                default_rate,
+                name,
+            });
+        }
+        Ok(out)
+    }
 }
 
 /// Enumerating ALSA devices opens every PCM definition, so the UI must never
@@ -258,33 +269,33 @@ pub(crate) fn list_mics_blocking() -> Result<Vec<DeviceInfo>, String> {
 static MICS_CACHE: Mutex<Option<(std::time::Instant, Vec<DeviceInfo>)>> = Mutex::new(None);
 
 fn enumerate_mics() -> Result<Vec<DeviceInfo>, String> {
-    let host = cpal::default_host();
-    let default_name = host.default_input_device().and_then(|d| d.name().ok());
-    let mut out = Vec::new();
-    for d in host.input_devices().map_err(|e| e.to_string())? {
-        let name = d.name().map_err(|e| e.to_string())?;
-        let (max_channels, default_rate) = match d.default_input_config() {
-            Ok(c) => (c.channels(), c.sample_rate().0),
-            Err(e) => {
-                // ALSA lists playback-only PCMs (dmix, surround, ...) among
-                // "input" hints. They cannot capture: keep them out of the
-                // list instead of showing devices that always fail.
-                if cfg!(target_os = "linux") {
-                    log::debug!("input {name}: not a capture device ({e})");
-                    continue;
-                }
-                let _ = e;
-                (0, 0)
-            }
-        };
-        out.push(DeviceInfo {
-            is_default: default_name.as_deref() == Some(name.as_str()),
-            max_channels,
-            default_rate,
-            name,
-        });
+    #[cfg(target_os = "linux")]
+    {
+        Ok(linux_audio::input_devices())
     }
-    Ok(out)
+    #[cfg(not(target_os = "linux"))]
+    {
+        let host = cpal::default_host();
+        let default_name = host.default_input_device().and_then(|d| d.name().ok());
+        let mut out = Vec::new();
+        for d in host.input_devices().map_err(|e| e.to_string())? {
+            let name = d.name().map_err(|e| e.to_string())?;
+            let (max_channels, default_rate) = match d.default_input_config() {
+                Ok(c) => (c.channels(), c.sample_rate().0),
+                Err(e) => {
+                    log::debug!("input {name}: not a capture device ({e})");
+                    (0, 0)
+                }
+            };
+            out.push(DeviceInfo {
+                is_default: default_name.as_deref() == Some(name.as_str()),
+                max_channels,
+                default_rate,
+                name,
+            });
+        }
+        Ok(out)
+    }
 }
 
 /// Ordered capture candidates: explicit device first, then the user's
@@ -316,9 +327,17 @@ fn mic_candidates(primary: Option<&str>, priority: &[String]) -> Vec<Option<Stri
 }
 
 fn available_input_names(host: &cpal::Host) -> Vec<String> {
-    host.input_devices()
-        .map(|devices| devices.filter_map(|d| d.name().ok()).collect())
-        .unwrap_or_default()
+    #[cfg(target_os = "linux")]
+    {
+        let _ = host;
+        linux_audio::input_names()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        host.input_devices()
+            .map(|devices| devices.filter_map(|d| d.name().ok()).collect())
+            .unwrap_or_default()
+    }
 }
 
 /// Highest-priority candidate that is currently enumerated. A missing
@@ -333,8 +352,15 @@ fn first_available_input(
             Some(name) if names.iter().any(|n| n == name) => return Ok(name.clone()),
             Some(_) => {}
             None => {
-                if let Some(name) = host.default_input_device().and_then(|d| d.name().ok()) {
-                    return Ok(name);
+                #[cfg(target_os = "linux")]
+                {
+                    return Ok("default".to_string());
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    if let Some(name) = host.default_input_device().and_then(|d| d.name().ok()) {
+                        return Ok(name);
+                    }
                 }
             }
         }
@@ -377,6 +403,8 @@ pub(crate) fn start_capture(
     config: CaptureConfig,
     private: bool,
 ) -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    linux_audio::silence_errors();
     let config = validate_capture_config(config)?;
     // Settings and device enumeration must not run under the audio lock: a
     // slow disk or device open would stall every audio command (audit
@@ -678,6 +706,11 @@ pub(crate) fn start_capture(
 }
 /// Build one input stream for a candidate and point the shared pipeline at
 /// its negotiated format. `None` means the system default device.
+#[cfg(target_os = "linux")]
+type InputStream = linux_audio::LinuxCapture;
+#[cfg(not(target_os = "linux"))]
+type InputStream = cpal::Stream;
+
 fn build_input_stream(
     app: &tauri::AppHandle,
     candidate: &Option<String>,
@@ -685,99 +718,140 @@ fn build_input_stream(
     pipeline: &Arc<Mutex<AudioPipeline>>,
     stamp: &Arc<AtomicU64>,
     lost: &Arc<AtomicBool>,
-) -> Result<(cpal::Stream, String), String> {
-    let host = cpal::default_host();
-    let device = match candidate {
-        Some(name) => host
-            .input_devices()
-            .map_err(|e| e.to_string())?
-            .find(|d| d.name().map(|n| n == *name).unwrap_or(false))
-            .ok_or_else(|| format!("input device not found: {name}"))?,
-        None => host
-            .default_input_device()
-            .ok_or("no default input device")?,
-    };
-    let name = device.name().map_err(|e| e.to_string())?;
-    let stream_cfg = device.default_input_config().map_err(|e| e.to_string())?;
-    let rate = stream_cfg.sample_rate().0;
-    let channels = stream_cfg.channels();
-    pipeline
-        .lock()
-        .map_err(|_| "pipeline poisoned")?
-        .reconfigure(rate, channels);
-    let fmt = stream_cfg.sample_format();
-    let sconf: cpal::StreamConfig = stream_cfg.into();
-    let stream = match fmt {
-        cpal::SampleFormat::F32 => {
-            let pl = Arc::clone(pipeline);
-            let st = Arc::clone(stamp);
-            let el = Arc::clone(lost);
-            let cb_app = app.clone();
-            let err_name = name.clone();
-            device.build_input_stream(
-                &sconf,
-                move |d: &[f32], _| {
-                    st.store(now_ms(), Ordering::Relaxed);
-                    if let Ok(mut p) = pl.lock() {
-                        let spool = p.is_recording() && !p.is_muted();
-                        p.push_interleaved(d);
-                        if spool {
-                            crate::recovery::append(
-                                &cb_app,
-                                session,
-                                "mic",
-                                d,
-                                p.input_rate(),
-                                p.input_channels(),
-                            );
-                        }
+) -> Result<(InputStream, String), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let name = candidate.as_deref().unwrap_or("default");
+        let prepared = linux_audio::prepare_capture(name)?;
+        pipeline
+            .lock()
+            .map_err(|_| "pipeline poisoned")?
+            .reconfigure(prepared.rate(), prepared.channels());
+        let pl = Arc::clone(pipeline);
+        let st = Arc::clone(stamp);
+        let el = Arc::clone(lost);
+        let cb_app = app.clone();
+        let err_name = name.to_string();
+        let stream = prepared.start(
+            move |samples| {
+                st.store(now_ms(), Ordering::Relaxed);
+                if let Ok(mut p) = pl.lock() {
+                    let spool = p.is_recording() && !p.is_muted();
+                    p.push_interleaved(samples);
+                    if spool {
+                        crate::recovery::append(
+                            &cb_app,
+                            session,
+                            "mic",
+                            samples,
+                            p.input_rate(),
+                            p.input_channels(),
+                        );
                     }
-                },
-                move |err| {
-                    log::error!("capture stream error ({err_name}): {err}");
-                    el.store(true, Ordering::Relaxed);
-                },
-                None,
-            )
-        }
-        cpal::SampleFormat::I16 => {
-            let pl = Arc::clone(pipeline);
-            let st = Arc::clone(stamp);
-            let el = Arc::clone(lost);
-            let cb_app = app.clone();
-            let err_name = name.clone();
-            device.build_input_stream(
-                &sconf,
-                move |d: &[i16], _| {
-                    st.store(now_ms(), Ordering::Relaxed);
-                    let f: Vec<f32> = d.iter().map(|s| *s as f32 / 32768.0).collect();
-                    if let Ok(mut p) = pl.lock() {
-                        let spool = p.is_recording() && !p.is_muted();
-                        p.push_interleaved(&f);
-                        if spool {
-                            crate::recovery::append(
-                                &cb_app,
-                                session,
-                                "mic",
-                                &f,
-                                p.input_rate(),
-                                p.input_channels(),
-                            );
-                        }
-                    }
-                },
-                move |err| {
-                    log::error!("capture stream error ({err_name}): {err}");
-                    el.store(true, Ordering::Relaxed);
-                },
-                None,
-            )
-        }
-        fmt => return Err(format!("unsupported sample format: {fmt}")),
+                }
+            },
+            move |err| {
+                log::error!("capture stream error ({err_name}): {err}");
+                el.store(true, Ordering::Relaxed);
+            },
+        )?;
+        Ok((stream, name.to_string()))
     }
-    .map_err(|e| e.to_string())?;
-    stream.play().map_err(|e| e.to_string())?;
-    Ok((stream, name))
+    #[cfg(not(target_os = "linux"))]
+    {
+        let host = cpal::default_host();
+        let device = match candidate {
+            Some(name) => host
+                .input_devices()
+                .map_err(|e| e.to_string())?
+                .find(|d| d.name().map(|n| n == *name).unwrap_or(false))
+                .ok_or_else(|| format!("input device not found: {name}"))?,
+            None => host
+                .default_input_device()
+                .ok_or("no default input device")?,
+        };
+        let name = device.name().map_err(|e| e.to_string())?;
+        let stream_cfg = device.default_input_config().map_err(|e| e.to_string())?;
+        let rate = stream_cfg.sample_rate().0;
+        let channels = stream_cfg.channels();
+        pipeline
+            .lock()
+            .map_err(|_| "pipeline poisoned")?
+            .reconfigure(rate, channels);
+        let fmt = stream_cfg.sample_format();
+        let sconf: cpal::StreamConfig = stream_cfg.into();
+        let stream = match fmt {
+            cpal::SampleFormat::F32 => {
+                let pl = Arc::clone(pipeline);
+                let st = Arc::clone(stamp);
+                let el = Arc::clone(lost);
+                let cb_app = app.clone();
+                let err_name = name.clone();
+                device.build_input_stream(
+                    &sconf,
+                    move |d: &[f32], _| {
+                        st.store(now_ms(), Ordering::Relaxed);
+                        if let Ok(mut p) = pl.lock() {
+                            let spool = p.is_recording() && !p.is_muted();
+                            p.push_interleaved(d);
+                            if spool {
+                                crate::recovery::append(
+                                    &cb_app,
+                                    session,
+                                    "mic",
+                                    d,
+                                    p.input_rate(),
+                                    p.input_channels(),
+                                );
+                            }
+                        }
+                    },
+                    move |err| {
+                        log::error!("capture stream error ({err_name}): {err}");
+                        el.store(true, Ordering::Relaxed);
+                    },
+                    None,
+                )
+            }
+            cpal::SampleFormat::I16 => {
+                let pl = Arc::clone(pipeline);
+                let st = Arc::clone(stamp);
+                let el = Arc::clone(lost);
+                let cb_app = app.clone();
+                let err_name = name.clone();
+                device.build_input_stream(
+                    &sconf,
+                    move |d: &[i16], _| {
+                        st.store(now_ms(), Ordering::Relaxed);
+                        let f: Vec<f32> = d.iter().map(|s| *s as f32 / 32768.0).collect();
+                        if let Ok(mut p) = pl.lock() {
+                            let spool = p.is_recording() && !p.is_muted();
+                            p.push_interleaved(&f);
+                            if spool {
+                                crate::recovery::append(
+                                    &cb_app,
+                                    session,
+                                    "mic",
+                                    &f,
+                                    p.input_rate(),
+                                    p.input_channels(),
+                                );
+                            }
+                        }
+                    },
+                    move |err| {
+                        log::error!("capture stream error ({err_name}): {err}");
+                        el.store(true, Ordering::Relaxed);
+                    },
+                    None,
+                )
+            }
+            fmt => return Err(format!("unsupported sample format: {fmt}")),
+        }
+        .map_err(|e| e.to_string())?;
+        stream.play().map_err(|e| e.to_string())?;
+        Ok((stream, name))
+    }
 }
 
 /// Try candidates in priority order. On a hot-plug recovery the device that
@@ -791,7 +865,7 @@ fn build_first_available(
     pipeline: &Arc<Mutex<AudioPipeline>>,
     stamp: &Arc<AtomicU64>,
     lost: &Arc<AtomicBool>,
-) -> Result<(cpal::Stream, String), String> {
+) -> Result<(InputStream, String), String> {
     let mut errors: Vec<String> = Vec::new();
     let mut passes = vec![true];
     if skip.is_some() {
@@ -811,33 +885,28 @@ fn build_first_available(
             }
         }
     }
-    // ALSA's "default" PCM can point at a playback-only device while a real
-    // capture device exists under another name. Try the rest of the
-    // enumerated inputs before reporting that no microphone works.
+    // ALSA's "default" PCM can point at a playback-only or otherwise broken
+    // device while a real capture device exists under another name. Try the
+    // remaining capture hints before reporting that no microphone works.
     #[cfg(target_os = "linux")]
     {
-        if let Ok(devices) = cpal::default_host().input_devices() {
-            for device in devices {
-                let Ok(name) = device.name() else {
-                    continue;
-                };
-                let candidate = Some(name);
-                if candidates.iter().any(|c| c == &candidate) {
-                    continue;
+        for name in linux_audio::input_names() {
+            let candidate = Some(name);
+            if candidates.iter().any(|c| c == &candidate) {
+                continue;
+            }
+            match build_input_stream(app, &candidate, session, pipeline, stamp, lost) {
+                Ok(ok) => {
+                    log::info!(
+                        "audio input fallback: {} (default failed)",
+                        candidate.as_deref().unwrap_or("")
+                    );
+                    return Ok(ok);
                 }
-                match build_input_stream(app, &candidate, session, pipeline, stamp, lost) {
-                    Ok(ok) => {
-                        log::info!(
-                            "audio input fallback: {} (default failed)",
-                            candidate.as_deref().unwrap_or("")
-                        );
-                        return Ok(ok);
-                    }
-                    Err(e) => errors.push(format!(
-                        "{}: {e}",
-                        candidate.as_deref().unwrap_or("system default")
-                    )),
-                }
+                Err(e) => errors.push(format!(
+                    "{}: {e}",
+                    candidate.as_deref().unwrap_or("system default")
+                )),
             }
         }
     }

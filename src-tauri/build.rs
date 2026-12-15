@@ -147,6 +147,11 @@ const APP_COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        cc::Build::new()
+            .file("src/alsa_silence.c")
+            .compile("vd_alsa_silence");
+    }
     // transcribe.cpp's Windows CUDA link manifest omits the CUDA runtime
     // libraries, so downstream binaries get unresolved cudart/cublas symbols.
     // Emit them explicitly when the cuda feature is enabled.
