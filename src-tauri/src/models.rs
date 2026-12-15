@@ -1032,6 +1032,7 @@ fn run_download(
             .build(),
     );
     let target_url = crate::settings::hf_url(&crate::settings::load(app), &job.url);
+    crate::egress::check_endpoint(&target_url, crate::egress::Mode::ModelDownload)?;
     let mut req = agent.get(&target_url);
     if start > 0 {
         req = req.header("Range", &format!("bytes={start}-"));
@@ -1167,9 +1168,7 @@ fn normalize_custom_url(raw: &str) -> Result<String, String> {
     if parsed.scheme() != "https" || parsed.host().is_none() {
         return Err("URL must use https://".into());
     }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("URL must not contain credentials".into());
-    }
+    crate::egress::check_endpoint(url, crate::egress::Mode::ModelDownload)?;
     // Hugging Face file pages are not direct downloads; resolve links are.
     Ok(url.replace("/blob/", "/resolve/"))
 }

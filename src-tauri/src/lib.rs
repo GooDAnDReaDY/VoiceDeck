@@ -25,6 +25,7 @@ mod command_mode;
 mod compute;
 mod crash;
 mod doctor;
+mod egress;
 mod end_word;
 mod engine_manager;
 mod file_queue;

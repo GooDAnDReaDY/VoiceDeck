@@ -626,6 +626,7 @@ fn download_file(
         start = 0;
     }
     let url = format!("{base_url}/{}", spec.name);
+    crate::egress::check_endpoint(&url, crate::egress::Mode::ModelDownload)?;
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(30)))

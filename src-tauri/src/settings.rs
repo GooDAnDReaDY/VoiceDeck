@@ -846,6 +846,7 @@ pub fn valid_hf_endpoint(raw: &str) -> Option<String> {
         || parsed.password().is_some()
         || parsed.query().is_some()
         || parsed.fragment().is_some()
+        || crate::egress::check_endpoint(trimmed, crate::egress::Mode::ModelDownload).is_err()
     {
         return None;
     }
