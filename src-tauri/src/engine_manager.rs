@@ -540,6 +540,45 @@ fn run_model_load(
     }
 }
 
+/// Map a worker/load error to the structured ASR reason codes (#284).
+fn asr_error_reason(error: &str) -> &'static str {
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("timed out") || lower.contains("timeout") {
+        "decoder_stalled"
+    } else if lower.contains("backend")
+        || lower.contains("unsupported")
+        || lower.contains("not supported")
+        || lower.contains("incompatible")
+    {
+        "backend_incompatible"
+    } else {
+        "model_load_failed"
+    }
+}
+
+/// Run a short silent clip through the freshly loaded model so a broken
+/// backend/decoder fails before the user's first dictation (#284).
+fn warmup_model(mgr: &EngineManager) -> Result<(), String> {
+    let id = next_request_id(mgr)?;
+    let samples = vec![0.0f32; 8_000];
+    request(
+        &mgr.inner,
+        id,
+        serde_json::json!({
+            "cmd": "transcribe",
+            "pcm_len": samples.len(),
+            "vocabulary": [],
+            "language": serde_json::Value::Null,
+            "prompt": serde_json::Value::Null,
+        }),
+        Some(&samples),
+        Duration::from_secs(30),
+    )
+    .map(|_| {
+        log::info!("asr: warmup ok (silent clip)");
+    })
+}
+
 /// Load `path` into the worker unless it is loaded already. See
 /// `run_model_load` for the retries and the deadline.
 pub(crate) fn ensure_model(
@@ -549,24 +588,60 @@ pub(crate) fn ensure_model(
 ) -> Result<(), String> {
     log::info!("ensure_model: {path}");
     let started = Instant::now();
-    let mut send = |timeout: Duration| -> Result<(), String> {
-        let id = next_request_id(mgr)?;
-        request(
+    let already = mgr
+        .inner
+        .lock()
+        .map(|g| model_in_worker(&g, &path))
+        .unwrap_or(false);
+    let result = {
+        let mut send = |timeout: Duration| -> Result<(), String> {
+            let id = next_request_id(mgr)?;
+            request(
+                &mgr.inner,
+                id,
+                serde_json::json!({"cmd":"load","path":path,"backend":compute_backend(app),"device":compute_device(app)}),
+                None,
+                timeout,
+            )
+            .map(|_| ())
+        };
+        run_model_load(
             &mgr.inner,
-            id,
-            serde_json::json!({"cmd":"load","path":path,"backend":compute_backend(app),"device":compute_device(app)}),
-            None,
-            timeout,
+            &path,
+            &mut send,
+            &mut |pause| std::thread::sleep(pause),
+            &mut || started.elapsed(),
         )
-        .map(|_| ())
     };
-    run_model_load(
-        &mgr.inner,
-        &path,
-        &mut send,
-        &mut |pause| std::thread::sleep(pause),
-        &mut || started.elapsed(),
-    )
+    if let Err(e) = result {
+        let reason = asr_error_reason(&e);
+        log::error!("asr: reason={reason} model load failed: {e}");
+        crate::notices::publish(
+            app,
+            "asr.model_load_failed",
+            "error",
+            "The speech model could not be loaded. Check the model file or select another backend.",
+            serde_json::json!({"reason": reason}),
+            0,
+        );
+        return Err(e);
+    }
+    if !already {
+        if let Err(e) = warmup_model(mgr) {
+            let reason = asr_error_reason(&e);
+            log::error!("asr: reason={reason} warmup failed: {e}");
+            crate::notices::publish(
+                app,
+                "asr.warmup_failed",
+                "error",
+                "The speech model failed its startup warm-up check. Reinstall the model or choose another one.",
+                serde_json::json!({"reason": reason}),
+                0,
+            );
+            return Err(e);
+        }
+    }
+    Ok(())
 }
 
 /// Snapshot the worker state for a later [`restore_worker`].
@@ -826,13 +901,38 @@ pub(crate) fn transcribe_samples(
                 used_active = true;
                 let chunk_id = next_request_id(mgr)?;
                 let prompt = chunk_prompt(&language_prompt, &merged, long_form);
-                request(
+                match request(
                     &mgr.inner,
                     chunk_id,
                     serde_json::json!({"cmd":"transcribe","pcm_len":slice.len(),"vocabulary":vocabulary,"language":language_hint.clone(),"prompt":prompt}),
                     Some(slice),
                     Duration::from_secs(90),
-                )?
+                ) {
+                    Ok(part) => part,
+                    Err(e) => {
+                        let reason = asr_error_reason(&e);
+                        log::error!(
+                            "asr: reason={reason} transcribe chunk {}/{} failed: {e}",
+                            idx + 1,
+                            chunks.len()
+                        );
+                        if reason == "decoder_stalled" {
+                            crate::notices::publish(
+                                app,
+                                "asr.decoder_stalled",
+                                "error",
+                                "The speech decoder stopped responding; the engine worker was restarted.",
+                                serde_json::json!({
+                                    "reason": reason,
+                                    "chunk": idx + 1,
+                                    "chunks": chunks.len(),
+                                }),
+                                0,
+                            );
+                        }
+                        return Err(e);
+                    }
+                }
             };
             log::info!(
                 "transcribe: chunk {}/{} ({:.1}s) -> {} chars",
@@ -3570,6 +3670,27 @@ mod unload_tests {
             Duration::from_secs(3_600),
             300
         ));
+    }
+}
+
+#[cfg(test)]
+mod asr_reason_tests {
+    use super::asr_error_reason;
+
+    #[test]
+    fn asr_errors_map_to_structured_reasons() {
+        assert_eq!(
+            asr_error_reason("engine request timed out"),
+            "decoder_stalled"
+        );
+        assert_eq!(
+            asr_error_reason("backend cuda failed to load"),
+            "backend_incompatible"
+        );
+        assert_eq!(
+            asr_error_reason("model file is missing"),
+            "model_load_failed"
+        );
     }
 }
 
