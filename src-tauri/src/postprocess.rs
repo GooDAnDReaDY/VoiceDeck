@@ -248,16 +248,38 @@ pub fn compose_prompt(tone: &str, length: &str, format: &str, language: &str, ui
 }
 
 pub fn prompt_for(style: &str, s: &Settings) -> String {
-    if let Some(custom) = s
+    let mut prompt = if let Some(custom) = s
         .postprocess_prompts
         .as_ref()
         .and_then(|list| list.iter().find(|p| p.id == style))
         .map(|p| p.prompt.trim())
         .filter(|p| !p.is_empty())
     {
-        return custom.to_string();
+        custom.to_string()
+    } else {
+        builtin_prompt(style).to_string()
+    };
+    // Stable deterministic glossary (#294): the same sorted prefix on every
+    // call lets providers reuse their prompt cache.
+    let mut words: Vec<String> = s
+        .custom_words
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|word| word.trim().to_string())
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.sort_by_key(|word| word.to_lowercase());
+    words.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
+    if !words.is_empty() {
+        prompt.push_str("\n\nGlossary (keep these spellings exactly):\n");
+        for word in words {
+            prompt.push_str("- ");
+            prompt.push_str(&word);
+            prompt.push('\n');
+        }
     }
-    builtin_prompt(style).to_string()
+    prompt
 }
 
 /// Returns the rewritten text, or None when disabled/unavailable/failed.
@@ -290,9 +312,10 @@ fn complete_style(
     if text.trim().is_empty() {
         return Err(crate::llm::LlmError::Rejected("empty text".into()));
     }
+    let user = format!("<text>\n{text}\n</text>");
     let reply = crate::llm::complete(
         &prompt_for(style, s),
-        text,
+        &user,
         s,
         crate::budgets::OpKind::timeout(kind, s),
         0.2,
@@ -495,6 +518,25 @@ pub fn translate(text: &str, target: &str, s: &Settings) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_prefix_is_stable_and_glossary_is_sorted() {
+        let mut s = Settings::default();
+        s.custom_words = Some(vec![
+            "Zeta".into(),
+            "alpha".into(),
+            "Zeta".into(),
+            " beta ".into(),
+        ]);
+        let prompt = prompt_for("clean", &s);
+        let first = prompt.find("Glossary").expect("glossary");
+        let rest = &prompt[first..];
+        let zeta = rest.find("- Zeta").unwrap();
+        let alpha = rest.find("- alpha").unwrap();
+        let beta = rest.find("- beta").unwrap();
+        assert!(alpha < beta && beta < zeta);
+        assert_eq!(prompt_for("clean", &s), prompt);
+    }
 
     #[test]
     fn remote_hosts_are_separated_from_loopback() {

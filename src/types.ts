@@ -276,6 +276,7 @@ export interface Diagnostics {
   log_tail: string;
   model: string | null;
   worker_alive: boolean;
+  llm_cached_tokens?: number;
 }
 
 export interface OnboardingState {
