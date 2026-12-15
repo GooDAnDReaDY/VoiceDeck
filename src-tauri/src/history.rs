@@ -56,6 +56,11 @@ pub struct HistoryEntry {
     pub post_insert_action: Option<String>,
     #[serde(default)]
     pub post_insert_result: Option<String>,
+    /// Language chosen for this transcription and its decision source (#325).
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub language_source: Option<String>,
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -340,6 +345,8 @@ pub fn record_with_duration(
         stop_reason: None,
         post_insert_action: None,
         post_insert_result: None,
+        language: None,
+        language_source: None,
     };
     let path = match index_path(app) {
         Ok(path) => path,
@@ -432,6 +439,8 @@ pub fn record_from_wav_with(
         stop_reason: None,
         post_insert_action: None,
         post_insert_result: None,
+        language: None,
+        language_source: None,
     };
     let path = index_path(app)?;
     let mut entries = read_entries(&path);
@@ -627,6 +636,24 @@ pub fn set_stop_reason(app: &tauri::AppHandle, id: &str, reason: &str) -> Result
         return Err("history entry not found".into());
     };
     entry.stop_reason = Some(reason.to_string());
+    write_entries(&path, &entries)
+}
+
+/// Store the language decision and its source for a history entry (#325).
+pub fn set_language_decision(
+    app: &tauri::AppHandle,
+    id: &str,
+    language: Option<&str>,
+    source: Option<&str>,
+) -> Result<(), String> {
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.language = language.map(str::to_string);
+    entry.language_source = source.map(str::to_string);
     write_entries(&path, &entries)
 }
 
@@ -893,6 +920,8 @@ fn apply_retranscription(entry: &mut HistoryEntry, text: String) {
         entry.cleanup_skip_reason = None;
         entry.cleanup_skip_warning = None;
         entry.stop_reason = None;
+        entry.language = None;
+        entry.language_source = None;
     }
     // A successful retry is no longer failed or a pending salvage: it
     // becomes a normal recent transcript in the recovery buffer.
@@ -1364,6 +1393,8 @@ mod tests {
                 stop_reason: None,
                 post_insert_action: None,
                 post_insert_result: None,
+                language: None,
+                language_source: None,
             })
             .collect();
         let plan = plan_prune(&mut entries, Some(DEFAULT_HISTORY_LIMIT), None);
@@ -1398,6 +1429,8 @@ mod tests {
             stop_reason: None,
             post_insert_action: None,
             post_insert_result: None,
+            language: None,
+            language_source: None,
         }
     }
 
@@ -1571,6 +1604,8 @@ mod recovery_buffer_tests {
             stop_reason: None,
             post_insert_action: None,
             post_insert_result: None,
+            language: None,
+            language_source: None,
         }
     }
 
