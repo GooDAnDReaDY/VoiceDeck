@@ -263,6 +263,8 @@ mod tests {
             cleanup_skip_reason: None,
             cleanup_skip_warning: None,
             stop_reason: None,
+            post_insert_action: None,
+            post_insert_result: None,
         }
     }
 

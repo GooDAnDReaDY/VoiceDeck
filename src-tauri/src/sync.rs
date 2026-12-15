@@ -200,6 +200,7 @@ fn merge(s: &mut Settings, p: SyncPayload) {
                 mode.paste_method = None;
                 mode.auto_submit = None;
                 mode.auto_submit_key = None;
+                mode.post_insert = None;
                 mode
             })
             .collect(),
