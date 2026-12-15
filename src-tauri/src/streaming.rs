@@ -979,6 +979,11 @@ fn run_stream(
                 &tags,
             ) {
                 Ok(entry) => {
+                    if let Some(device) = crate::audio_manager::last_input_device(app) {
+                        if let Err(e) = crate::history::set_device_id(app, &entry.id, &device) {
+                            log::warn!("streaming history device id failed: {e}");
+                        }
+                    }
                     if let Some(reason) = stop_reason {
                         if let Err(e) = crate::history::set_stop_reason(app, &entry.id, reason) {
                             log::warn!("streaming: stop reason update failed: {e}");
@@ -1193,6 +1198,11 @@ fn run_phrases(
                         .ok()
                         .and_then(|current| *current)
                         .unwrap_or("hotkey");
+                    if let Some(device) = crate::audio_manager::last_input_device(&app) {
+                        if let Err(e) = crate::history::set_device_id(&app, &entry.id, &device) {
+                            log::warn!("streaming history device id failed: {e}");
+                        }
+                    }
                     if let Err(e) = crate::history::set_stop_reason(&app, &entry.id, stop_reason) {
                         log::warn!("streaming: stop reason update failed: {e}");
                     }

@@ -1568,6 +1568,15 @@ pub(crate) fn transcribe_samples(
                                     log::warn!("history raw text failed: {e}");
                                 }
                             }
+                            if source == "mic" {
+                                if let Some(device) = crate::audio_manager::last_input_device(app) {
+                                    if let Err(e) =
+                                        crate::history::set_device_id(app, &entry.id, &device)
+                                    {
+                                        log::warn!("history device id failed: {e}");
+                                    }
+                                }
+                            }
                             if cleanup_skipped {
                                 if let Err(e) = crate::history::set_cleanup_meta(
                                     app,

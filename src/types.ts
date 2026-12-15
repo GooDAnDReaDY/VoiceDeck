@@ -201,6 +201,7 @@ export interface HistoryEntry {
   language_source?: string | null;
   previous_text?: string | null;
   previous_model?: string | null;
+  device_id?: string | null;
 }
 
 export interface AppMode {

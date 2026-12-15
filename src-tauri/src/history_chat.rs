@@ -269,6 +269,7 @@ mod tests {
             language_source: None,
             previous_text: None,
             previous_model: None,
+            device_id: None,
         }
     }
 
