@@ -2,12 +2,13 @@
 //! WAV recording plus a JSONL index entry. The index is rewritten atomically
 //! under a process-wide lock; SQLite migration remains a later pass.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 static HISTORY_LOCK: Mutex<()> = Mutex::new(());
 static ID_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -61,6 +62,11 @@ pub struct HistoryEntry {
     pub language: Option<String>,
     #[serde(default)]
     pub language_source: Option<String>,
+    /// Previous revision kept after a re-transcription (#309).
+    #[serde(default)]
+    pub previous_text: Option<String>,
+    #[serde(default)]
+    pub previous_model: Option<String>,
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -347,6 +353,8 @@ pub fn record_with_duration(
         post_insert_result: None,
         language: None,
         language_source: None,
+        previous_text: None,
+        previous_model: None,
     };
     let path = match index_path(app) {
         Ok(path) => path,
@@ -441,6 +449,8 @@ pub fn record_from_wav_with(
         post_insert_result: None,
         language: None,
         language_source: None,
+        previous_text: None,
+        previous_model: None,
     };
     let path = index_path(app)?;
     let mut entries = read_entries(&path);
@@ -911,8 +921,10 @@ fn read_wav_samples(path: &std::path::Path) -> Result<Vec<f32>, String> {
         .collect())
 }
 
-fn apply_retranscription(entry: &mut HistoryEntry, text: String) {
+fn apply_retranscription(entry: &mut HistoryEntry, text: String, model: Option<String>) {
     if entry.text != text {
+        entry.previous_text = Some(entry.text.clone());
+        entry.previous_model = Some(entry.model.clone());
         entry.translation = None;
         entry.original_text = None;
         entry.raw_text = None;
@@ -923,6 +935,9 @@ fn apply_retranscription(entry: &mut HistoryEntry, text: String) {
         entry.language = None;
         entry.language_source = None;
     }
+    if let Some(model) = model {
+        entry.model = model;
+    }
     // A successful retry is no longer failed or a pending salvage: it
     // becomes a normal recent transcript in the recovery buffer.
     entry
@@ -932,6 +947,55 @@ fn apply_retranscription(entry: &mut HistoryEntry, text: String) {
         entry.status = Some("done".to_string());
     }
     entry.text = text;
+}
+
+static RETRANSCRIBE_CANCEL: Mutex<Option<HashMap<String, Arc<AtomicBool>>>> = Mutex::new(None);
+
+struct RetranscribeCancelGuard(String);
+
+impl Drop for RetranscribeCancelGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = RETRANSCRIBE_CANCEL.lock() {
+            if let Some(map) = guard.as_mut() {
+                map.remove(&self.0);
+            }
+        }
+    }
+}
+
+fn register_retranscribe_cancel(id: &str) -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    if let Ok(mut guard) = RETRANSCRIBE_CANCEL.lock() {
+        guard
+            .get_or_insert_with(HashMap::new)
+            .insert(id.to_string(), Arc::clone(&flag));
+    }
+    flag
+}
+
+/// Cancel an in-flight history re-transcription (#309).
+#[tauri::command(rename_all = "snake_case")]
+pub fn cancel_retranscribe(
+    _app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<bool, String> {
+    crate::require_studio(&window)?;
+    let mut found = false;
+    if let Ok(guard) = RETRANSCRIBE_CANCEL.lock() {
+        if let Some(flag) = guard.as_ref().and_then(|map| map.get(&id)) {
+            flag.store(true, Ordering::Relaxed);
+            found = true;
+        }
+    }
+    Ok(found)
+}
+
+fn progress_percent(done: usize, total: usize) -> u32 {
+    done.saturating_mul(100)
+        .checked_div(total)
+        .unwrap_or(99)
+        .min(99) as u32
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -957,23 +1021,64 @@ pub async fn retranscribe_history(
     if samples.is_empty() {
         return Err("recording is empty".into());
     }
+    let cancel = register_retranscribe_cancel(&id);
+    let _cancel_guard = RetranscribeCancelGuard(id.clone());
+    let total = samples.len();
+    let _ = app.emit(
+        "history-retranscribe-progress",
+        serde_json::json!({"id": id, "progress": 0, "status": "running"}),
+    );
+    let report = |done: usize, total: usize| {
+        let percent = progress_percent(done, total);
+        let _ = app.emit(
+            "history-retranscribe-progress",
+            serde_json::json!({"id": id, "progress": percent, "status": "running"}),
+        );
+    };
     let mgr = app.state::<crate::engine_manager::EngineManager>();
     // Own the worker for the whole swap: a parallel dictation must never
     // meet the substituted model, and a running dictation wins (this call
     // never waits on it).
     let _exclusive = mgr.take_worker_exclusive()?;
     let plan = crate::engine_manager::restore_plan(&mgr);
+    let mut new_model: Option<String> = None;
     let transcription = (|| {
         if let Some(ref mid) = model_id {
             let model = crate::models::model_path_by_id(&app, mid)?;
+            new_model = std::path::Path::new(&model)
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string());
             crate::engine_manager::ensure_model(&app, &mgr, model)?;
         }
-        crate::engine_manager::transcribe_clip_only(&mgr, &samples)
+        crate::engine_manager::transcribe_clip_progress(&mgr, &samples, &cancel, &report)
     })();
     let text = match transcription {
         Ok(text) => text,
         Err(e) => {
             crate::engine_manager::restore_worker(&app, &mgr, &plan);
+            let cancelled = e.contains("cancelled");
+            if cancelled {
+                log::info!("history: retranscription cancelled");
+            } else {
+                log::warn!("history: retranscription failed: {e}");
+                crate::notices::publish(
+                    &app,
+                    "history.retranscribe_failed",
+                    "error",
+                    "Could not re-transcribe the recording; the previous transcript was kept.",
+                    serde_json::json!({"id": id, "error": e}),
+                    15_000,
+                );
+            }
+            let _ = app.emit(
+                "history-retranscribe-progress",
+                serde_json::json!({
+                    "id": id,
+                    "progress": 0,
+                    "status": if cancelled { "cancelled" } else { "failed" },
+                    "error": e,
+                }),
+            );
             return Err(e);
         }
     };
@@ -987,9 +1092,24 @@ pub async fn retranscribe_history(
     let Some(updated) = entries.iter_mut().find(|e| e.id == id) else {
         return Err("entry was deleted during retranscription".into());
     };
-    apply_retranscription(updated, text);
+    apply_retranscription(updated, text, new_model);
     let result = updated.clone();
     write_entries(&path, &entries)?;
+    drop(_guard);
+    report(total, total);
+    let _ = app.emit(
+        "history-retranscribe-progress",
+        serde_json::json!({"id": id, "progress": 100, "status": "done"}),
+    );
+    let _ = app.emit("history-updated", ());
+    crate::notices::publish(
+        &app,
+        "history.retranscribed",
+        "info",
+        "The recording was re-transcribed; the previous transcript is kept as the previous revision.",
+        serde_json::json!({"id": id.to_lowercase(), "model": result.model}),
+        8_000,
+    );
     Ok(result)
 }
 
@@ -1395,6 +1515,8 @@ mod tests {
                 post_insert_result: None,
                 language: None,
                 language_source: None,
+                previous_text: None,
+                previous_model: None,
             })
             .collect();
         let plan = plan_prune(&mut entries, Some(DEFAULT_HISTORY_LIMIT), None);
@@ -1431,6 +1553,8 @@ mod tests {
             post_insert_result: None,
             language: None,
             language_source: None,
+            previous_text: None,
+            previous_model: None,
         }
     }
 
@@ -1458,8 +1582,15 @@ mod tests {
         e.cleanup_skip_reason = Some("capability_short_text".into());
         e.cleanup_skip_warning = Some("missing-punctuation".into());
         e.stop_reason = Some("end_word".into());
-        apply_retranscription(&mut e, "new source text".into());
+        apply_retranscription(
+            &mut e,
+            "new source text".into(),
+            Some("new-model.gguf".into()),
+        );
         assert_eq!(e.text, "new source text");
+        assert_eq!(e.model, "new-model.gguf");
+        assert_eq!(e.previous_text.as_deref(), Some("retry"));
+        assert_eq!(e.previous_model.as_deref(), Some("test"));
         assert!(e.translation.is_none());
         assert!(e.original_text.is_none());
         assert!(e.raw_text.is_none());
@@ -1501,7 +1632,7 @@ mod tests {
     fn successful_retry_clears_failed_state_and_cancelled_status() {
         let mut failed = entry("retry", 1, true, "old.wav");
         failed.tags = vec!["failed".into()];
-        super::apply_retranscription(&mut failed, "new text".into());
+        super::apply_retranscription(&mut failed, "new text".into(), None);
         assert_eq!(failed.text, "new text");
         assert!(!failed.tags.iter().any(|tag| tag == "failed"));
         assert!(!failed.tags.iter().any(|tag| tag == "recovered"));
@@ -1509,7 +1640,7 @@ mod tests {
         let mut cancelled_file = entry("file-retry", 2, false, "file.wav");
         cancelled_file.source = "file".into();
         cancelled_file.status = Some("cancelled".into());
-        super::apply_retranscription(&mut cancelled_file, "full text".into());
+        super::apply_retranscription(&mut cancelled_file, "full text".into(), None);
         assert_eq!(cancelled_file.status.as_deref(), Some("done"));
     }
 
@@ -1606,6 +1737,8 @@ mod recovery_buffer_tests {
             post_insert_result: None,
             language: None,
             language_source: None,
+            previous_text: None,
+            previous_model: None,
         }
     }
 
