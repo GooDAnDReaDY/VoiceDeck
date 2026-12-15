@@ -135,6 +135,11 @@ pub(crate) fn append_part(acc: &mut String, part: &str, dedup_overlap: bool) {
     let max = prev.len().min(next.len()).min(12);
     let mut overlap = 0usize;
     for n in (1..=max).rev() {
+        // One shared word can be a genuine repetition; only treat a single
+        // word as overlap when the whole next window is that word.
+        if n == 1 && next.len() > 1 {
+            continue;
+        }
         if (0..n).all(|i| normalized(prev[prev.len() - n + i]) == normalized(next[i])) {
             overlap = n;
             break;
@@ -216,5 +221,52 @@ mod tests {
         let mut acc = String::from("hello world");
         append_part(&mut acc, "world again", false);
         assert_eq!(acc, "hello world world again");
+    }
+
+    #[test]
+    fn overlap_seam_has_no_duplicated_trigrams() {
+        let mut acc = String::from("one two three four five");
+        append_part(&mut acc, "three four five six seven", true);
+        assert_eq!(acc, "one two three four five six seven");
+        let words: Vec<String> = acc.split_whitespace().map(|w| normalized(w)).collect();
+        let mut trigrams = std::collections::HashSet::new();
+        for window in words.windows(3) {
+            assert!(
+                trigrams.insert(window.to_vec()),
+                "duplicate trigram: {window:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cut_word_at_the_seam_is_never_concatenated() {
+        let mut acc = String::from("начало транс");
+        append_part(&mut acc, "крипция конец", true);
+        assert_eq!(acc, "начало транс крипция конец");
+        assert!(!acc.contains("транскрипция"));
+    }
+
+    #[test]
+    fn empty_and_zero_overlap_windows_are_safe() {
+        let mut acc = String::from("kept text");
+        append_part(&mut acc, "", true);
+        append_part(&mut acc, "   ", true);
+        assert_eq!(acc, "kept text");
+        append_part(&mut acc, "next", true);
+        assert_eq!(acc, "kept text next");
+        let mut empty = String::new();
+        append_part(&mut empty, "", true);
+        append_part(&mut empty, "first window", true);
+        assert_eq!(empty, "first window");
+    }
+
+    #[test]
+    fn stitching_is_idempotent_for_a_window_wholly_inside_the_overlap() {
+        let mut acc = String::from("alpha beta gamma delta");
+        append_part(&mut acc, "gamma delta", true);
+        assert_eq!(acc, "alpha beta gamma delta");
+        let again = acc.clone();
+        append_part(&mut acc, "gamma delta", true);
+        assert_eq!(acc, again);
     }
 }
