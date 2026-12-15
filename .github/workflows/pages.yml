@@ -1,0 +1,114 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - demo/**
+      - src/**
+      - index.html
+      - package.json
+      - package-lock.json
+      - tsconfig.json
+      - vite.config.ts
+      - vite.demo.config.ts
+      - scripts/install.sh
+      - scripts/install.ps1
+      - scripts/build-apt-repo.py
+      - packaging/apt/**
+      - .github/workflows/pages.yml
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build interactive demo
+        run: npm run build:demo
+      - name: Download latest published Linux package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p apt-input
+          tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"
+          test -n "$tag"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+            --pattern '*.deb' --pattern 'SHA256SUMS' --dir apt-input
+          (cd apt-input && sha256sum --check --ignore-missing SHA256SUMS)
+          ls -l apt-input
+      - name: Build and sign APT repository
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${APT_GPG_PRIVATE_KEY:-}" || {
+            echo "APT_GPG_PRIVATE_KEY secret is not configured" >&2
+            exit 1
+          }
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          cleanup() {
+            gpgconf --kill all >/dev/null 2>&1 || true
+            rm -rf "$GNUPGHOME"
+          }
+          trap cleanup EXIT
+          printf '%s' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          key_id="$(gpg --batch --with-colons --list-secret-keys |
+            awk -F: '$1 == "fpr" { print $10; exit }')"
+          test -n "$key_id"
+          published_id="$(
+            gpg --batch --with-colons --show-keys packaging/apt/voicedeck.gpg |
+              awk -F: '$1 == "fpr" { print $10; exit }'
+          )"
+          test "$key_id" = "$published_id" || {
+            echo "APT signing secret does not match packaging/apt/voicedeck.gpg" >&2
+            exit 1
+          }
+          deb="$(find apt-input -maxdepth 1 -name '*.deb' -print -quit)"
+          test -n "$deb"
+          python3 scripts/build-apt-repo.py \
+            --deb "$deb" \
+            --output pages-dist/apt \
+            --public-key packaging/apt/voicedeck.gpg \
+            --key-id "$key_id"
+      - name: Stage install scripts
+        run: |
+          set -euo pipefail
+          install -m 0755 scripts/install.sh pages-dist/install.sh
+          install -m 0644 scripts/install.ps1 pages-dist/install.ps1
+          touch pages-dist/.nojekyll
+          find pages-dist -maxdepth 4 -type f | sort
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: pages-dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -21,6 +21,7 @@
   </sub></p>
   <p>
     <a href="https://voicedeck.dev"><b>Сайт</b></a> ·
+    <a href="https://goodandready.github.io/VoiceDeck/"><b>Демо</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest"><b>Скачать</b></a> ·
     <a href="#установка"><b>Быстрый старт</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/issues"><b>Сообщить об ошибке</b></a> ·
@@ -67,13 +68,38 @@
 
 ## Установка
 
+### Одной командой
+
+Windows (PowerShell) — скачивает последний установщик, проверяет SHA-256 и запускает per-user установку без диалогов:
+
+```powershell
+irm https://goodandready.github.io/VoiceDeck/install.ps1 | iex
+```
+
+Linux (Debian/Ubuntu x86_64) — добавляет подписанный APT-репозиторий и устанавливает `voice-deck`; остальные x86_64-дистрибутивы получают последний AppImage с проверкой SHA-256 в `~/.local/bin/voicedeck`:
+
+```bash
+curl -fsSL https://goodandready.github.io/VoiceDeck/install.sh | sh
+```
+
+[Интерактивное демо](https://goodandready.github.io/VoiceDeck/), скрипты установки и подписанный APT-репозиторий размещены на GitHub Pages.
+
 ### Windows
 
 Скачайте `VoiceDeck_<версия>_x64-setup.exe` из [последнего релиза](https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest), запустите per-user установщик и откройте VoiceDeck из меню «Пуск». Приложение ставится в `%LOCALAPPDATA%\VoiceDeck`; настройки и история — в каталоге данных Tauri. Требуется WebView2, который уже есть на актуальных Windows 10/11.
 
 ### Linux
 
-Debian/Ubuntu:
+Debian/Ubuntu — можно использовать установку одной командой выше или подключить APT-репозиторий вручную:
+
+```bash
+sudo install -d /usr/share/keyrings
+curl -fsSL https://goodandready.github.io/VoiceDeck/apt/voicedeck.gpg | sudo tee /usr/share/keyrings/voicedeck-archive-keyring.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/voicedeck-archive-keyring.gpg] https://goodandready.github.io/VoiceDeck/apt stable main" | sudo tee /etc/apt/sources.list.d/voicedeck.list
+sudo apt update && sudo apt install voice-deck
+```
+
+Или установите скачанный пакет:
 
 ```bash
 sudo apt install ./VoiceDeck_<версия>_amd64.deb
