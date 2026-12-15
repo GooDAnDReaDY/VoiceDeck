@@ -5648,6 +5648,7 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "minisign-verify",
  "rand",
  "serde",
  "serde_json",
