@@ -1,8 +1,6 @@
 //! LLM post-processing (#33, #135): OpenAI-compatible providers and
 //! Anthropic Messages, per-provider endpoints/models, and a prompt library.
 
-use std::time::Duration;
-
 use serde::Serialize;
 
 use crate::settings::Settings;
@@ -277,9 +275,37 @@ pub fn provider_needs_local(s: &Settings) -> bool {
     }
 }
 
-pub fn run(text: &str, s: &Settings) -> Option<String> {
+#[derive(Default, Debug)]
+pub struct PostprocessOutcome {
+    pub text: Option<String>,
+    pub timed_out: bool,
+}
+
+fn complete_style(
+    text: &str,
+    style: &str,
+    s: &Settings,
+    kind: crate::budgets::OpKind,
+) -> Result<String, crate::llm::LlmError> {
+    if text.trim().is_empty() {
+        return Err(crate::llm::LlmError::Rejected("empty text".into()));
+    }
+    let reply = crate::llm::complete(
+        &prompt_for(style, s),
+        text,
+        s,
+        crate::budgets::OpKind::timeout(kind, s),
+        0.2,
+    )?;
+    if reply.used_fallback {
+        log::info!("postprocess: used fallback provider {}", reply.provider);
+    }
+    Ok(reply.text)
+}
+
+pub fn run_outcome(text: &str, s: &Settings) -> PostprocessOutcome {
     if !s.ai_polish_enabled() || text.trim().is_empty() {
-        return None;
+        return PostprocessOutcome::default();
     }
     let style = s
         .postprocess_style
@@ -293,12 +319,28 @@ pub fn run(text: &str, s: &Settings) -> Option<String> {
         .filter(|st| !st.is_empty())
         .collect();
     if steps.len() <= 1 {
-        return run_forced(text, &style, s);
+        return match complete_style(text, &style, s, crate::budgets::OpKind::Dictation) {
+            Ok(text) => PostprocessOutcome {
+                text: Some(text),
+                timed_out: false,
+            },
+            Err(err) => PostprocessOutcome {
+                text: None,
+                timed_out: err.is_timeout(),
+            },
+        };
     }
     let mut current = text.to_string();
     let mut results: Vec<Option<String>> = Vec::new();
+    let mut timed_out = false;
     for step in &steps {
-        let res = run_forced(&current, step, s);
+        let res = match complete_style(&current, step, s, crate::budgets::OpKind::Long) {
+            Ok(text) => Some(text),
+            Err(err) => {
+                timed_out |= err.is_timeout();
+                None
+            }
+        };
         let ok = matches!(&res, Some(r) if !r.trim().is_empty());
         results.push(res);
         if !ok {
@@ -309,7 +351,10 @@ pub fn run(text: &str, s: &Settings) -> Option<String> {
             current = res;
         }
     }
-    fold_chain(text.to_string(), results)
+    PostprocessOutcome {
+        text: fold_chain(text.to_string(), results),
+        timed_out,
+    }
 }
 
 /// Fold chained style steps: each successful step feeds the next one. The
@@ -331,19 +376,17 @@ fn fold_chain(mut current: String, results: Vec<Option<String>>) -> Option<Strin
 
 /// Like run, but for an explicit user intent (a spoken preset): the
 /// post-processing switch is not consulted.
-pub fn run_forced(text: &str, style: &str, s: &Settings) -> Option<String> {
-    if text.trim().is_empty() {
-        return None;
+pub fn run_forced_outcome(text: &str, style: &str, s: &Settings) -> PostprocessOutcome {
+    match complete_style(text, style, s, crate::budgets::OpKind::Command) {
+        Ok(text) => PostprocessOutcome {
+            text: Some(text),
+            timed_out: false,
+        },
+        Err(err) => PostprocessOutcome {
+            text: None,
+            timed_out: err.is_timeout(),
+        },
     }
-    let reply =
-        // CPU-only SLMs generate ~15-20 tokens/s: a polish of a long
-        // dictation can run for a couple of minutes, so one call gets
-        // three minutes before the timeout.
-        crate::llm::complete(&prompt_for(style, s), text, s, Duration::from_secs(180), 0.2).ok()?;
-    if reply.used_fallback {
-        log::info!("postprocess: used fallback provider {}", reply.provider);
-    }
-    Some(reply.text)
 }
 
 /// Voice editing (#296): apply a spoken instruction to the selected text.
@@ -371,7 +414,14 @@ pub fn run_edit(selection: &str, instruction: &str, s: &Settings) -> Option<Stri
         instruction.trim(),
         selection
     );
-    let reply = crate::llm::complete(system, &user, s, Duration::from_secs(180), 0.2).ok()?;
+    let reply = crate::llm::complete(
+        system,
+        &user,
+        s,
+        crate::budgets::OpKind::timeout(crate::budgets::OpKind::Long, s),
+        0.2,
+    )
+    .ok()?;
     let text = reply.text.trim().to_string();
     if text.is_empty() {
         None
@@ -428,7 +478,14 @@ pub fn translate(text: &str, target: &str, s: &Settings) -> Option<String> {
     let system = format!(
         "Translate the user text into the language with ISO code '{target}'. Preserve line breaks, paragraphs, lists, Markdown, URLs, code, and names exactly.{src_hint}{style_hint} Return only the translation, no explanations."
     );
-    let reply = crate::llm::complete(&system, text, s, Duration::from_secs(180), 0.1).ok()?;
+    let reply = crate::llm::complete(
+        &system,
+        text,
+        s,
+        crate::budgets::OpKind::timeout(crate::budgets::OpKind::Long, s),
+        0.1,
+    )
+    .ok()?;
     if reply.used_fallback {
         log::info!("postprocess: used fallback provider {}", reply.provider);
     }

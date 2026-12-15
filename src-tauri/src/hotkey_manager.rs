@@ -937,6 +937,7 @@ fn begin(
             // Warm the built-in cleanup model while the user speaks so
             // post-processing does not wait for the server on release.
             if settings.ai_polish_enabled()
+                && settings.cleanup_warmup_enabled()
                 && settings.postprocess_provider.as_deref() == Some("voicedeck-local")
             {
                 crate::local_llm::warm_start(app);
@@ -1118,6 +1119,9 @@ fn end_with_reason(
         .press_at
         .map(|t| t.elapsed().as_millis() as u64)
         .unwrap_or(0);
+    if mode == EndMode::Cancel {
+        crate::local_llm::cancel_warm_start(app);
+    }
     if inner.streaming {
         inner.recording = false;
         inner.streaming = false;

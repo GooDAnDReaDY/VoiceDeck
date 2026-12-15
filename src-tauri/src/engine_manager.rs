@@ -877,8 +877,28 @@ pub(crate) fn transcribe_samples(
             let mut preset_text: Option<String> = None;
             if let Some((style, body)) = crate::postprocess::detect_style_prefix(&text) {
                 log::info!("spoken style preset: {style}");
-                let styled = crate::postprocess::run_forced(&body, &style, &settings)
-                    .filter(|res| !res.trim().is_empty());
+                let started = std::time::Instant::now();
+                let outcome = crate::postprocess::run_forced_outcome(&body, &style, &settings);
+                if outcome.timed_out {
+                    let budget_ms = crate::budgets::OpKind::Command.timeout_ms(&settings);
+                    log::warn!(
+                        "cleanup: command budget {budget_ms}ms exceeded after {}ms",
+                        started.elapsed().as_millis()
+                    );
+                    crate::notices::publish(
+                        app,
+                        "cleanup.timeout",
+                        "warn",
+                        "The formatting command timed out; the dictated text was kept.",
+                        serde_json::json!({
+                            "operation": "command",
+                            "budget_ms": budget_ms,
+                            "elapsed_ms": started.elapsed().as_millis() as u64,
+                        }),
+                        15_000,
+                    );
+                }
+                let styled = outcome.text.filter(|res| !res.trim().is_empty());
                 // When the LLM is unavailable, keep the dictated content so
                 // the trigger prefix never reaches the target app.
                 preset_text = Some(styled.unwrap_or(body));
@@ -1234,8 +1254,38 @@ pub(crate) fn transcribe_samples(
                         "cleanup: LLM polish skipped ({reason}) for {}-char transcript",
                         final_text.trim().chars().count()
                     );
-                } else if let Some(polished) = crate::postprocess::run(&final_text, &settings) {
-                    final_text = polished;
+                } else {
+                    let started = std::time::Instant::now();
+                    let outcome = crate::postprocess::run_outcome(&final_text, &settings);
+                    let elapsed_ms = started.elapsed().as_millis() as u64;
+                    let applied = outcome.text.is_some();
+                    if let Some(polished) = outcome.text {
+                        final_text = polished;
+                    }
+                    if outcome.timed_out {
+                        let budget_ms = crate::budgets::OpKind::Dictation.timeout_ms(&settings);
+                        log::warn!(
+                            "cleanup: dictation budget {budget_ms}ms exceeded after {elapsed_ms}ms; keeping {}",
+                            if applied { "partial result" } else { "raw transcript" }
+                        );
+                        crate::notices::publish(
+                            app,
+                            "cleanup.timeout",
+                            "warn",
+                            if applied {
+                                "AI cleanup timed out; the partial result was inserted."
+                            } else {
+                                "AI cleanup timed out; the raw transcript was inserted."
+                            },
+                            serde_json::json!({
+                                "operation": "dictation",
+                                "budget_ms": budget_ms,
+                                "elapsed_ms": elapsed_ms,
+                                "degraded": !applied,
+                            }),
+                            15_000,
+                        );
+                    }
                 }
             }
             let model_name = if used_multi && used_active {

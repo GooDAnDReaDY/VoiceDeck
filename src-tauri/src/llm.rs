@@ -21,22 +21,28 @@ pub(crate) struct Target {
 
 #[derive(Debug)]
 pub(crate) enum LlmError {
-    /// Transient: connection, timeout, 429/5xx, malformed or empty response.
+    /// Transient: connection, 429/5xx, malformed or empty response.
     Transient(String),
+    /// The call exceeded its operation budget.
+    Timeout(String),
     /// The endpoint rejected the request; retrying elsewhere would not help.
     Rejected(String),
 }
 
 impl LlmError {
     fn transient(&self) -> bool {
-        matches!(self, Self::Transient(_))
+        matches!(self, Self::Transient(_) | Self::Timeout(_))
+    }
+
+    pub(crate) fn is_timeout(&self) -> bool {
+        matches!(self, Self::Timeout(_))
     }
 }
 
 impl fmt::Display for LlmError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Transient(msg) | Self::Rejected(msg) => f.write_str(msg),
+            Self::Transient(msg) | Self::Timeout(msg) | Self::Rejected(msg) => f.write_str(msg),
         }
     }
 }
@@ -266,13 +272,20 @@ fn request(
         req = req.header("Authorization", &format!("Bearer {key}"));
     }
 
+    let started = std::time::Instant::now();
     let mut resp = match req.send(&body.to_string()) {
         Ok(resp) => resp,
         Err(e) => {
-            return Err(LlmError::Transient(format!(
-                "{} недоступен: {e}",
-                target.provider
-            )));
+            let msg = format!("{} недоступен: {e}", target.provider);
+            let lower = e.to_string().to_lowercase();
+            let elapsed = started.elapsed();
+            if elapsed + Duration::from_millis(150) >= timeout
+                || lower.contains("timed out")
+                || lower.contains("timeout")
+            {
+                return Err(LlmError::Timeout(msg));
+            }
+            return Err(LlmError::Transient(msg));
         }
     };
 
@@ -288,7 +301,18 @@ fn request(
         .with_config()
         .limit(64 * 1024)
         .read_to_string()
-        .map_err(|e| LlmError::Transient(format!("{}: ответ: {e}", target.provider)))?;
+        .map_err(|e| {
+            let msg = format!("{}: ответ: {e}", target.provider);
+            let lower = e.to_string().to_lowercase();
+            if started.elapsed() + Duration::from_millis(150) >= timeout
+                || lower.contains("timed out")
+                || lower.contains("timeout")
+            {
+                LlmError::Timeout(msg)
+            } else {
+                LlmError::Transient(msg)
+            }
+        })?;
     if !(200..300).contains(&status) {
         // The provider error body may contain the dictated text:
         // never log it (audit M14).
@@ -373,10 +397,17 @@ pub(crate) fn complete(
                     provider: fb.provider,
                     used_fallback: true,
                 }),
-                Err(fb_err) => Err(LlmError::Transient(format!(
-                    "{}: {err}; fallback {}: {fb_err}",
-                    primary.provider, fb.provider
-                ))),
+                Err(fb_err) => {
+                    let msg = format!(
+                        "{}: {err}; fallback {}: {fb_err}",
+                        primary.provider, fb.provider
+                    );
+                    if err.is_timeout() || fb_err.is_timeout() {
+                        Err(LlmError::Timeout(msg))
+                    } else {
+                        Err(LlmError::Transient(msg))
+                    }
+                }
             }
         }
         Err(err) => Err(err),
