@@ -21,6 +21,7 @@
   </sub></p>
   <p>
     <a href="https://voicedeck.dev"><b>Website</b></a> ·
+    <a href="https://goodandready.github.io/VoiceDeck/"><b>Live demo</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest"><b>Download</b></a> ·
     <a href="#install"><b>Quick start</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/issues"><b>Report an issue</b></a> ·
@@ -67,13 +68,38 @@ Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The cur
 
 ## Install
 
+### One command
+
+Windows (PowerShell) — downloads the latest installer, verifies SHA-256 and runs the per-user setup silently:
+
+```powershell
+irm https://goodandready.github.io/VoiceDeck/install.ps1 | iex
+```
+
+Linux (Debian/Ubuntu x86_64) — adds the signed APT repository and installs `voice-deck`; other x86_64 distributions receive the latest SHA-256-verified AppImage in `~/.local/bin/voicedeck`:
+
+```bash
+curl -fsSL https://goodandready.github.io/VoiceDeck/install.sh | sh
+```
+
+The [interactive demo](https://goodandready.github.io/VoiceDeck/), install scripts and signed APT repository are hosted on GitHub Pages.
+
 ### Windows
 
 Download `VoiceDeck_<version>_x64-setup.exe` from the [latest release](https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest), run the per-user installer and launch VoiceDeck from the Start menu. The app lives in `%LOCALAPPDATA%\VoiceDeck`; settings and history live in the Tauri app-data directory. WebView2 is required and is present on current Windows 10/11 systems.
 
 ### Linux
 
-Debian/Ubuntu:
+Debian/Ubuntu — either use the one-command installer above or add the APT repository manually:
+
+```bash
+sudo install -d /usr/share/keyrings
+curl -fsSL https://goodandready.github.io/VoiceDeck/apt/voicedeck.gpg | sudo tee /usr/share/keyrings/voicedeck-archive-keyring.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/voicedeck-archive-keyring.gpg] https://goodandready.github.io/VoiceDeck/apt stable main" | sudo tee /etc/apt/sources.list.d/voicedeck.list
+sudo apt update && sudo apt install voice-deck
+```
+
+Or install a downloaded package:
 
 ```bash
 sudo apt install ./VoiceDeck_<version>_amd64.deb

@@ -1,6 +1,7 @@
 # Node / frontend
 node_modules
 dist/
+pages-dist/
 *.local
 
 # Rust / Tauri
