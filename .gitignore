@@ -28,3 +28,6 @@ openwiki/
 src-tauri/installer/*.exe
 src-tauri/installer/*.sig
 src-tauri/translate-worker/target/
+
+# Flatpak build output
+.flatpak-builder/
