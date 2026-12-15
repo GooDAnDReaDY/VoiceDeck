@@ -67,6 +67,11 @@ pub struct HistoryEntry {
     pub previous_text: Option<String>,
     #[serde(default)]
     pub previous_model: Option<String>,
+    /// Dictionary layer applied to this entry (#355).
+    #[serde(default)]
+    pub dictionary_applied: bool,
+    #[serde(default)]
+    pub applied_dictionary_rules: Vec<crate::dictionary::DictionaryEdit>,
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -355,6 +360,8 @@ pub fn record_with_duration(
         language_source: None,
         previous_text: None,
         previous_model: None,
+        dictionary_applied: false,
+        applied_dictionary_rules: Vec::new(),
     };
     let path = match index_path(app) {
         Ok(path) => path,
@@ -451,6 +458,8 @@ pub fn record_from_wav_with(
         language_source: None,
         previous_text: None,
         previous_model: None,
+        dictionary_applied: false,
+        applied_dictionary_rules: Vec::new(),
     };
     let path = index_path(app)?;
     let mut entries = read_entries(&path);
@@ -664,6 +673,23 @@ pub fn set_language_decision(
     };
     entry.language = language.map(str::to_string);
     entry.language_source = source.map(str::to_string);
+    write_entries(&path, &entries)
+}
+
+/// Store the dictionary edits applied to a history entry (#355).
+pub fn set_dictionary_meta(
+    app: &tauri::AppHandle,
+    id: &str,
+    edits: &[crate::dictionary::DictionaryEdit],
+) -> Result<(), String> {
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.dictionary_applied = !edits.is_empty();
+    entry.applied_dictionary_rules = edits.to_vec();
     write_entries(&path, &entries)
 }
 
@@ -1517,6 +1543,8 @@ mod tests {
                 language_source: None,
                 previous_text: None,
                 previous_model: None,
+                dictionary_applied: false,
+                applied_dictionary_rules: Vec::new(),
             })
             .collect();
         let plan = plan_prune(&mut entries, Some(DEFAULT_HISTORY_LIMIT), None);
@@ -1555,6 +1583,8 @@ mod tests {
             language_source: None,
             previous_text: None,
             previous_model: None,
+            dictionary_applied: false,
+            applied_dictionary_rules: Vec::new(),
         }
     }
 
@@ -1739,6 +1769,8 @@ mod recovery_buffer_tests {
             language_source: None,
             previous_text: None,
             previous_model: None,
+            dictionary_applied: false,
+            applied_dictionary_rules: Vec::new(),
         }
     }
 

@@ -269,6 +269,8 @@ mod tests {
             language_source: None,
             previous_text: None,
             previous_model: None,
+            dictionary_applied: false,
+            applied_dictionary_rules: Vec::new(),
         }
     }
 

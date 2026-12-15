@@ -1427,12 +1427,12 @@ pub(crate) fn transcribe_samples(
                 .or_else(|| language_hint.clone())
                 .or_else(|| settings.model_language.clone());
             let punct_rules = crate::punct_rules::load_for_language(app, punct_language.as_deref());
-            let out_text = if assistant_applied {
+            let (out_text, dictionary_edits) = if assistant_applied {
                 let mut t = final_text.trim().to_string();
                 if settings.trailing_space.unwrap_or(false) && !t.is_empty() && !t.ends_with(' ') {
                     t.push(' ');
                 }
-                t
+                (t, Vec::new())
             } else {
                 let words = settings.custom_words.clone().unwrap_or_default();
                 let fillers = settings.custom_filler_words.clone().unwrap_or_default();
@@ -1453,7 +1453,7 @@ pub(crate) fn transcribe_samples(
                     first_name: settings.profile_first_name.as_deref().unwrap_or(""),
                     email: settings.profile_email.as_deref().unwrap_or(""),
                 };
-                postprocess(
+                postprocess_with_edits(
                     &final_text,
                     &CleanupOptions {
                         custom_words: &words,
@@ -1566,6 +1566,15 @@ pub(crate) fn transcribe_samples(
                                 if let Err(e) = crate::history::set_raw_text(app, &entry.id, &text)
                                 {
                                     log::warn!("history raw text failed: {e}");
+                                }
+                            }
+                            if !dictionary_edits.is_empty() {
+                                if let Err(e) = crate::history::set_dictionary_meta(
+                                    app,
+                                    &entry.id,
+                                    &dictionary_edits,
+                                ) {
+                                    log::warn!("history dictionary meta failed: {e}");
                                 }
                             }
                             if cleanup_skipped {
@@ -2538,7 +2547,17 @@ pub(crate) struct CleanupOptions<'a> {
 
 /// Optional output cleanup: vocabulary correction, filler removal, trailing space.
 pub(crate) fn postprocess(text: &str, opts: &CleanupOptions<'_>) -> String {
-    let corrected = apply_vocabulary(text, opts.custom_words, opts.word_correction_threshold);
+    postprocess_with_edits(text, opts).0
+}
+
+/// Same as [`postprocess`], also returning the dictionary edits that were
+/// applied so the caller can store them on the History entry (#355).
+pub(crate) fn postprocess_with_edits(
+    text: &str,
+    opts: &CleanupOptions<'_>,
+) -> (String, Vec<crate::dictionary::DictionaryEdit>) {
+    let applied = crate::dictionary::apply(text, opts.custom_words, opts.word_correction_threshold);
+    let corrected = applied.text;
     let snipped = crate::snippets::apply_with(&corrected, opts.snippets, opts.snippet_vars);
     let commanded = if opts.voice_commands {
         apply_voice_commands_with(&snipped, opts.punct_rules)
@@ -2554,7 +2573,7 @@ pub(crate) fn postprocess(text: &str, opts: &CleanupOptions<'_>) -> String {
     if opts.trailing_space && !out.is_empty() && !out.ends_with(char::is_whitespace) {
         out.push(' ');
     }
-    out
+    (out, applied.edits)
 }
 
 /// Drop standalone hesitation sounds plus the user's custom fillers (#138).
@@ -2602,73 +2621,9 @@ fn strip_fillers(text: &str, custom: &[String]) -> String {
     out.join(" ")
 }
 
-/// Nudge the model output toward user vocabulary. Exact case-insensitive
-/// matches apply to any script; threshold-based fuzzy matches only to Latin
-/// terms (names, product names) to avoid damaging Russian morphology.
+#[cfg(test)]
 fn apply_vocabulary(text: &str, custom_words: &[String], threshold: f32) -> String {
-    let threshold = threshold.clamp(0.05, 0.5);
-    let words: Vec<&String> = custom_words
-        .iter()
-        .filter(|w| !w.trim().is_empty())
-        .collect();
-    if words.is_empty() {
-        return text.to_string();
-    }
-    let mut out: Vec<String> = Vec::new();
-    'tokens: for token in text.split_whitespace() {
-        let lead: String = token.chars().take_while(|c| !c.is_alphanumeric()).collect();
-        let trail_rev: String = token
-            .chars()
-            .rev()
-            .take_while(|c| !c.is_alphanumeric())
-            .collect();
-        let trail: String = trail_rev.chars().rev().collect();
-        let core = token.trim_matches(|c: char| !c.is_alphanumeric());
-        if core.is_empty() {
-            out.push(token.to_string());
-            continue;
-        }
-        let lower = core.to_lowercase();
-        for w in &words {
-            let wl = w.to_lowercase();
-            if lower == wl {
-                out.push(format!("{lead}{w}{trail}"));
-                continue 'tokens;
-            }
-            if is_latin(&wl) && is_latin(&lower) && core.chars().count() >= 6 {
-                let dist = levenshtein(&lower, &wl);
-                let span = lower.chars().count().max(wl.chars().count()) as f32;
-                let ratio = dist as f32 / span.max(1.0);
-                if dist > 0 && ratio <= threshold && lower.chars().next() == wl.chars().next() {
-                    out.push(format!("{lead}{w}{trail}"));
-                    continue 'tokens;
-                }
-            }
-        }
-        out.push(token.to_string());
-    }
-    out.join(" ")
-}
-
-fn is_latin(s: &str) -> bool {
-    s.chars()
-        .all(|c| c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '-' || c == '_' || c == '.')
-}
-
-fn levenshtein(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0usize; b.len() + 1];
-    for i in 1..=a.len() {
-        cur[0] = i;
-        for j in 1..=b.len() {
-            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
-            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    prev[b.len()]
+    crate::dictionary::apply(text, custom_words, threshold).text
 }
 
 /// Collapse immediate word/bigram repeats the ASR sometimes emits ("и и",
