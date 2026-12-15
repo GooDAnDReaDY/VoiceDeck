@@ -777,6 +777,59 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                     }}
                   />
                 </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                    {t("general.post_insert")}
+                  </span>
+                  <select
+                    className="vd-input text-xs"
+                    value={m.post_insert?.enabled ? m.post_insert.key : "off"}
+                    onChange={(e) => {
+                      const key = e.target.value;
+                      if (key === "return" && !window.confirm(t("general.post_insert_return_confirm"))) {
+                        return;
+                      }
+                      updateMode(
+                        i,
+                        key === "off"
+                          ? { post_insert: null }
+                          : {
+                              post_insert: {
+                                enabled: true,
+                                key,
+                                delay_ms: m.post_insert?.delay_ms ?? 150,
+                              },
+                            },
+                      );
+                    }}
+                  >
+                    <option value="off">{t("general.off")}</option>
+                    <option value="return">{t("general.post_insert_return")}</option>
+                    <option value="tab">Tab</option>
+                    <option value="esc">Esc</option>
+                  </select>
+                  {m.post_insert?.enabled && (
+                    <input
+                      key={`post-insert-delay-${i}-${m.post_insert.delay_ms}`}
+                      type="number"
+                      min={0}
+                      max={5000}
+                      className="vd-input w-20 text-xs"
+                      title={t("general.post_insert_delay")}
+                      placeholder={t("general.post_insert_delay")}
+                      defaultValue={m.post_insert.delay_ms}
+                      onBlur={(e) => {
+                        const raw = e.target.value.trim();
+                        const delay_ms = raw === "" ? 0 : Math.min(5000, Math.max(0, Number(raw) || 0));
+                        if (delay_ms !== m.post_insert?.delay_ms) {
+                          updateMode(i, {
+                            post_insert: { ...m.post_insert!, delay_ms },
+                          });
+                        }
+                      }}
+                    />
+                  )}
+                </div>
               </div>
             ))}
           </div>

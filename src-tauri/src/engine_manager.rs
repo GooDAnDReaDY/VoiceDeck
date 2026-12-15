@@ -1507,6 +1507,7 @@ pub(crate) fn transcribe_samples(
                     crate::cleanup_policy::quality_warning(&out_text).map(str::to_string);
             }
             reset_silent_asr();
+            let mut history_id: Option<String> = None;
             // History: translate-last updates the previous entry instead of
             // creating a duplicate for the spoken command.
             if translated_last {
@@ -1548,6 +1549,7 @@ pub(crate) fn transcribe_samples(
                         &model_name,
                     ) {
                         Ok(entry) => {
+                            history_id = Some(entry.id.clone());
                             if !assistant_applied && text != out_text {
                                 if let Err(e) = crate::history::set_raw_text(app, &entry.id, &text)
                                 {
@@ -1606,8 +1608,18 @@ pub(crate) fn transcribe_samples(
                     Err(e) => log::warn!("copy-only: clipboard write failed: {e}"),
                 }
             } else {
-                let pasted = crate::paste::paste_transcript(app, &out_text, target_window);
-                if pasted {
+                let paste = crate::paste::paste_transcript_ex(app, &out_text, target_window);
+                if let (Some(id), Some(action)) =
+                    (history_id.as_deref(), paste.post_insert_action.as_deref())
+                {
+                    let result = paste.post_insert_result.as_deref().unwrap_or("unknown");
+                    if let Err(e) = crate::history::set_post_insert(app, id, action, result) {
+                        log::warn!("history post-insert meta failed: {e}");
+                    } else {
+                        let _ = app.emit("history-updated", ());
+                    }
+                }
+                if paste.inserted {
                     // Close the island session: without this the island
                     // stays on "transcribing" forever even though the text
                     // was pasted. A window change already switched the

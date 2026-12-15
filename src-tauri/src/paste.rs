@@ -120,7 +120,7 @@ mod imp {
     const CF_DIB: u32 = 8;
     const CF_HDROP: u32 = 15;
 
-    fn foreground_elevated() -> bool {
+    pub(super) fn foreground_elevated() -> bool {
         unsafe {
             let hwnd = GetForegroundWindow();
             let mut pid = 0u32;
@@ -478,6 +478,26 @@ mod imp {
             return Err("could not send Ctrl+Z".into());
         }
         Ok(())
+    }
+
+    /// Post-insert allowlisted keys (#349): Return, Tab or Esc only.
+    pub(super) fn send_post_insert_key(key: &str) -> Result<(), String> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_TAB};
+        let vk = match key {
+            "return" => VK_RETURN,
+            "tab" => VK_TAB,
+            "esc" => VK_ESCAPE,
+            _ => return Err("unsupported post-insert key".into()),
+        };
+        let inputs = [key_input(vk, false), key_input(vk, true)];
+        let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent as usize == inputs.len() {
+            Ok(())
+        } else {
+            let release = [key_input(vk, true)];
+            unsafe { SendInput(&release, std::mem::size_of::<INPUT>() as i32) };
+            Err("could not send post-insert key".into())
+        }
     }
 
     /// Handy's send_return_key: Enter or Ctrl+Enter.
@@ -1398,6 +1418,10 @@ mod linux_imp {
         send_keys(key)
     }
 
+    pub fn send_post_insert_key(key: &str) -> Result<(), String> {
+        send_keys(key)
+    }
+
     pub fn type_stream_text(text: &str) -> (TypeOutcome, usize) {
         match type_text(text) {
             Ok(()) => (TypeOutcome::Full, text.chars().count()),
@@ -1697,11 +1721,54 @@ pub fn copy_selection() -> Result<String, String> {
     Err("selection copy is not implemented on this platform".into())
 }
 
+/// Result of one insertion, including optional per-app post-insert action (#349).
+#[derive(Debug, Clone)]
+pub struct PasteOutcome {
+    pub inserted: bool,
+    pub post_insert_action: Option<String>,
+    pub post_insert_result: Option<String>,
+}
+
+#[cfg(windows)]
+pub(crate) fn secure_input_active() -> bool {
+    imp::foreground_elevated()
+}
+
+#[cfg(not(windows))]
+pub(crate) fn secure_input_active() -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn send_post_insert_key(key: &str) -> Result<(), String> {
+    imp::send_post_insert_key(key)
+}
+
+#[cfg(target_os = "linux")]
+fn send_post_insert_key(key: &str) -> Result<(), String> {
+    linux_imp::send_post_insert_key(key)
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+fn send_post_insert_key(_key: &str) -> Result<(), String> {
+    Err("post-insert key is not implemented on this platform".into())
+}
+
 /// Paste the finished transcript according to the persisted output prefs.
 pub fn paste_transcript(app: &tauri::AppHandle, text: &str, expected_window: isize) -> bool {
+    paste_transcript_ex(app, text, expected_window).inserted
+}
+
+pub fn paste_transcript_ex(
+    app: &tauri::AppHandle,
+    text: &str,
+    expected_window: isize,
+) -> PasteOutcome {
     use tauri::Emitter;
+    let target_exe = crate::app_modes::target_exe(expected_window);
+    let (_, title) = crate::app_modes::foreground_app();
     let mut settings = crate::settings::load(app);
-    crate::app_modes::apply_overrides(app, &mut settings);
+    crate::app_modes::apply_overrides_for(&mut settings, &target_exe, &title);
     let method = settings
         .paste_method
         .clone()
@@ -1716,6 +1783,10 @@ pub fn paste_transcript(app: &tauri::AppHandle, text: &str, expected_window: isi
     } else {
         None
     };
+    let post_insert = settings
+        .post_insert
+        .as_ref()
+        .and_then(|profile| profile.normalized());
     let delay = settings.paste_delay_ms.unwrap_or(0) as u64;
     let delay_after = settings.paste_delay_after_ms.unwrap_or(800).min(3_000) as u64;
     let restore_clipboard =
@@ -1735,7 +1806,42 @@ pub fn paste_transcript(app: &tauri::AppHandle, text: &str, expected_window: isi
             log::info!("paste: ok via {method}");
             note_insert(expected_window);
             let _ = app.emit("paste-done", ());
-            true
+            let mut outcome = PasteOutcome {
+                inserted: true,
+                post_insert_action: None,
+                post_insert_result: None,
+            };
+            if let Some((key, delay_ms)) = post_insert {
+                let blocked = if crate::app_modes::is_private_app(&settings, &target_exe) {
+                    Some("excluded-app")
+                } else if secure_input_active() {
+                    Some("secure-input")
+                } else if expected_window != 0 && foreground_window() != expected_window {
+                    Some("window-changed")
+                } else {
+                    None
+                };
+                outcome.post_insert_action = Some(key.to_string());
+                if let Some(reason) = blocked {
+                    log::warn!("post-insert: blocked ({reason})");
+                    outcome.post_insert_result = Some(format!("blocked:{reason}"));
+                } else {
+                    if delay_ms > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(delay_ms as u64));
+                    }
+                    match send_post_insert_key(key) {
+                        Ok(()) => {
+                            log::info!("post-insert: sent {key}");
+                            outcome.post_insert_result = Some("sent".into());
+                        }
+                        Err(e) => {
+                            log::warn!("post-insert: failed ({e})");
+                            outcome.post_insert_result = Some(format!("failed:{e}"));
+                        }
+                    }
+                }
+            }
+            outcome
         }
         Err(e) if e == WINDOW_CHANGED => {
             log::warn!("paste: target window changed; the transcript goes to the clipboard");
@@ -1755,7 +1861,11 @@ pub fn paste_transcript(app: &tauri::AppHandle, text: &str, expected_window: isi
                 10_000,
             );
             let _ = app.emit("paste-error", msg);
-            false
+            PasteOutcome {
+                inserted: false,
+                post_insert_action: None,
+                post_insert_result: None,
+            }
         }
         Err(e) => {
             log::error!("paste failed: {e}");
@@ -1768,7 +1878,11 @@ pub fn paste_transcript(app: &tauri::AppHandle, text: &str, expected_window: isi
                 15_000,
             );
             let _ = app.emit("paste-error", e);
-            false
+            PasteOutcome {
+                inserted: false,
+                post_insert_action: None,
+                post_insert_result: None,
+            }
         }
     }
 }

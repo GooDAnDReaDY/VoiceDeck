@@ -210,6 +210,11 @@ export interface AppMode {
   prompt_id?: string | null;
   cleanup_skip_enabled?: boolean | null;
   cleanup_skip_max_chars?: number | null;
+  post_insert?: {
+    enabled: boolean;
+    key: string;
+    delay_ms: number;
+  } | null;
 }
 
 export interface Snippet {

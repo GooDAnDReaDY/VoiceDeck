@@ -259,6 +259,9 @@ pub struct Settings {
     pub cloud_consent: Option<String>,
     /// Per-app overrides (#26).
     pub app_modes: Option<Vec<crate::app_modes::AppMode>>,
+    /// Resolved per-app post-insert profile for the current target (#349).
+    #[serde(skip)]
+    pub post_insert: Option<crate::app_modes::PostInsert>,
     /// User-supplied GGUF models (custom download URLs).
     #[serde(default)]
     pub custom_models: Option<Vec<crate::models::CustomModel>>,
@@ -668,6 +671,10 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
     }
     if let Some(modes) = next.app_modes.as_mut() {
         for mode in modes.iter_mut() {
+            if mode.post_insert.is_some() {
+                mode.post_insert = None;
+                refused += 1;
+            }
             if mode.cleanup_skip_enabled.is_some() {
                 mode.cleanup_skip_enabled = None;
                 refused += 1;

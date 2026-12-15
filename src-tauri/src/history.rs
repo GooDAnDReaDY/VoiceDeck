@@ -51,6 +51,11 @@ pub struct HistoryEntry {
     /// Live streaming stop reason: hotkey | end_word | limit | vad_silence (#348).
     #[serde(default)]
     pub stop_reason: Option<String>,
+    /// Per-app post-insert key and result (#349).
+    #[serde(default)]
+    pub post_insert_action: Option<String>,
+    #[serde(default)]
+    pub post_insert_result: Option<String>,
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -333,6 +338,8 @@ pub fn record_with_duration(
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
         stop_reason: None,
+        post_insert_action: None,
+        post_insert_result: None,
     };
     let path = match index_path(app) {
         Ok(path) => path,
@@ -423,6 +430,8 @@ pub fn record_from_wav_with(
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
         stop_reason: None,
+        post_insert_action: None,
+        post_insert_result: None,
     };
     let path = index_path(app)?;
     let mut entries = read_entries(&path);
@@ -618,6 +627,24 @@ pub fn set_stop_reason(app: &tauri::AppHandle, id: &str, reason: &str) -> Result
         return Err("history entry not found".into());
     };
     entry.stop_reason = Some(reason.to_string());
+    write_entries(&path, &entries)
+}
+
+/// Store the per-app post-insert action and its result (#349).
+pub fn set_post_insert(
+    app: &tauri::AppHandle,
+    id: &str,
+    action: &str,
+    result: &str,
+) -> Result<(), String> {
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.post_insert_action = Some(action.to_string());
+    entry.post_insert_result = Some(result.to_string());
     write_entries(&path, &entries)
 }
 
@@ -1335,6 +1362,8 @@ mod tests {
                 cleanup_skip_reason: None,
                 cleanup_skip_warning: None,
                 stop_reason: None,
+                post_insert_action: None,
+                post_insert_result: None,
             })
             .collect();
         let plan = plan_prune(&mut entries, Some(DEFAULT_HISTORY_LIMIT), None);
@@ -1367,6 +1396,8 @@ mod tests {
             cleanup_skip_reason: None,
             cleanup_skip_warning: None,
             stop_reason: None,
+            post_insert_action: None,
+            post_insert_result: None,
         }
     }
 
@@ -1538,6 +1569,8 @@ mod recovery_buffer_tests {
             cleanup_skip_reason: None,
             cleanup_skip_warning: None,
             stop_reason: None,
+            post_insert_action: None,
+            post_insert_result: None,
         }
     }
 

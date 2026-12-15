@@ -3,6 +3,51 @@
 
 use serde::{Deserialize, Serialize};
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PostInsert {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_post_insert_key")]
+    pub key: String,
+    #[serde(default = "default_post_insert_delay")]
+    pub delay_ms: u32,
+}
+
+fn default_post_insert_key() -> String {
+    "return".into()
+}
+
+fn default_post_insert_delay() -> u32 {
+    150
+}
+
+impl Default for PostInsert {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            key: default_post_insert_key(),
+            delay_ms: default_post_insert_delay(),
+        }
+    }
+}
+
+impl PostInsert {
+    /// Allowlisted keys only; `None` means the profile does not request an
+    /// automatic post-insert key press (#349).
+    pub fn normalized(&self) -> Option<(&'static str, u32)> {
+        if !self.enabled {
+            return None;
+        }
+        let key = match self.key.trim().to_ascii_lowercase().as_str() {
+            "return" | "enter" => "return",
+            "tab" => "tab",
+            "esc" | "escape" => "esc",
+            _ => return None,
+        };
+        Some((key, self.delay_ms.min(5_000)))
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct AppMode {
     #[serde(rename = "match", default)]
@@ -29,6 +74,9 @@ pub struct AppMode {
     pub cleanup_skip_enabled: Option<bool>,
     #[serde(default)]
     pub cleanup_skip_max_chars: Option<u32>,
+    /// Post-insert keystroke for this app (#349).
+    #[serde(default)]
+    pub post_insert: Option<PostInsert>,
 }
 
 #[cfg(windows)]
@@ -183,17 +231,19 @@ fn apply_mode(s: &mut crate::settings::Settings, m: &AppMode) {
     if let Some(limit) = m.cleanup_skip_max_chars {
         s.cleanup_skip_max_chars = Some(limit.clamp(10, 2000));
     }
+    if let Some(post) = &m.post_insert {
+        s.post_insert = Some(post.clone());
+    }
 }
 
-/// Apply the first matching per-app rule on top of the global settings.
-pub fn apply_overrides(_app: &tauri::AppHandle, s: &mut crate::settings::Settings) {
+/// Apply the first matching per-app rule for an explicit target app.
+pub fn apply_overrides_for(s: &mut crate::settings::Settings, exe: &str, title: &str) {
     let Some(modes) = s.app_modes.clone() else {
         return;
     };
     if modes.is_empty() {
         return;
     }
-    let (exe, title) = foreground_app();
     let exe = exe.to_lowercase();
     let title = title.to_lowercase();
     for m in &modes {
@@ -205,6 +255,12 @@ pub fn apply_overrides(_app: &tauri::AppHandle, s: &mut crate::settings::Setting
         log::info!("app mode: matched '{}' (exe={exe})", m.match_);
         return;
     }
+}
+
+/// Apply the first matching per-app rule on top of the global settings.
+pub fn apply_overrides(_app: &tauri::AppHandle, s: &mut crate::settings::Settings) {
+    let (exe, title) = foreground_app();
+    apply_overrides_for(s, &exe, &title);
 }
 
 #[cfg(test)]
@@ -223,6 +279,41 @@ mod tests {
         apply_mode(&mut s, &m);
         assert_eq!(s.postprocess_enabled, Some(true));
         assert_eq!(s.postprocess_style.as_deref(), Some("work-email"));
+    }
+
+    #[test]
+    fn post_insert_accepts_only_allowlisted_keys_and_clamps_delay() {
+        let mut post = PostInsert {
+            enabled: true,
+            key: "Return".into(),
+            delay_ms: 9_999,
+        };
+        assert_eq!(post.normalized(), Some(("return", 5_000)));
+        post.key = "tab".into();
+        assert_eq!(post.normalized(), Some(("tab", 5_000)));
+        post.key = "escape".into();
+        assert_eq!(post.normalized(), Some(("esc", 5_000)));
+        post.key = "delete".into();
+        assert_eq!(post.normalized(), None);
+        post.key = "return".into();
+        post.enabled = false;
+        assert_eq!(post.normalized(), None);
+
+        let mut s = crate::settings::Settings::default();
+        let mode = AppMode {
+            match_: "telegram".into(),
+            post_insert: Some(PostInsert {
+                enabled: true,
+                key: "tab".into(),
+                delay_ms: 200,
+            }),
+            ..Default::default()
+        };
+        apply_mode(&mut s, &mode);
+        assert_eq!(
+            s.post_insert.as_ref().and_then(|p| p.normalized()),
+            Some(("tab", 200))
+        );
     }
 
     #[test]
