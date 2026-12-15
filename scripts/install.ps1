@@ -1,6 +1,6 @@
 # VoiceDeck one-command installer for Windows.
 #
-#   irm https://goodandready.github.io/VoiceDeck/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/GooDAnDReaDY/VoiceDeck/main/scripts/install.ps1 | iex
 #
 # Downloads the latest NSIS installer from GitHub Releases, verifies its
 # SHA-256 against the release SHA256SUMS, and runs the per-user silent
