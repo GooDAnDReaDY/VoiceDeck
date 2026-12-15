@@ -5,7 +5,7 @@
 # winget-manifests.zip. Submit the three YAML files to microsoft/winget-pkgs
 # under manifests/g/GoodAndReady/VoiceDeck/<version>/.
 PackageIdentifier: GoodAndReady.VoiceDeck
-PackageVersion: 0.2.3
+PackageVersion: 0.2.6
 DefaultLocale: en-US
 ManifestType: version
 ManifestVersion: 1.10.0

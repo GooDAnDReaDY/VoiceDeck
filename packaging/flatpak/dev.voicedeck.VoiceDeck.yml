@@ -1,0 +1,43 @@
+# Flatpak packaging for the official release AppImage (local/manual builds).
+# Flathub requires applications to be built entirely from source with
+# vendored dependencies; adapt this manifest before a Flathub submission.
+app-id: dev.voicedeck.VoiceDeck
+runtime: org.gnome.Platform
+runtime-version: '48'
+sdk: org.gnome.Sdk
+command: voicedeck
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --share=network
+  - --socket=pulseaudio
+  - --talk-name=org.freedesktop.Notifications
+  - --filesystem=xdg-config/autostart:create
+
+modules:
+  - name: voicedeck
+    buildsystem: simple
+    build-commands:
+      - chmod +x VoiceDeck_0.2.6_amd64.AppImage
+      - ./VoiceDeck_0.2.6_amd64.AppImage --appimage-extract
+      - mkdir -p /app/opt/voicedeck
+      - cp -a squashfs-root/. /app/opt/voicedeck/
+      - install -Dm755 voicedeck.sh /app/bin/voicedeck
+      - install -Dm644 dev.voicedeck.VoiceDeck.desktop /app/share/applications/dev.voicedeck.VoiceDeck.desktop
+      - install -Dm644 dev.voicedeck.VoiceDeck.metainfo.xml /app/share/metainfo/dev.voicedeck.VoiceDeck.metainfo.xml
+      - install -Dm644 dev.voicedeck.VoiceDeck.png /app/share/icons/hicolor/512x512/apps/dev.voicedeck.VoiceDeck.png
+    sources:
+      - type: file
+        url: https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v0.2.6/VoiceDeck_0.2.6_amd64.AppImage
+        sha256: c25ef9774734e6b50a089b0f089a52ddcc7dce780fbcd318c6b78d0765e71be9
+      - type: file
+        path: dev.voicedeck.VoiceDeck.desktop
+      - type: file
+        path: dev.voicedeck.VoiceDeck.metainfo.xml
+      - type: file
+        path: voicedeck.sh
+      - type: file
+        path: dev.voicedeck.VoiceDeck.png

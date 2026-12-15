@@ -1,0 +1,50 @@
+# Maintainer: GooDAnDReaDY
+pkgname=voicedeck-bin
+pkgver=0.2.6
+pkgrel=1
+pkgdesc="Local-first voice-to-text for Windows and Linux"
+arch=('x86_64')
+url="https://voicedeck.dev"
+license=('GPL-3.0-or-later')
+provides=('voicedeck')
+conflicts=('voicedeck')
+depends=('gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator' 'alsa-lib')
+optdepends=(
+  'xdotool: X11 text insertion'
+  'xclip: X11 clipboard handling'
+  'wtype: Wayland text insertion'
+  'wl-clipboard: Wayland clipboard handling'
+  'pulseaudio-utils: system audio capture'
+)
+source=(
+  "${pkgname}-${pkgver}.AppImage::https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v${pkgver}/VoiceDeck_${pkgver}_amd64.AppImage"
+  "voicedeck.png::https://raw.githubusercontent.com/GooDAnDReaDY/VoiceDeck/v${pkgver}/src-tauri/icons/icon.png"
+)
+sha256sums=(
+  'c25ef9774734e6b50a089b0f089a52ddcc7dce780fbcd318c6b78d0765e71be9'
+  'e05d35b15f8a9ea9eebfe4b002ded3f99d3b0528495b091f2c4fac3157d33712'
+)
+options=(!strip !debug)
+
+package() {
+  install -Dm755 "${srcdir}/${pkgname}-${pkgver}.AppImage" \
+    "${pkgdir}/opt/voicedeck/voicedeck.AppImage"
+  install -d "${pkgdir}/usr/bin"
+  ln -s /opt/voicedeck/voicedeck.AppImage "${pkgdir}/usr/bin/voicedeck"
+
+  install -d "${pkgdir}/usr/share/applications"
+  cat > "${pkgdir}/usr/share/applications/voicedeck.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=VoiceDeck
+Comment=Local-first voice-to-text for Windows and Linux
+Exec=/opt/voicedeck/voicedeck.AppImage %U
+Icon=voicedeck
+Terminal=false
+Categories=Utility;AudioVideo;
+StartupWMClass=voicedeck
+EOF
+
+  install -Dm644 "${srcdir}/voicedeck.png" \
+    "${pkgdir}/usr/share/icons/hicolor/512x512/apps/voicedeck.png"
+}

@@ -1,0 +1,66 @@
+name: voicedeck
+title: VoiceDeck
+summary: Local-first voice-to-text for Windows and Linux
+description: |
+  VoiceDeck turns speech into text at the cursor in any application. It
+  transcribes locally with speech models, supports microphone and system
+  audio capture, optional translation, local AI text editing and a
+  searchable history. No account or subscription is required.
+
+  The snap packages the official release AppImage. For X11 paste install
+  xdotool with xclip or xsel; for Wayland install wtype and wl-clipboard.
+license: GPL-3.0-or-later
+version: '0.2.6'
+grade: stable
+confinement: classic
+base: core22
+architectures:
+  - amd64
+contact: https://github.com/GooDAnDReaDY/VoiceDeck/issues
+website: https://voicedeck.dev
+source-code: https://github.com/GooDAnDReaDY/VoiceDeck
+
+parts:
+  voicedeck:
+    plugin: nil
+    source: https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v0.2.6/VoiceDeck_0.2.6_amd64.AppImage
+    source-type: file
+    build-packages:
+      - ca-certificates
+    stage-packages:
+      - libgtk-3-0
+      - libwebkit2gtk-4.1-0
+      - libayatana-appindicator3-1
+      - libasound2
+    override-build: |
+      chmod +x "$SNAPCRAFT_PART_BUILD/VoiceDeck_0.2.6_amd64.AppImage"
+      cd "$SNAPCRAFT_PART_BUILD"
+      ./VoiceDeck_0.2.6_amd64.AppImage --appimage-extract
+      mkdir -p "$SNAPCRAFT_PART_INSTALL/opt/voicedeck"
+      cp -a squashfs-root/. "$SNAPCRAFT_PART_INSTALL/opt/voicedeck/"
+      cat > "$SNAPCRAFT_PART_INSTALL/voicedeck" <<'EOF'
+      #!/bin/sh
+      exec "$SNAP/opt/voicedeck/AppRun" "$@"
+      EOF
+      chmod 0755 "$SNAPCRAFT_PART_INSTALL/voicedeck"
+
+apps:
+  voicedeck:
+    command: voicedeck
+    extensions:
+      - gnome
+    plugs:
+      - home
+      - network
+      - network-bind
+      - audio-playback
+      - audio-record
+      - alsa
+      - pulseaudio
+      - removable-media
+      - unity7
+      - x11
+      - desktop
+      - desktop-legacy
+      - wayland
+      - opengl
