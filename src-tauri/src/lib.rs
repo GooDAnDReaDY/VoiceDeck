@@ -17,6 +17,7 @@ mod audio_cue;
 mod audio_manager;
 mod audio_mute;
 mod autostart;
+mod budgets;
 mod calc;
 mod chunking;
 mod cleanup_policy;

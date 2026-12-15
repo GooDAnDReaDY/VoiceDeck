@@ -648,6 +648,7 @@ pub struct LocalLlmManager {
     active_model: Mutex<Option<String>>,
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     progress: Mutex<HashMap<String, u64>>,
+    warmup: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 #[derive(Serialize, Clone)]
@@ -1300,18 +1301,46 @@ pub fn autostart(app: tauri::AppHandle) {
 /// path is not Studio-gated (same policy as autostart).
 pub(crate) fn warm_start(app: &tauri::AppHandle) {
     let s = crate::settings::load(app);
+    if !s.cleanup_warmup_enabled() {
+        return;
+    }
     let Some(id) = s.local_llm_model.clone() else {
         return;
     };
     if live_server().is_some() {
         return;
     }
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut slot) = app.state::<LocalLlmManager>().warmup.lock() {
+        if slot.as_ref().is_some_and(|old| old.load(Ordering::Relaxed)) {
+            return;
+        }
+        *slot = Some(Arc::clone(&cancel));
+    }
     let app2 = app.clone();
     std::thread::spawn(move || {
-        if let Err(e) = start_blocking(&app2, &id) {
+        let result = start_blocking_cancellable(&app2, &id, Some(Arc::clone(&cancel)));
+        if let Err(e) = result {
             log::debug!("cleanup warmup skipped: {e}");
         }
+        if let Ok(mut slot) = app2.state::<LocalLlmManager>().warmup.lock() {
+            if slot
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &cancel))
+            {
+                *slot = None;
+            }
+        }
     });
+}
+
+/// Cancel an in-flight recording warmup when the user aborts the session.
+pub(crate) fn cancel_warm_start(app: &tauri::AppHandle) {
+    if let Ok(slot) = app.state::<LocalLlmManager>().warmup.lock() {
+        if let Some(cancel) = slot.as_ref() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 pub fn status(app: &tauri::AppHandle) -> LocalLlmStatus {
@@ -1684,6 +1713,14 @@ impl Drop for KeyFileGuard {
 }
 
 fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
+    start_blocking_cancellable(app, id, None)
+}
+
+fn start_blocking_cancellable(
+    app: &tauri::AppHandle,
+    id: &str,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<String, String> {
     let def = model(id).ok_or_else(|| "unknown local LLM model".to_string())?;
     let root = root()?;
     let server = server_path(&root).ok_or_else(|| {
@@ -1833,6 +1870,13 @@ fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
 
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
+        if cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            stop_attempt(app, attempt);
+            return Err("local LLM warmup cancelled".into());
+        }
         let mgr = app.state::<LocalLlmManager>();
         if mgr.attempt.load(Ordering::SeqCst) != attempt {
             return Err("local LLM start superseded".into());
@@ -1872,6 +1916,13 @@ fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
             break;
         }
         std::thread::sleep(Duration::from_millis(250));
+    }
+    if cancel
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    {
+        stop_attempt(app, attempt);
+        return Err("local LLM warmup cancelled".into());
     }
     let mgr = app.state::<LocalLlmManager>();
     {
