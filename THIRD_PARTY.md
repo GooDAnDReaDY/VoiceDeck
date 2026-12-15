@@ -1,6 +1,6 @@
 # Third-party notices
 
-VoiceDeck itself is MIT-licensed; see [LICENSE](LICENSE).
+VoiceDeck itself is licensed under GPL-3.0-or-later; see [LICENSE](LICENSE).
 
 This file is a human-readable inventory of the main third-party components.
 A generated SBOM is attached to GitHub releases. Exact dependency versions are

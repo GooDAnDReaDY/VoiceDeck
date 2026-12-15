@@ -7,7 +7,7 @@
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest"><img src="https://img.shields.io/github/v/release/GooDAnDReaDY/VoiceDeck?style=for-the-badge&labelColor=1e1b4b&color=6366f1" alt="Latest release" /></a>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases"><img src="https://img.shields.io/github/downloads/GooDAnDReaDY/VoiceDeck/total?style=for-the-badge&labelColor=1e3a8a&color=3b82f6" alt="Downloads" /></a>
 <a href="https://github.com/GooDAnDReaDY/VoiceDeck/stargazers"><img src="https://img.shields.io/github/stars/GooDAnDReaDY/VoiceDeck?style=for-the-badge&labelColor=451a03&color=f59e0b" alt="Stars" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10b981?style=for-the-badge&labelColor=064e3b" alt="MIT license" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-blue?style=for-the-badge&labelColor=1e3a8a" alt="GPL-3.0-or-later license" /></a>
     <img src="https://img.shields.io/badge/Windows%20%7C%20Linux-x64-8b5cf6?style=for-the-badge&labelColor=2e1065" alt="Windows и Linux, x64" />
   </p>
   <p>
@@ -163,4 +163,4 @@ VoiceDeck не поставляет веса моделей в составе п
 
 ## Лицензия
 
-MIT — см. [LICENSE](LICENSE). Сторонние компоненты перечислены в [THIRD_PARTY.md](THIRD_PARTY.md).
+GPL-3.0-or-later — см. [LICENSE](LICENSE). Сторонние компоненты перечислены в [THIRD_PARTY.md](THIRD_PARTY.md).
