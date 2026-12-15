@@ -173,7 +173,7 @@ pub fn apply(text: &str, custom_words: &[String], threshold: f32) -> DictionaryA
         }
         // Fuzzy correction applies only to a complete Latin word (>= 6 chars),
         // preserving leading/trailing punctuation and never touching Cyrillic.
-        let at_token_start = i == 0 || chars[i - 1].is_whitespace();
+        let at_token_start = i == 0 || !is_word_char(chars[i - 1]);
         if at_token_start {
             let mut token_end = i;
             while token_end < chars.len() && !chars[token_end].is_whitespace() {
@@ -299,6 +299,12 @@ mod tests {
         let twice = apply(&once.text, &w, 0.18);
         assert_eq!(twice.text, "Voicedeck");
         assert!(twice.edits.is_empty());
+    }
+
+    #[test]
+    fn fuzzy_word_after_punctuation_without_space_is_corrected() {
+        let w = words(&["Voicedeck"]);
+        assert_eq!(apply("привет—voicedek", &w, 0.18).text, "привет—Voicedeck");
     }
 
     #[test]

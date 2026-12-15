@@ -1812,23 +1812,30 @@ pub fn paste_transcript_ex(
                 post_insert_result: None,
             };
             if let Some((key, delay_ms)) = post_insert {
-                let blocked = if crate::app_modes::is_private_app(&settings, &target_exe) {
-                    Some("excluded-app")
-                } else if secure_input_active() {
-                    Some("secure-input")
-                } else if expected_window != 0 && foreground_window() != expected_window {
-                    Some("window-changed")
-                } else {
-                    None
+                let blocked_reason = |settings: &crate::settings::Settings| {
+                    if crate::app_modes::is_private_app(settings, &target_exe) {
+                        Some("excluded-app")
+                    } else if secure_input_active() {
+                        Some("secure-input")
+                    } else if expected_window != 0 && foreground_window() != expected_window {
+                        Some("window-changed")
+                    } else {
+                        None
+                    }
                 };
+                let mut blocked = blocked_reason(&settings);
+                if blocked.is_none() && delay_ms > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms as u64));
+                    // Focus can move to another window (or a secure prompt)
+                    // while the configured delay elapses; re-check before
+                    // sending the keystroke.
+                    blocked = blocked_reason(&settings);
+                }
                 outcome.post_insert_action = Some(key.to_string());
                 if let Some(reason) = blocked {
                     log::warn!("post-insert: blocked ({reason})");
                     outcome.post_insert_result = Some(format!("blocked:{reason}"));
                 } else {
-                    if delay_ms > 0 {
-                        std::thread::sleep(std::time::Duration::from_millis(delay_ms as u64));
-                    }
                     match send_post_insert_key(key) {
                         Ok(()) => {
                             log::info!("post-insert: sent {key}");

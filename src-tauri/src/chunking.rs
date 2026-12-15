@@ -228,7 +228,7 @@ mod tests {
         let mut acc = String::from("one two three four five");
         append_part(&mut acc, "three four five six seven", true);
         assert_eq!(acc, "one two three four five six seven");
-        let words: Vec<String> = acc.split_whitespace().map(|w| normalized(w)).collect();
+        let words: Vec<String> = acc.split_whitespace().map(normalized).collect();
         let mut trigrams = std::collections::HashSet::new();
         for window in words.windows(3) {
             assert!(

@@ -1183,7 +1183,8 @@ fn set_entry_mode(path: &Path, mode: Option<u32>) -> Result<(), String> {
         let mut permissions = std::fs::metadata(path)
             .map_err(|e| format!("stat {}: {e}", path.display()))?
             .permissions();
-        permissions.set_mode(mode & 0o7777);
+        // Never preserve setuid/setgid/sticky bits from extracted archives.
+        permissions.set_mode(mode & 0o777);
         std::fs::set_permissions(path, permissions)
             .map_err(|e| format!("chmod {}: {e}", path.display()))?;
     }
@@ -1898,13 +1899,15 @@ fn start_blocking_cancellable(
         bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
     };
     let key_file = if server_supports_api_key_file(&server) {
-        let path = std::env::temp_dir().join(format!("voicedeck-llm-key-{attempt}"));
-        let _ = std::fs::write(&path, &api_key);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
+        let path = std::env::temp_dir().join(format!(
+            "voicedeck-llm-key-{}-{attempt}.txt",
+            std::process::id()
+        ));
+        // Atomic secure write: unique temp file with 0600 on Unix, then
+        // rename into place, so the bearer key is never briefly world-readable
+        // and a pre-planted symlink cannot redirect the write.
+        crate::atomic_file::write_atomic(&path, api_key.as_bytes())
+            .map_err(|e| format!("write local LLM key file: {e}"))?;
         Some(path)
     } else {
         None

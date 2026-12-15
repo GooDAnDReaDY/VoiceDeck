@@ -630,6 +630,12 @@ pub(crate) fn ensure_model(
         if let Err(e) = warmup_model(mgr) {
             let reason = asr_error_reason(&e);
             log::error!("asr: reason={reason} warmup failed: {e}");
+            // The model failed its startup probe; clear the loaded marker so
+            // the next attempt re-loads and re-runs warm-up instead of
+            // silently reusing a broken decoder.
+            if let Err(reset) = restart_worker(mgr) {
+                log::warn!("asr: worker reset after warmup failure failed: {reset}");
+            }
             crate::notices::publish(
                 app,
                 "asr.warmup_failed",
@@ -2571,20 +2577,23 @@ pub(crate) fn postprocess_with_edits(
     text: &str,
     opts: &CleanupOptions<'_>,
 ) -> (String, Vec<crate::dictionary::DictionaryEdit>) {
-    let applied = crate::dictionary::apply(text, opts.custom_words, opts.word_correction_threshold);
-    let corrected = applied.text;
-    let snipped = crate::snippets::apply_with(&corrected, opts.snippets, opts.snippet_vars);
+    let snipped = crate::snippets::apply_with(text, opts.snippets, opts.snippet_vars);
     let commanded = if opts.voice_commands {
         apply_voice_commands_with(&snipped, opts.punct_rules)
     } else {
         snipped
     };
     let deduped = strip_repetitions(&commanded);
-    let mut out = if opts.remove_fillers {
+    let cleaned = if opts.remove_fillers {
         strip_fillers(&deduped, opts.custom_filler_words)
     } else {
         deduped.trim().to_string()
     };
+    // Apply the dictionary after fillers/commands/snippets: the recorded edit
+    // offsets must point into the final history text, not an intermediate one.
+    let applied =
+        crate::dictionary::apply(&cleaned, opts.custom_words, opts.word_correction_threshold);
+    let mut out = applied.text;
     if opts.trailing_space && !out.is_empty() && !out.ends_with(char::is_whitespace) {
         out.push(' ');
     }
@@ -3583,6 +3592,32 @@ mod cleanup_tests {
     fn custom_filler_phrase_ignores_case_and_punctuation() {
         let out = cleanup("Ну, You know, это тест", &[], &["you know"], 0.18);
         assert_eq!(out, "Ну, это тест");
+    }
+
+    #[test]
+    fn dictionary_edits_point_into_final_text_after_cleanup() {
+        let words = vec!["Voicedeck".to_string()];
+        let fillers = vec!["э".to_string()];
+        let (out, edits) = postprocess_with_edits(
+            "э voicedek привет",
+            &CleanupOptions {
+                custom_words: &words,
+                custom_filler_words: &fillers,
+                word_correction_threshold: 0.18,
+                remove_fillers: true,
+                trailing_space: true,
+                voice_commands: false,
+                snippets: &[],
+                snippet_vars: &crate::snippets::Variables::default(),
+                punct_rules: &[],
+            },
+        );
+        assert_eq!(out, "Voicedeck привет ");
+        assert_eq!(edits.len(), 1);
+        let chars: Vec<char> = out.chars().collect();
+        let span: String = chars[edits[0].start..edits[0].end].iter().collect();
+        assert_eq!(span, "Voicedeck");
+        assert_eq!(edits[0].before, "voicedek");
     }
 
     #[test]
