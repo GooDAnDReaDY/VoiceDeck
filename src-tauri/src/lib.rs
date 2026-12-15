@@ -37,6 +37,8 @@ mod hooks;
 mod hotkey_manager;
 #[cfg(windows)]
 mod keyboard_hook;
+#[cfg(target_os = "linux")]
+mod linux_audio;
 mod llm;
 mod local_llm;
 mod loopback_api;
@@ -1262,6 +1264,8 @@ pub fn run() {
         ])
         .setup(move |app| {
             secrets::migrate_legacy_key(app.handle());
+            #[cfg(target_os = "linux")]
+            linux_audio::silence_errors();
             audio_manager::init_silero_vad(app.handle());
             local_llm::autostart(app.handle().clone());
             #[cfg(target_os = "linux")]
