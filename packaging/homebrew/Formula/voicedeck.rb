@@ -2,7 +2,7 @@ class Voicedeck < Formula
   desc "Local-first voice-to-text for Windows and Linux"
   homepage "https://github.com/goodandready/voicedeck"
   version "0.1.113"
-  license "MIT"
+  license "GPL-3.0-or-later"
 
   on_macos do
     odie "VoiceDeck macOS builds are not released yet (see issue #84)."

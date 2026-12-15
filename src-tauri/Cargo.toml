@@ -3,7 +3,7 @@ name = "voicedeck"
 version = "0.2.6"
 description = "VoiceDeck - local voice-to-text for desktop"
 edition = "2021"
-license = "MIT"
+license = "GPL-3.0-or-later"
 authors = ["goodandready"]
 repository = "https://github.com/GooDAnDReaDY/VoiceDeck"
 

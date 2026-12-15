@@ -51,7 +51,7 @@ optional and must be tested on hardware that supports them.
 - UI strings belong in `src/i18n/locales/*.json`; keep the English and Russian
   catalogs in sync.
 - By contributing you agree that your contribution is licensed under the
-  project's MIT license.
+  project's GPL-3.0-or-later license.
 
 ## Translations
 
