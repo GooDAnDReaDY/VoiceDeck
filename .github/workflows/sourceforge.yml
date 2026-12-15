@@ -1,0 +1,62 @@
+name: SourceForge
+
+# Mirrors the published release files to a SourceForge project via its File
+# Release System (rsync over SSH). Disabled until the repository has
+# vars.SOURCEFORGE_USER, vars.SOURCEFORGE_PROJECT (defaults to voicedeck) and
+# secrets.SOURCEFORGE_SSH_KEY; without them the job is a no-op.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.2.6"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: SourceForge
+      url: https://sourceforge.net/projects/${{ vars.SOURCEFORGE_PROJECT || 'voicedeck' }}/files/
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCEFORGE_SSH_KEY: ${{ secrets.SOURCEFORGE_SSH_KEY }}
+      SOURCEFORGE_USER: ${{ vars.SOURCEFORGE_USER }}
+      SOURCEFORGE_PROJECT: ${{ vars.SOURCEFORGE_PROJECT || 'voicedeck' }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Validate tag
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || {
+            echo "invalid release tag: $TAG" >&2
+            exit 1
+          }
+      - name: Check SourceForge configuration
+        id: config
+        run: |
+          if [ -n "${SOURCEFORGE_SSH_KEY:-}" ] && [ -n "${SOURCEFORGE_USER:-}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SourceForge publish skipped: set vars.SOURCEFORGE_USER, vars.SOURCEFORGE_PROJECT and secrets.SOURCEFORGE_SSH_KEY" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Configure SSH key
+        if: steps.config.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SOURCEFORGE_SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          ssh-keyscan frs.sourceforge.net >> "$HOME/.ssh/known_hosts"
+      - name: Publish release files to SourceForge
+        if: steps.config.outputs.enabled == 'true'
+        run: bash scripts/publish-sourceforge.sh "$TAG"
