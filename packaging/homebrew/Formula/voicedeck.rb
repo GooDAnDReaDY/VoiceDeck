@@ -1,16 +1,21 @@
 class Voicedeck < Formula
   desc "Local-first voice-to-text for Windows and Linux"
-  homepage "https://github.com/goodandready/voicedeck"
-  version "0.1.113"
+  homepage "https://voicedeck.dev"
+  version "0.2.6"
   license "GPL-3.0-or-later"
 
+  livecheck do
+    url :stable
+    strategy :github_latest
+  end
+
   on_macos do
-    odie "VoiceDeck macOS builds are not released yet (see issue #84)."
+    odie "VoiceDeck macOS builds are not released yet."
   end
 
   on_linux do
-    url "https://github.com/goodandready/voicedeck/releases/download/v#{version}/VoiceDeck_#{version}_amd64.AppImage"
-    sha256 "28ed9cf2800b443d1df44977617446642bafd92df6e02a78bc9452c533c10f4d"
+    url "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v#{version}/VoiceDeck_#{version}_amd64.AppImage"
+    sha256 "c25ef9774734e6b50a089b0f089a52ddcc7dce780fbcd318c6b78d0765e71be9"
 
     def install
       bin.install "VoiceDeck_#{version}_amd64.AppImage" => "voicedeck"

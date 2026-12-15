@@ -1,0 +1,26 @@
+pkgbase = voicedeck-bin
+	pkgdesc = Local-first voice-to-text for Windows and Linux
+	pkgver = 0.2.6
+	pkgrel = 1
+	url = https://voicedeck.dev
+	arch = x86_64
+	license = GPL-3.0-or-later
+	provides = voicedeck
+	conflicts = voicedeck
+	depends = gtk3
+	depends = webkit2gtk-4.1
+	depends = libayatana-appindicator
+	depends = alsa-lib
+	optdepends = xdotool: X11 text insertion
+	optdepends = xclip: X11 clipboard handling
+	optdepends = wtype: Wayland text insertion
+	optdepends = wl-clipboard: Wayland clipboard handling
+	optdepends = pulseaudio-utils: system audio capture
+	options = !strip
+	options = !debug
+	source = voicedeck-bin-0.2.6.AppImage::https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v0.2.6/VoiceDeck_0.2.6_amd64.AppImage
+	source = voicedeck.png::https://raw.githubusercontent.com/GooDAnDReaDY/VoiceDeck/v0.2.6/src-tauri/icons/icon.png
+	sha256sums = c25ef9774734e6b50a089b0f089a52ddcc7dce780fbcd318c6b78d0765e71be9
+	sha256sums = e05d35b15f8a9ea9eebfe4b002ded3f99d3b0528495b091f2c4fac3157d33712
+
+pkgname = voicedeck-bin

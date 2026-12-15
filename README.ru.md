@@ -99,6 +99,13 @@ echo "deb [signed-by=/usr/share/keyrings/voicedeck-archive-keyring.gpg] https://
 sudo apt update && sudo apt install voice-deck
 ```
 
+Homebrew на Linux x86_64:
+
+```bash
+brew tap GooDAnDReaDY/voicedeck
+brew install voicedeck
+```
+
 Или установите скачанный пакет:
 
 ```bash
