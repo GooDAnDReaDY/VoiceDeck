@@ -43,19 +43,7 @@ pub(crate) fn is_remote_endpoint(s: &Settings) -> bool {
 }
 
 pub(crate) fn endpoint_allows_key(raw: &str) -> bool {
-    let Ok(url) = url::Url::parse(raw.trim()) else {
-        return false;
-    };
-    match url.scheme() {
-        "https" => true,
-        "http" => match url.host() {
-            Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-            None => false,
-        },
-        _ => false,
-    }
+    crate::egress::classify_endpoint(raw, crate::egress::Mode::AiProvider).allow
 }
 
 #[derive(Serialize, Clone)]

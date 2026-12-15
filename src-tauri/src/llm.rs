@@ -228,10 +228,9 @@ fn request(
     timeout: Duration,
     temperature: f64,
 ) -> Result<String, LlmError> {
-    if !crate::postprocess::endpoint_allows_key(&target.url) {
-        return Err(LlmError::Transient(
-            "LLM endpoint must use HTTPS (or loopback HTTP)".into(),
-        ));
+    if let Err(reason) = crate::egress::check_endpoint(&target.url, crate::egress::Mode::AiProvider)
+    {
+        return Err(LlmError::Rejected(reason));
     }
     let is_anthropic = target.format == "anthropic";
     let max_tokens = max_output_tokens(user);

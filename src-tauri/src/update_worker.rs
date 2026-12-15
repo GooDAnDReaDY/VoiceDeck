@@ -87,6 +87,7 @@ fn build_updater(
     let urls = endpoints
         .iter()
         .map(|endpoint| {
+            crate::egress::check_endpoint(endpoint, crate::egress::Mode::Update)?;
             tauri::Url::parse(endpoint).map_err(|e| format!("update endpoint {endpoint}: {e}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
