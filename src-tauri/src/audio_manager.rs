@@ -300,6 +300,21 @@ fn enumerate_mics() -> Result<Vec<DeviceInfo>, String> {
 
 /// Ordered capture candidates: explicit device first, then the user's
 /// fallback list, then the system default. Empty/duplicate names are removed.
+/// Explicit `mic_device` is a strict binding: only that device is tried.
+/// The priority list and the system default are used only when no explicit
+/// device is selected. This prevents a disconnected selected microphone from
+/// silently switching to another device mid-dictation (#357).
+fn capture_candidates(explicit: Option<&str>, priority: &[String]) -> (Vec<Option<String>>, bool) {
+    if let Some(name) = explicit.map(str::trim).filter(|name| !name.is_empty()) {
+        return (vec![Some(name.to_string())], true);
+    }
+    (mic_candidates(None, priority), false)
+}
+
+fn strict_capture_candidates(candidates: &[Option<String>]) -> bool {
+    candidates.len() == 1 && candidates[0].is_some()
+}
+
 fn mic_candidates(primary: Option<&str>, priority: &[String]) -> Vec<Option<String>> {
     fn push(out: &mut Vec<Option<String>>, name: Option<&str>) {
         match name.map(str::trim).filter(|n| !n.is_empty()) {
@@ -416,12 +431,20 @@ pub(crate) fn start_capture(
     let (candidates, desired) = if system {
         (Vec::new(), String::new())
     } else {
-        let candidates = mic_candidates(
+        let (candidates, strict) = capture_candidates(
             config.device.as_deref(),
             prefs.mic_priority.as_deref().unwrap_or(&[]),
         );
-        let desired =
-            first_available_input(&host, &candidates).map_err(|e| format!("microphone: {e}"))?;
+        let desired = first_available_input(&host, &candidates).map_err(|e| {
+            if strict {
+                format!(
+                    "selected microphone unavailable: {}",
+                    config.device.as_deref().unwrap_or("")
+                )
+            } else {
+                format!("microphone: {e}")
+            }
+        })?;
         (candidates, desired)
     };
 
@@ -890,23 +913,27 @@ fn build_first_available(
     // remaining capture hints before reporting that no microphone works.
     #[cfg(target_os = "linux")]
     {
-        for name in linux_audio::input_names() {
-            let candidate = Some(name);
-            if candidates.iter().any(|c| c == &candidate) {
-                continue;
-            }
-            match build_input_stream(app, &candidate, session, pipeline, stamp, lost) {
-                Ok(ok) => {
-                    log::info!(
-                        "audio input fallback: {} (default failed)",
-                        candidate.as_deref().unwrap_or("")
-                    );
-                    return Ok(ok);
+        // A strict explicit-device binding must never fall back to another
+        // microphone: no foreign audio may enter the session (#357).
+        if !strict_capture_candidates(candidates) {
+            for name in linux_audio::input_names() {
+                let candidate = Some(name);
+                if candidates.iter().any(|c| c == &candidate) {
+                    continue;
                 }
-                Err(e) => errors.push(format!(
-                    "{}: {e}",
-                    candidate.as_deref().unwrap_or("system default")
-                )),
+                match build_input_stream(app, &candidate, session, pipeline, stamp, lost) {
+                    Ok(ok) => {
+                        log::info!(
+                            "audio input fallback: {} (default failed)",
+                            candidate.as_deref().unwrap_or("")
+                        );
+                        return Ok(ok);
+                    }
+                    Err(e) => errors.push(format!(
+                        "{}: {e}",
+                        candidate.as_deref().unwrap_or("system default")
+                    )),
+                }
             }
         }
     }
@@ -921,6 +948,17 @@ fn build_first_available(
 /// "system default"; it must never match a missing skip token.
 fn skipped_for_recovery(candidate: &Option<String>, skip: Option<&str>, first_pass: bool) -> bool {
     first_pass && skip.is_some() && candidate.as_deref() == skip
+}
+
+/// Actual microphone name selected for the last/current session.
+pub(crate) fn last_input_device(app: &AppHandle) -> Option<String> {
+    let am = app.try_state::<AudioManager>()?;
+    let inner = am.inner.lock().ok()?;
+    if inner.source != Some(Source::Mic) {
+        return None;
+    }
+    let name = inner.device_name.lock().ok()?.clone();
+    (!name.is_empty()).then_some(name)
 }
 
 /// Owns the cpal stream (which is !Send on Windows) on this dedicated
@@ -1485,7 +1523,9 @@ pub async fn capture_cancel(app: AppHandle) -> Result<usize, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{mic_candidates, validate_capture_config};
+    use super::{
+        capture_candidates, mic_candidates, strict_capture_candidates, validate_capture_config,
+    };
     use vd_core::audio::CaptureConfig;
 
     fn names(v: &[&str]) -> Vec<String> {
@@ -1576,5 +1616,24 @@ mod tests {
             Some("USB"),
             false
         ));
+    }
+
+    #[test]
+    fn explicit_microphone_is_strict_and_ignores_fallback_list() {
+        let (got, strict) = capture_candidates(Some("USB Mic"), &names(&["Headset", "Desk"]));
+        assert_eq!(got, vec![Some("USB Mic".to_string())]);
+        assert!(strict);
+        assert!(strict_capture_candidates(&got));
+    }
+
+    #[test]
+    fn default_microphone_keeps_priority_and_default_fallback() {
+        let (got, strict) = capture_candidates(Some("   "), &names(&["Desk", "Desk", "Headset"]));
+        assert!(!strict);
+        assert!(!strict_capture_candidates(&got));
+        assert_eq!(
+            got,
+            vec![Some("Desk".to_string()), Some("Headset".to_string()), None]
+        );
     }
 }

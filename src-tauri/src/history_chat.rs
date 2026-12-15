@@ -271,6 +271,7 @@ mod tests {
             previous_model: None,
             dictionary_applied: false,
             applied_dictionary_rules: Vec::new(),
+            device_id: None,
         }
     }
 

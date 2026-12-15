@@ -209,6 +209,7 @@ export interface HistoryEntry {
     before: string;
     after: string;
   }[];
+  device_id?: string | null;
 }
 
 export interface AppMode {

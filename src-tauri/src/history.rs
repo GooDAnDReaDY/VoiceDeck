@@ -72,6 +72,9 @@ pub struct HistoryEntry {
     pub dictionary_applied: bool,
     #[serde(default)]
     pub applied_dictionary_rules: Vec<crate::dictionary::DictionaryEdit>,
+    /// Actual capture device name/id used for the session (#357).
+    #[serde(default)]
+    pub device_id: Option<String>,
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -362,6 +365,7 @@ pub fn record_with_duration(
         previous_model: None,
         dictionary_applied: false,
         applied_dictionary_rules: Vec::new(),
+        device_id: None,
     };
     let path = match index_path(app) {
         Ok(path) => path,
@@ -460,6 +464,7 @@ pub fn record_from_wav_with(
         previous_model: None,
         dictionary_applied: false,
         applied_dictionary_rules: Vec::new(),
+        device_id: None,
     };
     let path = index_path(app)?;
     let mut entries = read_entries(&path);
@@ -673,6 +678,18 @@ pub fn set_language_decision(
     };
     entry.language = language.map(str::to_string);
     entry.language_source = source.map(str::to_string);
+    write_entries(&path, &entries)
+}
+
+/// Store the actual capture device id on a history entry (#357).
+pub fn set_device_id(app: &tauri::AppHandle, id: &str, device: &str) -> Result<(), String> {
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.device_id = Some(device.to_string());
     write_entries(&path, &entries)
 }
 
@@ -1545,6 +1562,7 @@ mod tests {
                 previous_model: None,
                 dictionary_applied: false,
                 applied_dictionary_rules: Vec::new(),
+                device_id: None,
             })
             .collect();
         let plan = plan_prune(&mut entries, Some(DEFAULT_HISTORY_LIMIT), None);
@@ -1585,6 +1603,7 @@ mod tests {
             previous_model: None,
             dictionary_applied: false,
             applied_dictionary_rules: Vec::new(),
+            device_id: None,
         }
     }
 
@@ -1771,6 +1790,7 @@ mod recovery_buffer_tests {
             previous_model: None,
             dictionary_applied: false,
             applied_dictionary_rules: Vec::new(),
+            device_id: None,
         }
     }
 
