@@ -63,8 +63,18 @@ pub struct CatalogFile {
     pub repository: String,
     pub revision: String,
     pub filename: String,
+    /// Local file name when the upstream filename collides (for example two
+    /// ggml-model-q5_0.bin Whisper fine-tunes); absent means `filename`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored_as: Option<String>,
     pub size: u64,
     pub sha256: String,
+}
+
+impl CatalogFile {
+    pub fn local_name(&self) -> &str {
+        self.stored_as.as_deref().unwrap_or(&self.filename)
+    }
 }
 
 /// A user-supplied GGUF model. Persisted in settings.json and merged into the
@@ -153,16 +163,16 @@ fn catalog_capabilities_for_path(
     let model = catalog()
         .models
         .iter()
-        .find(|model| model.file.filename == name)?;
+        .find(|model| model.file.local_name() == name)?;
     // Only the exact catalog path in the managed models directory carries
     // catalog metadata: a local/cache copy with the same basename is unknown.
-    let expected = dir.join(&model.file.filename);
+    let expected = dir.join(model.file.local_name());
     if !same_path(&canonical_path(path), &canonical_path(&expected)) {
         return None;
     }
     if custom_filenames
         .iter()
-        .any(|filename| filename == &model.file.filename)
+        .any(|filename| filename == model.file.local_name())
     {
         return None;
     }
@@ -182,7 +192,7 @@ pub(crate) fn catalog_languages_for_path(path: &str) -> Vec<String> {
     catalog()
         .models
         .iter()
-        .find(|model| model.file.filename == name)
+        .find(|model| model.file.local_name() == name)
         .map(|model| model.languages.clone())
         .unwrap_or_default()
 }
@@ -469,7 +479,7 @@ fn known_model_id_for_target(
     if let Some(m) = catalog()
         .models
         .iter()
-        .find(|m| same_path(&canonical_path(&dir.join(&m.file.filename)), target))
+        .find(|m| same_path(&canonical_path(&dir.join(m.file.local_name())), target))
     {
         return Some(m.id.clone());
     }
@@ -546,7 +556,7 @@ fn local_models(app: &tauri::AppHandle) -> Vec<PathBuf> {
     let mut known: std::collections::HashSet<String> = catalog()
         .models
         .iter()
-        .map(|m| dir.join(&m.file.filename).to_string_lossy().to_string())
+        .map(|m| dir.join(m.file.local_name()).to_string_lossy().to_string())
         .collect();
     for custom in crate::settings::load(app).custom_models.unwrap_or_default() {
         known.insert(dir.join(&custom.filename).to_string_lossy().to_string());
@@ -623,7 +633,7 @@ pub async fn recommend_models(app: tauri::AppHandle) -> Result<Vec<RecommendedMo
         if out.len() >= 6 {
             break;
         }
-        let path = dir.join(&m.file.filename);
+        let path = dir.join(m.file.local_name());
         let installed = path.exists();
         let size_gb = m.file.size as f64 / 1_073_741_824.0;
         // Hard blocker: the download itself cannot be stored.
@@ -679,7 +689,7 @@ pub fn list_models(
         .collect::<Vec<_>>();
     let mut out = Vec::new();
     for m in &catalog().models {
-        let path = dir.join(&m.file.filename);
+        let path = dir.join(m.file.local_name());
         let installed = path.exists();
         let progress = mgr.progress.lock().ok().and_then(|g| g.get(&m.id).copied());
         out.push(ModelStatus {
@@ -694,7 +704,7 @@ pub fn list_models(
             quality_wer_pct: m.quality_wer_pct.clone(),
             quality_score: m.quality_score.clone(),
             recommended_for: m.recommended_for.clone(),
-            filename: m.file.filename.clone(),
+            filename: m.file.local_name().to_string(),
             size: m.file.size,
             installed,
             active: is_active_model(active.as_deref(), &path),
@@ -779,7 +789,7 @@ fn model_path(app: &tauri::AppHandle, id: &str) -> Result<(PathBuf, String, bool
     }
     if let Some(m) = catalog().models.iter().find(|m| m.id == id) {
         return Ok((
-            models_dir(app)?.join(&m.file.filename),
+            models_dir(app)?.join(m.file.local_name()),
             m.family.clone(),
             false,
         ));
@@ -811,7 +821,7 @@ pub fn download_model(
     let job = if let Some(m) = catalog().models.iter().find(|m| m.id == id) {
         DownloadJob {
             id: m.id.clone(),
-            filename: m.file.filename.clone(),
+            filename: m.file.local_name().to_string(),
             url: format!(
                 "https://huggingface.co/{}/resolve/{}/{}",
                 m.file.repository, m.file.revision, m.file.filename
@@ -1340,7 +1350,7 @@ pub async fn add_custom_model(
     let taken = catalog()
         .models
         .iter()
-        .any(|m| m.file.filename.eq_ignore_ascii_case(&final_filename))
+        .any(|m| m.file.local_name().eq_ignore_ascii_case(&final_filename))
         || list
             .iter()
             .any(|m| m.filename.eq_ignore_ascii_case(&final_filename));
@@ -1697,10 +1707,10 @@ pub(crate) fn select_installed_model(
         lang,
         require_translate,
         require_multilingual,
-        |m| dir.join(&m.file.filename).exists(),
+        |m| dir.join(m.file.local_name()).exists(),
     )?;
     let reason = model_reason(model, lang);
-    let path = dir.join(&model.file.filename);
+    let path = dir.join(model.file.local_name());
     log::info!(
         "model selection: {} for lang={:?} (translate={}, multilingual={}): {}",
         model.name,
@@ -1719,6 +1729,26 @@ pub(crate) fn select_installed_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_local_filenames_are_unique() {
+        use std::collections::HashSet;
+        let mut seen = HashSet::new();
+        for model in &catalog().models {
+            let name = model.file.local_name().to_ascii_lowercase();
+            assert!(
+                seen.insert(name.clone()),
+                "duplicate local model filename {name} ({})",
+                model.id
+            );
+        }
+        let kb = catalog()
+            .models
+            .iter()
+            .find(|m| m.id == "kb-whisper-medium")
+            .expect("kb-whisper-medium in catalog");
+        assert_eq!(kb.file.local_name(), "kb-whisper-medium-q5_0.bin");
+    }
 
     #[test]
     fn custom_model_urls_require_https() {
@@ -1888,10 +1918,10 @@ mod model_path_tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let cat = &catalog().models[0];
-        let cat_file = dir.join(&cat.file.filename);
+        let cat_file = dir.join(cat.file.local_name());
         std::fs::write(&cat_file, b"catalog").unwrap();
         let alias = dir.join("catalog-alias.gguf");
-        symlink(&cat.file.filename, &alias).unwrap();
+        symlink(cat.file.local_name(), &alias).unwrap();
         assert_eq!(
             known_model_id_for_target(&dir, &canonical_path(&alias), &[]),
             Some(cat.id.clone())
@@ -1953,7 +1983,7 @@ mod model_path_tests {
             .iter()
             .find(|model| model.capabilities.punctuation && model.capabilities.capitalization)
             .expect("punctuating catalog model");
-        let exact = dir.join(&model.file.filename);
+        let exact = dir.join(model.file.local_name());
         std::fs::write(&exact, b"catalog").unwrap();
         assert_eq!(
             catalog_capabilities_for_path(&dir, &[], &exact),
@@ -1963,12 +1993,16 @@ mod model_path_tests {
         let cache = root
             .join("cache")
             .join("snapshot")
-            .join(&model.file.filename);
+            .join(model.file.local_name());
         std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
         std::fs::write(&cache, b"local").unwrap();
         assert_eq!(catalog_capabilities_for_path(&dir, &[], &cache), None);
         assert_eq!(
-            catalog_capabilities_for_path(&dir, std::slice::from_ref(&model.file.filename), &exact),
+            catalog_capabilities_for_path(
+                &dir,
+                std::slice::from_ref(&model.file.local_name().to_string()),
+                &exact
+            ),
             None
         );
         let _ = std::fs::remove_dir_all(&root);

@@ -31,6 +31,11 @@ the upstream license before use.
 | Whisper GGML/GGUF conversions | MIT | original OpenAI Whisper weights are MIT |
 | GigaAM v3/v4 and Multilingual v2 GGUF conversions | MIT | VoiceDeck does not redistribute GigaAM weights; they are downloaded from Hugging Face at user request. Attribution: Sber/ai-sage and handy-computer. |
 | GigaAM-Dev / GigaAM-Dev 10K GGUF (community fine-tune) | MIT | Synthetic-speech fine-tune of GigaAM v4 for IT terminology by alesha-pro; weights are downloaded from Hugging Face at user request. |
+| QwenCleo-ASR 1.7B | Apache-2.0 | Egyptian Arabic / Arabic-English fine-tune of Qwen3-ASR by Mohammed Aly; GGUF by reomar15; downloaded on request. |
+| ivrit.ai Whisper large-v3-turbo | Apache-2.0 | Hebrew Whisper fine-tune by ivrit.ai; GGUF by adolan; downloaded on request. |
+| NB-Whisper Medium / KB-Whisper Medium | Apache-2.0 | Norwegian and Swedish Whisper medium fine-tunes by NbAiLab and KBLab; downloaded on request. |
+| Underdog Bark 3.0 Pro / Clean | CC-BY-4.0 | Conway Research Parakeet TDT fine-tunes; GGUF by joshthomasdev; downloaded on request. |
+| Granite Speech 5.0 470M TurboCTC Multilingual | Apache-2.0 | IBM multilingual release; GGUF by 17slever17; downloaded on request. |
 | Parakeet TDT v3 / Unified EN | CC-BY-4.0 | NVIDIA; attribution required |
 | OPUS-MT (Helsinki-NLP) | CC-BY-4.0 | attribution required |
 | M2M100 418M | MIT | multilingual translation |

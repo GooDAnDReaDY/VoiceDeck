@@ -1776,7 +1776,7 @@ fn model_is_multilingual(path: &str) -> bool {
     crate::models::catalog()
         .models
         .iter()
-        .find(|m| m.file.filename == name)
+        .find(|m| m.file.local_name() == name)
         .map(|m| m.languages.iter().any(|l| l == "multilingual"))
         .unwrap_or(false)
 }
@@ -1792,7 +1792,7 @@ pub(crate) fn langid_model_path(app: &tauri::AppHandle) -> Option<String> {
     let dir = crate::models::models_dir(app).ok()?;
     for m in &crate::models::catalog().models {
         if m.family == "voxlingua" {
-            let p = dir.join(&m.file.filename);
+            let p = dir.join(m.file.local_name());
             if p.exists() {
                 return Some(p.to_string_lossy().to_string());
             }
@@ -1813,7 +1813,7 @@ pub(crate) fn model_supports_streaming(path: &str) -> bool {
     crate::models::catalog()
         .models
         .iter()
-        .find(|m| m.file.filename == name)
+        .find(|m| m.file.local_name() == name)
         .map(|m| m.capabilities.streaming)
         .unwrap_or(false)
 }
@@ -1828,7 +1828,7 @@ fn model_supports_language(path: &str, lang: &str) -> bool {
     let Some(model) = crate::models::catalog()
         .models
         .iter()
-        .find(|m| m.file.filename == name)
+        .find(|m| m.file.local_name() == name)
     else {
         // Custom/local models carry no catalog metadata; trust the user.
         return true;
