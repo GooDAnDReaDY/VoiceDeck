@@ -50,7 +50,7 @@ Press or hold a global shortcut and speak — the finished text lands at the cur
   <img src=".github/assets/demo-en.gif" alt="Hold Ctrl+Space and speak — VoiceDeck types at the cursor" width="80%" />
 </p>
 
-Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The current release ships after repeated security audits covering IPC permissions, runtime checksum verification, and signed, downgrade-protected update manifests. Windows is the primary platform, Linux X11 is a working preview, Wayland depends on compositor key bindings, and macOS builds are not currently released. Windows installers are unsigned until the SignPath Foundation project is accepted, so SmartScreen may display a warning — see the [code signing policy](#code-signing-policy).
+Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The current release ships after repeated security audits covering IPC permissions, runtime checksum verification, and signed, downgrade-protected update manifests. Windows is the primary platform, Linux X11 is a working preview, Wayland depends on compositor key bindings, and macOS builds are not currently released. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing-policy).
 
 ## What you can do
 
@@ -194,9 +194,9 @@ For security issues use the private advisory flow in [SECURITY.md](SECURITY.md),
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+VoiceDeck intends to use free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/), once the project meets the Foundation's public-visibility criteria.
 
-Signing is being set up through the SignPath Foundation's open-source program and is not active yet: Windows installers and Linux packages remain unsigned until the Foundation accepts the project and issues its release certificate, so SmartScreen or antivirus software may show a warning.
+The project is not code-signed yet. An application to the SignPath Foundation's open-source program was reviewed and declined at the project's current stage of public visibility: the Foundation issues certificates to projects with broader community adoption and external references. Windows installers and Linux packages remain unsigned, so SmartScreen or antivirus software may show a warning; the project may reapply as adoption grows and keeps this policy and the signing configuration ready for that point.
 
 Only files built from this repository by its GitHub Actions [release workflow](.github/workflows/release.yml) are signed, and every release is approved by hand before it is signed. Programs from other projects that ship alongside VoiceDeck are not signed by us.
 
