@@ -73,7 +73,7 @@ Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The cur
 Windows (PowerShell) — downloads the latest installer, verifies SHA-256 and runs the per-user setup silently:
 
 ```powershell
-irm https://goodandready.github.io/VoiceDeck/install.ps1 | iex
+irm https://raw.githubusercontent.com/GooDAnDReaDY/VoiceDeck/main/scripts/install.ps1 | iex
 ```
 
 Linux (Debian/Ubuntu x86_64) — adds the signed APT repository and installs `voice-deck`; other x86_64 distributions receive the latest SHA-256-verified AppImage in `~/.local/bin/voicedeck`:
@@ -82,7 +82,7 @@ Linux (Debian/Ubuntu x86_64) — adds the signed APT repository and installs `vo
 curl -fsSL https://goodandready.github.io/VoiceDeck/install.sh | sh
 ```
 
-The [interactive demo](https://goodandready.github.io/VoiceDeck/), install scripts and signed APT repository are hosted on GitHub Pages.
+The [interactive demo](https://goodandready.github.io/VoiceDeck/) and signed APT repository are hosted on GitHub Pages; the installer scripts live in [`scripts/`](scripts/).
 
 ### Windows
 

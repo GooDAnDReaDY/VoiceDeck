@@ -73,7 +73,7 @@
 Windows (PowerShell) — скачивает последний установщик, проверяет SHA-256 и запускает per-user установку без диалогов:
 
 ```powershell
-irm https://goodandready.github.io/VoiceDeck/install.ps1 | iex
+irm https://raw.githubusercontent.com/GooDAnDReaDY/VoiceDeck/main/scripts/install.ps1 | iex
 ```
 
 Linux (Debian/Ubuntu x86_64) — добавляет подписанный APT-репозиторий и устанавливает `voice-deck`; остальные x86_64-дистрибутивы получают последний AppImage с проверкой SHA-256 в `~/.local/bin/voicedeck`:
@@ -82,7 +82,7 @@ Linux (Debian/Ubuntu x86_64) — добавляет подписанный APT-�
 curl -fsSL https://goodandready.github.io/VoiceDeck/install.sh | sh
 ```
 
-[Интерактивное демо](https://goodandready.github.io/VoiceDeck/), скрипты установки и подписанный APT-репозиторий размещены на GitHub Pages.
+[Интерактивное демо](https://goodandready.github.io/VoiceDeck/) и подписанный APT-репозиторий размещены на GitHub Pages; скрипты установки — в каталоге [`scripts/`](scripts/).
 
 ### Windows
 
