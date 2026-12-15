@@ -30,6 +30,7 @@ the upstream license before use.
 |---|---|---|
 | Whisper GGML/GGUF conversions | MIT | original OpenAI Whisper weights are MIT |
 | GigaAM v3/v4 and Multilingual v2 GGUF conversions | MIT | VoiceDeck does not redistribute GigaAM weights; they are downloaded from Hugging Face at user request. Attribution: Sber/ai-sage and handy-computer. |
+| GigaAM-Dev / GigaAM-Dev 10K GGUF (community fine-tune) | MIT | Synthetic-speech fine-tune of GigaAM v4 for IT terminology by alesha-pro; weights are downloaded from Hugging Face at user request. |
 | Parakeet TDT v3 / Unified EN | CC-BY-4.0 | NVIDIA; attribution required |
 | OPUS-MT (Helsinki-NLP) | CC-BY-4.0 | attribution required |
 | M2M100 418M | MIT | multilingual translation |

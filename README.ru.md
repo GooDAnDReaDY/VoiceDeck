@@ -12,7 +12,7 @@
   </p>
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GooDAnDReaDY/VoiceDeck/ci.yml?branch=main&style=for-the-badge&label=build&labelColor=27272a&color=52525b" alt="Build status" /></a>
-    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Модели-80%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="80 ASR-моделей" /></a>
+    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Модели-82%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="82 ASR-моделей" /></a>
     <a href="https://goodandready.app/"><img src="https://img.shields.io/badge/Все_проекты_автора-goodandready.app-ff4500?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e" alt="Все проекты автора" /></a>
   </p>
   <a id="readme-languages"></a>
@@ -57,7 +57,7 @@
 | Функция | Что это даёт пользователю |
 |---|---|
 | Локальное распознавание на transcribe.cpp (ggml) | Речь и текст по умолчанию остаются на компьютере без обязательных облачных аккаунтов |
-| Каталог из 80 ASR-моделей + детектор языка + свои GGUF по URL (с SHA-256) | Можно подобрать модель под нужный язык и железо или подключить собственный проверенный файл GGUF |
+| Каталог из 82 ASR-моделей + детектор языка + свои GGUF по URL (с SHA-256) | Можно подобрать модель под нужный язык и железо или подключить собственный проверенный файл GGUF |
 | Нативный live-streaming (7 моделей) + фразовая сегментация | Предварительный текст выводится во время диктовки там, где модель это поддерживает, а остальные модели отдают готовые фразы |
 | Захват микрофона и системного звука + пауза медиа и mute | Можно диктовать заметки или расшифровывать звук из окна, не перебивая музыку и видео на фоне |
 | Silero VAD и long-form чанкинг с overlap | Длинные записи и аудиофайлы режутся по паузам без потери слов на границах фрагментов |
@@ -180,7 +180,7 @@ VoiceDeck не поставляет веса моделей в составе п
 
 | Документ | Содержимое |
 |---|---|
-| [Каталог моделей](src-tauri/src/catalog.json) | Все 80 записей каталога с оценками по языкам и бейджами Live / translate / language ID |
+| [Каталог моделей](src-tauri/src/catalog.json) | Все 82 записей каталога с оценками по языкам и бейджами Live / translate / language ID |
 | [CHANGELOG](CHANGELOG.md) | История релизов на английском и русском |
 | [THIRD_PARTY](THIRD_PARTY.md) | Сторонние компоненты и лицензии |
 | [CONTRIBUTING](CONTRIBUTING.md) | Как собрать, протестировать и внести вклад |
