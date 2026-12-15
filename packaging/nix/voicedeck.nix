@@ -15,7 +15,7 @@ appimageTools.wrapType2 {
   inherit pname version src;
 
   extraInstallCommands = ''
-    install -m 444 -D ${appimageContents}/voicedeck.desktop $out/share/applications/voicedeck.desktop
+    install -m 444 -D ${appimageContents}/VoiceDeck.desktop $out/share/applications/voicedeck.desktop
     install -m 444 -D ${appimageContents}/voicedeck.png $out/share/icons/hicolor/512x512/apps/voicedeck.png
     substituteInPlace $out/share/applications/voicedeck.desktop \
       --replace-fail 'Exec=voicedeck' "Exec=$out/bin/voicedeck"
