@@ -41,6 +41,7 @@ mod llm;
 mod local_llm;
 mod loopback_api;
 mod media_pause;
+mod model_registry;
 mod models;
 #[cfg(windows)]
 mod mouse_hook;

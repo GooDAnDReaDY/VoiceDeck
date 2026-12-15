@@ -191,6 +191,8 @@ pub fn catalog() -> &'static Catalog {
     use std::sync::OnceLock;
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
+        crate::model_registry::verify_embedded()
+            .expect("embedded model catalog registry signature must verify");
         serde_json::from_str(include_str!("catalog.json"))
             .expect("embedded catalog.json must parse")
     })
