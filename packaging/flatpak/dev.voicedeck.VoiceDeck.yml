@@ -1,10 +1,13 @@
-# Flatpak packaging for the official release AppImage (local/manual builds).
-# Flathub requires applications to be built entirely from source with
-# vendored dependencies; adapt this manifest before a Flathub submission.
+# VoiceDeck Flatpak manifest. Builds the application from the source tag and
+# vendored Cargo/npm dependency sources (cargo-sources.json, node-sources.json)
+# for offline builds as required by Flathub.
 app-id: dev.voicedeck.VoiceDeck
 runtime: org.gnome.Platform
-runtime-version: '48'
+runtime-version: '51'
 sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node24
 command: voicedeck
 
 finish-args:
@@ -20,24 +23,34 @@ finish-args:
 modules:
   - name: voicedeck
     buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node24/bin
+      env:
+        CARGO_HOME: /run/build/voicedeck/cargo
+        CARGO_NET_OFFLINE: 'true'
+        XDG_CACHE_HOME: /run/build/voicedeck/flatpak-node/cache
+        npm_config_cache: /run/build/voicedeck/flatpak-node/npm-cache
+        CMAKE_ARGS: >-
+          -DGGML_NATIVE=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF
+          -DGGML_BMI2=OFF -DGGML_AVX512=OFF
     build-commands:
-      - chmod +x VoiceDeck_0.2.6_amd64.AppImage
-      - ./VoiceDeck_0.2.6_amd64.AppImage --appimage-extract
-      - mkdir -p /app/opt/voicedeck
-      - cp -a squashfs-root/. /app/opt/voicedeck/
-      - install -Dm755 voicedeck.sh /app/bin/voicedeck
+      - npm ci --offline --no-audit --no-fund
+      - npm run build
+      - cargo build --release --offline --manifest-path src-tauri/Cargo.toml --features custom-protocol
+      - install -Dm755 src-tauri/target/release/voicedeck /app/bin/voicedeck
       - install -Dm644 dev.voicedeck.VoiceDeck.desktop /app/share/applications/dev.voicedeck.VoiceDeck.desktop
       - install -Dm644 dev.voicedeck.VoiceDeck.metainfo.xml /app/share/metainfo/dev.voicedeck.VoiceDeck.metainfo.xml
       - install -Dm644 dev.voicedeck.VoiceDeck.png /app/share/icons/hicolor/512x512/apps/dev.voicedeck.VoiceDeck.png
     sources:
-      - type: file
-        url: https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v0.2.6/VoiceDeck_0.2.6_amd64.AppImage
-        sha256: c25ef9774734e6b50a089b0f089a52ddcc7dce780fbcd318c6b78d0765e71be9
+      - type: archive
+        url: https://github.com/GooDAnDReaDY/VoiceDeck/archive/refs/tags/v0.2.6.tar.gz
+        sha256: 391c37dd7b8e12da1e9e60b789df78ba6f73c80099d777e9640338cd98136e77
+        strip-components: 1
+      - cargo-sources.json
+      - node-sources.json
       - type: file
         path: dev.voicedeck.VoiceDeck.desktop
       - type: file
         path: dev.voicedeck.VoiceDeck.metainfo.xml
-      - type: file
-        path: voicedeck.sh
       - type: file
         path: dev.voicedeck.VoiceDeck.png
