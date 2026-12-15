@@ -1503,7 +1503,10 @@ pub(crate) fn transcribe_samples(
                 } else {
                     reset_silent_asr();
                 }
-                log::info!("no speech detected in the recording");
+                log::info!(
+                    "no speech detected in the recording ({})",
+                    crate::session_outcome::SessionOutcome::EmptyRecording.as_str()
+                );
                 let msg = crate::overlay::localized_message(
                     app,
                     "Речь не обнаружена",
@@ -1666,7 +1669,10 @@ pub(crate) fn transcribe_samples(
                 &settings,
                 &session_app_exe(target_exe, target_window),
             );
-            if !samples.is_empty() && !private {
+            let outcome = crate::session_outcome::SessionOutcome::AsrFailed;
+            if outcome.should_salvage(!samples.is_empty(), private)
+                && outcome.may_record_history(!samples.is_empty(), private)
+            {
                 let source = settings.source.clone().unwrap_or_else(|| "mic".into());
                 match crate::history::record(app, samples, "", None, &source, &path) {
                     Ok(entry) => {
