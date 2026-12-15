@@ -1,6 +1,9 @@
 // Stateful browser mock for the GitHub Pages demo. No Tauri runtime, no
 // microphone and no real transcription: every command resolves from fixtures.
 
+import { version } from "../package.json";
+import type { StudioTab } from "../src/types";
+
 type Dict = Record<string, any>;
 
 const nowSecs = Math.floor(Date.now() / 1000);
@@ -15,7 +18,7 @@ const history: Dict[] = [
     original_filename: null,
     status: null,
     model: "gigaam-v3-e2e-rnnt-Q5_K_M.gguf",
-    text: "Привет! Это демонстрация VoiceDeck — локальной диктовки с вставкой текста в активное окно.",
+    text: "Давай перенесём встречу на четверг. Утром я пришлю обновлённые макеты.",
     translation: null,
     audio_file: "",
     favorite: true,
@@ -38,7 +41,7 @@ const history: Dict[] = [
     original_filename: null,
     status: null,
     model: "gigaam-v3-e2e-rnnt-Q5_K_M.gguf",
-    text: "Отправь короткое письмо команде: релиз 0.2.6 готов, документация и сайт обновлены.",
+    text: "Собери вопросы к презентации и отправь их команде до обеда.",
     translation: null,
     audio_file: "",
     favorite: false,
@@ -56,7 +59,7 @@ const history: Dict[] = [
   {
     id: "demo-3",
     created_at: String(nowSecs - 7200),
-    duration_ms: 3100,
+    duration_ms: 24100,
     source: "system",
     original_filename: null,
     status: null,
@@ -163,7 +166,7 @@ const models: Dict[] = [
 ];
 
 const fixtures: Dict = {
-  app_info: { version: "0.2.6" },
+  app_info: { version },
   autostart_status: true,
   get_hf_endpoint: "https://huggingface.co",
   get_update_channel: "stable",
@@ -234,16 +237,6 @@ const fixtures: Dict = {
     ],
   },
   list_history: history,
-  search_history: history,
-  get_history_stats: {
-    entries: history.length,
-    recordings_bytes: 42_000_000,
-    words: 241,
-    duration_secs: 64,
-    favorites: 1,
-    models: { "gigaam-v3-e2e-rnnt-Q5_K_M.gguf": 2, "whisper-large-v3-turbo-Q5_K_M.gguf": 1 },
-    daily: [{ date: today, count: history.length }],
-  },
   get_recovery_buffer: [],
   get_hotkey_config: {
     transcribe: "Ctrl+Space",
@@ -409,12 +402,12 @@ const fixtures: Dict = {
   get_end_words: { ru: ["готово"], en: ["over"] },
   get_onboarding_state: {
     onboarded: true,
-    last_seen_version: "0.2.6",
-    version: "0.2.6",
+    last_seen_version: version,
+    version,
     show_whats_new: false,
   },
   get_diagnostics: {
-    version: "0.2.6",
+    version,
     logs_dir: "/demo/logs",
     log_tail: "logger initialized\ntranscribe: done in 850ms, 84 chars\ncleanup: prompt cache hit\n",
     model: "/demo/models/gigaam-v3-e2e-rnnt-Q5_K_M.gguf",
@@ -424,8 +417,6 @@ const fixtures: Dict = {
   get_file_jobs: [],
   get_pending_update: null,
   get_available_update: null,
-  get_update_silent: false,
-  get_update_channel: "stable",
   get_theme: "dark",
   get_ui_language: "en",
   get_translation_display: null,
@@ -433,8 +424,20 @@ const fixtures: Dict = {
   get_slm_models: [],
 };
 
-export function installDemoMock() {
+export function installDemoMock(language: string, onSampleFile: () => void) {
   const state = structuredClone(fixtures);
+  state.get_ui_language = language;
+  if (language === "en") {
+    state.list_history[0].text = "Let's move our meeting to Thursday. I'll send the updated designs in the morning.";
+    state.list_history[1].text = "Collect questions for the presentation and share them with the team before lunch.";
+    for (const item of state.list_history) {
+      item.language = "en";
+      item.model = models[1].filename;
+    }
+    state.list_models[0].active = false;
+    state.list_models[1].active = true;
+    state.engine_state.model_path = "/demo/models/" + models[1].filename;
+  }
   const callbacks: ((event: { payload: unknown }) => void)[] = [];
   const listeners = new Map<string, Set<number>>();
   const surface =
@@ -478,6 +481,36 @@ export function installDemoMock() {
         listeners.get(a.event as string)?.delete(a.eventId as number);
         return Promise.resolve();
       }
+      if (cmd === "plugin:dialog|open" && a.options?.filters?.[0]?.name === "Audio") {
+        onSampleFile();
+        return Promise.resolve(null);
+      }
+      if (cmd === "open_studio") {
+        if (surface === "main") location.search = "?surface=studio";
+        else emit("studio-navigate", a.tab || "overview");
+        return Promise.resolve();
+      }
+      if (cmd === "search_history") {
+        const query = String(a.query ?? "").trim().toLowerCase();
+        return Promise.resolve(structuredClone(state.list_history.filter((row: Dict) =>
+          row.text.toLowerCase().includes(query) || row.tags.some((tag: string) => tag.includes(query)))));
+      }
+      if (cmd === "get_history_stats") {
+        const rows: Dict[] = state.list_history;
+        const count = rows.filter(row => new Date(+row.created_at * 1000).toISOString().startsWith(today)).length;
+        return Promise.resolve({
+          recordings_bytes: 0,
+          models: rows.reduce((counts: Record<string,number>, row) => {
+            counts[row.model] = (counts[row.model] || 0) + 1;
+            return counts;
+          }, {}),
+          entries: rows.length,
+          favorites: rows.filter(row => row.favorite).length,
+          duration_secs: rows.reduce((total, row) => total + row.duration_ms, 0) / 1000,
+          words: rows.reduce((total, row) => total + row.text.trim().split(/\s+/).length, 0),
+          daily: [{date: today, count}],
+        });
+      }
       if (cmd.startsWith("plugin:dialog") || cmd.startsWith("plugin:process")) {
         return Promise.resolve(null);
       }
@@ -491,6 +524,7 @@ export function installDemoMock() {
       }
       if (cmd === "set_ui_language") {
         state.get_ui_language = a.language ?? "en";
+        emit("ui-language-changed", state.get_ui_language);
         return Promise.resolve();
       }
       if (cmd === "set_ai_prefs") {
@@ -546,7 +580,6 @@ export function installDemoMock() {
       }
       if (cmd === "delete_history") {
         state.list_history = state.list_history.filter((e: Dict) => e.id !== a.id);
-        state.search_history = state.list_history;
         emit("history-updated", null);
         return Promise.resolve();
       }
@@ -563,6 +596,37 @@ export function installDemoMock() {
       if (cmd === "get_ui_language") return Promise.resolve(state.get_ui_language);
       if (cmd in state) return Promise.resolve(structuredClone(state[cmd]));
       return Promise.resolve(null);
+    },
+  };
+
+  // Drive the same events Studio receives from the desktop runtime.
+  return {
+    navigate: (tab: StudioTab) => emit("studio-navigate", tab),
+    start() {
+      emit("studio-navigate", "overview");
+      emit("capture-state", "recording");
+    },
+    cancel() {
+      emit("mic-level", { rms: 0, peak: 0, speech: false });
+      emit("capture-state", "idle");
+      emit("transcript-ready", { text: state.list_history[0]?.text || "" });
+    },
+    preview(text: string, level: number) {
+      emit("mic-level", { rms: level, peak: level, speech: true });
+      emit("transcript-ready", { text });
+    },
+    finish(text: string, file: boolean) {
+      const model = state.list_models.find((m: Dict) => m.active);
+      state.list_history.unshift({
+        ...history[0], id: crypto.randomUUID(), created_at: String(Math.floor(Date.now() / 1000)),
+        text, model: model?.filename, duration_ms: 5000, favorite: false,
+        language: state.get_ui_language, source: file ? "file" : "mic",
+        original_filename: file ? "meeting.wav" : null,
+      });
+      emit("mic-level", { rms: 0, peak: 0, speech: false });
+      emit("capture-state", "idle");
+      emit("transcript-ready", { text });
+      emit("history-updated", null);
     },
   };
 }
