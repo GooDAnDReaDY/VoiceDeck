@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import sys
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import generate_benchmark as benchmark_gen  # noqa: E402
 import schema  # noqa: E402
 
 
@@ -68,6 +70,24 @@ class SchemaTests(unittest.TestCase):
             schema.validate_example(row)
         row["target_text"] = "Привет."
         schema.validate_example(row)
+
+
+    def test_raw_unpunctuated_preserves_protected_tokens(self):
+        raw = benchmark_gen.raw_unpunctuated(
+            "Открой https://example.com/a?b=1 и `npm run build`.",
+            "ru",
+            random.Random(1),
+        )
+        self.assertIn("https://example.com/a?b=1", raw)
+        self.assertIn("`npm run build`", raw)
+        self.assertIn("открой", raw)
+
+    def test_e2e_fillers_keep_protected_mixed_case(self):
+        target = "Проверь GitHub Actions и FastAPI."
+        raw = benchmark_gen.insert_fillers_e2e(target, "ru", random.Random(2))
+        self.assertNotEqual(raw, target)
+        self.assertIn("GitHub Actions", raw)
+        self.assertIn("FastAPI", raw)
 
 
 class BenchmarkTests(unittest.TestCase):
