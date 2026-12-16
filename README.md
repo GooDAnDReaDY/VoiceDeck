@@ -170,7 +170,17 @@ manifest, scored from JSONL results.
 
 | Benchmark | Entries | WER | CER | RTF |
 | --- | ---: | ---: | ---: | ---: |
-| _Your run — see `benchmarks/README.md`_ | | | | |
+| GigaAM v4 Q5_K_M · CPU Linux · FLEURS-ru | 100 | 3.94% | 1.09% | 0.020 |
+| GigaAM v4 Q5_K_M · CPU Linux · FLEURS-en | 100 | 5.59% | 2.59% | 0.019 |
+| Whisper Base Q5_K_M · CPU Linux · FLEURS-ru | 100 | 23.10% | 6.08% | 0.028 |
+| Whisper Base Q5_K_M · CPU Linux · FLEURS-en | 100 | 10.58% | 5.22% | 0.029 |
+| Whisper Tiny Q5_K_M · CPU Linux · FLEURS-ru | 100 | 34.65% | 8.95% | 0.018 |
+| Whisper Tiny Q5_K_M · CPU Linux · FLEURS-en | 100 | 14.63% | 6.69% | 0.017 |
+
+Linux CPU rows: Ubuntu 26.04 VM, 4 vCPU, CPU backend, 100 FLEURS test
+utterances per language (pinned corpus and runner in
+[`benchmarks/README.md`](benchmarks/README.md)). Windows CPU/GPU rows are added
+from runs with the same commands.
 
 ## Model licenses
 

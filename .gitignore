@@ -35,3 +35,6 @@ src-tauri/linux-libs/*
 
 # Flatpak build output
 .flatpak-builder/
+
+# STT benchmark audio is downloaded locally, never committed
+benchmarks/audio/

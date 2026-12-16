@@ -15,6 +15,61 @@ plus the real-time factor (RTF).
 Audio files are not committed (they are large and license-sensitive); keep them
 outside the repository or in a release asset.
 
+## Fixed FLEURS subset
+
+The README table uses 100 Russian and 100 English test utterances from
+[FLEURS](https://huggingface.co/datasets/google/fleurs) (CC-BY-4.0), pinned to
+dataset revision `70bb2e84b976b7e960aa89f1c648e09c59f894dd`. Audio is written to
+`benchmarks/audio/fleurs/` (git-ignored) and two manifests are written to
+`benchmarks/manifests/`:
+
+```bash
+python3 benchmarks/fetch_fleurs.py
+```
+
+This downloads only enough of each FLEURS `test.tar.gz` stream to collect the
+first 100 entries: 100 `ru_ru` + 100 `en_us` (`~130 MiB`). The script is
+idempotent: re-running it replaces the same files and manifests.
+
+## Run the VoiceDeck worker
+
+`benchmarks/run_worker.py` talks to `voicedeck --worker` over stdin/stdout
+using the same JSON + float32 PCM protocol as the GUI. It loads the model once,
+does one silent warmup, then records each file's `infer_ms` as `compute_ms`:
+
+```bash
+python3 benchmarks/run_worker.py \
+  --exe voicedeck \
+  --model /path/to/model.gguf \
+  --backend cpu \
+  --manifest benchmarks/manifests/fleurs-ru-100.jsonl \
+  --results /tmp/voicedeck-ru.jsonl
+
+python3 scripts/stt-bench.py --results /tmp/voicedeck-ru.jsonl \
+  --name "Model · CPU (platform) · FLEURS-ru" \
+  --json benchmarks/results/model-cpu-platform-ru.json
+```
+
+`--backend` accepts `auto`, `cpu`, `vulkan`, `cuda`, `metal`, `rocm`;
+`--device` pins a device key. WAV files must be 16 kHz mono, either 16-bit PCM
+or 32-bit IEEE float (FLEURS uses float). Use `--limit 5` for a smoke run.
+
+On Windows, the installed binary and downloaded models are:
+`%LOCALAPPDATA%\VoiceDeck\voicedeck.exe` and
+`%APPDATA%\com.goodandready.voicedeck\models\*.gguf`:
+
+```powershell
+$exe = "$env:LOCALAPPDATA\VoiceDeck\voicedeck.exe"
+$models = "$env:APPDATA\com.goodandready.voicedeck\models"
+python benchmarks\run_worker.py --exe $exe `
+  --model "$models\gigaam-v4-e2e-rnnt-Q5_K_M.gguf" `
+  --manifest benchmarks\manifests\fleurs-ru-100.jsonl `
+  --results "$env:TEMP\voicedeck-gpu-ru.jsonl" --backend cuda
+```
+
+Use `--backend vulkan` for Vulkan, or `--backend cpu` for the CPU baseline; the
+model must already be downloaded in VoiceDeck.
+
 ## Run a transcriber
 
 ```bash
