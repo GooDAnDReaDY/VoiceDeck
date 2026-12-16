@@ -175,14 +175,23 @@ Known limitations of this prototype (not full acceptance yet):
 
 ## Stage 1 — Silero→ASR (prepared, not run yet)
 
-Silero V5 CIS Base (`v5_cis_base_nostress`, MIT `LICENSE_CIS`, 18 voices) is
-used only at dataset-generation time; it is never shipped in the app.
-Install the generation extras in the WSL venv on the owner PC when the PC is
-free:
+Silero V5 CIS Base (`v5_cis_base_nostress`, MIT `LICENSE_CIS`, Russian voices)
+is used only at dataset-generation time; it is never shipped in the app.
+Install the generation extras when the PC is free. If
+`/opt/vd-cleanup-venv` is root-owned (current owner PC), install to a
+user-owned target and pass it through `PYTHONPATH`:
 
 ```bash
-/opt/vd-cleanup-venv/bin/pip install silero silero-stress
+/opt/vd-cleanup-venv/bin/python -m pip install --no-deps \
+  --target ~/vd-silero-deps silero silero-stress omegaconf
+export PYTHONPATH=~/vd-silero-deps
 ```
+
+Smoke observations (2026-12-16): V5 CIS Base speaks Cyrillic only; Latin
+terms/URLs/code (`config.yaml`, `GitHub Actions`) are dropped or garbled by
+the model and should be skipped for stream A (`--skip-latin`) or covered by
+the text stream and live recordings. ASR may map `эм` to forms such as `Им`;
+capture real filler variants from the transcript micro-profile.
 
 Prepare scenarios with `generate_texts.py` (e.g. 40k RU pairs with fillers,
 repeats, protected spans) and put the private audio output **outside git**
@@ -190,18 +199,21 @@ repeats, protected spans) and put the private audio output **outside git**
 does not load torch/Silero and writes nothing:
 
 ```bash
-/opt/vd-cleanup-venv/bin/python training/cleanup/synthesize_silero.py \
+PYTHONPATH=/home/vadim/vd-silero-deps /opt/vd-cleanup-venv/bin/python \
+  training/cleanup/synthesize_silero.py \
   --input /mnt/c/Users/vadim/AppData/Local/Temp/vd-train/train_ru_v7.jsonl \
   --out-dir /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio-script \
   --model-id v5_cis_base_nostress --voice random --stress auto --seed 783 \
-  --dry-run
+  --skip-latin --dry-run
 ```
 
 After the PC is free, remove `--dry-run` (and add `--limit 200` for the first
 smoke). The script writes `audio/<id>.wav` (16 kHz mono PCM16), appends
 `manifest.jsonl` with audio SHA-256/voice/model/reference fields and writes
 `provenance.json` (input hash, model license, voices, samplerate, timestamp).
-It resumes by skipping ids already in the manifest.
+It resumes by skipping ids already in the manifest. Silero's packaged model
+returns `None` from `.to(device)` in this version, so the script keeps the
+original model object after moving it.
 
 Then transcribe the same manifest through the installed VoiceDeck worker on
 the owner PC. Use the actual exe and downloaded GGUF path:

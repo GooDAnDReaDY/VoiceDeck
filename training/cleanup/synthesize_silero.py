@@ -221,6 +221,12 @@ def main() -> int:
         help="auto adds Russian stress marks via silero-stress; none expects pre-stressed text",
     )
     parser.add_argument(
+        "--skip-latin",
+        action="store_true",
+        help="skip scenarios whose speak text contains ASCII Latin letters "
+        "(V5 CIS Base is Cyrillic-only; Latin URLs/code are dropped by the model)",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="validate input and print the plan without loading models or writing files",
@@ -235,15 +241,26 @@ def main() -> int:
     if args.sample_rate not in (8000, 24000, 48000):
         raise SystemExit("--sample-rate must be one of 8000, 24000, 48000")
     rows = load_scenarios(input_path)
+    skipped_latin = 0
+    if args.skip_latin:
+        filtered = []
+        for row in rows:
+            if any(("a" <= ch.lower() <= "z") for ch in row["speak_text"]):
+                skipped_latin += 1
+                continue
+            filtered.append(row)
+        rows = filtered
+        if not rows:
+            raise SystemExit("no scenarios left after --skip-latin")
     if args.limit:
         rows = rows[: args.limit]
     manifest_path = out_dir / "manifest.jsonl"
 
     if args.dry_run:
         print(
-            f"dry-run: scenarios={len(rows)} model={args.model_id} "
-            f"voice={args.voice} stress={args.stress} out={out_dir} "
-            f"(no model load, no files written)"
+            f"dry-run: scenarios={len(rows)} skipped_latin={skipped_latin} "
+            f"model={args.model_id} voice={args.voice} stress={args.stress} "
+            f"out={out_dir} (no model load, no files written)"
         )
         for row in rows[:5]:
             preview = row["speak_text"][:90].replace("\n", " ")
@@ -276,7 +293,9 @@ def main() -> int:
     else:
         device = torch.device(args.device)
     model, _example = silero_tts(language="ru", speaker=args.model_id)
-    model = model.to(device)
+    moved = model.to(device)
+    if moved is not None:
+        model = moved
     if hasattr(model, "eval"):
         model.eval()
     voices = available_voices(model, "ru")
