@@ -229,6 +229,8 @@ PYTHONPATH=/home/vadim/vd-silero-deps /opt/vd-cleanup-venv/bin/python \
 `--pad-to-seconds 10` requires each synthesized speech clip to be <=10 s
 (aborts if speech is longer, so shorten the text) and pads trailing silence
 to exactly 10.000 s; `manifest.jsonl` keeps both `speech_ms` and `duration_ms`.
+Add `--skip-over-pad` to skip rare slow-voice clips longer than 10 s instead
+of aborting (use extra candidates, e.g. 5300 scenarios for >=5000 valid clips).
 
 Put the private audio output **outside git** (for example
 `/mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio`). Dry-run does not load

@@ -218,6 +218,11 @@ def main() -> int:
         type=float,
         help="require each clip <= N seconds and pad trailing silence to exactly N seconds",
     )
+    parser.add_argument(
+        "--skip-over-pad",
+        action="store_true",
+        help="with --pad-to-seconds, skip clips whose speech exceeds N seconds instead of aborting",
+    )
     parser.add_argument("--device", default="auto", help="auto, cpu, cuda, cuda:0 ...")
     parser.add_argument(
         "--stress",
@@ -323,6 +328,7 @@ def main() -> int:
 
     written = 0
     skipped = 0
+    skipped_over = 0
     with manifest_path.open("a", encoding="utf-8") as manifest:
         for row in rows:
             row_id = row["id"]
@@ -349,6 +355,14 @@ def main() -> int:
                     raise SystemExit("--pad-to-seconds must be > 0")
                 target_bytes = int(round(args.pad_to_seconds * OUTPUT_SAMPLE_RATE)) * 2
                 if len(pcm) > target_bytes:
+                    if args.skip_over_pad:
+                        skipped_over += 1
+                        print(
+                            f"skipping {row_id}: speech {speech_ms} ms exceeds "
+                            f"{args.pad_to_seconds}s",
+                            file=sys.stderr,
+                        )
+                        continue
                     raise SystemExit(
                         f"{row_id}: audio {speech_ms} ms exceeds "
                         f"--pad-to-seconds {args.pad_to_seconds}; shorten scenario text"
@@ -386,10 +400,11 @@ def main() -> int:
                 print(f"generated {written} phrases (skipped {skipped})", file=sys.stderr, flush=True)
     provenance["generated"] = written
     provenance["skipped_existing"] = skipped
+    provenance["skipped_over_pad"] = skipped_over
     (out_dir / "provenance.json").write_text(
         json.dumps(provenance, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    print(f"generated={written} skipped_existing={skipped} manifest={manifest_path}")
+    print(f"generated={written} skipped_existing={skipped} skipped_over_pad={skipped_over} manifest={manifest_path}")
     return 0
 
 
