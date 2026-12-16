@@ -147,43 +147,49 @@ const APP_COMMANDS: &[&str] = &[
 ];
 
 fn main() {
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "linux" {
         cc::Build::new()
             .file("src/alsa_silence.c")
             .compile("vd_alsa_silence");
     }
-    // transcribe.cpp's Windows CUDA link manifest omits the CUDA runtime
-    // libraries, so downstream binaries get unresolved cudart/cublas symbols.
-    // Emit them explicitly when the cuda feature is enabled.
-    let dynamic = std::env::var_os("CARGO_FEATURE_DYNAMIC_BACKENDS").is_some();
-    let mut delay_load = false;
-    if !dynamic && std::env::var_os("CARGO_FEATURE_CUDA").is_some() {
-        if let Ok(cuda_path) = std::env::var("CUDA_PATH") {
-            let lib_dir = std::path::Path::new(&cuda_path).join("lib").join("x64");
-            println!("cargo:rustc-link-search=native={}", lib_dir.display());
-            for lib in ["cudart", "cublas", "cublasLt", "cuda"] {
-                println!("cargo:rustc-link-lib=dylib={lib}");
+    // Windows-only delay-load manifest fixes. On Linux the transcribe.cpp
+    // build script emits its own link line from the installed manifest; the
+    // MSVC `/DELAYLOAD` flags and `delayimp.lib` below would break the link.
+    if target_os == "windows" {
+        let dynamic = std::env::var_os("CARGO_FEATURE_DYNAMIC_BACKENDS").is_some();
+        let mut delay_load = false;
+        // transcribe.cpp's Windows CUDA link manifest omits the CUDA runtime
+        // libraries, so downstream binaries get unresolved cudart/cublas symbols.
+        // Emit them explicitly when the cuda feature is enabled.
+        if !dynamic && std::env::var_os("CARGO_FEATURE_CUDA").is_some() {
+            if let Ok(cuda_path) = std::env::var("CUDA_PATH") {
+                let lib_dir = std::path::Path::new(&cuda_path).join("lib").join("x64");
+                println!("cargo:rustc-link-search=native={}", lib_dir.display());
+                for lib in ["cudart", "cublas", "cublasLt", "cuda"] {
+                    println!("cargo:rustc-link-lib=dylib={lib}");
+                }
+                // Keep the CUDA runtime optional at startup: without the Toolkit
+                // the app must still run on Vulkan/CPU. The worker checks and
+                // disables CUDA before touching these delay-loaded imports.
+                for dll in ["cudart64_13.dll", "cublas64_13.dll", "cublasLt64_13.dll"] {
+                    println!("cargo:rustc-link-arg=/DELAYLOAD:{dll}");
+                }
+                delay_load = true;
+            } else {
+                println!("cargo:warning=CUDA_PATH is not set; CUDA link libraries may be missing");
             }
-            // Keep the CUDA runtime optional at startup: without the Toolkit
-            // the app must still run on Vulkan/CPU. The worker checks and
-            // disables CUDA before touching these delay-loaded imports.
-            for dll in ["cudart64_13.dll", "cublas64_13.dll", "cublasLt64_13.dll"] {
-                println!("cargo:rustc-link-arg=/DELAYLOAD:{dll}");
-            }
-            delay_load = true;
-        } else {
-            println!("cargo:warning=CUDA_PATH is not set; CUDA link libraries may be missing");
         }
-    }
-    if !dynamic && std::env::var_os("CARGO_FEATURE_VULKAN").is_some() {
-        // The Vulkan loader ships with GPU drivers, but keep the app able to
-        // start on systems without it (CPU fallback) and let the runtime
-        // package install the loader on demand.
-        println!("cargo:rustc-link-arg=/DELAYLOAD:vulkan-1.dll");
-        delay_load = true;
-    }
-    if delay_load {
-        println!("cargo:rustc-link-arg=delayimp.lib");
+        if !dynamic && std::env::var_os("CARGO_FEATURE_VULKAN").is_some() {
+            // The Vulkan loader ships with GPU drivers, but keep the app able to
+            // start on systems without it (CPU fallback) and let the runtime
+            // package install the loader on demand.
+            println!("cargo:rustc-link-arg=/DELAYLOAD:vulkan-1.dll");
+            delay_load = true;
+        }
+        if delay_load {
+            println!("cargo:rustc-link-arg=delayimp.lib");
+        }
     }
     tauri_build::try_build(
         tauri_build::Attributes::new()

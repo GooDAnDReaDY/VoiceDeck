@@ -251,6 +251,11 @@ fn record_registration(app: &tauri::AppHandle, result: &Result<(), String>) {
     };
 }
 
+/// Registration result reported asynchronously by the Wayland portal thread.
+pub(crate) fn record_portal_registration(app: &tauri::AppHandle, result: &Result<(), String>) {
+    record_registration(app, result);
+}
+
 /// Actual shortcut registration state for the setup checklist (#290/#350).
 pub(crate) fn registration_status(app: &tauri::AppHandle) -> (bool, Option<String>) {
     let hm = app.state::<HotkeyManager>();
@@ -322,6 +327,15 @@ pub fn init(app: &tauri::AppHandle) -> Result<(), String> {
 fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), String> {
     #[cfg(windows)]
     crate::keyboard_hook::set_transcribe_is_space(cfg.transcribe.trim() == "space");
+
+    #[cfg(target_os = "linux")]
+    if crate::wayland::is_wayland() {
+        // Wayland has no global key grab for ordinary clients. The portal
+        // binds the shortcuts in a system dialog; the CLI/compositor
+        // binding remains the fallback when the portal is unavailable.
+        crate::hotkey_portal::bind(app, cfg);
+        return Ok(());
+    }
 
     let shortcut: Shortcut = cfg
         .transcribe
@@ -689,6 +703,76 @@ pub(crate) fn cancel_from_cli(app: &tauri::AppHandle) {
     enqueue(app, HotkeyEvent::Cancel);
 }
 
+/// Dispatch an action triggered by the Wayland GlobalShortcuts portal.
+/// `has_release` tells whether the portal sends Deactivated; version 1 portals
+/// only deliver press, so the main shortcut behaves as a toggle there.
+pub(crate) fn portal_action(
+    app: &tauri::AppHandle,
+    action: &str,
+    pressed: bool,
+    has_release: bool,
+) {
+    let key = |pressed: bool, force: bool, translate: bool, command: bool, edit: bool| {
+        enqueue(
+            app,
+            HotkeyEvent::Key {
+                pressed,
+                force,
+                translate,
+                command,
+                edit,
+            },
+        );
+    };
+    match action {
+        "transcribe" => {
+            if pressed && !has_release {
+                enqueue(app, HotkeyEvent::Toggle);
+            } else {
+                key(pressed, false, false, false, false);
+            }
+        }
+        "postprocess" => key(pressed, true, false, false, false),
+        "translate" => key(pressed, false, true, false, false),
+        "command" => key(pressed, false, false, true, false),
+        "edit" => key(pressed, false, false, false, true),
+        "cancel" => {
+            if pressed {
+                enqueue(app, HotkeyEvent::Cancel);
+            }
+        }
+        "pause" => {
+            if pressed {
+                crate::audio_manager::toggle_pause(app);
+            }
+        }
+        "search" => {
+            if pressed {
+                crate::tray::show_main(app);
+                let _ = app.emit("open-search", ());
+            }
+        }
+        "paste_last" => {
+            if pressed {
+                match crate::history::latest_text(app) {
+                    Some(text) => {
+                        crate::paste::paste_transcript(app, &text, 0);
+                    }
+                    None => {
+                        crate::overlay::set_state(
+                            app,
+                            "error",
+                            Some(0),
+                            Some("Нет недавних диктовок"),
+                        );
+                    }
+                }
+            }
+        }
+        other => log::debug!("wayland portal: unknown shortcut action {other}"),
+    }
+}
+
 fn handle_main_worker(
     app: &tauri::AppHandle,
     pressed: bool,
@@ -1039,6 +1123,11 @@ fn register_session_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
     if inner.cancel_active {
         return;
     }
+    #[cfg(target_os = "linux")]
+    if crate::wayland::is_wayland() {
+        // Escape is bound through the portal's "cancel" action on Wayland.
+        return;
+    }
     let cancel: Shortcut = inner
         .cfg
         .cancel
@@ -1090,6 +1179,11 @@ pub(crate) enum EndMode {
 }
 
 fn release_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
+    #[cfg(target_os = "linux")]
+    if crate::wayland::is_wayland() {
+        inner.cancel_active = false;
+        return;
+    }
     if inner.cancel_active {
         let cancel: Shortcut = inner
             .cfg

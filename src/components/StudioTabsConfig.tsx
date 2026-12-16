@@ -1656,9 +1656,9 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             </div>
           ))}
         </div>
-        {stats && Object.keys(stats.models).length > 0 && (
+        {stats && Object.keys(stats.models ?? {}).length > 0 && (
           <div className="flex flex-wrap gap-2">
-            {Object.entries(stats.models).map(([name, count]) => (
+            {Object.entries(stats.models ?? {}).map(([name, count]) => (
               <span key={name} className="text-[11px] px-2 py-0.5 rounded-full" style={{ background: "var(--vd-pill-bg)" }}>
                 {name}: {count}
               </span>
@@ -1667,8 +1667,8 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
         )}
         {stats && (
           <div className="flex items-end gap-[3px] h-8">
-            {stats.daily.map((d) => {
-              const max = Math.max(1, ...stats.daily.map((x) => x.count));
+            {(stats.daily ?? []).map((d) => {
+              const max = Math.max(1, ...(stats.daily ?? []).map((x) => x.count));
               return (
                 <span
                   key={d.date}

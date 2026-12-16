@@ -50,7 +50,7 @@ Press or hold a global shortcut and speak — the finished text lands at the cur
   <img src=".github/assets/demo-en.gif" alt="Hold Ctrl+Space and speak — VoiceDeck types at the cursor" width="80%" />
 </p>
 
-Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The current release ships after repeated security audits covering IPC permissions, runtime checksum verification, and signed, downgrade-protected update manifests. Windows is the primary platform, Linux X11 is a working preview, Wayland depends on compositor key bindings, and macOS builds are not currently released. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing-policy).
+Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The current release ships after repeated security audits covering IPC permissions, runtime checksum verification, and signed, downgrade-protected update manifests. Windows is the primary platform; Linux X11 and Wayland are supported (Wayland binds shortcuts through the desktop portal, with compositor key bindings as a fallback), and macOS builds are not currently released. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing-policy).
 
 ## What you can do
 
@@ -134,7 +134,7 @@ sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 \
   libayatana-appindicator3-1 libasound2t64
 ```
 
-For X11 cursor paste install `xdotool` and `xclip` or `xsel`. For Wayland install `wtype` and `wl-clipboard`; compositors usually reserve global shortcuts, so bind `voicedeck --toggle` to the key press and `voicedeck --record-stop` to the release (or use `voicedeck --toggle`). System audio uses `parec` from `pulseaudio-utils` (PipeWire/PulseAudio).
+For X11 cursor paste install `xdotool` and `xclip` or `xsel`. For Wayland install `wtype` and `wl-clipboard`; VoiceDeck asks the desktop portal to bind shortcuts in a system dialog. KDE Plasma 6 binds the shortcuts; KDE Plasma 5.27 (Ubuntu 24.04) has an incomplete GlobalShortcuts portal, so VoiceDeck reports that binding is unavailable. If your compositor has no working GlobalShortcuts portal, bind `voicedeck --toggle` to the key press and `voicedeck --record-stop` to the release (or use `voicedeck --toggle`). System audio uses `parec` from `pulseaudio-utils` (PipeWire/PulseAudio).
 
 </details>
 
@@ -152,15 +152,15 @@ See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
 
 | | Windows 10/11 (x64) | Linux (x64) |
 |---|---|---|
-| Dictation → paste at the cursor | ✓ | ✓ (X11; Wayland via compositor binding) |
+| Dictation → paste at the cursor | ✓ | ✓ (X11; Wayland via portal/CLI) |
 | System-audio capture | ✓ WASAPI loopback | ✓ PipeWire monitor |
 | Native live-streaming models | ✓ | ✓ |
-| Local translation (OPUS-MT / M2M100 / NLLB) | ✓ | — (cloud and LLM providers work) |
-| Local llama.cpp assistant | ✓ | — |
-| GPU backends (Vulkan / CUDA) | ✓ | CPU only |
+| Local translation (OPUS-MT / M2M100 / NLLB) | ✓ | ✓ |
+| Local llama.cpp assistant | ✓ | ✓ |
+| GPU backends (Vulkan / CUDA) | ✓ | ✓ Vulkan (CUDA — optional) |
 | Media pause during dictation | ✓ GSMTC | ✓ MPRIS |
 | Signed background auto-updates | ✓ | ✓ |
-| Global hotkey | ✓ | X11 ✓ · Wayland: bind `voicedeck --toggle` |
+| Global hotkey | ✓ | X11 ✓ · Wayland: portal dialog + `voicedeck --toggle` fallback |
 
 ## Benchmarks
 

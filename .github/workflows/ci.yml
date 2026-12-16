@@ -106,9 +106,11 @@ jobs:
       - name: Tauri Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang build-essential \
+          sudo apt-get install -y cmake ninja-build clang build-essential python3-pip \
             libwebkit2gtk-4.1-dev libgtk-3-dev \
             libayatana-appindicator3-dev librsvg2-dev libasound2-dev
+          python3 -m pip install --user cmake
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: npm ci
       - run: npm run build
       - name: Core DSP tests
@@ -117,6 +119,16 @@ jobs:
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p voicedeck --lib
       - name: Check translation worker
         run: cargo check --locked --manifest-path src-tauri/translate-worker/Cargo.toml
+      - name: Build release translation worker
+        run: |
+          cargo build --locked --release --manifest-path src-tauri/translate-worker/Cargo.toml
+          worker=src-tauri/translate-worker/target/release/translate-worker
+          test -x "$worker"
+          set +e
+          "$worker" >/dev/null 2>&1
+          code=$?
+          set -e
+          test "$code" -eq 2
 
   rust-windows:
     runs-on: windows-latest

@@ -22,6 +22,26 @@ struct FileSpec {
     in_exe: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PackagePlatform {
+    /// Available on every supported desktop platform (e.g. Silero VAD).
+    All,
+    /// Windows-only binaries (DLL backends, CUDA runtime).
+    Windows,
+    /// Packages shipped for both Windows and Linux (the MT worker and models).
+    WindowsLinux,
+}
+
+impl PackagePlatform {
+    fn supported(self) -> bool {
+        match self {
+            Self::All => true,
+            Self::Windows => cfg!(windows),
+            Self::WindowsLinux => cfg!(any(windows, target_os = "linux")),
+        }
+    }
+}
+
 struct PackageDef {
     id: &'static str,
     name: &'static str,
@@ -30,8 +50,19 @@ struct PackageDef {
     dir: &'static str,
     base_url: &'static str,
     files: &'static [FileSpec],
+    platform: PackagePlatform,
     system: fn() -> bool,
     installed: fn() -> bool,
+}
+
+/// GitHub Releases cannot store files in subdirectories, so every component
+/// asset uses a flat name: `<package-id>__<file-name>`. All packages share
+/// this release base URL.
+const COMPONENTS_BASE: &str =
+    "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1";
+
+fn release_asset_name(package_id: &str, file_name: &str) -> String {
+    format!("{package_id}__{file_name}")
 }
 
 const CUDA_BACKEND_FILES: &[FileSpec] = &[FileSpec {
@@ -62,12 +93,25 @@ const CUDA_RUNTIME_FILES: &[FileSpec] = &[
     },
 ];
 
+#[cfg(windows)]
 const VULKAN_BACKEND_FILES: &[FileSpec] = &[FileSpec {
     name: "ggml-vulkan.dll",
     size: 45_412_864,
     sha256: "6974b9a22a82d99c933247288072a82c0d72f2a1a1dcf5fcbf86734f314ae33c",
     in_exe: true,
 }];
+
+#[cfg(target_os = "linux")]
+const VULKAN_BACKEND_FILES: &[FileSpec] = &[FileSpec {
+    name: "libggml-vulkan.so",
+    // Built on Ubuntu 22.04 (glibc 2.34 baseline) from transcribe.cpp fcdf11ce.
+    size: 32_857_824,
+    sha256: "bda5846b501237a6fdc4e2db83ad36def823649608f8d02a374520bb4f885c35",
+    in_exe: true,
+}];
+
+#[cfg(not(any(windows, target_os = "linux")))]
+const VULKAN_BACKEND_FILES: &[FileSpec] = &[];
 
 const VULKAN_LOADER_FILES: &[FileSpec] = &[FileSpec {
     name: "vulkan-1.dll",
@@ -154,6 +198,7 @@ const M2M100_FILES: &[FileSpec] = &[
     },
 ];
 
+#[cfg(windows)]
 const MT_WORKER_FILES: &[FileSpec] = &[FileSpec {
     name: "translate-worker.exe",
     size: 5_828_608,
@@ -161,11 +206,25 @@ const MT_WORKER_FILES: &[FileSpec] = &[FileSpec {
     in_exe: false,
 }];
 
+#[cfg(target_os = "linux")]
+const MT_WORKER_FILES: &[FileSpec] = &[FileSpec {
+    name: "translate-worker",
+    // Built on Ubuntu 22.04 (glibc 2.34 baseline) with the pinned toolchain.
+    size: 4_624_864,
+    sha256: "42d502afdce657fc31450403558509fd165d6716a668bb8d4638bfe876d6446a",
+    in_exe: false,
+}];
+
+#[cfg(not(any(windows, target_os = "linux")))]
+const MT_WORKER_FILES: &[FileSpec] = &[];
+
 /// SHA-256 of the packaged translation worker. `translation_mt` compares it
 /// with the installed file before every spawn, so a replaced worker never runs.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn translate_worker_sha256() -> &'static str {
-    MT_WORKER_FILES[0].sha256
+    MT_WORKER_FILES
+        .first()
+        .map(|f| f.sha256)
+        .unwrap_or_default()
 }
 
 const VAD_FILES: &[FileSpec] = &[FileSpec {
@@ -261,8 +320,9 @@ static CUDA_BACKEND_PACKAGE: PackageDef = PackageDef {
         "Loadable ggml CUDA backend (sm_89). Requires CUDA runtime or NVIDIA CUDA Toolkit.",
     version: "0.1.54",
     dir: "cuda-backend",
-    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/cuda",
+    base_url: COMPONENTS_BASE,
     files: CUDA_BACKEND_FILES,
+    platform: PackagePlatform::Windows,
     system: no_system,
     installed: cuda_backend_installed_status,
 };
@@ -274,8 +334,9 @@ static CUDA_RUNTIME_PACKAGE: PackageDef = PackageDef {
         "CUDA runtime libraries (cudart/cublas). Not needed if the CUDA Toolkit is installed.",
     version: "13.5",
     dir: "cuda",
-    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/cuda",
+    base_url: COMPONENTS_BASE,
     files: CUDA_RUNTIME_FILES,
+    platform: PackagePlatform::Windows,
     system: crate::cuda_system_present,
     installed: cuda_runtime_installed_status,
 };
@@ -284,10 +345,11 @@ static VULKAN_BACKEND_PACKAGE: PackageDef = PackageDef {
     id: "vulkan-backend",
     name: "Vulkan backend",
     description: "Loadable ggml Vulkan backend. Requires a Vulkan loader/driver.",
-    version: "0.1.54",
+    version: "0.2.8",
     dir: "vulkan-backend",
-    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/vulkan",
+    base_url: COMPONENTS_BASE,
     files: VULKAN_BACKEND_FILES,
+    platform: PackagePlatform::WindowsLinux,
     system: no_system,
     installed: vulkan_backend_installed_status,
 };
@@ -298,8 +360,9 @@ static VULKAN_LOADER_PACKAGE: PackageDef = PackageDef {
     description: "Khronos Vulkan loader. Usually installed with the GPU driver.",
     version: "1.4",
     dir: "vulkan",
-    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/vulkan",
+    base_url: COMPONENTS_BASE,
     files: VULKAN_LOADER_FILES,
+    platform: PackagePlatform::Windows,
     system: crate::vulkan_system_present,
     installed: vulkan_loader_installed_status,
 };
@@ -310,8 +373,9 @@ static OPUS_MT_PACKAGE: PackageDef = PackageDef {
     description: "Local CTranslate2 OPUS-MT model (Helsinki-NLP, CC-BY-4.0) for one language pair (~80 MB). Requires the translation worker.",
     version: "1.0",
     dir: "mt/opus-mt-ru-en",
-    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/mt/opus-mt-ru-en",
+    base_url: COMPONENTS_BASE,
     files: OPUS_MT_FILES,
+    platform: PackagePlatform::WindowsLinux,
     system: no_system,
     installed: opus_mt_installed_status,
 };
@@ -322,8 +386,9 @@ static M2M100_PACKAGE: PackageDef = PackageDef {
     description: "Local CTranslate2 M2M100 int8 model for any-to-any translation (~491 MB, MIT). Requires the translation worker.",
     version: "1.0",
     dir: "mt/m2m100",
-    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/mt/m2m100",
+    base_url: COMPONENTS_BASE,
     files: M2M100_FILES,
+    platform: PackagePlatform::WindowsLinux,
     system: no_system,
     installed: m2m100_installed_status,
 };
@@ -335,8 +400,9 @@ static MT_WORKER_PACKAGE: PackageDef = PackageDef {
         "CTranslate2 translation worker (~6 MB). Install a model package below after this.",
     version: "1.0",
     dir: "mt/worker",
-    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/mt/worker",
+    base_url: COMPONENTS_BASE,
     files: MT_WORKER_FILES,
+    platform: PackagePlatform::WindowsLinux,
     system: no_system,
     installed: mt_worker_installed_status,
 };
@@ -347,8 +413,9 @@ static NLLB_PACKAGE: PackageDef = PackageDef {
     description: "Optional NLLB-200 distilled 600M int8 model (~623 MB). CC-BY-NC-4.0: non-commercial use only.",
     version: "1.0",
     dir: "mt/nllb",
-    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/mt/nllb",
+    base_url: COMPONENTS_BASE,
     files: NLLB_FILES,
+    platform: PackagePlatform::WindowsLinux,
     system: no_system,
     installed: nllb_installed_status,
 };
@@ -359,8 +426,9 @@ static VAD_PACKAGE: PackageDef = PackageDef {
     description: "Neural voice activity detection (~1.2 MB). Improves phrase boundaries and reduces false speech.",
     version: "6.2",
     dir: "vad",
-    base_url: "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/models",
+    base_url: COMPONENTS_BASE,
     files: VAD_FILES,
+    platform: PackagePlatform::All,
     system: no_system,
     installed: vad_installed_status,
 };
@@ -400,20 +468,50 @@ fn package_dir(def: &PackageDef) -> Option<PathBuf> {
     crate::paths::runtime_dir().map(|p| p.join(def.dir))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))
 }
 
+/// Directory the ggml dynamic loader scans for backend modules. Windows keeps
+/// them next to the executable; Linux installs them under the user-writable
+/// runtime directory because `.deb`/AppImage install locations are read-only.
+pub(crate) fn backend_module_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        exe_dir()
+    }
+    #[cfg(not(windows))]
+    {
+        crate::paths::runtime_dir().map(|p| p.join("backends"))
+    }
+}
+
 fn file_dest(def: &PackageDef, spec: &FileSpec) -> Option<PathBuf> {
     let dir = if spec.in_exe {
-        exe_dir()?
+        backend_module_dir()?
     } else {
         package_dir(def)?
     };
     Some(dir.join(spec.name))
 }
+
+#[cfg(unix)]
+fn ensure_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = std::fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.mode() & 0o111 != 0o111 {
+            perms.set_mode(0o755);
+            let _ = std::fs::set_permissions(path, perms);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn ensure_executable(_path: &Path) {}
 
 /// Files whose SHA-256 matched in this process, keyed by path and stamped
 /// with (size, mtime). Status calls stay cheap; the first use of an installed
@@ -472,7 +570,7 @@ fn package_verified(def: &PackageDef) -> bool {
 /// letting the loader register it. A module without a manifest entry is not
 /// trusted.
 pub(crate) fn backend_module_verified(name: &str, path: &Path) -> bool {
-    for def in [&CUDA_BACKEND_PACKAGE, &VULKAN_BACKEND_PACKAGE] {
+    for def in platform_packages() {
         for f in def.files {
             if f.name.eq_ignore_ascii_case(name) {
                 return file_verified(path, f.size, f.sha256);
@@ -482,18 +580,22 @@ pub(crate) fn backend_module_verified(name: &str, path: &Path) -> bool {
     false
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn cuda_dir() -> Option<PathBuf> {
     package_dir(&CUDA_RUNTIME_PACKAGE)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn vulkan_dir() -> Option<PathBuf> {
     package_dir(&VULKAN_LOADER_PACKAGE)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn cuda_installed() -> bool {
     package_verified(&CUDA_RUNTIME_PACKAGE)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn vulkan_installed() -> bool {
     package_verified(&VULKAN_LOADER_PACKAGE)
 }
@@ -527,23 +629,14 @@ fn status(def: &PackageDef, mgr: &RuntimePackagesManager) -> RuntimePackageStatu
     }
 }
 
-/// Packages that can actually run on this target. Windows-specific DLL
-/// bundles and the Windows MT worker are hidden elsewhere until their
-/// platform builds exist (#85, #86).
+/// Packages that can actually run on this target. Platform-specific binaries
+/// are filtered by `PackagePlatform`, so Linux never offers Windows DLLs and
+/// macOS is not offered desktop components it has no build for.
 fn platform_packages() -> Vec<&'static PackageDef> {
     PACKAGES
         .iter()
         .copied()
-        .filter(|_p| {
-            #[cfg(windows)]
-            {
-                true
-            }
-            #[cfg(not(windows))]
-            {
-                _p.id == "silero-vad"
-            }
-        })
+        .filter(|p| p.platform.supported())
         .collect()
 }
 
@@ -589,6 +682,7 @@ fn download_file(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let final_path = dir.join(spec.name);
+    let partial = dir.join(format!("{}.partial", spec.name));
     if final_path.is_file()
         && std::fs::metadata(&final_path)
             .map(|m| m.len() == spec.size)
@@ -596,6 +690,9 @@ fn download_file(
     {
         match sha256_file(&final_path) {
             Ok(hash) if hash == spec.sha256 => {
+                if id == "mt-worker" {
+                    ensure_executable(&final_path);
+                }
                 progress(app, id, base_done + spec.size, total);
                 return Ok(());
             }
@@ -615,7 +712,6 @@ fn download_file(
             }
         }
     }
-    let partial = dir.join(format!("{}.partial", spec.name));
     let mut start = if partial.exists() {
         std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0)
     } else {
@@ -625,7 +721,8 @@ fn download_file(
         std::fs::remove_file(&partial).ok();
         start = 0;
     }
-    let url = format!("{base_url}/{}", spec.name);
+    let asset_name = release_asset_name(id, spec.name);
+    let url = format!("{base_url}/{asset_name}");
     crate::egress::check_endpoint(&url, crate::egress::Mode::ModelDownload)?;
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
@@ -693,6 +790,9 @@ fn download_file(
         return Err(format!("{}: sha256 mismatch", spec.name));
     }
     std::fs::rename(&partial, &final_path).map_err(|e| format!("finalize: {e}"))?;
+    if id == "mt-worker" {
+        ensure_executable(&final_path);
+    }
     Ok(())
 }
 
@@ -704,15 +804,17 @@ fn install_package(
     let runtime_dir =
         package_dir(def).ok_or_else(|| "platform data directory is not available".to_string())?;
     std::fs::create_dir_all(&runtime_dir).map_err(|e| format!("create runtime dir: {e}"))?;
-    let exe_dir = exe_dir().ok_or_else(|| "current exe dir is not available".to_string())?;
     let total = total_size(def);
     let mut done = 0u64;
     for spec in def.files {
         if cancel.load(Ordering::Relaxed) {
             return Err("cancelled".into());
         }
-        let dest = if spec.in_exe { &exe_dir } else { &runtime_dir };
-        download_file(app, def.id, dest, def.base_url, spec, done, total, &cancel)?;
+        let dest = file_dest(def, spec)
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .ok_or_else(|| "runtime destination directory is not available".to_string())?;
+        std::fs::create_dir_all(&dest).map_err(|e| format!("create runtime dir: {e}"))?;
+        download_file(app, def.id, &dest, def.base_url, spec, done, total, &cancel)?;
         done += spec.size;
     }
     let marker = runtime_dir.join("installed.json");
@@ -818,11 +920,11 @@ pub fn remove_runtime_package(
                 std::fs::remove_file(&path)
                     .map_err(|e| format!("remove runtime (restart VoiceDeck and retry): {e}"))?;
             }
-            let partial = path.with_extension(format!(
-                "{}.partial",
-                path.extension().and_then(|e| e.to_str()).unwrap_or("dll")
-            ));
-            let _ = std::fs::remove_file(partial);
+            if let Some(parent) = path.parent() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    let _ = std::fs::remove_file(parent.join(format!("{name}.partial")));
+                }
+            }
         }
     }
     if let Some(dir) = package_dir(def) {
@@ -834,12 +936,54 @@ pub fn remove_runtime_package(
 
 #[cfg(test)]
 mod tests {
-    use super::translate_worker_sha256;
+    use super::{platform_packages, release_asset_name, translate_worker_sha256};
 
     #[test]
     fn the_translation_worker_hash_is_pinned() {
         let sha = translate_worker_sha256();
-        assert_eq!(sha.len(), 64);
-        assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            assert_eq!(sha.len(), 64);
+            assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        assert!(sha.is_empty());
+    }
+
+    #[test]
+    fn release_asset_names_are_flat_and_unique() {
+        assert_eq!(
+            release_asset_name("mt-worker", "translate-worker"),
+            "mt-worker__translate-worker"
+        );
+        assert_eq!(
+            release_asset_name("vulkan-backend", "libggml-vulkan.so"),
+            "vulkan-backend__libggml-vulkan.so"
+        );
+    }
+
+    #[test]
+    fn platform_packages_match_the_target() {
+        let ids: Vec<&str> = platform_packages().iter().map(|p| p.id).collect();
+        assert!(ids.contains(&"silero-vad"));
+        #[cfg(windows)]
+        {
+            assert!(ids.contains(&"cuda-backend"));
+            assert!(ids.contains(&"vulkan-backend"));
+            assert!(ids.contains(&"mt-worker"));
+            assert!(ids.contains(&"mt-opus-ru-en"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            assert!(!ids.contains(&"cuda-backend"));
+            assert!(ids.contains(&"vulkan-backend"));
+            assert!(!ids.contains(&"vulkan-loader"));
+            assert!(ids.contains(&"mt-worker"));
+            assert!(ids.contains(&"mt-opus-ru-en"));
+            assert!(ids.contains(&"mt-m2m100"));
+            assert!(ids.contains(&"mt-nllb"));
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        assert_eq!(ids, vec!["silero-vad"]);
     }
 }

@@ -149,7 +149,6 @@ fn pick(source: &str, target: &str) -> Option<(&'static str, PathBuf)> {
 
 fn spawn(engine: &str, dir: &PathBuf) -> Result<Worker, String> {
     let exe = worker_exe().ok_or_else(|| "platform data directory is not available".to_string())?;
-    #[cfg(windows)]
     {
         // The worker runs with the user's rights and receives every text we
         // translate: an installer hash must still match the file on disk.

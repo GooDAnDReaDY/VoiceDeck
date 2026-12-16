@@ -20,8 +20,14 @@ use crate::hash::sha256_file;
 /// The runtime carries a Vulkan-capable llama-server: the same archive
 /// works CPU-only when no GPU driver is present, and offloads every layer
 /// when the compute settings ask for a GPU. The tag bump forces a
-/// reinstall of the older CPU-only archive.
+/// reinstall of the older CPU-only archive. Linux changes its asset
+/// independently from Windows, so the tags are kept separate there.
+#[cfg(windows)]
 const RUNTIME_TAG: &str = "b13047-vulkan";
+#[cfg(target_os = "linux")]
+const RUNTIME_TAG: &str = "b13047-vulkan-linux";
+#[cfg(not(any(windows, target_os = "linux")))]
+const RUNTIME_TAG: &str = "unsupported";
 
 /// Serializes start finalization, stop and removal so a stop cannot land
 /// between the ownership re-check and the published endpoint (audit L10).
@@ -48,9 +54,9 @@ fn runtime_asset() -> Option<RuntimeAsset> {
     #[cfg(target_os = "linux")]
     {
         Some(RuntimeAsset {
-            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13047/llama-b13047-bin-ubuntu-x64.tar.gz",
-            sha256: "c3e65751adc155dbc05d868b5a9281007aaa5e45b69066d1a3dc0e0fed83469d",
-            size: 23_820_621,
+            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13047/llama-b13047-bin-ubuntu-vulkan-x64.tar.gz",
+            sha256: "f165d9ec87f0669d84c2b6dbda8bf03d1f327db87d9b7716f3f71c57043578b2",
+            size: 36_596_263,
             archive: "llama-runtime.tar.gz",
         })
     }
@@ -799,36 +805,76 @@ fn cached_file_hash(path: &Path) -> Result<String, String> {
     Ok(hash)
 }
 
+/// Relative paths recorded in a runtime manifest use `/` separators on every
+/// platform. Convert them back before joining them to a local directory.
+fn manifest_rel_to_path(rel: &str) -> PathBuf {
+    PathBuf::from(rel.replace('/', std::path::MAIN_SEPARATOR_STR))
+}
+
+fn relative_manifest_path(root: &Path, path: &Path) -> Result<String, String> {
+    Ok(path
+        .strip_prefix(root)
+        .map_err(|e| e.to_string())?
+        .to_string_lossy()
+        .replace('\\', "/"))
+}
+
 /// Hash every file of a runtime directory (relative path -> sha256), skipping
-/// the version marker itself. One manifest then covers the server and every
-/// DLL it loads.
+/// the version marker itself. Symlinks are recorded as their relative target
+/// and checked separately, so a manifest never silently follows a link out of
+/// the runtime directory. One manifest covers the server and every library it
+/// loads.
 fn runtime_file_manifest(dir: &Path) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let canonical_root =
+        std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     fn walk(
         root: &Path,
+        canonical_root: &Path,
         dir: &Path,
         out: &mut serde_json::Map<String, serde_json::Value>,
     ) -> Result<(), String> {
         for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
             let entry = entry.map_err(|e| e.to_string())?;
             let path = entry.path();
-            if path.is_dir() {
-                walk(root, &path, out)?;
-            } else if path.is_file() {
+            let meta = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            let file_type = meta.file_type();
+            if file_type.is_symlink() {
+                let target = std::fs::read_link(&path).map_err(|e| e.to_string())?;
+                validate_relative_path(&target)?;
+                let resolved = std::fs::canonicalize(&path)
+                    .map_err(|e| format!("invalid runtime symlink {}: {e}", path.display()))?;
+                if !resolved.starts_with(canonical_root) || !resolved.is_file() {
+                    return Err(format!(
+                        "runtime symlink escapes its directory or is not a file: {}",
+                        path.display()
+                    ));
+                }
+                let rel = relative_manifest_path(root, &path)?;
+                out.insert(
+                    rel,
+                    serde_json::json!({
+                        "symlink": target.to_string_lossy().replace('\\', "/")
+                    }),
+                );
+            } else if file_type.is_dir() {
+                walk(root, canonical_root, &path, out)?;
+            } else if file_type.is_file() {
                 if path.file_name().and_then(|n| n.to_str()) == Some(RUNTIME_MARKER) {
                     continue;
                 }
-                let rel = path
-                    .strip_prefix(root)
-                    .map_err(|e| e.to_string())?
-                    .to_string_lossy()
-                    .replace('\\', "/");
+                let rel = relative_manifest_path(root, &path)?;
                 out.insert(rel, serde_json::Value::String(cached_file_hash(&path)?));
+            } else {
+                return Err(format!(
+                    "special file in runtime directory is not allowed: {}",
+                    path.display()
+                ));
             }
         }
         Ok(())
     }
     let mut out = serde_json::Map::new();
-    walk(dir, dir, &mut out)?;
+    walk(dir, &canonical_root, dir, &mut out)?;
     Ok(out)
 }
 
@@ -837,11 +883,54 @@ fn verify_runtime_files(
     dir: &Path,
     files: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), String> {
+    let canonical_root = std::fs::canonicalize(dir).map_err(|e| e.to_string())?;
     for (rel, want) in files {
+        let path = dir.join(manifest_rel_to_path(rel));
+        if let Some(link) = want.as_object() {
+            let Some(target) = link.get("symlink").and_then(|v| v.as_str()) else {
+                return Err(format!(
+                    "local LLM runtime was modified ({rel} has an invalid manifest entry); reinstall it in Components"
+                ));
+            };
+            let meta = std::fs::symlink_metadata(&path).map_err(|_| {
+                format!(
+                    "local LLM runtime was modified ({rel} is missing); reinstall it in Components"
+                )
+            })?;
+            if !meta.file_type().is_symlink() {
+                return Err(format!(
+                    "local LLM runtime was modified ({rel} is no longer a symlink); reinstall it in Components"
+                ));
+            }
+            let got = std::fs::read_link(&path).map_err(|_| {
+                format!("local LLM runtime was modified ({rel} link is unreadable); reinstall it in Components")
+            })?;
+            if got != manifest_rel_to_path(target) {
+                return Err(format!(
+                    "local LLM runtime was modified ({rel} symlink target changed); reinstall it in Components"
+                ));
+            }
+            let resolved = std::fs::canonicalize(&path).map_err(|_| {
+                format!("local LLM runtime was modified ({rel} symlink is broken); reinstall it in Components")
+            })?;
+            if !resolved.starts_with(&canonical_root) || !resolved.is_file() {
+                return Err(format!(
+                    "local LLM runtime was modified ({rel} symlink escapes its directory); reinstall it in Components"
+                ));
+            }
+            continue;
+        }
         let Some(want) = want.as_str() else {
             continue;
         };
-        let path = dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let meta = std::fs::symlink_metadata(&path).map_err(|_| {
+            format!("local LLM runtime was modified ({rel} is missing); reinstall it in Components")
+        })?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(format!(
+                "local LLM runtime was modified ({rel} is not a regular file); reinstall it in Components"
+            ));
+        }
         let got = cached_file_hash(&path).map_err(|_| {
             format!("local LLM runtime was modified ({rel} is missing); reinstall it in Components")
         })?;
@@ -1132,7 +1221,12 @@ fn validate_relative_path(rel: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn ensure_no_symlinks(root: &Path) -> Result<(), String> {
+/// Validate the extracted tree. Regular files and directories are allowed;
+/// symlinks are allowed only when their canonical target is a regular file
+/// inside the same tree. Anything else (escaping links, link cycles, special
+/// files) rejects the whole archive.
+fn ensure_safe_tree(root: &Path) -> Result<(), String> {
+    let canonical_root = std::fs::canonicalize(root).map_err(|e| format!("canonical root: {e}"))?;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = std::fs::read_dir(&dir).map_err(|e| format!("read dir: {e}"))?;
@@ -1142,12 +1236,15 @@ fn ensure_no_symlinks(root: &Path) -> Result<(), String> {
             let meta = std::fs::symlink_metadata(&path).map_err(|e| format!("stat: {e}"))?;
             let file_type = meta.file_type();
             if file_type.is_symlink() {
-                return Err(format!(
-                    "symlink in archive is not allowed: {}",
-                    path.display()
-                ));
-            }
-            if file_type.is_dir() {
+                let resolved = std::fs::canonicalize(&path)
+                    .map_err(|e| format!("invalid symlink in archive {}: {e}", path.display()))?;
+                if !resolved.starts_with(&canonical_root) || !resolved.is_file() {
+                    return Err(format!(
+                        "symlink in archive escapes the runtime directory: {}",
+                        path.display()
+                    ));
+                }
+            } else if file_type.is_dir() {
                 stack.push(path);
             } else if !file_type.is_file() {
                 return Err(format!(
@@ -1229,12 +1326,16 @@ fn extract_zip_archive(file: File, dest: &Path) -> Result<(), String> {
         std::io::copy(&mut entry, &mut f).map_err(|e| format!("extract {raw_name}: {e}"))?;
         set_entry_mode(&out, mode)?;
     }
-    ensure_no_symlinks(dest)
+    ensure_safe_tree(dest)
 }
 
 fn extract_tar_archive(file: File, dest: &Path) -> Result<(), String> {
     let decoder = flate2::read::GzDecoder::new(file);
     let mut archive = tar::Archive::new(decoder);
+    // Symlinks are created only after all regular files, so an archive cannot
+    // route a later write through a link. The official llama.cpp Linux
+    // archive ships relative library aliases such as libllama.so -> libllama.so.1.
+    let mut symlinks: Vec<(PathBuf, PathBuf, String)> = Vec::new();
     for entry in archive.entries().map_err(|e| format!("tar: {e}"))? {
         let mut entry = entry.map_err(|e| format!("tar entry: {e}"))?;
         let entry_type = entry.header().entry_type();
@@ -1243,9 +1344,20 @@ fn extract_tar_archive(file: File, dest: &Path) -> Result<(), String> {
             .map_err(|e| format!("tar path: {e}"))?
             .into_owned();
         let raw_name = path.display().to_string();
+        if entry_type.is_symlink() {
+            validate_relative_path(&path)?;
+            let target = entry
+                .link_name()
+                .map_err(|e| format!("tar link name: {e}"))?
+                .ok_or_else(|| format!("tar symlink without target: {raw_name}"))?
+                .into_owned();
+            validate_relative_path(&target)?;
+            symlinks.push((path, target, raw_name));
+            continue;
+        }
         if !(entry_type.is_file() || entry_type.is_dir()) {
             return Err(format!(
-                "unsupported tar entry type (link/special) rejected: {raw_name}"
+                "unsupported tar entry type (hardlink/special) rejected: {raw_name}"
             ));
         }
         validate_relative_path(&path)?;
@@ -1260,7 +1372,27 @@ fn extract_tar_archive(file: File, dest: &Path) -> Result<(), String> {
         drop(f);
         set_entry_mode(&out, mode)?;
     }
-    ensure_no_symlinks(dest)
+    #[cfg(unix)]
+    for (rel, target, raw_name) in symlinks {
+        let out = dest.join(&rel);
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("mkdir: {e}"))?;
+            if std::fs::symlink_metadata(parent)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false)
+            {
+                return Err(format!("symlink parent in archive: {raw_name}"));
+            }
+        }
+        std::os::unix::fs::symlink(&target, &out)
+            .map_err(|e| format!("create symlink {raw_name}: {e}"))?;
+    }
+    #[cfg(not(unix))]
+    if !symlinks.is_empty() {
+        return Err("symlink in tar archive is not allowed on this platform".into());
+    }
+    let _ = symlinks;
+    ensure_safe_tree(dest)
 }
 
 /// Extract an archive into a fresh staging directory. Every member path is
@@ -1859,6 +1991,44 @@ impl Drop for KeyFileGuard {
     }
 }
 
+/// Whether the installed llama.cpp runtime carries a GPU backend and the
+/// system has a usable GPU device. The app's ASR backend may be compiled
+/// CPU-only (or its module may not be installed), while the llama.cpp runtime
+/// is a separate Vulkan-enabled binary; offload follows the runtime files.
+fn runtime_gpu_available(server: &Path) -> bool {
+    let Some(dir) = server.parent() else {
+        return false;
+    };
+    #[cfg(windows)]
+    let module = dir.join("ggml-vulkan.dll");
+    #[cfg(target_os = "linux")]
+    let module = dir.join("libggml-vulkan.so");
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let module = {
+        let _ = dir;
+        return false;
+    };
+    if !module.is_file() || !crate::vulkan_system_present() {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // Without a DRM render node Mesa's lavapipe software Vulkan may exist;
+        // offloading to the CPU emulator is slower than plain llama CPU.
+        let has_render_node = std::fs::read_dir("/dev/dri")
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .any(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
+            })
+            .unwrap_or(false);
+        if !has_render_node {
+            return false;
+        }
+    }
+    true
+}
+
 fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
     start_blocking_cancellable(app, id, None)
 }
@@ -1958,8 +2128,8 @@ fn start_blocking_cancellable(
     // every layer on the GPU, "cpu" keeps the server on the CPU, and auto
     // offloads when a usable GPU driver is present.
     let s = crate::settings::load(app);
-    let gpu_available = transcribe_cpp::backend_available(transcribe_cpp::Backend::Vulkan)
-        || transcribe_cpp::backend_available(transcribe_cpp::Backend::Cuda);
+    let gpu_available =
+        s.compute_backend.as_deref() != Some("cpu") && runtime_gpu_available(&server);
     let ngl = server_ngl(s.compute_backend.as_deref(), gpu_available);
     let mut cmd = Command::new(&server);
     cmd.arg("-m")
@@ -2223,6 +2393,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn runtime_manifest_records_and_checks_symlinks() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("vd-llmsymlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("llama-server"), b"server-binary").unwrap();
+        std::fs::write(dir.join("libllama.so.1"), b"library").unwrap();
+        symlink("libllama.so.1", dir.join("libllama.so")).unwrap();
+        std::fs::write(dir.join(RUNTIME_MARKER), "{\"version\":\"test\"}").unwrap();
+        assert!(verify_runtime_dir(&dir).is_ok());
+        let marker = std::fs::read_to_string(dir.join(RUNTIME_MARKER)).unwrap();
+        assert!(marker.contains("symlink"), "symlink manifest entry missing");
+
+        // Repointing the alias to another file must invalidate the runtime.
+        std::fs::write(dir.join("other.so"), b"other").unwrap();
+        let _ = std::fs::remove_file(dir.join("libllama.so"));
+        symlink("other.so", dir.join("libllama.so")).unwrap();
+        let err = verify_runtime_dir(&dir).unwrap_err();
+        assert!(err.contains("modified"), "unexpected error: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn runtime_files_detect_a_modified_dll() {
         let dir = std::env::temp_dir().join(format!("vd-llmfiles-{}", std::process::id()));
@@ -2359,7 +2553,53 @@ mod tests {
         gzip_bytes(&raw_tar(&[("link", b'2', "target", b"")]), &link_archive);
         let dest = root.join("dest-link");
         let err = extract_runtime(&link_archive, &dest).unwrap_err();
-        assert!(err.contains("link/special"), "unexpected error: {err}");
+        assert!(err.contains("symlink"), "unexpected error: {err}");
+        assert!(!dest.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tar_extraction_accepts_safe_relative_symlinks_only() {
+        let root = temp_archive_dir("tar-symlink");
+        let good = root.join("good.tar.gz");
+        gzip_bytes(
+            &raw_tar(&[
+                ("libtarget.so.1", b'0', "", b"library"),
+                ("libtarget.so", b'2', "libtarget.so.1", b""),
+            ]),
+            &good,
+        );
+        let dest = root.join("dest-good");
+        extract_runtime(&good, &dest).unwrap();
+        assert_eq!(
+            std::fs::read(dest.join("libtarget.so")).unwrap(),
+            b"library"
+        );
+
+        let escape = root.join("escape.tar.gz");
+        gzip_bytes(
+            &raw_tar(&[
+                ("libtarget.so.1", b'0', "", b"library"),
+                ("escape", b'2', "../outside", b""),
+            ]),
+            &escape,
+        );
+        let dest = root.join("dest-escape");
+        let err = extract_runtime(&escape, &dest).unwrap_err();
+        assert!(err.contains("unsafe path"), "unexpected error: {err}");
+        assert!(!dest.exists());
+
+        let absolute = root.join("absolute.tar.gz");
+        gzip_bytes(
+            &raw_tar(&[
+                ("libtarget.so.1", b'0', "", b"library"),
+                ("absolute", b'2', "/etc/passwd", b""),
+            ]),
+            &absolute,
+        );
+        let dest = root.join("dest-absolute");
+        assert!(extract_runtime(&absolute, &dest).is_err());
         assert!(!dest.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
