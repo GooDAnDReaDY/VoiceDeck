@@ -76,6 +76,8 @@ mod vocab;
 mod wasapi_loopback;
 mod wayland;
 
+#[cfg(target_os = "linux")]
+use std::path::Path;
 use tauri::{Emitter, Manager};
 
 #[tauri::command]
@@ -110,22 +112,12 @@ pub fn require_desktop(window: &tauri::Window) -> Result<(), String> {
 /// directory for both bundled CPU variants and downloaded GPU modules. Copy
 /// the small CPU modules into the user-writable backend directory at startup.
 #[cfg(target_os = "linux")]
-fn provision_linux_backend_modules(app: &tauri::AppHandle) {
-    use tauri::Manager;
-    let Ok(resource_dir) = app.path().resource_dir() else {
+#[cfg(target_os = "linux")]
+fn provision_bundled_backends(source: &Path, dst: &Path) {
+    let Ok(entries) = std::fs::read_dir(source) else {
         return;
     };
-    let source = resource_dir.join("linux-libs");
-    if !source.is_dir() {
-        return;
-    }
-    let Some(dst) = runtime_packages::backend_module_dir() else {
-        return;
-    };
-    let Ok(entries) = std::fs::read_dir(&source) else {
-        return;
-    };
-    if let Err(error) = std::fs::create_dir_all(&dst) {
+    if let Err(error) = std::fs::create_dir_all(dst) {
         log::warn!("linux backends: cannot create {}: {error}", dst.display());
         return;
     }
@@ -158,6 +150,45 @@ fn provision_linux_backend_modules(app: &tauri::AppHandle) {
                 log::warn!("linux backends: cannot copy {name}: {error}");
             }
         }
+    }
+}
+
+/// Provision before the very first backend initialization (which happens
+/// while the logger starts, before the Tauri app handle exists). In `.deb`
+/// and AppImage layouts the binary lives in `bin/` and resources in
+/// `../lib/VoiceDeck/linux-libs`.
+#[cfg(target_os = "linux")]
+fn provision_linux_backend_modules_from_exe() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(bin) = exe.parent() else {
+        return;
+    };
+    let Some(dst) = runtime_packages::backend_module_dir() else {
+        return;
+    };
+    let mut candidates = vec![bin.join("linux-libs")];
+    if let Some(prefix) = bin.parent() {
+        candidates.push(prefix.join("lib").join("VoiceDeck").join("linux-libs"));
+    }
+    if let Some(source) = candidates.into_iter().find(|path| path.is_dir()) {
+        provision_bundled_backends(&source, &dst);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn provision_linux_backend_modules(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Ok(resource_dir) = app.path().resource_dir() else {
+        return;
+    };
+    let source = resource_dir.join("linux-libs");
+    let Some(dst) = runtime_packages::backend_module_dir() else {
+        return;
+    };
+    if source.is_dir() {
+        provision_bundled_backends(&source, &dst);
     }
 }
 
@@ -1133,6 +1164,8 @@ pub fn run() {
     let _ = log::set_boxed_logger(Box::new(logger));
     log::set_max_level(log::LevelFilter::Info);
     log::info!("logger initialized (temp dir)");
+    #[cfg(target_os = "linux")]
+    provision_linux_backend_modules_from_exe();
     init_backends_safe();
     use transcribe_cpp::Backend;
     let devices: Vec<String> = enumerate_devices()

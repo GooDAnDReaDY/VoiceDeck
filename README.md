@@ -134,7 +134,7 @@ sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 \
   libayatana-appindicator3-1 libasound2t64
 ```
 
-For X11 cursor paste install `xdotool` and `xclip` or `xsel`. For Wayland install `wtype` and `wl-clipboard`; VoiceDeck asks the desktop portal to bind shortcuts in a system dialog. If your compositor has no GlobalShortcuts portal, bind `voicedeck --toggle` to the key press and `voicedeck --record-stop` to the release (or use `voicedeck --toggle`). System audio uses `parec` from `pulseaudio-utils` (PipeWire/PulseAudio).
+For X11 cursor paste install `xdotool` and `xclip` or `xsel`. For Wayland install `wtype` and `wl-clipboard`; VoiceDeck asks the desktop portal to bind shortcuts in a system dialog. KDE Plasma 6 binds the shortcuts; KDE Plasma 5.27 (Ubuntu 24.04) has an incomplete GlobalShortcuts portal, so VoiceDeck reports that binding is unavailable. If your compositor has no working GlobalShortcuts portal, bind `voicedeck --toggle` to the key press and `voicedeck --record-stop` to the release (or use `voicedeck --toggle`). System audio uses `parec` from `pulseaudio-utils` (PipeWire/PulseAudio).
 
 </details>
 

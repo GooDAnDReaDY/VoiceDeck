@@ -35,6 +35,65 @@ const ACTIONS: &[(&str, &str)] = &[
     ("paste_last", "Paste the latest dictation"),
 ];
 
+fn configured_shortcut<'a>(cfg: &'a HotkeyConfig, action: &str) -> &'a str {
+    match action {
+        "transcribe" => &cfg.transcribe,
+        "cancel" => &cfg.cancel,
+        "postprocess" => &cfg.postprocess,
+        "translate" => &cfg.translate,
+        "command" => &cfg.command,
+        "search" => &cfg.search,
+        "pause" => &cfg.pause,
+        "paste_last" => &cfg.paste_last,
+        _ => "",
+    }
+}
+
+/// Convert the app's shortcut strings (`ctrl+space`, `ctrl+alt+t`, `escape`)
+/// to the XDG `preferred_trigger` format (`CTRL+space`, `CTRL+ALT+t`,
+/// `Escape`). Unknown keys return `None`: the portal then asks the user to
+/// choose a key in the system dialog instead of rejecting the whole request.
+fn xdg_trigger(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = raw.split('+').map(str::trim).collect();
+    let (key, modifiers) = parts.split_last()?;
+    if key.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(parts.len());
+    for modifier in modifiers {
+        let modifier = match modifier.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => "CTRL",
+            "alt" | "option" => "ALT",
+            "shift" => "SHIFT",
+            "super" | "meta" | "win" | "cmd" | "logo" => "LOGO",
+            _ => return None,
+        };
+        out.push(modifier.to_string());
+    }
+    let lower = key.to_ascii_lowercase();
+    let key = match lower.as_str() {
+        "space" => "space".to_string(),
+        "escape" | "esc" => "Escape".to_string(),
+        "enter" | "return" => "Return".to_string(),
+        "tab" => "Tab".to_string(),
+        "backspace" => "BackSpace".to_string(),
+        "delete" => "Delete".to_string(),
+        "up" => "Up".to_string(),
+        "down" => "Down".to_string(),
+        "left" => "Left".to_string(),
+        "right" => "Right".to_string(),
+        _ if lower.len() == 1 && lower.chars().all(|c| c.is_ascii_alphanumeric()) => lower,
+        _ if lower.starts_with('f') && lower[1..].parse::<u8>().is_ok() => key.to_ascii_uppercase(),
+        _ => return None,
+    };
+    out.push(key);
+    Some(out.join("+"))
+}
+
 pub(crate) fn bound() -> bool {
     BOUND.load(Ordering::SeqCst)
 }
@@ -52,15 +111,16 @@ fn set_error(error: Option<String>) {
 /// Ask the portal to bind the configured shortcuts. Every call supersedes the
 /// previous portal session: old signal listeners stay connected but ignore
 /// events once the generation changes.
-pub(crate) fn bind(app: &AppHandle, _cfg: &HotkeyConfig) {
+pub(crate) fn bind(app: &AppHandle, cfg: &HotkeyConfig) {
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     BOUND.store(false, Ordering::SeqCst);
     set_error(None);
     let app = app.clone();
+    let cfg = cfg.clone();
     let spawned = std::thread::Builder::new()
         .name("wayland-hotkeys".into())
         .spawn(move || {
-            let outcome = zbus::block_on(bind_and_listen(&app, generation));
+            let outcome = zbus::block_on(bind_and_listen(&app, &cfg, generation));
             if generation != GENERATION.load(Ordering::SeqCst) {
                 return;
             }
@@ -110,7 +170,11 @@ async fn wait_response(
     }
 }
 
-async fn bind_and_listen(app: &AppHandle, generation: u64) -> Result<(), String> {
+async fn bind_and_listen(
+    app: &AppHandle,
+    cfg: &HotkeyConfig,
+    generation: u64,
+) -> Result<(), String> {
     let conn = Connection::session()
         .await
         .map_err(|e| format!("D-Bus session bus is unavailable: {e}"))?;
@@ -171,6 +235,9 @@ async fn bind_and_listen(app: &AppHandle, generation: u64) -> Result<(), String>
     for (id, description) in ACTIONS {
         let mut props: HashMap<String, Variant<'static>> = HashMap::new();
         props.insert("description".into(), Variant::from(*description));
+        if let Some(trigger) = xdg_trigger(configured_shortcut(cfg, id)) {
+            props.insert("preferred_trigger".into(), Variant::from(trigger));
+        }
         shortcuts.push(((*id).to_string(), props));
     }
     let mut bind_options: HashMap<String, Variant<'static>> = HashMap::new();
@@ -185,14 +252,35 @@ async fn bind_and_listen(app: &AppHandle, generation: u64) -> Result<(), String>
         )
         .await
         .map_err(|e| format!("portal BindShortcuts failed: {e}"))?;
-    let _ = wait_response(&mut responses, &bind_request).await?;
+    let bind_results = wait_response(&mut responses, &bind_request).await?;
+    // A successful response alone is not enough: KDE Plasma 5.27's portal
+    // returns success (and opens System Settings) without registering any of
+    // the requested actions. Check that the response actually lists shortcuts.
+    let bound_count = bind_results
+        .get("shortcuts")
+        .and_then(|value| value.try_clone().ok())
+        .and_then(|value| zbus::Array::try_from(value).ok())
+        .map(|shortcuts| shortcuts.len())
+        .unwrap_or(0);
+    if bound_count == 0 {
+        return Err(
+            "the desktop portal did not bind any shortcuts (KDE Plasma 5.27 portal is incomplete; bind `voicedeck --toggle` in your compositor instead)"
+                .into(),
+        );
+    }
 
     if generation != GENERATION.load(Ordering::SeqCst) {
         return Ok(());
     }
     BOUND.store(true, Ordering::SeqCst);
     set_error(None);
-    log::info!("wayland portal: shortcuts bound (portal version {version})");
+    if bound_count < ACTIONS.len() {
+        log::warn!(
+            "wayland portal: only {bound_count} of {} shortcuts were bound",
+            ACTIONS.len()
+        );
+    }
+    log::info!("wayland portal: {bound_count} shortcuts bound (portal version {version})");
     crate::hotkey_manager::record_portal_registration(app, &Ok(()));
 
     while let Some(message) = next_message(&mut signals).await {
@@ -223,4 +311,21 @@ async fn bind_and_listen(app: &AppHandle, generation: u64) -> Result<(), String>
         crate::hotkey_manager::portal_action(app, &shortcut_id, pressed, has_deactivated);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::xdg_trigger;
+
+    #[test]
+    fn triggers_are_converted_to_xdg_syntax() {
+        assert_eq!(xdg_trigger("ctrl+space").as_deref(), Some("CTRL+space"));
+        assert_eq!(xdg_trigger("ctrl+alt+t").as_deref(), Some("CTRL+ALT+t"));
+        assert_eq!(xdg_trigger("escape").as_deref(), Some("Escape"));
+        assert_eq!(xdg_trigger("shift+f1").as_deref(), Some("SHIFT+F1"));
+        assert_eq!(xdg_trigger("super+v").as_deref(), Some("LOGO+v"));
+        assert_eq!(xdg_trigger(""), None);
+        assert_eq!(xdg_trigger("ctrl+media_next"), None);
+        assert_eq!(xdg_trigger("bogus+space"), None);
+    }
 }

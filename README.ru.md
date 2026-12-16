@@ -134,7 +134,7 @@ sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 \
   libayatana-appindicator3-1 libasound2t64
 ```
 
-Для вставки через X11 установите `xdotool` и `xclip` или `xsel`. Для Wayland — `wtype` и `wl-clipboard`; VoiceDeck попросит системный портал назначить хоткеи в диалоге. Если в композиторе нет портала GlobalShortcuts, привяжите `voicedeck --toggle` к нажатию клавиши, а `voicedeck --record-stop` к отпусканию (или используйте `voicedeck --toggle`). Системный звук захватывается через `parec` из `pulseaudio-utils`.
+Для вставки через X11 установите `xdotool` и `xclip` или `xsel`. Для Wayland — `wtype` и `wl-clipboard`; VoiceDeck попросит системный портал назначить хоткеи в диалоге. KDE Plasma 6 привязывает клавиши; в KDE Plasma 5.27 (Ubuntu 24.04) портал GlobalShortcuts неполный, поэтому VoiceDeck сообщит, что привязка недоступна. Если в композиторе нет рабочего портала GlobalShortcuts, привяжите `voicedeck --toggle` к нажатию клавиши, а `voicedeck --record-stop` к отпущению (или используйте `voicedeck --toggle`). Системный звук захватывается через `parec` из `pulseaudio-utils`.
 
 </details>
 
