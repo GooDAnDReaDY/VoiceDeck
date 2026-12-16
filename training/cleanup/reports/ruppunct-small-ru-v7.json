@@ -1,0 +1,429 @@
+{
+  "model": "ruppunct-small-ru-v7",
+  "checkpoint": "/mnt/c/Users/vadim/AppData/Local/Temp/vd-train/models/ruppunct-small-ru-v7",
+  "onnx": {
+    "base_name": "RUPunct/RUPunct_small",
+    "quantize": "int8",
+    "opset": 17,
+    "max_length": 192,
+    "fp32_path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v7-onnx/cleanup_fp32.onnx",
+    "fp32_size_mb": 111.11,
+    "final_path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v7-onnx/cleanup_int8.onnx",
+    "final_size_mb": 27.93,
+    "labels": {
+      "delete": [
+        "KEEP",
+        "FILLER_VOCAL",
+        "REPEAT",
+        "FILLER_DISCOURSE",
+        "B-REPAIR",
+        "I-REPAIR"
+      ],
+      "punct_after": [
+        "none",
+        ",",
+        ".",
+        "?",
+        "!",
+        ":",
+        ";",
+        "—",
+        "\n"
+      ],
+      "case": [
+        "keep",
+        "capitalize",
+        "lower",
+        "upper"
+      ]
+    },
+    "head_argmax_agreement_with_fp32": {
+      "delete": 1.0,
+      "punct_after": 1.0,
+      "case": 1.0
+    }
+  },
+  "eval": {
+    "n": 500,
+    "exact_match": 0.998,
+    "wer": 0.0,
+    "cer": 0.0,
+    "delete_f05": {
+      "precision": 0.9659,
+      "recall": 1.0,
+      "f": 0.9725,
+      "tp": 651,
+      "fp": 23,
+      "fn": 0
+    },
+    "tiers": {
+      "FILLER_VOCAL": {
+        "gold": 152,
+        "recall": 1.0,
+        "correct": 152,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "REPEAT": {
+        "gold": 0,
+        "recall": 0.0,
+        "correct": 0,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "FILLER_DISCOURSE": {
+        "gold": 499,
+        "recall": 1.0,
+        "correct": 499,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "B-REPAIR": {
+        "gold": 0,
+        "recall": 0.0,
+        "correct": 0,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "I-REPAIR": {
+        "gold": 0,
+        "recall": 0.0,
+        "correct": 0,
+        "fn": 0,
+        "wrong_class": 0
+      }
+    },
+    "punct_f1": {
+      "precision": 0.9987,
+      "recall": 0.999,
+      "f": 0.9989,
+      "tp": 3948,
+      "fp": 5,
+      "fn": 4
+    },
+    "protected_spans": {
+      "rows": 149,
+      "preserved": 149,
+      "rate": 1.0
+    },
+    "do_no_harm": {
+      "n": 70,
+      "exact": 1.0,
+      "false_edit_rate": 0.0
+    },
+    "itn_anti_patterns": {
+      "n": 20,
+      "exact": 1.0,
+      "cer": 0.0
+    },
+    "idempotency": {
+      "n": 500,
+      "rate": 1.0
+    },
+    "slices": {
+      "do_no_harm": {
+        "n": 70,
+        "exact": 1.0,
+        "cer": 0.0
+      },
+      "filler": {
+        "n": 430,
+        "exact": 0.9977,
+        "cer": 0.0
+      },
+      "gigaam_dev": {
+        "n": 50,
+        "exact": 1.0,
+        "cer": 0.0
+      },
+      "it_code_switch": {
+        "n": 90,
+        "exact": 1.0,
+        "cer": 0.0
+      },
+      "itn_anti_patterns": {
+        "n": 20,
+        "exact": 1.0,
+        "cer": 0.0
+      },
+      "safety": {
+        "n": 100,
+        "exact": 0.99,
+        "cer": 0.0
+      }
+    }
+  },
+  "cpu_benchmark": {
+    "benchmark": "cleanup-cpu-latency-v1",
+    "providers": [
+      "CPUExecutionProvider"
+    ],
+    "models": [
+      {
+        "model": "ruppunct-small-ru-v7",
+        "path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v7-onnx/cleanup_int8.onnx",
+        "size_mb": 27.93,
+        "rss_after_load_mb": 189.9,
+        "results": [
+          {
+            "seq_len": 16,
+            "batch": 1,
+            "threads": 1,
+            "runs": 30,
+            "p50_ms": 0.338,
+            "p95_ms": 0.366,
+            "mean_ms": 0.338,
+            "max_ms": 0.374,
+            "peak_rss_mb": 105.3
+          },
+          {
+            "seq_len": 64,
+            "batch": 1,
+            "threads": 1,
+            "runs": 30,
+            "p50_ms": 1.109,
+            "p95_ms": 1.211,
+            "mean_ms": 1.108,
+            "max_ms": 1.23,
+            "peak_rss_mb": 105.3
+          },
+          {
+            "seq_len": 128,
+            "batch": 1,
+            "threads": 1,
+            "runs": 30,
+            "p50_ms": 2.233,
+            "p95_ms": 2.33,
+            "mean_ms": 2.247,
+            "max_ms": 2.362,
+            "peak_rss_mb": 105.3
+          },
+          {
+            "seq_len": 256,
+            "batch": 1,
+            "threads": 1,
+            "runs": 30,
+            "p50_ms": 5.513,
+            "p95_ms": 5.659,
+            "mean_ms": 5.539,
+            "max_ms": 5.734,
+            "peak_rss_mb": 105.3
+          },
+          {
+            "seq_len": 16,
+            "batch": 1,
+            "threads": 2,
+            "runs": 30,
+            "p50_ms": 0.27,
+            "p95_ms": 0.319,
+            "mean_ms": 0.277,
+            "max_ms": 0.335,
+            "peak_rss_mb": 158.6
+          },
+          {
+            "seq_len": 64,
+            "batch": 1,
+            "threads": 2,
+            "runs": 30,
+            "p50_ms": 0.77,
+            "p95_ms": 0.841,
+            "mean_ms": 0.773,
+            "max_ms": 0.843,
+            "peak_rss_mb": 158.6
+          },
+          {
+            "seq_len": 128,
+            "batch": 1,
+            "threads": 2,
+            "runs": 30,
+            "p50_ms": 1.549,
+            "p95_ms": 1.637,
+            "mean_ms": 1.56,
+            "max_ms": 1.759,
+            "peak_rss_mb": 158.6
+          },
+          {
+            "seq_len": 256,
+            "batch": 1,
+            "threads": 2,
+            "runs": 30,
+            "p50_ms": 3.926,
+            "p95_ms": 4.893,
+            "mean_ms": 4.147,
+            "max_ms": 4.896,
+            "peak_rss_mb": 158.6
+          },
+          {
+            "seq_len": 16,
+            "batch": 1,
+            "threads": 4,
+            "runs": 30,
+            "p50_ms": 0.246,
+            "p95_ms": 0.301,
+            "mean_ms": 0.254,
+            "max_ms": 0.305,
+            "peak_rss_mb": 189.9
+          },
+          {
+            "seq_len": 64,
+            "batch": 1,
+            "threads": 4,
+            "runs": 30,
+            "p50_ms": 0.592,
+            "p95_ms": 0.695,
+            "mean_ms": 0.61,
+            "max_ms": 0.839,
+            "peak_rss_mb": 189.9
+          },
+          {
+            "seq_len": 128,
+            "batch": 1,
+            "threads": 4,
+            "runs": 30,
+            "p50_ms": 1.186,
+            "p95_ms": 1.316,
+            "mean_ms": 1.205,
+            "max_ms": 1.393,
+            "peak_rss_mb": 189.9
+          },
+          {
+            "seq_len": 256,
+            "batch": 1,
+            "threads": 4,
+            "runs": 30,
+            "p50_ms": 2.987,
+            "p95_ms": 3.505,
+            "mean_ms": 3.106,
+            "max_ms": 3.627,
+            "peak_rss_mb": 189.9
+          }
+        ]
+      }
+    ]
+  },
+  "gpu_benchmark": {
+    "benchmark": "cleanup-gpu-latency-v1",
+    "provider": "CUDAExecutionProvider",
+    "available_providers": [
+      "TensorrtExecutionProvider",
+      "CUDAExecutionProvider",
+      "CPUExecutionProvider"
+    ],
+    "models": [
+      {
+        "model": "ruppunct-small-ru-v7",
+        "path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v7-onnx/cleanup_int8.onnx",
+        "size_mb": 27.93,
+        "session_load_ms": 411.076,
+        "gpu": [
+          {
+            "seq_len": 16,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 247.837,
+            "p50_ms": 1.695,
+            "p95_ms": 2.884,
+            "mean_ms": 1.872,
+            "max_ms": 3.004,
+            "vram_used_mb": 3896.0,
+            "peak_rss_mb": 617.1,
+            "cpu_p50_ms": 0.264,
+            "cpu_p95_ms": 0.305
+          },
+          {
+            "seq_len": 64,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 10.538,
+            "p50_ms": 2.422,
+            "p95_ms": 3.755,
+            "mean_ms": 2.653,
+            "max_ms": 3.984,
+            "vram_used_mb": 3896.0,
+            "peak_rss_mb": 625.3,
+            "cpu_p50_ms": 0.779,
+            "cpu_p95_ms": 0.852
+          },
+          {
+            "seq_len": 128,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 5.914,
+            "p50_ms": 3.84,
+            "p95_ms": 4.676,
+            "mean_ms": 3.906,
+            "max_ms": 5.12,
+            "vram_used_mb": 3928.0,
+            "peak_rss_mb": 626.3,
+            "cpu_p50_ms": 1.633,
+            "cpu_p95_ms": 1.816
+          },
+          {
+            "seq_len": 256,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 6.946,
+            "p50_ms": 5.001,
+            "p95_ms": 6.154,
+            "mean_ms": 5.161,
+            "max_ms": 6.598,
+            "vram_used_mb": 3928.0,
+            "peak_rss_mb": 626.6,
+            "cpu_p50_ms": 4.107,
+            "cpu_p95_ms": 5.1
+          }
+        ],
+        "cpu": [
+          {
+            "seq_len": 16,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 0.568,
+            "p50_ms": 0.264,
+            "p95_ms": 0.305,
+            "mean_ms": 0.27,
+            "max_ms": 0.323,
+            "vram_used_mb": 3927.0,
+            "peak_rss_mb": null
+          },
+          {
+            "seq_len": 64,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 1.209,
+            "p50_ms": 0.779,
+            "p95_ms": 0.852,
+            "mean_ms": 0.782,
+            "max_ms": 0.868,
+            "vram_used_mb": 3927.0,
+            "peak_rss_mb": null
+          },
+          {
+            "seq_len": 128,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 3.567,
+            "p50_ms": 1.633,
+            "p95_ms": 1.816,
+            "mean_ms": 1.665,
+            "max_ms": 1.888,
+            "vram_used_mb": 3927.0,
+            "peak_rss_mb": null
+          },
+          {
+            "seq_len": 256,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 12.822,
+            "p50_ms": 4.107,
+            "p95_ms": 5.1,
+            "mean_ms": 4.257,
+            "max_ms": 5.413,
+            "vram_used_mb": 3921.0,
+            "peak_rss_mb": null
+          }
+        ]
+      }
+    ]
+  }
+}

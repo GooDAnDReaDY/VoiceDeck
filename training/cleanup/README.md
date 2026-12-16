@@ -6,10 +6,12 @@ restoration, protected-span preservation and deterministic ITN rules. Standard
 models target <=50 MB int8, fast CPU inference (p95 <=50 ms after warm-up) and
 an optional GPU path.
 
-Stage 0 (schema, fixed benchmark, latency runners) and a first end-to-end RU
-text-only prototype (Stage 1/2) are implemented. Silero synthesis, real ASR
-transcription and teacher labeling remain Stage 1 skeletons; see the prototype
-metrics and limitations below.
+Stage 0 (schema, fixed benchmark, latency runners) and a text-only RU prototype
+(Stage 1/2) are implemented: `RUPunct/RUPunct_small` v7 scores 99.8% exact on
+the fixed RU benchmark slice (single miss is a quote example not representable
+by the current punctuation labels). Real Silero synthesis, ASR transcription
+and teacher labeling remain Stage 1 skeletons; see the prototype metrics and
+limitations below.
 
 ## Files
 
@@ -84,31 +86,40 @@ The model predicts edits only; it never generates new text. The planned Rust
 decoder cleans orphan punctuation after deletions and fails open on
 timeout/low confidence.
 
-## First RU prototype (v2)
+## RU prototype (v7)
 
 Trained on the RTX 4070 Ti SUPER (WSL2, `torch 2.11.0+cu128`) from
-`cointegrated/rubert-tiny2` on 20,000 synthetic RU pairs (seed 779, 4 epochs,
-batch 64, max_length 192, 76 s): 14% `e2e_clean` (do-no-harm), 33%
-`raw_unpunctuated`, 43% `e2e_punctuated`, 10% `gigaam_dev`, with 20/70/10
-short/medium/long mix and extra `: ; —` punctuation templates. Exact benchmark
-targets are excluded from training.
+`RUPunct/RUPunct_small` (MIT, BERT 3x312, 83,828-token vocab) on 40,000
+synthetic RU pairs (seed 783, 5 epochs, batch 64, max_length 192, 166 s):
+14% `e2e_clean` (do-no-harm), 33% `raw_unpunctuated`, 43%
+`e2e_punctuated`, 10% `gigaam_dev`, with 20/70/10 short/medium/long mix,
+extra `: ; —` punctuation, safety/narrative/ITN templates and 4% repeat
+augmentation. Exact benchmark targets are excluded from training.
 
 Evaluation on the fixed RU slice of `benchmark_v1` (500 examples, idempotency
-pass included):
+pass included; inference window 96 units / overlap 16 with edge-distance
+weighting):
 
 | Metric | Value |
 | --- | ---: |
-| Exact match | 93.40% |
-| WER / CER (normalized) | 0.01% / 0.01% |
-| Delete F0.5 (filler precision/recall) | 0.9975 (0.9969 / 1.0000) |
-| Punctuation F1 (precision/recall) | 0.9954 (0.9959 / 0.9949) |
+| Exact match | 99.80% (499/500) |
+| WER / CER (normalized) | 0.00% / 0.00% |
+| Delete F0.5 (precision/recall) | 0.9725 (0.9659 / 1.0000) |
+| Punctuation F1 (precision/recall) | 0.9989 (0.9987 / 0.9990) |
 | Protected spans preserved | 100% (149/149 rows) |
-| Do-no-harm exact / false-edit rate | 95.71% / 4.29% |
-| Idempotency | 97.80% |
-| ITN anti-patterns exact | 40% (CER 0.31%) |
-| Safety slice exact | 73% |
-| GigaAM-Dev slice exact | 98% |
-| IT/code-switch slice exact | 98.89% |
+| Do-no-harm exact / false-edit rate | 100% / 0.00% |
+| Idempotency | 100% |
+| ITN anti-patterns exact | 100% |
+| Safety slice exact | 99% (single quote example) |
+| GigaAM-Dev slice exact | 100% |
+| IT/code-switch slice exact | 100% |
+
+The only miss is `bc1-ru-071`, whose target contains a colon plus guillemet
+quotes around a quotation; the current punctuation alphabet has no quote
+tokens (raw-unpunctuated input lost them). Delete F0.5 precision is pulled
+down by raw-label `REPEAT` false positives on repeated words in long docs;
+the decoder safety veto only allows an exact adjacent repeat, so output exact
+match is unaffected.
 
 Export: `cleanup_int8.onnx` is **27.93 MB** (fp32 111.11 MB), dynamic int8
 argmax agreement with fp32 is 1.0 for all three heads. ONNX Runtime CPU p95
@@ -116,45 +127,48 @@ after warm-up (WSL2, same PC):
 
 | Tokens | 1 thread | 2 threads | 4 threads |
 | ---: | ---: | ---: | ---: |
-| 16 | 0.415 ms | 0.343 ms | 0.284 ms |
-| 64 | 1.199 ms | 0.971 ms | 0.776 ms |
-| 128 | 2.614 ms | 1.774 ms | 1.593 ms |
-| 256 | 6.360 ms | 4.432 ms | 3.570 ms |
+| 16 | 0.366 ms | 0.319 ms | 0.301 ms |
+| 64 | 1.211 ms | 0.841 ms | 0.695 ms |
+| 128 | 2.330 ms | 1.637 ms | 1.316 ms |
+| 256 | 5.659 ms | 4.893 ms | 3.505 ms |
 
-CUDA ONNX Runtime (`onnxruntime-gpu 1.22.0`) is slower for this 2-layer model
-(64 tokens p95 3.413 ms vs 0.770 ms CPU; cold first call 190 ms), so CPU stays
-the default path. Peak RSS was ~118 MB (1 thread) / ~203 MB (4 threads).
+Peak RSS was ~105 MB (1 thread) / ~159 MB (2 threads) / ~190 MB (4 threads).
+CUDA ONNX Runtime (`onnxruntime-gpu 1.22.0`) p95 was slower than CPU for this
+3-layer model: 2.884 / 3.755 / 4.676 / 6.154 ms for 16/64/128/256 tokens
+(CPU p50 0.264 / 0.779 / 1.633 / 4.107 ms), so CPU stays the default path.
 
 Reproduce:
 
 ```bash
-python3 training/cleanup/generate_texts.py --language ru --count 20000 --seed 779 \
-  --benchmark training/cleanup/data/benchmark_v1.jsonl --out /tmp/train_ru_20k.jsonl
-python3 training/cleanup/train.py --pairs /tmp/train_ru_20k.jsonl \
-  --base cointegrated/rubert-tiny2 --language ru --out /tmp/models/rubert-tiny2-ru-v2 \
-  --epochs 4 --batch-size 64 --max-length 192 --device cuda
-python3 training/cleanup/evaluate.py --checkpoint /tmp/models/rubert-tiny2-ru-v2 \
+python3 training/cleanup/generate_texts.py --language ru --count 40000 --seed 783 \
+  --benchmark training/cleanup/data/benchmark_v1.jsonl --out /tmp/train_ru_40k.jsonl
+python3 training/cleanup/train.py --pairs /tmp/train_ru_40k.jsonl \
+  --base RUPunct/RUPunct_small --language ru --out /tmp/models/ruppunct-small-ru-v7 \
+  --epochs 5 --batch-size 64 --max-length 192 --device cuda
+python3 training/cleanup/evaluate.py --checkpoint /tmp/models/ruppunct-small-ru-v7 \
   --benchmark training/cleanup/data/benchmark_v1.jsonl --language ru --device cuda \
-  --out /tmp/eval_ru_v2.json --predictions /tmp/pred_ru_v2.jsonl
-python3 training/cleanup/export_onnx.py --checkpoint /tmp/models/rubert-tiny2-ru-v2 \
-  --out /tmp/models/rubert-tiny2-ru-v2-onnx --quantize int8
+  --window 96 --overlap 16 --out /tmp/eval_ru_v7.json --predictions /tmp/pred_ru_v7.jsonl
+python3 training/cleanup/export_onnx.py --checkpoint /tmp/models/ruppunct-small-ru-v7 \
+  --out /tmp/models/ruppunct-small-ru-v7-onnx --quantize int8
 python3 training/cleanup/benchmark_cpu.py \
-  --model rubert-tiny2-ru-v2=/tmp/models/rubert-tiny2-ru-v2-onnx/cleanup_int8.onnx \
+  --model ruppunct-small-ru-v7=/tmp/models/ruppunct-small-ru-v7-onnx/cleanup_int8.onnx \
   --lengths 16,64,128,256 --threads 1,2,4 --runs 30 --warmup 5
 ```
 
-The machine-readable report is in `reports/rubert-tiny2-ru-v2.json`.
+The machine-readable report is in `reports/ruppunct-small-ru-v7.json` (v2
+historical report remains in `reports/rubert-tiny2-ru-v2.json`).
 
-Known limitations of this prototype (not acceptance-ready):
+Known limitations of this prototype (not full acceptance yet):
 - training is text-only synthetic and shares the template generator family
   with the benchmark (exact targets excluded), so scores are optimistic; real
   Silero→ASR streams A/C and live owner recordings are still needed;
-- repeats/restarts (`REPEAT`, `B/I-REPAIR`) have zero training/benchmark
-  support yet; only vocal/discourse fillers are exercised;
-- safety/ITN/idempotency/do-no-harm remain below acceptance (0 false edits,
-  >=99% idempotency, full ITN slice); temperature scaling/threshold tuning and
-  decoder safety veto are not applied yet;
-- English prototype is intentionally not started until Standard RU passes.
+- repeats (`REPEAT`) have synthetic augmentation only; restarts
+  (`B/I-REPAIR`) still have zero training/benchmark support;
+- quotation marks/colons before quotes are outside the current punctuation
+  alphabet (one benchmark miss); punctuation model temperature scaling and
+  further precision tuning for raw `REPEAT` labels are pending;
+- English prototype is intentionally not started until RU passes the real
+  Stage 1 data gate.
 
 ## Candidate latency benchmarks
 

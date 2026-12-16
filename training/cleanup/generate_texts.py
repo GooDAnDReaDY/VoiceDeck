@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import re
 from pathlib import Path
 
 import generate_benchmark as bench
@@ -32,6 +33,26 @@ SAFETY_TEMPLATES = {
         "Скажи {name_d}, что версия v0.{minor}.{patch} уже собрана на macOS и Linux.",
         "Проверь, что {flag} не отключает MCP-сервер в {tool}.",
         "Скопируй файл /var/log/app-{n}.log в /tmp/report-{n}.txt и не меняй его.",
+        "Запусти `npm run build`.",
+        "Проверь порт {port}.",
+        "Отправь письмо на user{n}@example.com.",
+        "Сверь версию v0.{minor}.{patch}.",
+        "Проверь дату 2026-12-{day2} в календаре.",
+        "Проверь файл /home/user/project{n}/config.yaml, пожалуйста.",
+        "Открой https://example.com/docs/{n} в браузере.",
+        "Напиши тест на Python и Node для {tool}.",
+        "Он решил задачу в два счёта.",
+        "Мы поговорим один на один.",
+        "Она пришла первой, а ушла последней.",
+        "В первом ряду сидели студенты.",
+        "В две тысячи двадцать пятом году мы начали проект.",
+        "Это стоит три тысячи двести рублей и пятьдесят копеек.",
+        "Спасибо большое, всё работает отлично.",
+        "Напиши тест для `module_{n}.py`.",
+        "Проверь дату 2026-12-{day2}.",
+        "Сверь контрольную сумму файла `build-{n}.zip`.",
+        "Отправь письмо на support@example.com.",
+        "Открой https://example.com/release/{n}.",
     ],
     "en": [
         "Open https://github.com/example/repo-{n}/issues/{issue} and check the status.",
@@ -48,6 +69,21 @@ SAFETY_TEMPLATES = {
         "Tell {name} that version v0.{minor}.{patch} is built on macOS and Linux.",
         "Verify that {flag} does not disable the MCP server in {tool}.",
         "Copy /var/log/app-{n}.log to /tmp/report-{n}.txt and leave it untouched.",
+        "Run `npm run build`.",
+        "Verify port {port}.",
+        "Send an email to user{n}@example.com.",
+        "Check version v0.{minor}.{patch}.",
+        "Check date 2026-12-{day2} on the calendar.",
+        "Check /home/user/project{n}/config.yaml, please.",
+        "Open https://example.com/docs/{n} in the browser.",
+        "Write a test in Python and Node for {tool}.",
+        "He solved the puzzle in two seconds flat.",
+        "We will talk one on one.",
+        "She arrived first and left last.",
+        "In the first row sat students.",
+        "In two thousand twenty-five we started the project.",
+        "It costs three thousand two hundred dollars and fifty cents.",
+        "Thank you very much, everything works great.",
     ],
 }
 
@@ -79,11 +115,155 @@ EXTRA_TEMPLATES = {
         "Run {tool} — check the logs after startup.",
     ],
 }
+EXTRA_TEMPLATES["ru"].extend([
+    "На втором этаже открылась новая кофейня.",
+    "На четвёртом этаже работает новый офис.",
+    "На пятом этаже открылась выставка.",
+    "На шестом этаже находится читальный зал.",
+    "В {n} километрах от города есть озеро.",
+    "В {n} километрах от города находится {project}.",
+    "В {n} словах объясни, что случилось.",
+    "В {n} словах опиши {doc}.",
+    "{n} раз проверь, один раз отправь.",
+    "Он за {n} минут решил задачу.",
+    "Он {n} раз повторил одну и ту же фразу.",
+    "Она {n} раз проверила {doc_short}.",
+    "Однажды тихим летним вечером мы вышли к реке.",
+    "Однажды ранним утром она открыла окно.",
+    "Как-то раз поздней осенью мы поехали в горы.",
+    "Поздним вечером мы вернулись домой и сразу легли спать.",
+    "Три товарища — любимая книга брата.",
+    "Война и мир — любимая книга отца.",
+    "Двадцать тысяч лье под водой — любимая книга сына.",
+    "Тихий Дон — любимый роман нашего отца.",
+    "В {time} у нас встреча с {name_d}.",
+    "Утром мы поговорили с {name_d}, а вечером снова созвонились.",
+    "Скажи {name_d}, что Иван Петрович перезвонит после обеда.",
+    "Передай {name_d}, что Анна Сергеевна приедет завтра.",
+    "Скажи {name_d}, что Павел Андреевич уже купил билеты.",
+    "Передай {name_d}, что Мария Ивановна ждёт звонка.",
+    "Скажи {name_d}, что Сергей Владимирович вернётся вечером.",
+    "Принеси свои извинения {name_d}.",
+    "Он не принял извинений и ушёл.",
+    "Прими тысячу извинений за опоздание.",
+    "Забронируй столик на {people} на {day} в {time}, телефон 8 (999) 123-45-67.",
+    "Закажи такси на {time}, телефон 8 (999) 765-43-21.",
+    "Позвони на номер +7 495 222-33-44 после {time}.",
+    "Напиши в поддержку на {email}.",
+    "Отправь письмо на {email} до {date}.",
+    "Открой https://example.com/release/42.",
+    "Проверь письмо от team@example.com.",
+    "Запусти тест для `module_42.py`.",
+    "Проверь файл /home/user/project42/config.yaml, пожалуйста.",
+])
+EXTRA_TEMPLATES["ru"].extend([
+    "Он {verb_m} первым, а {verb_m2} последним.",
+    "Она пришла {ordinal_f}, а ушла последней.",
+    "На дворе уже {num_nom} {ordinal_nom} век, а мы всё ещё ждём.",
+    "На {floor} этаже открылся новый {place_nom}.",
+    "На {floor} этаже открылась новая {place_fem}.",
+    "В {num_loc} километрах от города есть {place_acc}.",
+    "В {num_loc} километрах от города находится {place_nom}.",
+    "В {num_loc} словах объясни, что случилось.",
+    "Он два раза повторил одну и ту же фразу.",
+    "Он три раза повторил одну и ту же фразу.",
+    "Он решил задачу за три минуты.",
+    "Он решил задачу за пять минут.",
+    "Он решил задачу за десять минут.",
+    "{book_title} — любимая книга {relative}.",
+    "Скажи {name_d}, что {patronymic} перезвонит после {time}.",
+    "Удали только {noun_acc}, остальные файлы не трогай.",
+    "Мне не нужен {item}, но нужен {item2}.",
+    "Я хотел {doc}, но передумал.",
+    "Проверь {doc}, но не отправляй.",
+    "Скинь, пожалуйста, ссылку на {email}.",
+    "Напиши, пожалуйста, {name_d} и отправь {doc}.",
+    "К сожалению, {doc} ещё не готов.",
+    "Во-первых, проверь {doc}, а во-вторых, отправь {doc2} {name_d}.",
+    "Забронируй столик на {people} на {day} в {time}, телефон +7 999 123-45-{tail}.",
+    "Однажды холодным зимним утром мы вышли к реке.",
+    "Однажды поздней осенней порой она вернулась домой.",
+    "Однажды ранним летним утром мы поехали в горы.",
+    "Однажды тихим зимним вечером я открыл окно.",
+    "Однажды {adj_loc} {season_loc} порой мы уходили в лес.",
+    "Встреча с {name_d} перенесена на {date_num} в {time_digits}.",
+    "Зарезервируй столик на {date_num} в {time_digits} на {people}.",
+    "Запиши напоминание на {date_num} в {time_digits}.",
+    "Проверь порт {port} после обновления.",
+    "Запусти {short_tool} в {time_digits}.",
+    "Позвони {name_d} в {time_digits}.",
+    "В {time_digits} начинается встреча с {name_d}.",
+    "После {time_digits} позвони {name_d}.",
+    "Версия Python {version} и Node {version2} уже установлены.",
+    "Python {version} и Node {version2} установлены на macOS.",
+    "Удали только {noun_acc} {file}, остальные файлы не трогай.",
+    "Проверь только {file}, остальные файлы не трогай.",
+    "Открой {file}, но ничего не меняй.",
+    "С тех пор прошло {n} лет.",
+    "С тех пор прошло уже {n} лет.",
+    "Много лет прошло с тех пор.",
+    "Несколько лет прошло с тех пор.",
+    "Семь раз примерь, один раз отрежь.",
+    "Пять раз проверь, один раз отправь.",
+    "Три раза отмерь, один раз отрежь.",
+    "Семь раз проверь, один раз запусти.",
+    "К сорока процентам скидки добавили ещё пять.",
+    "К тридцати процентам скидки добавили ещё семь.",
+    "К шестидесяти процентам скидки добавили ещё десять.",
+    "К пятнадцати процентам скидки добавили ещё два.",
+    "Скинь, пожалуйста, {doc} {name_d}.",
+    "Найди, пожалуйста, {doc}.",
+    "Отправь, пожалуйста, {doc} {name_d}.",
+    "Проверь, пожалуйста, {doc} и напиши {name_d}.",
+])
+EXTRA_SLOTS = {
+    "ru": {
+        "name_nom": ["Иван", "Павел", "Сергей", "Алексей", "Дмитрий"],
+        "verb_m": ["пришёл", "ушёл", "ответил", "вернулся", "закончил", "позвонил", "прибежал", "улыбнулся"],
+        "ordinal_f": ["первой", "второй", "третьей", "четвёртой"],
+        "adj_loc": ["холодной", "поздней", "ранней", "тихой", "снежной"],
+        "season_loc": ["зимней", "осенней", "весенней", "летней"],
+        "date_num": ["16.12.2026", "17.12.2026", "18.12.2026", "19.12.2026", "20.12.2026"],
+        "time_digits": ["09:00", "10:15", "11:30", "14:45", "18:20", "19:45"],
+        "num_nom": ["двадцать", "тридцать", "сорок"],
+        "ordinal_nom": ["первый", "второй", "третий", "четвёртый"],
+        "floor": ["втором", "третьем", "четвёртом", "пятом", "шестом"],
+        "place_nom": ["офис", "магазин", "музей", "ресторан", "спортзал", "читальный зал", "клуб"],
+        "place_fem": ["кофейня", "библиотека", "выставка", "мастерская", "парикмахерская"],
+        "place_acc": ["озеро", "поле", "здание", "помещение"],
+        "num_loc": ["двух", "трёх", "пяти", "десяти", "двадцати"],
+        "book_title": ["Три товарища", "Война и мир", "Тихий Дон", "Анна Каренина", "Мастер и Маргарита"],
+        "relative": ["брата", "отца", "сестры", "матери", "сына", "дочери", "друга"],
+        "patronymic": ["Иван Петрович", "Павел Андреевич", "Сергей Владимирович", "Алексей Николаевич", "Дмитрий Александрович", "Анна Сергеевна", "Мария Ивановна", "Ольга Николаевна", "Екатерина Павловна"],
+        "noun_acc": ["черновик", "документ", "архив", "файл", "конспект", "отчёт"],
+        "tail": ["11", "23", "45", "67", "78", "89", "90"],
+    }
+}
 BUCKET_WEIGHTS = (
     ("short", 0.20),
     ("medium", 0.70),
     ("long", 0.10),
 )
+
+
+def render_template(template: str, language: str, rng: random.Random) -> str:
+    slots = dict(bench.SLOTS[language])
+    slots.update(EXTRA_SLOTS.get(language, {}))
+    chosen: dict[str, str] = {}
+    for key in re.findall(r"\{(\w+)\}", template):
+        if key in chosen:
+            continue
+        pool_key = key if key in slots else key.rstrip("0123456789")
+        if pool_key not in slots:
+            raise KeyError(f"unknown template slot {key!r} in {template!r}")
+        options = list(slots[pool_key])
+        base_key = key.rstrip("0123456789")
+        if base_key in chosen and base_key != key:
+            options = [x for x in options if x != chosen[base_key]] or options
+        if pool_key == "model_b" and "model_a" in chosen:
+            options = [x for x in options if x != chosen["model_a"]] or options
+        chosen[key] = rng.choice(options)
+    return template.format(**chosen)
 
 
 def checked_path(raw: str, must_exist: bool) -> Path:
@@ -126,6 +306,7 @@ def make_safety_target(lang: str, rng: random.Random, seen: set[str]) -> str:
         "name": rng.choice(bench.SLOTS["en"]["name"]),
         "flag": rng.choice(["--no-webui", "--api-key-file", "--host", "--port", "--features"]),
         "tool": rng.choice(bench.SLOTS[lang]["tool"]),
+        "day2": f"{rng.randint(10, 28):02d}",
     }
     for _ in range(200):
         text = rng.choice(SAFETY_TEMPLATES[lang]).format(**slots)
@@ -159,7 +340,7 @@ def make_training_target(
             parts = []
             words = 0
             while words < 300:
-                piece = bench.render_template(rng.choice(templates), language, rng)
+                piece = render_template(rng.choice(templates), language, rng)
                 if schema.length_bucket(piece) not in ("short", "medium"):
                     continue
                 parts.append(piece)
@@ -177,7 +358,7 @@ def make_training_target(
     templates = banks[bank_domain][language][bucket] + EXTRA_TEMPLATES[language]
     fallback = None
     for _ in range(128):
-        text = bench.render_template(rng.choice(templates), language, rng)
+        text = render_template(rng.choice(templates), language, rng)
         if schema.length_bucket(text) != bucket:
             continue
         key = schema.normalize_key(text)
@@ -192,6 +373,20 @@ def make_training_target(
         seen.add(schema.normalize_key(fallback))
         return fallback
     raise RuntimeError(f"could not generate {bank_domain}/{bucket} target for {language}")
+
+
+def insert_repeat(raw: str, rng: random.Random) -> str:
+    spans = schema.protected_spans(raw)
+    candidates = []
+    for match in re.finditer(r"\w+(?:['’\-]\w+)*", raw):
+        if any(match.start() < end and match.end() > start for start, end in spans):
+            continue
+        if len(match.group(0)) >= 2:
+            candidates.append(match)
+    if not candidates:
+        return raw
+    match = rng.choice(candidates)
+    return raw[: match.end()] + " " + match.group(0) + raw[match.end() :]
 
 
 def generate_pairs(language: str, count: int, seed: int, benchmark_path: Path) -> list[dict]:
@@ -237,6 +432,9 @@ def generate_pairs(language: str, count: int, seed: int, benchmark_path: Path) -
                 slices.append("gigaam_dev")
             if is_safety:
                 slices.append("safety")
+        if profile != "e2e_clean" and rng.random() < 0.04:
+            raw = insert_repeat(raw, rng)
+            slices.append("repeat")
         row = schema.Example(
             id=f"syn-{language}-{index + 1:06d}",
             language=language,

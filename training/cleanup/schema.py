@@ -47,15 +47,17 @@ CASE_LABELS = ("keep", "capitalize", "lower", "upper")
 PROTECTED_PATTERNS = (
     re.compile(r"```.*?```", re.DOTALL),
     re.compile(r"`[^`\n]+`"),
-    re.compile(r"https?://[^\s<>()]+", re.IGNORECASE),
+    # URLs/paths stop before sentence punctuation so a final period stays a
+    # normal punctuation label instead of being swallowed into a span.
+    re.compile(r"https?://[^\s<>()«»\"]*[^\s<>()\.,;:!?«»\"]", re.IGNORECASE),
     re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b", re.UNICODE),
-    re.compile(r"(?<!\w)(?:[A-Za-z]:\\|~/|/)[^\s,;:!?]+"),
+    re.compile(r"(?<!\w)(?:[A-Za-z]:\\|~/|/)[^\s,;:!?«»\"]*[^\s,;:!?«»\"\.]"),
     re.compile(r"(?<!\w)--?[A-Za-z][\w-]*"),
     # Mixed-case Latin brands/tech terms (GitHub, FastAPI, iPhone, vLLM, macOS)
     # and uppercase abbreviations (API, CI/CD, PR): keep their exact surface.
     re.compile(r"\b[A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+\b"),
     re.compile(r"\b[a-z]+(?:[A-Z][A-Za-z0-9]*)+\b"),
-    re.compile(r"(?<![\w-])[A-Za-z][A-Za-z0-9#+.]*(?:-[A-Za-z0-9][A-Za-z0-9#+.]*)+(?![\w-])"),
+    re.compile(r"(?<![\w-])[A-Za-z][A-Za-z0-9#+.]*(?:-[A-Za-z0-9#+][A-Za-z0-9#+.]*)+(?<!\.)(?![\w-])"),
     re.compile(r"\b[A-ZА-ЯЁ]{2,}(?:-[A-Za-z0-9А-Яа-яЁё]+)+\b"),
     re.compile(r"(?<![\w-])[A-Z]{2,}(?:[/-][A-Z0-9]{2,})*(?![\w-])"),
     re.compile(r"\b[\w.-]+(?:/[\w.-]+)+\b", re.UNICODE),

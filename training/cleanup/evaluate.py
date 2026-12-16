@@ -61,7 +61,16 @@ def edit_distance(left: list[str], right: list[str]) -> int:
 
 
 class Runner:
-    def __init__(self, checkpoint: Path, device_name: str, max_length: int = 0):
+    def __init__(
+        self,
+        checkpoint: Path,
+        device_name: str,
+        max_length: int = 0,
+        window: int = 96,
+        overlap: int = 16,
+    ):
+        if window < 1 or overlap < 0 or overlap >= window:
+            raise SystemExit("require window >= 1 and 0 <= overlap < window")
         config_path = checkpoint / "config.json"
         weights_path = checkpoint / "model.safetensors"
         if not config_path.is_file() or not weights_path.is_file():
@@ -79,8 +88,8 @@ class Runner:
         self.model.load_state_dict(state)
         self.model.eval()
         self.max_length = max_length or int(self.checkpoint["max_length"])
-        self.window = 64
-        self.overlap = 8
+        self.window = window
+        self.overlap = overlap
 
     def _run_units(self, units: list[str], unit_offset: int, accum, counts):
         encoded = self.tokenizer(
@@ -99,6 +108,7 @@ class Runner:
                 encoded.get("token_type_ids"),
             )
         seen = set()
+        window_len = len(units)
         for position, word_id in enumerate(word_ids):
             if word_id is None or word_id in seen:
                 continue
@@ -106,10 +116,15 @@ class Runner:
             index = unit_offset + word_id
             if index >= len(counts):
                 break
-            accum[0][index] += F.log_softmax(del_logits[0, position], dim=-1).float().cpu()
-            accum[1][index] += F.log_softmax(punct_logits[0, position], dim=-1).float().cpu()
-            accum[2][index] += F.log_softmax(case_logits[0, position], dim=-1).float().cpu()
-            counts[index] += 1.0
+            # Weight predictions by distance from the window edge so tokens
+            # near a window boundary are dominated by the overlapping window
+            # that sees more surrounding context.
+            local = min(max(word_id, 0), window_len - 1)
+            weight = float(min(local + 1, window_len - local))
+            accum[0][index] += F.log_softmax(del_logits[0, position], dim=-1).float().cpu() * weight
+            accum[1][index] += F.log_softmax(punct_logits[0, position], dim=-1).float().cpu() * weight
+            accum[2][index] += F.log_softmax(case_logits[0, position], dim=-1).float().cpu() * weight
+            counts[index] += weight
 
     def predict_labels(self, raw_text: str) -> tuple[list[dict], list[dict]]:
         units = align.extract_units(raw_text)
@@ -318,6 +333,8 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--no-idempotency", action="store_true")
     parser.add_argument("--predictions", help="optional JSONL of per-row predictions")
+    parser.add_argument("--window", type=int, default=96, help="sliding-window units")
+    parser.add_argument("--overlap", type=int, default=16, help="sliding-window overlap units")
     args = parser.parse_args()
     ckpt_dir = checked_path(args.checkpoint, must_exist=False)
     if not ckpt_dir.is_dir():
@@ -331,7 +348,7 @@ def main() -> int:
         rows = rows[: args.limit]
     if not rows:
         raise SystemExit("no benchmark rows selected")
-    runner = Runner(ckpt_dir, args.device)
+    runner = Runner(ckpt_dir, args.device, window=args.window, overlap=args.overlap)
     print(
         f"eval device={runner.device} rows={len(rows)} language={args.language} "
         f"base={runner.checkpoint['base_name']}",

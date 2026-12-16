@@ -92,6 +92,71 @@ class SchemaTests(unittest.TestCase):
         self.assertIn("GitHub Actions", raw)
         self.assertIn("FastAPI", raw)
 
+    def test_decoder_veto_canonical_and_final_punctuation(self):
+        import align_labels as align
+
+        raw = "ну как запусти python и проверь файл."
+        labels = [
+            {"delete": "FILLER_DISCOURSE", "punct_after": "none", "case": "keep"},
+            {"delete": "FILLER_DISCOURSE", "punct_after": "none", "case": "keep"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep"},
+        ]
+        cleaned = align.cleanup_from_labels(raw, labels)
+        self.assertIn("как", cleaned.lower())
+        self.assertIn("Python", cleaned)
+        self.assertTrue(cleaned.endswith("файл."))
+
+    def test_decoder_please_and_nezabud_rules(self):
+        import align_labels as align
+
+        raw = "скинь пожалуйста ссылку"
+        labels = [
+            {"delete": "KEEP", "punct_after": "none", "case": "keep"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep"},
+        ]
+        self.assertEqual(
+            align.cleanup_from_labels(raw, labels),
+            "Скинь, пожалуйста, ссылку.",
+        )
+        target = "Не забудь проверить, что пароль в лог."
+        raw = "не забудь проверить что пароль в лог"
+        labels = align.align_pair(raw, target)
+        for unit, label in zip(align.extract_units(raw), labels):
+            if unit["text"] == "забудь":
+                label["punct_after"] = ","
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
+    def test_decoder_suppresses_comma_before_protected_file(self):
+        import align_labels as align
+
+        target = "Удали только черновик draft.md, остальные файлы не трогай."
+        raw = "ну удали только черновик draft.md остальные файлы не трогай"
+        labels = align.align_pair(raw, target)
+        for unit, label in zip(align.extract_units(raw), labels):
+            if unit["text"] == "черновик":
+                label["punct_after"] = ","
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
+    def test_decoder_detects_punctuated_input(self):
+        import align_labels as align
+
+        spans = schema.protected_spans("Сделай бэкап в /tmp.")
+        self.assertTrue(align._raw_is_punctuated("Сделай бэкап в /tmp.", spans))
+        spans_url = schema.protected_spans("открой https://example.com/x.")
+        self.assertFalse(align._raw_is_punctuated("открой https://example.com/x.", spans_url))
+
+    def test_url_and_path_do_not_swallow_sentence_period(self):
+        text = "Открой https://example.com/docs. Проверь /home/user/config.yaml. SHA-256."
+        spans = schema.protected_spans(text)
+        self.assertIn((text.index("https://"), text.index("docs") + 4), spans)
+        self.assertIn((text.index("/home"), text.index("yaml") + 4), spans)
+        self.assertIn((text.index("SHA-256"), text.index("SHA-256") + 7), spans)
+
 
 class BenchmarkTests(unittest.TestCase):
     def test_fixed_benchmark_meta_matches_file(self):

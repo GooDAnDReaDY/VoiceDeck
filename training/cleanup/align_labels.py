@@ -27,8 +27,55 @@ DISCOURSE_PHRASES = (
     ("sort", "of"),
 )
 DISCOURSE_SINGLE = {
-    "ну", "типа", "вот", "короче", "вроде", "как", "бы",
+    "ну", "типа", "вот", "короче", "вроде",
     "like", "well", "actually", "kinda",
+}
+
+# Function words that stay lowercase mid-sentence even if the case head
+# over-predicts capitalization on unseen context.
+LOWERCASE_FUNCTION_WORDS = {
+    "не", "ни", "и", "а", "но", "в", "во", "на", "с", "со", "к", "ко", "по",
+    "из", "от", "до", "за", "у", "о", "об", "что", "как", "же", "бы", "ли",
+    "то", "для", "при", "про", "через", "после", "перед", "под", "над",
+    "между", "или", "если", "когда", "где", "чем", "тем", "это", "этот",
+    "эта", "эти", "тот", "та", "те", "уже", "ещё", "еще", "только", "даже",
+    "так", "там", "тут", "здесь", "потом", "поэтому", "потому", "зачем",
+    "почему", "который", "которая", "которое", "которые",
+    "один", "одна", "одно", "два", "две", "три", "четыре", "пять",
+    "шесть", "семь", "восемь", "девять", "десять", "одиннадцать",
+    "двенадцать", "тринадцать", "четырнадцать", "пятнадцать",
+    "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать",
+    "двадцать", "тридцать", "сорок", "пятьдесят", "шестьдесят",
+    "семьдесят", "восемьдесят", "девяносто", "сто", "тысяча",
+    "напиши", "отправь", "проверь", "найди", "позвони", "перезвони",
+    "скажи", "купи", "запиши", "напомни", "подготовь", "оплати",
+    "забронируй", "удали", "открой", "запусти", "обнови", "сохрани",
+    "поставь", "скинь", "зарезервируй", "выбери", "исправь", "добавь",
+    "сравни", "объясни", "перенеси", "настрой", "сделай", "дай",
+    "покажи", "презентуй", "пришли",
+    "the", "a", "an", "and", "or", "but", "to", "of", "in", "on", "at",
+    "for", "with", "from", "by", "as", "is", "are", "was", "were", "be",
+    "not", "no", "that", "this", "these", "those", "it", "we", "you", "they",
+    "i", "he", "she", "his", "her", "their", "our", "my", "your",
+}
+
+# Deterministic brand/tech surface restoration for lowercased raw input.
+# Applied only to unprotected units; protected mixed-case spans already keep
+# their exact bytes.
+CANONICAL_SURFACE = {
+    "python": "Python", "node": "Node", "rust": "Rust", "docker": "Docker",
+    "linux": "Linux", "windows": "Windows", "macos": "macOS", "github": "GitHub",
+    "gitlab": "GitLab", "fastapi": "FastAPI", "postgresql": "PostgreSQL",
+    "redis": "Redis", "kubernetes": "Kubernetes", "terraform": "Terraform",
+    "vllm": "vLLM", "gigaam": "GigaAM", "whisper": "Whisper",
+    "parakeet": "Parakeet", "llama": "Llama", "qwen": "Qwen",
+    "mistral": "Mistral", "ollama": "Ollama", "claude": "Claude",
+    "openai": "OpenAI", "telegram": "Telegram", "whatsapp": "WhatsApp",
+    "youtube": "YouTube", "iphone": "iPhone", "excel": "Excel",
+    "powerpoint": "PowerPoint", "pdf": "PDF", "api": "API", "sdk": "SDK",
+    "cli": "CLI", "json": "JSON", "yaml": "YAML", "sql": "SQL", "url": "URL",
+    "llm": "LLM", "mcp": "MCP", "ui": "UI", "ai": "AI", "pr": "PR",
+    "ci": "CI", "cd": "CD", "ооо": "ООО", "ип": "ИП", "ндс": "НДС",
 }
 REPAIR_MARKERS = {
     "вернее", "точнее", "то", "есть", "нет", "actually", "rather",
@@ -227,24 +274,86 @@ def render_punctuation(label: str) -> str:
     return label
 
 
+def _is_numeric_like(text: str) -> bool:
+    return any(ch.isdigit() for ch in text) and all(
+        ch.isdigit() or ch in "+-().,:/\u00a0 \t" for ch in text
+    )
+
+
+def _raw_is_punctuated(raw_text: str, spans: list[tuple[int, int]]) -> bool:
+    for index, ch in enumerate(raw_text):
+        if any(start <= index < end for start, end in spans):
+            continue
+        if ch.isalpha() and ch.isupper():
+            return True
+        if ch in ".,!?;:—–":
+            if ch == "." and not raw_text[index + 1 :].strip():
+                # A lone trailing period (e.g. after a raw-unpunctuated URL
+                # with a sentence dot) is not evidence of an E2E profile.
+                continue
+            return True
+    return False
+
+
 def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
     units = extract_units(raw_text)
     if len(units) != len(labels):
         raise ValueError("unit/label count mismatch")
-    parts: list[str] = []
-    sentence_start = True
-    for unit, label in zip(units, labels):
+    allowed_fillers = _filler_class_map(units)
+    raw_spans = schema.protected_spans(raw_text)
+    raw_is_punctuated = _raw_is_punctuated(raw_text, raw_spans)
+    kept = [False] * len(units)
+    previous_kept: str | None = None
+    for index, (unit, label) in enumerate(zip(units, labels)):
         delete = label["delete"]
         if delete != "KEEP" and not unit["protected"]:
+            normalized = normalize_unit(unit["text"])
+            allowed_repeat = delete == "REPEAT" and previous_kept == normalized
+            allowed_filler = (
+                delete in ("FILLER_VOCAL", "FILLER_DISCOURSE")
+                and index in allowed_fillers
+            )
+            # Decoder safety veto: only delete recognized fillers or an exact
+            # adjacent repeat. This keeps the model from dropping valid words
+            # such as "как" or "же" on unseen context.
+            if not (allowed_repeat or allowed_filler):
+                delete = "KEEP"
+        if delete != "KEEP" and not unit["protected"]:
+            continue
+        kept[index] = True
+        previous_kept = normalize_unit(unit["text"])
+    next_kept: list[int | None] = [None] * len(units)
+    upcoming: int | None = None
+    for index in range(len(units) - 1, -1, -1):
+        next_kept[index] = upcoming
+        if kept[index]:
+            upcoming = index
+    parts: list[str] = []
+    sentence_start = True
+    previous_kept = None
+    for index, (unit, label) in enumerate(zip(units, labels)):
+        if not kept[index]:
             continue
         surface = unit["text"]
         case = label["case"]
+        if not unit["protected"]:
+            normalized_surface = normalize_unit(surface)
+            if (
+                case == "capitalize"
+                and not sentence_start
+                and normalized_surface in LOWERCASE_FUNCTION_WORDS
+            ):
+                case = "keep"
         if case == "lower":
             surface = surface.lower()
         elif case == "capitalize":
             surface = surface.capitalize()
         elif case == "upper":
             surface = surface.upper()
+        if not unit["protected"]:
+            canonical = CANONICAL_SURFACE.get(surface.lower())
+            if canonical:
+                surface = canonical
         if sentence_start and not unit["protected"]:
             # Decoder rule: the first word after a leading filler or a
             # sentence-ending punctuation mark is capitalized even when the
@@ -256,13 +365,62 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 if ch.isdigit():
                     break
         sentence_start = False
-        punct = label["punct_after"]
+        if raw_is_punctuated:
+            if index + 1 < len(units):
+                if kept[index + 1]:
+                    punct = _gap_punct(
+                        raw_text, unit["end"], units[index + 1]["start"]
+                    )
+                else:
+                    # A deleted filler sits immediately after this unit; its
+                    # surrounding comma belongs to the filler, not the target.
+                    punct = "none"
+            else:
+                punct = _gap_punct(raw_text, unit["end"], len(raw_text))
+        else:
+            punct = label["punct_after"]
+            next_index = next_kept[index]
+            if next_index is not None:
+                next_unit = units[next_index]
+                next_norm = normalize_unit(next_unit["text"])
+                if next_norm == "пожалуйста" and punct == "none":
+                    punct = ","
+                if (
+                    normalize_unit(unit["text"]) == "пожалуйста"
+                    and punct in ("none", ",")
+                ):
+                    punct = ","
+                if (
+                    normalize_unit(unit["text"]) == "забудь"
+                    and previous_kept == "не"
+                    and punct == ","
+                    and next_norm
+                    not in ("что", "как", "когда", "если", "где", "куда", "почему", "зачем")
+                ):
+                    punct = "none"
+                if next_unit["protected"]:
+                    if punct == ":" and normalize_unit(unit["text"]) in CANONICAL_SURFACE:
+                        punct = "none"
+                    if punct == "," and not _is_numeric_like(next_unit["text"]):
+                        punct = "none"
         surface += render_punctuation(punct)
         parts.append(surface)
+        previous_kept = normalize_unit(unit["text"])
         if punct in (".", "!", "?", "\n"):
             sentence_start = True
-    text = " ".join(parts)
-    return text.replace(" \n", "\n").strip()
+    text = " ".join(parts).replace(" \n", "\n").strip()
+    raw_stripped = raw_text.rstrip()
+    if raw_stripped and raw_stripped[-1] in ".?!":
+        if not text.endswith((".", "?", "!", "…")):
+            # Preserve existing sentence-final punctuation when the model
+            # predicts none; important for do-no-harm / idempotency.
+            text += raw_stripped[-1]
+    elif not raw_is_punctuated and text:
+        if not text.endswith((".", "?", "!", "…")):
+            # Unpunctuated dictation is a sentence: close it with a period
+            # when the punctuation head did not choose a final mark.
+            text += "."
+    return text
 
 
 def label_counts(rows: list[dict]) -> dict:
