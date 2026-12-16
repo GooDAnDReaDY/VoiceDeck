@@ -253,6 +253,24 @@ body {
 .vd-btn-danger:hover:not(:disabled) { opacity: 0.85; }
 .vd-btn-danger:active:not(:disabled) { transform: scale(0.97); }
 
+/* Model cards are narrow (three columns at the minimum Studio width): keep
+   the footer actions compact and allow them to wrap inside the card instead
+   of overflowing past its border. */
+.vd-model-actions .vd-btn,
+.vd-model-actions .vd-btn-cta,
+.vd-model-actions .vd-btn-danger {
+  padding: 4px 6px;
+  min-height: 24px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.vd-model-actions .vd-btn-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
 .vd-input {
   background: var(--vd-subcard);
   color: var(--vd-text);
