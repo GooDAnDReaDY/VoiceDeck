@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""Stage 2: train the token-classification cleanup model.
+
+Trains three heads (delete risk tier, punctuation after, case) on labeled
+pairs from align_labels.py. Uses class-weighted focal cross-entropy against
+filler/rare-punctuation imbalance, validation early stopping and saves the
+best PyTorch checkpoint plus tokenizer/config for evaluation/export.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+import time
+from collections import Counter
+from pathlib import Path
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from safetensors.torch import save_file
+from torch.utils.data import DataLoader, Dataset
+from transformers import AutoModel, AutoTokenizer
+
+import align_labels as align
+import schema
+
+DELETE_LABELS = schema.DELETE_LABELS
+PUNCT_LABELS = schema.PUNCT_LABELS
+CASE_LABELS = schema.CASE_LABELS
+DELETE_TO_ID = {name: i for i, name in enumerate(DELETE_LABELS)}
+PUNCT_TO_ID = {name: i for i, name in enumerate(PUNCT_LABELS)}
+CASE_TO_ID = {name: i for i, name in enumerate(CASE_LABELS)}
+
+
+def checked_path(raw: str, must_exist: bool) -> Path:
+    candidate = Path(raw).expanduser()
+    if ".." in candidate.parts:
+        raise SystemExit("parent-directory traversal is not allowed")
+    resolved = candidate.resolve()
+    if must_exist and not resolved.is_file():
+        raise SystemExit(f"input file not found: {resolved}")
+    return resolved
+
+
+class CleanupDataset(Dataset):
+    def __init__(self, rows):
+        self.rows = rows
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, index):
+        return self.rows[index]
+
+
+class CleanupModel(nn.Module):
+    def __init__(self, base_name: str):
+        super().__init__()
+        self.encoder = AutoModel.from_pretrained(base_name)
+        hidden = self.encoder.config.hidden_size
+        self.dropout = nn.Dropout(0.1)
+        self.delete_head = nn.Linear(hidden, len(DELETE_LABELS))
+        self.punct_head = nn.Linear(hidden, len(PUNCT_LABELS))
+        self.case_head = nn.Linear(hidden, len(CASE_LABELS))
+        self.accepts_token_type_ids = "token_type_ids" in getattr(
+            self.encoder.forward, "__code__", None
+        ).co_varnames if hasattr(getattr(self.encoder.forward, "__code__", None), "co_varnames") else True
+        if self.accepts_token_type_ids is False:
+            # Fallback for wrapped forwards: inspect signature.
+            import inspect
+
+            self.accepts_token_type_ids = "token_type_ids" in inspect.signature(
+                self.encoder.forward
+            ).parameters
+
+    def forward(self, input_ids, attention_mask, token_type_ids=None):
+        kwargs = {"input_ids": input_ids, "attention_mask": attention_mask}
+        if token_type_ids is not None and self.accepts_token_type_ids:
+            kwargs["token_type_ids"] = token_type_ids
+        output = self.encoder(**kwargs)
+        hidden = self.dropout(output.last_hidden_state)
+        return (
+            self.delete_head(hidden),
+            self.punct_head(hidden),
+            self.case_head(hidden),
+        )
+
+
+def focal_cross_entropy(logits, targets, weight=None, gamma=0.0, ignore_index=-100):
+    mask = targets.ne(ignore_index)
+    if not mask.any():
+        return logits.sum() * 0.0
+    logits = logits[mask]
+    targets = targets[mask]
+    log_probs = F.log_softmax(logits, dim=-1)
+    log_pt = log_probs.gather(1, targets.unsqueeze(1)).squeeze(1)
+    loss = -log_pt
+    if weight is not None:
+        loss = loss * weight[targets]
+    if gamma > 0:
+        loss = loss * (1.0 - log_pt.exp()).pow(gamma)
+    return loss.mean()
+
+
+def build_rows(pairs_path: Path, language: str | None, drop_mismatch: bool):
+    rows = []
+    total = 0
+    skipped_mismatch = 0
+    with pairs_path.open(encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            if language and row.get("language", language) != language:
+                continue
+            total += 1
+            labels = align.align_pair(row["raw_text"], row["target_text"])
+            reconstructed = align.cleanup_from_labels(row["raw_text"], labels)
+            if reconstructed != row["target_text"]:
+                skipped_mismatch += 1
+                if drop_mismatch:
+                    continue
+            units = [unit["text"] for unit in align.extract_units(row["raw_text"])]
+            if not units:
+                continue
+            if len(units) != len(labels):
+                raise RuntimeError("unit/label count mismatch")
+            rows.append(
+                {
+                    "id": row.get("id", f"row-{total}"),
+                    "units": units,
+                    "labels": labels,
+                }
+            )
+    return rows, total, skipped_mismatch
+
+
+def class_weight_tensor(counts, labels, device):
+    total = sum(counts.get(name, 0) for name in labels)
+    weights = []
+    for name in labels:
+        count = counts.get(name, 0)
+        weights.append(min(20.0, total / max(1, len(labels) * count)) if count else 1.0)
+    return torch.tensor(weights, dtype=torch.float32, device=device)
+
+
+def collate_factory(tokenizer, max_length):
+    def collate(batch):
+        encoded = tokenizer(
+            [row["units"] for row in batch],
+            is_split_into_words=True,
+            padding=True,
+            truncation=True,
+            max_length=max_length,
+            return_tensors="pt",
+        )
+        batch_size, seq_len = encoded["input_ids"].shape
+        delete_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
+        punct_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
+        case_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
+        for b, row in enumerate(batch):
+            seen_words = set()
+            for position, word_id in enumerate(encoded.word_ids(b)):
+                if word_id is None or word_id in seen_words:
+                    continue
+                seen_words.add(word_id)
+                if word_id >= len(row["labels"]):
+                    continue
+                label = row["labels"][word_id]
+                if label["delete"] not in DELETE_TO_ID:
+                    continue
+                delete_ids[b, position] = DELETE_TO_ID[label["delete"]]
+                punct_ids[b, position] = PUNCT_TO_ID[label["punct_after"]]
+                case_ids[b, position] = CASE_TO_ID[label["case"]]
+        encoded["delete_ids"] = delete_ids
+        encoded["punct_ids"] = punct_ids
+        encoded["case_ids"] = case_ids
+        return encoded
+
+    return collate
+
+
+def evaluate(model, loader, weights, device):
+    model.eval()
+    totals = Counter()
+    losses = []
+    with torch.no_grad():
+        for batch in loader:
+            batch = {key: value.to(device) for key, value in batch.items()}
+            del_logits, punct_logits, case_logits = model(
+                batch["input_ids"], batch["attention_mask"], batch.get("token_type_ids")
+            )
+            loss_del = focal_cross_entropy(
+                del_logits, batch["delete_ids"], weights["delete"], gamma=1.0
+            )
+            loss_punct = focal_cross_entropy(
+                punct_logits, batch["punct_ids"], weights["punct"], gamma=0.5
+            )
+            loss_case = focal_cross_entropy(case_logits, batch["case_ids"], gamma=0.0)
+            loss = loss_del + loss_punct + (0.3 * loss_case)
+            losses.append(loss.item())
+            totals["n"] += 1
+            totals["del_ok"] += (
+                del_logits.argmax(-1)[batch["delete_ids"].ne(-100)]
+                == batch["delete_ids"][batch["delete_ids"].ne(-100)]
+            ).sum().item()
+            totals["del_n"] += int(batch["delete_ids"].ne(-100).sum().item())
+            totals["punct_ok"] += (
+                punct_logits.argmax(-1)[batch["punct_ids"].ne(-100)]
+                == batch["punct_ids"][batch["punct_ids"].ne(-100)]
+            ).sum().item()
+            totals["punct_n"] += int(batch["punct_ids"].ne(-100).sum().item())
+    return {
+        "loss": sum(losses) / max(1, len(losses)),
+        "delete_acc": totals["del_ok"] / max(1, totals["del_n"]),
+        "punct_acc": totals["punct_ok"] / max(1, totals["punct_n"]),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pairs", required=True, help="raw/target pairs JSONL")
+    parser.add_argument("--base", default="cointegrated/rubert-tiny2")
+    parser.add_argument("--language", default="ru", choices=["ru", "en"])
+    parser.add_argument("--out", required=True, help="checkpoint directory")
+    parser.add_argument("--epochs", type=int, default=3)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--max-length", type=int, default=160)
+    parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--max-train", type=int, default=0, help="limit rows (0 = all)")
+    parser.add_argument("--val-fraction", type=float, default=0.08)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    parser.add_argument("--keep-mismatch", action="store_true")
+    parser.add_argument("--log-every", type=int, default=50)
+    args = parser.parse_args()
+    pairs_path = checked_path(args.pairs, must_exist=True)
+    out_dir = checked_path(args.out, must_exist=False)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    torch.set_num_threads(args.threads)
+    if args.device == "cuda" or (args.device == "auto" and torch.cuda.is_available()):
+        if not torch.cuda.is_available():
+            raise SystemExit("CUDA requested but torch.cuda.is_available() is false")
+        device = torch.device("cuda")
+        torch.cuda.manual_seed_all(args.seed)
+        torch.backends.cudnn.benchmark = True
+    else:
+        device = torch.device("cpu")
+
+    rows, total, skipped = build_rows(
+        pairs_path, args.language, drop_mismatch=not args.keep_mismatch
+    )
+    random.Random(args.seed).shuffle(rows)
+    if args.max_train and len(rows) > args.max_train:
+        rows = rows[: args.max_train]
+    if len(rows) < 10:
+        raise SystemExit(f"not enough labeled rows: {len(rows)} (read {total}, mismatch skipped {skipped})")
+    val_size = max(1, int(len(rows) * args.val_fraction))
+    val_rows = rows[:val_size]
+    train_rows = rows[val_size:]
+    print(
+        f"labeled rows={len(rows)} total_pairs={total} mismatch_skipped={skipped} "
+        f"train={len(train_rows)} val={len(val_rows)}",
+        flush=True,
+    )
+
+    tokenizer = AutoTokenizer.from_pretrained(args.base)
+    model = CleanupModel(args.base).to(device)
+    print(f"device={device} ({torch.cuda.get_device_name(0) if device.type == 'cuda' else 'CPU'}) base={args.base}", flush=True)
+    collate = collate_factory(tokenizer, args.max_length)
+    train_loader = DataLoader(
+        CleanupDataset(train_rows),
+        batch_size=args.batch_size,
+        shuffle=True,
+        collate_fn=collate,
+        num_workers=0,
+        pin_memory=device.type == "cuda",
+    )
+    val_loader = DataLoader(
+        CleanupDataset(val_rows),
+        batch_size=args.batch_size,
+        shuffle=False,
+        collate_fn=collate,
+        num_workers=0,
+        pin_memory=device.type == "cuda",
+    )
+
+    delete_counts = Counter()
+    punct_counts = Counter()
+    for row in train_rows:
+        for label in row["labels"]:
+            delete_counts[label["delete"]] += 1
+            punct_counts[label["punct_after"]] += 1
+    weights = {
+        "delete": class_weight_tensor(delete_counts, DELETE_LABELS, device),
+        "punct": class_weight_tensor(punct_counts, PUNCT_LABELS, device),
+    }
+    print(
+        f"delete_counts={dict(delete_counts)} punct_counts={dict(punct_counts)}",
+        flush=True,
+    )
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
+    total_steps = max(1, args.epochs * len(train_loader))
+    warmup_steps = max(1, int(total_steps * 0.1))
+
+    def lr_lambda(step):
+        if step < warmup_steps:
+            return (step + 1) / warmup_steps
+        progress = (step - warmup_steps) / max(1, total_steps - warmup_steps)
+        return 0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * progress))
+
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
+    best_val = float("inf")
+    history = []
+    started = time.time()
+    step = 0
+    for epoch in range(1, args.epochs + 1):
+        model.train()
+        running = []
+        for batch_index, batch in enumerate(train_loader, 1):
+            step += 1
+            batch = {key: value.to(device) for key, value in batch.items()}
+            optimizer.zero_grad(set_to_none=True)
+            del_logits, punct_logits, case_logits = model(
+                batch["input_ids"], batch["attention_mask"], batch.get("token_type_ids")
+            )
+            loss_del = focal_cross_entropy(
+                del_logits, batch["delete_ids"], weights["delete"], gamma=1.0
+            )
+            loss_punct = focal_cross_entropy(
+                punct_logits, batch["punct_ids"], weights["punct"], gamma=0.5
+            )
+            loss_case = focal_cross_entropy(case_logits, batch["case_ids"], gamma=0.0)
+            loss = loss_del + loss_punct + (0.3 * loss_case)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            scheduler.step()
+            running.append(loss.item())
+            if batch_index % args.log_every == 0:
+                print(
+                    f"epoch {epoch} step {batch_index}/{len(train_loader)} "
+                    f"loss={sum(running[-args.log_every:]) / min(len(running), args.log_every):.4f} "
+                    f"elapsed={time.time() - started:.1f}s",
+                    flush=True,
+                )
+        metrics = evaluate(model, val_loader, weights, device)
+        print(f"epoch {epoch} val={metrics} elapsed={time.time() - started:.1f}s", flush=True)
+        history.append({"epoch": epoch, "train_loss": sum(running) / max(1, len(running)), **metrics})
+        if metrics["loss"] < best_val:
+            best_val = metrics["loss"]
+            tokenizer.save_pretrained(out_dir)
+            state = {
+                key: value.detach().cpu().contiguous()
+                for key, value in model.state_dict().items()
+            }
+            save_file(state, str(out_dir / "model.safetensors"))
+            config = {
+                "base_name": args.base,
+                "max_length": args.max_length,
+                "labels": {
+                    "delete": DELETE_LABELS,
+                    "punct_after": PUNCT_LABELS,
+                    "case": CASE_LABELS,
+                },
+                "args": vars(args),
+                "epoch": epoch,
+                "val": metrics,
+                "dataset": {
+                    "rows": len(rows),
+                    "train_rows": len(train_rows),
+                    "val_rows": len(val_rows),
+                    "delete_counts": dict(delete_counts),
+                    "punct_counts": dict(punct_counts),
+                },
+                "history": history,
+            }
+            (out_dir / "config.json").write_text(
+                json.dumps(config, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            print(f"saved best checkpoint (val_loss={best_val:.4f}) to {out_dir}", flush=True)
+    print(f"training done in {time.time() - started:.1f}s; best_val={best_val:.4f}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

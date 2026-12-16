@@ -1,0 +1,64 @@
+{
+  "benchmark": "cleanup-benchmark-v1",
+  "counts": {
+    "domains": {
+      "it": 180,
+      "ordinary": 820
+    },
+    "languages": {
+      "en": 500,
+      "ru": 500
+    },
+    "lengths": {
+      "long": 100,
+      "medium": 700,
+      "short": 200
+    },
+    "per_language": {
+      "en": {
+        "lengths": {
+          "long": 50,
+          "medium": 350,
+          "short": 100
+        },
+        "profiles": {
+          "e2e_clean": 70,
+          "e2e_punctuated": 200,
+          "gigaam_dev": 50,
+          "raw_unpunctuated": 180
+        }
+      },
+      "ru": {
+        "lengths": {
+          "long": 50,
+          "medium": 350,
+          "short": 100
+        },
+        "profiles": {
+          "e2e_clean": 70,
+          "e2e_punctuated": 200,
+          "gigaam_dev": 50,
+          "raw_unpunctuated": 180
+        }
+      }
+    },
+    "profiles": {
+      "e2e_clean": 140,
+      "e2e_punctuated": 400,
+      "gigaam_dev": 100,
+      "raw_unpunctuated": 360
+    },
+    "slices": {
+      "do_no_harm": 140,
+      "filler": 860,
+      "gigaam_dev": 100,
+      "it_code_switch": 180,
+      "itn_anti_patterns": 40,
+      "safety": 200
+    }
+  },
+  "entries": 1000,
+  "seed": 20261216,
+  "sha256": "2502e83d9b672d76f3f382ae344023ae8af510e643676ae13d8cd4ba155738c0",
+  "version": 1
+}
