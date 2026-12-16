@@ -51,6 +51,11 @@ PROTECTED_PATTERNS = (
     re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b", re.UNICODE),
     re.compile(r"(?<!\w)(?:[A-Za-z]:\\|~/|/)[^\s,;:!?]+"),
     re.compile(r"(?<!\w)--?[A-Za-z][\w-]*"),
+    # Mixed-case Latin brands/tech terms (GitHub, FastAPI, iPhone, vLLM, macOS)
+    # and uppercase abbreviations (API, CI/CD, PR): keep their exact surface.
+    re.compile(r"\b[A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+\b"),
+    re.compile(r"\b[a-z]+(?:[A-Z][A-Za-z0-9]*)+\b"),
+    re.compile(r"\b[A-Z]{2,}(?:[/-][A-Z0-9]{2,})*\b"),
     re.compile(r"\b\d{4}-\d{2}-\d{2}\b"),
     re.compile(r"\bv?\d+(?:\.\d+){1,3}\b"),
     re.compile(r"\b\d+(?:[.,:]\d+)+\b"),
