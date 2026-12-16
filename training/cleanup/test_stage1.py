@@ -1,0 +1,114 @@
+"""Unit tests for Stage 1 helpers (no model download/audio generation)."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import synthesize_silero as silero_synth  # noqa: E402
+import transcribe_asr as asr_driver  # noqa: E402
+
+
+class SileroSynthesisPlanTests(unittest.TestCase):
+    def test_load_scenarios_accepts_raw_text_and_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "scenarios.jsonl"
+            path.write_text(
+                "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "id": "demo-1",
+                                "language": "ru",
+                                "raw_text": "ну проверь файл",
+                                "target_text": "Проверь файл.",
+                            },
+                            ensure_ascii=False,
+                        ),
+                        "",
+                        json.dumps(
+                            {
+                                "id": "demo-2",
+                                "speak_text": "эм открой GitHub",
+                                "reference": "Открой GitHub.",
+                                "meta": {"slice": "test"},
+                            },
+                            ensure_ascii=False,
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            rows = silero_synth.load_scenarios(path)
+            self.assertEqual([row["id"] for row in rows], ["demo-1", "demo-2"])
+            self.assertEqual(rows[0]["reference"], "Проверь файл.")
+            self.assertEqual(rows[1]["speak_text"], "эм открой GitHub")
+            self.assertEqual(rows[1]["meta"], {"slice": "test"})
+
+    def test_load_scenarios_rejects_bad_id_and_language(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bad.jsonl"
+            path.write_text(
+                json.dumps({"id": "../escape", "raw_text": "ну привет"}) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(SystemExit):
+                silero_synth.load_scenarios(path)
+            path.write_text(
+                json.dumps({"id": "en-1", "language": "en", "raw_text": "hello"}) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(SystemExit):
+                silero_synth.load_scenarios(path)
+
+    def test_voice_selection_is_deterministic_and_validated(self):
+        voices = ["ru_a", "ru_b", "ru_c"]
+        first = silero_synth.select_voice_for_row(voices, "random", 783, "demo-1")
+        second = silero_synth.select_voice_for_row(voices, "random", 783, "demo-1")
+        self.assertEqual(first, second)
+        self.assertIn(first, voices)
+        self.assertEqual(
+            silero_synth.select_voice_for_row(voices, "ru_b", 783, "demo-1"), "ru_b"
+        )
+        with self.assertRaises(SystemExit):
+            silero_synth.select_voice_for_row(voices, "ru_missing", 783, "demo-1")
+
+    def test_private_output_must_be_outside_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(
+                silero_synth.checked_out_dir(str(Path(tmp) / "audio")),
+                (Path(tmp) / "audio").resolve(),
+            )
+        inside_repo = Path(__file__).resolve().parents[2] / "tmp-stage1-audio"
+        with self.assertRaises(SystemExit):
+            silero_synth.checked_out_dir(str(inside_repo))
+
+
+class AsrProfileTests(unittest.TestCase):
+    def test_raw_profile_strips_case_and_punctuation_outside_protected(self):
+        text = "Привет, GitHub Actions! Проверь `npm run build` и https://example.com/a."
+        raw = asr_driver.raw_profile_from_e2e(text)
+        self.assertTrue(raw.startswith("привет "))
+        self.assertIn("GitHub actions", raw)
+        self.assertIn("`npm run build`", raw)
+        self.assertIn("https://example.com/a", raw)
+        self.assertNotIn(",", raw)
+        self.assertNotIn("!", raw)
+        self.assertNotIn("Проверь", raw)
+
+    def test_raw_profile_preserves_email_and_versions(self):
+        text = "Отправь письмо на support@example.com до версии v0.2.8."
+        raw = asr_driver.raw_profile_from_e2e(text)
+        self.assertIn("support@example.com", raw)
+        self.assertIn("v0.2.8", raw)
+        self.assertTrue(raw.endswith("v0.2.8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

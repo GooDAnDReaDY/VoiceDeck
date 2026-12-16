@@ -9,8 +9,10 @@ an optional GPU path.
 Stage 0 (schema, fixed benchmark, latency runners) and a text-only RU prototype
 (Stage 1/2) are implemented: `RUPunct/RUPunct_small` v7 scores 99.8% exact on
 the fixed RU benchmark slice (single miss is a quote example not representable
-by the current punctuation labels). Real Silero synthesis, ASR transcription
-and teacher labeling remain Stage 1 skeletons; see the prototype metrics and
+by the current punctuation labels). Stage 1 audio scripts
+(`synthesize_silero.py`, `transcribe_asr.py`) are implemented and dry-run
+checked, but real synthesis/transcription has not been run yet; teacher
+labeling remains an optional skeleton; see the prototype metrics and
 limitations below.
 
 ## Files
@@ -29,13 +31,14 @@ limitations below.
 | `train.py` | implemented | Three-head token classifier, class-weighted focal CE, early stopping, safetensors checkpoints, CPU/CUDA |
 | `evaluate.py` | implemented | Exact/WER/CER, deletion F0.5 by tier, punct F1, protected spans, do-no-harm, idempotency, ITN/safety slices |
 | `export_onnx.py` | implemented | ONNX export + dynamic int8, parity check, size report |
-| `synthesize_silero.py` | Stage 1 skeleton | Silero V5 CIS Base (MIT) synthesis, audio kept private |
-| `transcribe_asr.py` | Stage 1 skeleton | Run raw and E2E VoiceDeck ASR profiles over audio |
-| `teacher_label.py` | optional skeleton | Offline weak labels from permissive open teachers (never Hex weights) |
+| `synthesize_silero.py` | implemented (dry-run; not run yet) | Silero V5 CIS Base (MIT) synthesis to 16 kHz mono WAV, stress marks, manifest + provenance; audio kept private |
+| `transcribe_asr.py` | implemented (not run yet) | Run VoiceDeck worker over audio manifest for raw/e2e profiles with resume and optional e2e→raw punctuation strip |
+| `teacher_label.py` | optional skeleton | Offline weak labels from permissive open teachers (never third-party cleanup-tagger weights) |
+| `test_stage1.py` | unit tests | Dry-run/helpers tests for Stage 1 synthesis and ASR scripts |
 
-The text-only prototype covers Stage 1 stream B and Stage 2 training; audio
-synthesis and ASR transcription remain to be wired for real speech-domain
-coverage (streams A/C).
+The text-only prototype covers Stage 1 stream B and Stage 2 training; Stage 1
+scripts are prepared for streams A/C (Silero TTS and real ASR) but have not
+been executed yet.
 
 ## Benchmark v1
 
@@ -170,6 +173,56 @@ Known limitations of this prototype (not full acceptance yet):
 - English prototype is intentionally not started until RU passes the real
   Stage 1 data gate.
 
+## Stage 1 — Silero→ASR (prepared, not run yet)
+
+Silero V5 CIS Base (`v5_cis_base_nostress`, MIT `LICENSE_CIS`, 18 voices) is
+used only at dataset-generation time; it is never shipped in the app.
+Install the generation extras in the WSL venv on the owner PC when the PC is
+free:
+
+```bash
+/opt/vd-cleanup-venv/bin/pip install silero silero-stress
+```
+
+Prepare scenarios with `generate_texts.py` (e.g. 40k RU pairs with fillers,
+repeats, protected spans) and put the private audio output **outside git**
+(for example `/mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio`). Dry-run
+does not load torch/Silero and writes nothing:
+
+```bash
+/opt/vd-cleanup-venv/bin/python training/cleanup/synthesize_silero.py \
+  --input /mnt/c/Users/vadim/AppData/Local/Temp/vd-train/train_ru_v7.jsonl \
+  --out-dir /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio-script \
+  --model-id v5_cis_base_nostress --voice random --stress auto --seed 783 \
+  --dry-run
+```
+
+After the PC is free, remove `--dry-run` (and add `--limit 200` for the first
+smoke). The script writes `audio/<id>.wav` (16 kHz mono PCM16), appends
+`manifest.jsonl` with audio SHA-256/voice/model/reference fields and writes
+`provenance.json` (input hash, model license, voices, samplerate, timestamp).
+It resumes by skipping ids already in the manifest.
+
+Then transcribe the same manifest through the installed VoiceDeck worker on
+the owner PC. Use the actual exe and downloaded GGUF path:
+
+```powershell
+python training/cleanup/transcribe_asr.py `
+  --manifest C:\Users\vadim\VoiceDeck-cleanup\silero-audio-script\manifest.jsonl `
+  --out C:\Users\vadim\VoiceDeck-cleanup\asr_gigaam_e2e.jsonl `
+  --model C:\Users\vadim\AppData\Roaming\com.goodandready.voicedeck\models\gigaam-v4-e2e-rnnt-Q5_K_M.gguf `
+  --voicedeck C:\Users\vadim\AppData\Local\VoiceDeck\voicedeck.exe `
+  --profile e2e --backend auto --limit 10 --dry-run
+```
+
+`--dry-run` validates the manifest without starting the worker. Remove it
+for a smoke run. For a raw profile with an E2E-only model, use
+`--profile raw --raw-mode strip-e2e`: punctuation and case are stripped
+outside protected spans and the model's original text is kept in `model_text`;
+use `--profile raw --raw-mode direct` with a truly raw CTC/RNN-T model.
+Rows include `id, language, audio, reference, profile, model, hypothesis,
+duration_ms, infer_ms` for the alignment step (`align_labels.py`).
+
 ## Candidate latency benchmarks
 
 Install the benchmark extra in a throwaway venv (outside git):
@@ -213,7 +266,7 @@ available) and an optional CPU baseline (`--no-cpu-compare` disables it).
 - Stage 1 audio/datasets stay private and must have recorded provenance
   (license/permission, URL, date, hash). Only compatible licenses: MIT,
   Apache-2.0, CC-BY, public domain, GPL-compatible.
-- Never use or distill Hex CleanupTagger weights.
+- Never use or distill third-party cleanup-tagger weights.
 - The fixed benchmark is frozen before training; no train/validation data may
   be copied into it.
 
@@ -222,5 +275,5 @@ available) and an optional CPU baseline (`--no-cpu-compare` disables it).
 ```bash
 python3 -m py_compile training/cleanup/*.py
 python3 training/cleanup/generate_benchmark.py
-python3 -m unittest training/cleanup/test_schema.py
+python3 -m unittest training/cleanup/test_schema.py training/cleanup/test_stage1.py
 ```
