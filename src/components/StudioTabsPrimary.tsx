@@ -1708,6 +1708,18 @@ export function ModelsTab({ deck }: { deck: DeckState }) {
           const qualityPct = bestScore != null ? bestScore * 10 : Math.max(20, Math.min(99, 100 - bestWer));
           const displayPct = modelLanguage ? (langScore != null ? langScore * 10 : 0) : qualityPct;
           const langLabel = m.languages.map((l) => l.toUpperCase()).join(" · ");
+          const removeButton = m.custom ? (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => removeCustom(m.id)}
+              className="vd-btn vd-btn-icon"
+              title={t("models.remove")}
+              aria-label={t("models.remove")}
+            >
+              <X size={14} />
+            </button>
+          ) : null;
 
           return (
             <div
@@ -1864,18 +1876,21 @@ export function ModelsTab({ deck }: { deck: DeckState }) {
                   {m.custom ? t("models.custom") : m.parameters} ·{" "}
                   {m.size > 0 ? `${Math.round(m.size / 1048576)} MB` : t("models.sizeUnknown")}
                 </span>
-                <div className="flex flex-wrap justify-end gap-1.5 shrink-0 ml-auto">
+                <div className="vd-model-actions flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1 ml-auto">
                   {m.downloading ? (
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => act(m.id, "cancel_download")}
-                      className="vd-btn"
-                    >
-                      {m.size > 0
-                        ? `${pct}% · ${t("models.cancel")}`
-                        : `${(m.downloaded_bytes / 1048576).toFixed(1)} MB · ${t("models.cancel")}`}
-                    </button>
+                    <span className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => act(m.id, "cancel_download")}
+                        className="vd-btn"
+                      >
+                        {m.size > 0
+                          ? `${pct}% · ${t("models.cancel")}`
+                          : `${(m.downloaded_bytes / 1048576).toFixed(1)} MB · ${t("models.cancel")}`}
+                      </button>
+                      {removeButton}
+                    </span>
                   ) : m.installed ? (
                     <>
                       {!m.active && m.family !== "voxlingua" && (
@@ -1888,37 +1903,34 @@ export function ModelsTab({ deck }: { deck: DeckState }) {
                           {busy === m.id ? t("models.loading") : t("models.load")}
                         </button>
                       )}
-                      {busy !== m.id && (
-                        <button
-                          type="button"
-                          disabled={busy !== null}
-                          onClick={() => act(m.id, "delete_model")}
-                          className="vd-btn-danger"
-                        >
-                          {t("models.delete")}
-                        </button>
+                      {(busy !== m.id || m.custom) && (
+                        <span className="inline-flex items-center gap-1">
+                          {busy !== m.id && (
+                            <button
+                              type="button"
+                              disabled={busy !== null}
+                              onClick={() => act(m.id, "delete_model")}
+                              className="vd-btn-danger"
+                            >
+                              {t("models.delete")}
+                            </button>
+                          )}
+                          {removeButton}
+                        </span>
                       )}
                     </>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => act(m.id, "download_model")}
-                      className="vd-btn-cta"
-                    >
-                      {t("models.download")}
-                    </button>
-                  )}
-                  {m.custom && (
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => removeCustom(m.id)}
-                      className="vd-btn"
-                      title={t("models.remove")}
-                    >
-                      <X size={14} />
-                    </button>
+                    <span className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => act(m.id, "download_model")}
+                        className="vd-btn-cta"
+                      >
+                        {t("models.download")}
+                      </button>
+                      {removeButton}
+                    </span>
                   )}
                 </div>
               </div>
