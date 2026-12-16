@@ -133,7 +133,7 @@ def main() -> int:
             "On the RTX 4070 Ti PC install onnxruntime-gpu with a matching CUDA/cuDNN runtime "
             "(or onnxruntime-directml for DirectML)."
         )
-    provider_options = [{"device_id": args.device_id}]
+    provider_options = [{"device_id": args.device_id}, {}]
     providers = [provider, "CPUExecutionProvider"]
     cpu_options = ["CPUExecutionProvider"]
     report = {
@@ -147,6 +147,11 @@ def main() -> int:
         gpu_session = make_session(
             ort, path, providers, provider_options, args.cpu_threads
         )
+        if provider not in gpu_session.get_providers():
+            raise SystemExit(
+                f"{provider} failed to initialize; session fell back to "
+                f"{gpu_session.get_providers()}"
+            )
         load_ms = round((time.perf_counter_ns() - load_started) / 1_000_000.0, 3)
         gpu_rows = run_latency(ort, np, gpu_session, args.lengths, args.warmup, args.runs, args.batch, True)
         cpu_rows = []

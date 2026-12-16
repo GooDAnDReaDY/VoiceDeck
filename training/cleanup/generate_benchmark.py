@@ -274,15 +274,20 @@ GIGAAM_TEMPLATES = {
     "ru": {
         "short": [
             "Запусти npm test.",
-            "Открой pull request.",
-            "Проверь GitHub Actions.",
-            "Обнови Docker Compose.",
-            "Запусти Claude Code.",
+            "Открой новый pull request.",
+            "Посмотри логи GitHub Actions.",
+            "Обнови файл Docker Compose.",
+            "Запусти агент Claude Code.",
             "Сделай rebase main.",
             "Проверь JSON Schema.",
             "Запусти cargo build.",
             "Открой VS Code.",
-            "Проверь API.",
+            "Проверь ответ API.",
+            "Проверь {short_term} ещё раз.",
+            "Открой {short_tool} снова.",
+            "Запусти {short_tool} в фоне.",
+            "Обнови {short_term} сейчас.",
+            "Проверь {short_tool} после обновления.",
         ],
         "medium": [
             "В {tool} упал {term}, проверь {file} и запусти npm test.",
@@ -304,15 +309,20 @@ GIGAAM_TEMPLATES = {
     "en": {
         "short": [
             "Run npm test.",
-            "Open the pull request.",
-            "Check GitHub Actions.",
-            "Update Docker Compose.",
-            "Run Claude Code.",
-            "Rebase onto main.",
-            "Check JSON Schema.",
+            "Review the pull request.",
+            "Inspect GitHub Actions logs.",
+            "Upgrade Docker Compose.",
+            "Launch Claude Code.",
+            "Rebase the feature branch.",
+            "Validate the JSON Schema.",
             "Run cargo build.",
             "Open VS Code.",
-            "Check the API.",
+            "Check the API response.",
+            "Check {short_term} again.",
+            "Open {short_tool} again.",
+            "Run {short_tool} in background.",
+            "Update {short_term} now.",
+            "Test {short_tool} after the update.",
         ],
         "medium": [
             "In {tool} the {term} failed; check {file} and run npm test.",
@@ -694,7 +704,13 @@ def generate_language(lang: str) -> list[dict]:
         bucket = spec["bucket"]
         target = spec["target"]
         if target is None:
-            target = make_target(domain, bucket, lang, spec_rng, seen)
+            target = make_target(
+                "gigaam" if profile == "gigaam_dev" else domain,
+                bucket,
+                lang,
+                spec_rng,
+                seen,
+            )
             if profile == "e2e_clean":
                 slices = ["do_no_harm"]
             elif profile == "gigaam_dev":

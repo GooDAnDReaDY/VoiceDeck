@@ -1,4 +1,4 @@
-# Cleanup model training (Stage 0)
+# Cleanup model training
 
 Tooling and fixed evaluation benchmark for VoiceDeck's own lightweight
 text-cleanup model: filler/repetition removal, punctuation/capitalization
@@ -6,14 +6,14 @@ restoration, protected-span preservation and deterministic ITN rules. Standard
 models target <=50 MB int8, fast CPU inference (p95 <=50 ms after warm-up) and
 an optional GPU path.
 
-Stage 0 is the specification/scaffold stage. It ships the label schema, the
-fixed 1000-example benchmark, CPU/GPU ONNX latency benchmark runners and
-explicit skeleton entry points for later stages. Training, Silero synthesis and
-ASR-label generation are intentionally not run yet.
+Stage 0 (schema, fixed benchmark, latency runners) and a first end-to-end RU
+text-only prototype (Stage 1/2) are implemented. Silero synthesis, real ASR
+transcription and teacher labeling remain Stage 1 skeletons; see the prototype
+metrics and limitations below.
 
 ## Files
 
-| File | Stage 0 status | Purpose |
+| File | Status | Purpose |
 | --- | --- | --- |
 | `schema.py` | implemented | Atomization, protected spans, delete risk tiers + `KEEP`, punctuation/case labels, JSONL validation |
 | `generate_benchmark.py` | implemented | Deterministically creates the fixed `data/benchmark_v1.jsonl` (1000 examples) |
@@ -22,18 +22,18 @@ ASR-label generation are intentionally not run yet.
 | `benchmark_common.py` | implemented | ONNX Runtime input construction, percentiles, RSS/model-size helpers |
 | `benchmark_cpu.py` | implemented | CPU ONNX latency/memory benchmark: p50/p95 per thread count and sequence length |
 | `benchmark_gpu.py` | implemented | GPU benchmark (CUDA / DirectML) with cold/warm, VRAM and optional CPU comparison |
-| `generate_texts.py` | Stage 1 skeleton | Calibrated text scenarios + fillers/repeats/restarts/ITN/code-switching |
+| `generate_texts.py` | implemented (v0) | Deterministic synthetic RU/EN scenarios: fillers, long docs, protected spans, extra `: ; —` punctuation; benchmark targets excluded |
+| `align_labels.py` | implemented | Align raw units to clean target, emit atom labels, rebuild text via allowed edits; sentence-start capitalization rule |
+| `train.py` | implemented | Three-head token classifier, class-weighted focal CE, early stopping, safetensors checkpoints, CPU/CUDA |
+| `evaluate.py` | implemented | Exact/WER/CER, deletion F0.5 by tier, punct F1, protected spans, do-no-harm, idempotency, ITN/safety slices |
+| `export_onnx.py` | implemented | ONNX export + dynamic int8, parity check, size report |
 | `synthesize_silero.py` | Stage 1 skeleton | Silero V5 CIS Base (MIT) synthesis, audio kept private |
 | `transcribe_asr.py` | Stage 1 skeleton | Run raw and E2E VoiceDeck ASR profiles over audio |
-| `align_labels.py` | Stage 1 skeleton | Align raw ASR text to target and emit atom labels |
 | `teacher_label.py` | optional skeleton | Offline weak labels from permissive open teachers (never Hex weights) |
-| `train.py` | Stage 2 skeleton | Token-classification training with focal/class weighting and temperature scaling |
-| `evaluate.py` | Stage 1/3 skeleton | F0.5/punctuation/safety/idempotency/do-no-harm metrics on the fixed benchmark |
-| `export_onnx.py` | Stage 2/3 skeleton | Export and int8/int4 quantization |
 
-The benchmark and benchmark runners are the implemented Stage 0 artifacts;
-the remaining scripts define the planned CLI/contract and fail explicitly
-until their stage is implemented.
+The text-only prototype covers Stage 1 stream B and Stage 2 training; audio
+synthesis and ASR transcription remain to be wired for real speech-domain
+coverage (streams A/C).
 
 ## Benchmark v1
 
@@ -83,6 +83,78 @@ attach to the first sub-token of an atom:
 The model predicts edits only; it never generates new text. The planned Rust
 decoder cleans orphan punctuation after deletions and fails open on
 timeout/low confidence.
+
+## First RU prototype (v2)
+
+Trained on the RTX 4070 Ti SUPER (WSL2, `torch 2.11.0+cu128`) from
+`cointegrated/rubert-tiny2` on 20,000 synthetic RU pairs (seed 779, 4 epochs,
+batch 64, max_length 192, 76 s): 14% `e2e_clean` (do-no-harm), 33%
+`raw_unpunctuated`, 43% `e2e_punctuated`, 10% `gigaam_dev`, with 20/70/10
+short/medium/long mix and extra `: ; —` punctuation templates. Exact benchmark
+targets are excluded from training.
+
+Evaluation on the fixed RU slice of `benchmark_v1` (500 examples, idempotency
+pass included):
+
+| Metric | Value |
+| --- | ---: |
+| Exact match | 93.40% |
+| WER / CER (normalized) | 0.01% / 0.01% |
+| Delete F0.5 (filler precision/recall) | 0.9975 (0.9969 / 1.0000) |
+| Punctuation F1 (precision/recall) | 0.9954 (0.9959 / 0.9949) |
+| Protected spans preserved | 100% (149/149 rows) |
+| Do-no-harm exact / false-edit rate | 95.71% / 4.29% |
+| Idempotency | 97.80% |
+| ITN anti-patterns exact | 40% (CER 0.31%) |
+| Safety slice exact | 73% |
+| GigaAM-Dev slice exact | 98% |
+| IT/code-switch slice exact | 98.89% |
+
+Export: `cleanup_int8.onnx` is **27.93 MB** (fp32 111.11 MB), dynamic int8
+argmax agreement with fp32 is 1.0 for all three heads. ONNX Runtime CPU p95
+after warm-up (WSL2, same PC):
+
+| Tokens | 1 thread | 2 threads | 4 threads |
+| ---: | ---: | ---: | ---: |
+| 16 | 0.415 ms | 0.343 ms | 0.284 ms |
+| 64 | 1.199 ms | 0.971 ms | 0.776 ms |
+| 128 | 2.614 ms | 1.774 ms | 1.593 ms |
+| 256 | 6.360 ms | 4.432 ms | 3.570 ms |
+
+CUDA ONNX Runtime (`onnxruntime-gpu 1.22.0`) is slower for this 2-layer model
+(64 tokens p95 3.413 ms vs 0.770 ms CPU; cold first call 190 ms), so CPU stays
+the default path. Peak RSS was ~118 MB (1 thread) / ~203 MB (4 threads).
+
+Reproduce:
+
+```bash
+python3 training/cleanup/generate_texts.py --language ru --count 20000 --seed 779 \
+  --benchmark training/cleanup/data/benchmark_v1.jsonl --out /tmp/train_ru_20k.jsonl
+python3 training/cleanup/train.py --pairs /tmp/train_ru_20k.jsonl \
+  --base cointegrated/rubert-tiny2 --language ru --out /tmp/models/rubert-tiny2-ru-v2 \
+  --epochs 4 --batch-size 64 --max-length 192 --device cuda
+python3 training/cleanup/evaluate.py --checkpoint /tmp/models/rubert-tiny2-ru-v2 \
+  --benchmark training/cleanup/data/benchmark_v1.jsonl --language ru --device cuda \
+  --out /tmp/eval_ru_v2.json --predictions /tmp/pred_ru_v2.jsonl
+python3 training/cleanup/export_onnx.py --checkpoint /tmp/models/rubert-tiny2-ru-v2 \
+  --out /tmp/models/rubert-tiny2-ru-v2-onnx --quantize int8
+python3 training/cleanup/benchmark_cpu.py \
+  --model rubert-tiny2-ru-v2=/tmp/models/rubert-tiny2-ru-v2-onnx/cleanup_int8.onnx \
+  --lengths 16,64,128,256 --threads 1,2,4 --runs 30 --warmup 5
+```
+
+The machine-readable report is in `reports/rubert-tiny2-ru-v2.json`.
+
+Known limitations of this prototype (not acceptance-ready):
+- training is text-only synthetic and shares the template generator family
+  with the benchmark (exact targets excluded), so scores are optimistic; real
+  Silero→ASR streams A/C and live owner recordings are still needed;
+- repeats/restarts (`REPEAT`, `B/I-REPAIR`) have zero training/benchmark
+  support yet; only vocal/discourse fillers are exercised;
+- safety/ITN/idempotency/do-no-harm remain below acceptance (0 false edits,
+  >=99% idempotency, full ITN slice); temperature scaling/threshold tuning and
+  decoder safety veto are not applied yet;
+- English prototype is intentionally not started until Standard RU passes.
 
 ## Candidate latency benchmarks
 

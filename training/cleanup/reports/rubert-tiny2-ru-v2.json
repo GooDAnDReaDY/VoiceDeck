@@ -1,0 +1,429 @@
+{
+  "model": "rubert-tiny2-ru-v2",
+  "checkpoint": "/mnt/c/Users/vadim/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2",
+  "onnx": {
+    "base_name": "cointegrated/rubert-tiny2",
+    "quantize": "int8",
+    "opset": 17,
+    "max_length": 192,
+    "fp32_path": "/mnt/c/Users/vadim/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2-onnx/cleanup_fp32.onnx",
+    "fp32_size_mb": 111.11,
+    "final_path": "/mnt/c/Users/vadim/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2-onnx/cleanup_int8.onnx",
+    "final_size_mb": 27.93,
+    "labels": {
+      "delete": [
+        "KEEP",
+        "FILLER_VOCAL",
+        "REPEAT",
+        "FILLER_DISCOURSE",
+        "B-REPAIR",
+        "I-REPAIR"
+      ],
+      "punct_after": [
+        "none",
+        ",",
+        ".",
+        "?",
+        "!",
+        ":",
+        ";",
+        "—",
+        "\n"
+      ],
+      "case": [
+        "keep",
+        "capitalize",
+        "lower",
+        "upper"
+      ]
+    },
+    "head_argmax_agreement_with_fp32": {
+      "delete": 1.0,
+      "punct_after": 1.0,
+      "case": 1.0
+    }
+  },
+  "eval": {
+    "n": 500,
+    "exact_match": 0.934,
+    "wer": 0.0001,
+    "cer": 0.0001,
+    "delete_f05": {
+      "precision": 0.9969,
+      "recall": 1.0,
+      "f": 0.9975,
+      "tp": 651,
+      "fp": 2,
+      "fn": 0
+    },
+    "tiers": {
+      "FILLER_VOCAL": {
+        "gold": 152,
+        "recall": 1.0,
+        "correct": 152,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "REPEAT": {
+        "gold": 0,
+        "recall": 0.0,
+        "correct": 0,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "FILLER_DISCOURSE": {
+        "gold": 499,
+        "recall": 1.0,
+        "correct": 499,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "B-REPAIR": {
+        "gold": 0,
+        "recall": 0.0,
+        "correct": 0,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "I-REPAIR": {
+        "gold": 0,
+        "recall": 0.0,
+        "correct": 0,
+        "fn": 0,
+        "wrong_class": 0
+      }
+    },
+    "punct_f1": {
+      "precision": 0.9959,
+      "recall": 0.9949,
+      "f": 0.9954,
+      "tp": 3914,
+      "fp": 16,
+      "fn": 20
+    },
+    "protected_spans": {
+      "rows": 149,
+      "preserved": 149,
+      "rate": 1.0
+    },
+    "do_no_harm": {
+      "n": 70,
+      "exact": 0.9571,
+      "false_edit_rate": 0.0429
+    },
+    "itn_anti_patterns": {
+      "n": 20,
+      "exact": 0.4,
+      "cer": 0.0031
+    },
+    "idempotency": {
+      "n": 500,
+      "rate": 0.978
+    },
+    "slices": {
+      "do_no_harm": {
+        "n": 70,
+        "exact": 0.9571,
+        "cer": 0.0
+      },
+      "filler": {
+        "n": 430,
+        "exact": 0.9302,
+        "cer": 0.0003
+      },
+      "gigaam_dev": {
+        "n": 50,
+        "exact": 0.98,
+        "cer": 0.0
+      },
+      "it_code_switch": {
+        "n": 90,
+        "exact": 0.9889,
+        "cer": 0.0
+      },
+      "itn_anti_patterns": {
+        "n": 20,
+        "exact": 0.4,
+        "cer": 0.0031
+      },
+      "safety": {
+        "n": 100,
+        "exact": 0.73,
+        "cer": 0.0015
+      }
+    }
+  },
+  "cpu_benchmark": {
+    "benchmark": "cleanup-cpu-latency-v1",
+    "providers": [
+      "CPUExecutionProvider"
+    ],
+    "models": [
+      {
+        "model": "rubert-tiny2-ru-v2",
+        "path": "/mnt/c/Users/vadim/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2-onnx/cleanup_int8.onnx",
+        "size_mb": 27.93,
+        "rss_after_load_mb": 203.2,
+        "results": [
+          {
+            "seq_len": 16,
+            "batch": 1,
+            "threads": 1,
+            "runs": 30,
+            "p50_ms": 0.327,
+            "p95_ms": 0.415,
+            "mean_ms": 0.347,
+            "max_ms": 0.446,
+            "peak_rss_mb": 118.3
+          },
+          {
+            "seq_len": 64,
+            "batch": 1,
+            "threads": 1,
+            "runs": 30,
+            "p50_ms": 1.148,
+            "p95_ms": 1.199,
+            "mean_ms": 1.15,
+            "max_ms": 1.205,
+            "peak_rss_mb": 118.3
+          },
+          {
+            "seq_len": 128,
+            "batch": 1,
+            "threads": 1,
+            "runs": 30,
+            "p50_ms": 2.518,
+            "p95_ms": 2.614,
+            "mean_ms": 2.519,
+            "max_ms": 2.632,
+            "peak_rss_mb": 118.3
+          },
+          {
+            "seq_len": 256,
+            "batch": 1,
+            "threads": 1,
+            "runs": 30,
+            "p50_ms": 6.272,
+            "p95_ms": 6.36,
+            "mean_ms": 6.283,
+            "max_ms": 6.407,
+            "peak_rss_mb": 121.0
+          },
+          {
+            "seq_len": 16,
+            "batch": 1,
+            "threads": 2,
+            "runs": 30,
+            "p50_ms": 0.275,
+            "p95_ms": 0.343,
+            "mean_ms": 0.288,
+            "max_ms": 0.348,
+            "peak_rss_mb": 176.1
+          },
+          {
+            "seq_len": 64,
+            "batch": 1,
+            "threads": 2,
+            "runs": 30,
+            "p50_ms": 0.832,
+            "p95_ms": 0.971,
+            "mean_ms": 0.869,
+            "max_ms": 1.582,
+            "peak_rss_mb": 176.1
+          },
+          {
+            "seq_len": 128,
+            "batch": 1,
+            "threads": 2,
+            "runs": 30,
+            "p50_ms": 1.701,
+            "p95_ms": 1.774,
+            "mean_ms": 1.697,
+            "max_ms": 1.791,
+            "peak_rss_mb": 176.1
+          },
+          {
+            "seq_len": 256,
+            "batch": 1,
+            "threads": 2,
+            "runs": 30,
+            "p50_ms": 4.321,
+            "p95_ms": 4.432,
+            "mean_ms": 4.336,
+            "max_ms": 4.493,
+            "peak_rss_mb": 176.1
+          },
+          {
+            "seq_len": 16,
+            "batch": 1,
+            "threads": 4,
+            "runs": 30,
+            "p50_ms": 0.226,
+            "p95_ms": 0.284,
+            "mean_ms": 0.239,
+            "max_ms": 0.3,
+            "peak_rss_mb": 203.4
+          },
+          {
+            "seq_len": 64,
+            "batch": 1,
+            "threads": 4,
+            "runs": 30,
+            "p50_ms": 0.705,
+            "p95_ms": 0.776,
+            "mean_ms": 0.698,
+            "max_ms": 0.79,
+            "peak_rss_mb": 203.4
+          },
+          {
+            "seq_len": 128,
+            "batch": 1,
+            "threads": 4,
+            "runs": 30,
+            "p50_ms": 1.35,
+            "p95_ms": 1.593,
+            "mean_ms": 1.387,
+            "max_ms": 1.814,
+            "peak_rss_mb": 204.4
+          },
+          {
+            "seq_len": 256,
+            "batch": 1,
+            "threads": 4,
+            "runs": 30,
+            "p50_ms": 3.306,
+            "p95_ms": 3.57,
+            "mean_ms": 3.336,
+            "max_ms": 3.597,
+            "peak_rss_mb": 204.4
+          }
+        ]
+      }
+    ]
+  },
+  "gpu_benchmark": {
+    "benchmark": "cleanup-gpu-latency-v1",
+    "provider": "CUDAExecutionProvider",
+    "available_providers": [
+      "TensorrtExecutionProvider",
+      "CUDAExecutionProvider",
+      "CPUExecutionProvider"
+    ],
+    "models": [
+      {
+        "model": "rubert-tiny2-ru-v2",
+        "path": "/mnt/c/Users/vadim/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2-onnx/cleanup_int8.onnx",
+        "size_mb": 27.93,
+        "session_load_ms": 476.477,
+        "gpu": [
+          {
+            "seq_len": 16,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 190.404,
+            "p50_ms": 1.876,
+            "p95_ms": 2.56,
+            "mean_ms": 1.97,
+            "max_ms": 3.903,
+            "vram_used_mb": 4976.0,
+            "peak_rss_mb": 670.4,
+            "cpu_p50_ms": 0.266,
+            "cpu_p95_ms": 0.315
+          },
+          {
+            "seq_len": 64,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 6.162,
+            "p50_ms": 2.474,
+            "p95_ms": 3.413,
+            "mean_ms": 2.584,
+            "max_ms": 3.584,
+            "vram_used_mb": 4976.0,
+            "peak_rss_mb": 678.6,
+            "cpu_p50_ms": 0.77,
+            "cpu_p95_ms": 0.843
+          },
+          {
+            "seq_len": 128,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 4.856,
+            "p50_ms": 3.639,
+            "p95_ms": 4.657,
+            "mean_ms": 3.843,
+            "max_ms": 4.835,
+            "vram_used_mb": 4976.0,
+            "peak_rss_mb": 678.8,
+            "cpu_p50_ms": 1.597,
+            "cpu_p95_ms": 1.658
+          },
+          {
+            "seq_len": 256,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 5.683,
+            "p50_ms": 5.053,
+            "p95_ms": 5.706,
+            "mean_ms": 5.132,
+            "max_ms": 5.863,
+            "vram_used_mb": 4976.0,
+            "peak_rss_mb": 679.4,
+            "cpu_p50_ms": 3.859,
+            "cpu_p95_ms": 4.052
+          }
+        ],
+        "cpu": [
+          {
+            "seq_len": 16,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 0.531,
+            "p50_ms": 0.266,
+            "p95_ms": 0.315,
+            "mean_ms": 0.274,
+            "max_ms": 0.356,
+            "vram_used_mb": 4976.0,
+            "peak_rss_mb": null
+          },
+          {
+            "seq_len": 64,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 1.449,
+            "p50_ms": 0.77,
+            "p95_ms": 0.843,
+            "mean_ms": 0.781,
+            "max_ms": 0.949,
+            "vram_used_mb": 4976.0,
+            "peak_rss_mb": null
+          },
+          {
+            "seq_len": 128,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 2.34,
+            "p50_ms": 1.597,
+            "p95_ms": 1.658,
+            "mean_ms": 1.596,
+            "max_ms": 1.691,
+            "vram_used_mb": 4976.0,
+            "peak_rss_mb": null
+          },
+          {
+            "seq_len": 256,
+            "batch": 1,
+            "runs": 30,
+            "cold_ms": 7.713,
+            "p50_ms": 3.859,
+            "p95_ms": 4.052,
+            "mean_ms": 3.877,
+            "max_ms": 4.096,
+            "vram_used_mb": 4976.0,
+            "peak_rss_mb": null
+          }
+        ]
+      }
+    ]
+  }
+}

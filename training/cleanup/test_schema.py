@@ -29,12 +29,14 @@ class SchemaTests(unittest.TestCase):
     def test_protected_spans_cover_common_entities(self):
         text = (
             "https://example.com/x support@example.com /home/user/a.txt "
-            "--no-webui v0.2.8 2026-12-16 18:30 1 250 GitHub FastAPI vLLM CI/CD"
+            "--no-webui v0.2.8 2026-12-16 18:30 1 250 GitHub FastAPI vLLM CI/CD "
+            "README.md Next.js OpenAI-compatible"
         )
         spans = schema.protected_spans(text)
         for token in ("https://example.com/x", "support@example.com", "/home/user/a.txt",
                       "--no-webui", "v0.2.8", "2026-12-16", "18:30",
-                      "GitHub", "FastAPI", "vLLM", "CI/CD"):
+                      "GitHub", "FastAPI", "vLLM", "CI/CD", "README.md", "Next.js",
+                      "OpenAI-compatible"):
             start = text.index(token)
             self.assertTrue(
                 any(a <= start and start + len(token) <= b for a, b in spans),
