@@ -273,6 +273,30 @@ mod linux_imp {
             let _ = child.wait();
             return;
         }
+        // The manager reconfigures the pipeline after the first message and
+        // waits for a second one confirming that capture actually runs (same
+        // contract as Windows). Without it system-audio capture always failed
+        // after the startup timeout on Linux.
+        std::thread::sleep(Duration::from_millis(30));
+        if let Ok(Some(status)) = child.try_wait() {
+            let mut stderr = String::new();
+            if let Some(mut pipe) = child.stderr.take() {
+                let _ = pipe.read_to_string(&mut stderr);
+            }
+            let _ = info.send(Err(format!("parec exited ({status}): {}", stderr.trim())));
+            return;
+        }
+        if info
+            .send(Ok(LoopbackInfo {
+                rate: 48_000,
+                channels: 2,
+            }))
+            .is_err()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        }
 
         let Some(mut stdout) = child.stdout.take() else {
             let _ = child.kill();

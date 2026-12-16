@@ -63,6 +63,11 @@ pub(crate) fn restore_clipboard_for(handling: &str) -> bool {
 /// recording start and the injection moment.
 pub(crate) const WINDOW_CHANGED: &str = "target window changed";
 
+/// Clipboard paste put the transcript on the clipboard but the synthetic
+/// Ctrl+V could not be delivered (Wayland compositor without
+/// zwp_virtual_keyboard_v1, e.g. KDE Plasma). The clipboard is kept intact.
+pub(crate) const CLIPBOARD_FALLBACK: &str = "transcript is on the clipboard";
+
 pub(crate) fn flatten_control_chars(text: &str) -> String {
     text.chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
@@ -1147,6 +1152,47 @@ mod linux_imp {
         std::env::var_os("DISPLAY").is_some()
     }
 
+    /// xdotool only reaches X11/XWayland clients. On a Wayland session it
+    /// exits 0 even when the focused native Wayland client receives nothing,
+    /// which would report a successful paste that never happened; wtype and
+    /// dotool are the Wayland injection paths.
+    fn xdotool_available() -> Option<PathBuf> {
+        if wayland_session() {
+            None
+        } else {
+            in_path("xdotool")
+        }
+    }
+
+    /// Whether the focused X11 window belongs to a terminal emulator. On
+    /// Wayland xdotool cannot resolve the focused native window, so the
+    /// terminal optimization stays off there and the clipboard path runs.
+    fn terminal_target() -> bool {
+        if wayland_session() {
+            return false;
+        }
+        let (exe, _) = crate::app_modes::foreground_app();
+        let exe = exe.to_ascii_lowercase();
+        [
+            "konsole",
+            "gnome-terminal",
+            "xfce4-terminal",
+            "ptyxis",
+            "kgx",
+            "alacritty",
+            "kitty",
+            "wezterm",
+            "foot",
+            "xterm",
+            "terminator",
+            "tilix",
+            "ghostty",
+            "tabby",
+        ]
+        .iter()
+        .any(|name| exe.contains(name))
+    }
+
     #[derive(Clone, Copy)]
     enum Clipboard {
         Wl,
@@ -1298,7 +1344,7 @@ mod linux_imp {
                 String::from_utf8_lossy(&output.stderr).trim()
             );
         }
-        if let Some(xdotool) = in_path("xdotool") {
+        if let Some(xdotool) = xdotool_available() {
             let combo = format!(
                 "{}{}",
                 modifiers
@@ -1371,7 +1417,7 @@ mod linux_imp {
                 String::from_utf8_lossy(&output.stderr).trim()
             );
         }
-        if let Some(xdotool) = in_path("xdotool") {
+        if let Some(xdotool) = xdotool_available() {
             let output = Command::new(xdotool)
                 .args(["type", "--clearmodifiers", "--delay", "2", "--", text])
                 .output()
@@ -1453,7 +1499,7 @@ mod linux_imp {
         // newlines must never become Enter presses in the focused app.
         let typed = super::flatten_control_chars(text);
         let clip = super::sanitize_clipboard_text(text);
-        if method == "direct" || method == "type" || terminal_direct {
+        if method == "direct" || method == "type" || (terminal_direct && terminal_target()) {
             std::thread::sleep(delay);
             type_text(&typed)?;
             if let Some(key) = submit {
@@ -1480,7 +1526,12 @@ mod linux_imp {
                 type_text(&typed)?;
             } else {
                 std::thread::sleep(delay.max(Duration::from_millis(40)));
-                send_keys("ctrl+v")?;
+                if let Err(e) = send_keys("ctrl+v") {
+                    // Clipboard already holds the transcript and restoring it
+                    // would destroy the only way for the user to insert it.
+                    log::warn!("paste: Ctrl+V injection failed: {e}");
+                    return Err(super::CLIPBOARD_FALLBACK.into());
+                }
                 std::thread::sleep(Duration::from_millis(paste_delay_after_ms.max(50)));
                 if restore_clipboard {
                     if get_clipboard().as_deref() == Some(clip.as_str()) {
@@ -1866,6 +1917,29 @@ pub fn paste_transcript_ex(
                 &msg,
                 serde_json::json!({}),
                 10_000,
+            );
+            let _ = app.emit("paste-error", msg);
+            PasteOutcome {
+                inserted: false,
+                post_insert_action: None,
+                post_insert_result: None,
+            }
+        }
+        Err(e) if e == CLIPBOARD_FALLBACK => {
+            log::warn!("paste: {e}; the transcript stays on the clipboard");
+            let msg = crate::overlay::localized_message(
+                app,
+                "Текст в буфере обмена — нажмите Ctrl+V",
+                "Transcript is on the clipboard — press Ctrl+V",
+            );
+            crate::overlay::set_state(app, "error", None, Some(&msg));
+            crate::notices::publish(
+                app,
+                "paste.clipboard-fallback",
+                "warning",
+                &msg,
+                serde_json::json!({}),
+                12_000,
             );
             let _ = app.emit("paste-error", msg);
             PasteOutcome {

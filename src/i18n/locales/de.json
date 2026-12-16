@@ -394,7 +394,8 @@
     "local_only": "Alles läuft lokal. Audio und Text verlassen Ihren Computer nie.",
     "silent_updates_hint": "Prüft alle 3 Stunden. Lädt das Update herunter, verifiziert es und installiert es beim nächsten Start.",
     "update_checks_hint": "Alle 3 Stunden, solange VoiceDeck läuft.",
-    "update_ready": "Version {{version}} ist bereit und wird beim nächsten Start installiert."
+    "update_ready": "Version {{version}} ist bereit und wird beim nächsten Start installiert.",
+    "restart_update": "Jetzt neu starten"
   },
   "overlay": {
     "cancelHint": "Esc zum Abbrechen",

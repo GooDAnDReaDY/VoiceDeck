@@ -1960,6 +1960,22 @@ fn server_model_id(port: u16, api_key: &str) -> Option<String> {
     value["data"][0]["id"].as_str().map(str::to_string)
 }
 
+/// Library search path for the downloaded llama-server: its own runtime
+/// directory first. Inside an AppImage the process inherits the AppImage's
+/// bundled older libraries (OpenSSL/libstdc++); prepending the runtime dir to
+/// that path makes llama-server mix AppImage libcrypto with system libssl and
+/// fail to start, so AppImage launches use only the runtime directory.
+#[cfg(target_os = "linux")]
+fn server_library_path(runtime_dir: &std::path::Path) -> std::ffi::OsString {
+    let mut paths = vec![runtime_dir.to_path_buf()];
+    if std::env::var_os("APPDIR").is_none() {
+        if let Some(old) = std::env::var_os("LD_LIBRARY_PATH") {
+            paths.extend(std::env::split_paths(&old));
+        }
+    }
+    std::env::join_paths(paths).unwrap_or_else(|_| runtime_dir.as_os_str().to_os_string())
+}
+
 /// Whether the bundled llama.cpp server can read the bearer key from a
 /// file instead of the command line (command lines are readable by other
 /// local processes). Detected once per runtime install; without it the
@@ -1974,6 +1990,10 @@ fn server_supports_api_key_file(server: &std::path::Path) -> bool {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(parent) = server.parent() {
+            cmd.env("LD_LIBRARY_PATH", server_library_path(parent));
         }
         matches!(
             cmd.output(),
@@ -2163,13 +2183,7 @@ fn start_blocking_cancellable(
     #[cfg(target_os = "linux")]
     {
         if let Some(parent) = server.parent() {
-            let old = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
-            let value = if old.is_empty() {
-                parent.display().to_string()
-            } else {
-                format!("{}:{old}", parent.display())
-            };
-            cmd.env("LD_LIBRARY_PATH", value);
+            cmd.env("LD_LIBRARY_PATH", server_library_path(parent));
         }
     }
     let mut child = cmd

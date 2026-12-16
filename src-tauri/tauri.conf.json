@@ -103,6 +103,9 @@
         "https://voicedeck.dev/updates/latest.json",
         "https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest/download/latest.json"
       ],
+      "windows": {
+        "installMode": "quiet"
+      },
       "requireSignedVersion": true,
       "allowDowngrades": false
     }

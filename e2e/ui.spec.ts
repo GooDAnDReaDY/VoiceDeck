@@ -19,6 +19,23 @@ test("studio renders when history stats have no daily or models fields", async (
   await expect(page.getByRole("button", { name: "Import settings" })).toBeVisible();
 });
 
+test("staged update can be restarted from Studio", async ({ page }) => {
+  await installTauriMock(page, "studio", {
+    get_pending_update: "0.2.8",
+    get_available_update: "0.2.8",
+    get_update_silent: true,
+  });
+  await page.goto(root);
+  await page.getByRole("button", { name: "System & Logs" }).click();
+  await expect(page.getByText(/Version 0\.2\.8 is ready/)).toBeVisible();
+  await page.getByRole("button", { name: "Restart now" }).click();
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some((c) => c.cmd === "install_available_update"),
+    )
+    .toBe(true);
+});
+
 test("input and output toggles reach the backend", async ({ page }) => {
   await installTauriMock(page, "studio");
   await page.goto(root);

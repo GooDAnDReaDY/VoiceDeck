@@ -8,6 +8,9 @@
       "endpoints": [
         "https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest/download/latest.json"
       ],
+      "windows": {
+        "installMode": "quiet"
+      },
       "dangerousInsecureTransportProtocol": false,
       "requireSignedVersion": true,
       "allowDowngrades": false
