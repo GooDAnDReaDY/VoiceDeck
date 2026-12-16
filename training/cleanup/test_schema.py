@@ -1,0 +1,92 @@
+"""Unit tests for the cleanup label/example schema and fixed benchmark."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import schema  # noqa: E402
+
+
+class SchemaTests(unittest.TestCase):
+    def test_atomize_preserves_all_characters(self):
+        text = "Привет, GitHub Actions! Открой https://example.com/a?b=1 и `npm run build`."
+        atoms = schema.atomize(text)
+        self.assertEqual("".join(atom.text for atom in atoms), text)
+        spans = schema.protected_spans(text)
+        self.assertTrue(any(a <= text.index("https://") and text.index("https://") < b for a, b in spans))
+        self.assertTrue(any(a <= text.index("`npm run build`") < b for a, b in spans))
+        for atom in atoms:
+            if any(atom.start < b and atom.end > a for a, b in spans):
+                self.assertTrue(atom.protected, atom.text)
+
+    def test_protected_spans_cover_common_entities(self):
+        text = (
+            "https://example.com/x support@example.com /home/user/a.txt "
+            "--no-webui v0.2.8 2026-12-16 18:30 1 250"
+        )
+        spans = schema.protected_spans(text)
+        for token in ("https://example.com/x", "support@example.com", "/home/user/a.txt",
+                      "--no-webui", "v0.2.8", "2026-12-16", "18:30"):
+            start = text.index(token)
+            self.assertTrue(
+                any(a <= start and start + len(token) <= b for a, b in spans),
+                token,
+            )
+
+    def test_risk_tiers_and_taxonomy(self):
+        self.assertEqual(schema.risk_tier("KEEP"), 0)
+        self.assertEqual(schema.risk_tier("FILLER_VOCAL"), 1)
+        self.assertEqual(schema.risk_tier("REPEAT"), 1)
+        self.assertEqual(schema.risk_tier("FILLER_DISCOURSE"), 2)
+        self.assertEqual(schema.risk_tier("B-REPAIR"), 3)
+        self.assertEqual(schema.risk_tier("I-REPAIR"), 3)
+        with self.assertRaises(ValueError):
+            schema.risk_tier("DELETE_EVERYTHING")
+        self.assertIn("keep", schema.CASE_LABELS)
+        self.assertIn("—", schema.PUNCT_LABELS)
+
+    def test_length_buckets(self):
+        self.assertEqual(schema.length_bucket("Ок"), "short")
+        self.assertEqual(schema.length_bucket("Один два три четыре пять"), "short")
+        self.assertEqual(schema.length_bucket("Один два три четыре пять шесть"), "medium")
+        long_text = " ".join(["слово"] * 26)
+        self.assertEqual(schema.length_bucket(long_text), "long")
+
+    def test_validate_example_rejects_clean_edits(self):
+        row = {
+            "id": "t1", "language": "ru", "domain": "ordinary",
+            "length_bucket": "short", "input_profile": "e2e_clean",
+            "slices": ["do_no_harm"], "raw_text": "Привет.",
+            "target_text": "Привет!",
+        }
+        with self.assertRaises(ValueError):
+            schema.validate_example(row)
+        row["target_text"] = "Привет."
+        schema.validate_example(row)
+
+
+class BenchmarkTests(unittest.TestCase):
+    def test_fixed_benchmark_meta_matches_file(self):
+        data = HERE / "data/benchmark_v1.jsonl"
+        meta_path = HERE / "data/benchmark_v1.meta.json"
+        self.assertTrue(data.is_file(), "benchmark_v1.jsonl missing")
+        self.assertTrue(meta_path.is_file(), "benchmark_v1.meta.json missing")
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        self.assertEqual(meta["entries"], 1000)
+        self.assertEqual(meta["sha256"], hashlib.sha256(data.read_bytes()).hexdigest())
+        rows = schema.read_jsonl(data)
+        self.assertEqual(len(rows), 1000)
+        self.assertEqual(sum(1 for row in rows if row["language"] == "ru"), 500)
+        self.assertEqual(sum(1 for row in rows if row["language"] == "en"), 500)
+        self.assertEqual(sum(1 for row in rows if "do_no_harm" in row["slices"]), 140)
+        self.assertEqual(sum(1 for row in rows if "gigaam_dev" in row["slices"]), 100)
+        self.assertEqual(sum(1 for row in rows if "safety" in row["slices"]), 200)
+
+
+if __name__ == "__main__":
+    unittest.main()
