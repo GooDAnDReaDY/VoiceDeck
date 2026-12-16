@@ -1864,7 +1864,7 @@ export function ModelsTab({ deck }: { deck: DeckState }) {
                   {m.custom ? t("models.custom") : m.parameters} ·{" "}
                   {m.size > 0 ? `${Math.round(m.size / 1048576)} MB` : t("models.sizeUnknown")}
                 </span>
-                <div className="flex flex-wrap justify-end gap-1.5 shrink-0 ml-auto">
+                <div className="vd-model-actions flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1 ml-auto">
                   {m.downloading ? (
                     <button
                       type="button"
@@ -1914,8 +1914,9 @@ export function ModelsTab({ deck }: { deck: DeckState }) {
                       type="button"
                       disabled={busy !== null}
                       onClick={() => removeCustom(m.id)}
-                      className="vd-btn"
+                      className="vd-btn vd-btn-icon"
                       title={t("models.remove")}
+                      aria-label={t("models.remove")}
                     >
                       <X size={14} />
                     </button>
