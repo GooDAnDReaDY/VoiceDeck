@@ -602,7 +602,8 @@
     "rollback_installing": "Installing {{version}}…",
     "rollback_empty": "No published releases found.",
     "update_checks_hint": "Every 3 hours while VoiceDeck is running.",
-    "update_ready": "Version {{version}} is ready; it will install on the next launch."
+    "update_ready": "Version {{version}} is ready; it will install on the next launch.",
+    "restart_update": "Restart now"
   },
   "overlay": {
     "cancelHint": "Esc to cancel",

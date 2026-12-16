@@ -1466,6 +1466,8 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     toggleAutostart,
     silentUpdate,
     setSilentUpdate,
+    installAvailableUpdate,
+    updateInstalling,
     appBehavior,
     saveAppBehavior,
     statusFileError,
@@ -2145,8 +2147,18 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
               {t("about.silent_updates_hint")}
             </div>
             {pendingAutoUpdate && (
-              <div className="text-[10px] leading-snug" style={{ color: "var(--vd-accent-text)" }}>
-                {t("about.update_ready", { version: pendingAutoUpdate })}
+              <div className="flex items-center justify-between gap-2 text-[10px] leading-snug">
+                <span style={{ color: "var(--vd-accent-text)" }}>
+                  {t("about.update_ready", { version: pendingAutoUpdate })}
+                </span>
+                <button
+                  type="button"
+                  className="vd-btn shrink-0"
+                  disabled={updateInstalling}
+                  onClick={() => void installAvailableUpdate()}
+                >
+                  {t("about.restart_update")}
+                </button>
               </div>
             )}
           </div>

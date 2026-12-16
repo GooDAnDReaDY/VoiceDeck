@@ -394,7 +394,8 @@
     "local_only": "一切都在本地运行。音频和文本不会离开你的电脑。",
     "silent_updates_hint": "每 3 小时检查一次。下载并验证更新，然后在下次启动时安装。",
     "update_checks_hint": "VoiceDeck 运行期间每 3 小时检查一次。",
-    "update_ready": "版本 {{version}} 已就绪，将在下次启动时安装。"
+    "update_ready": "版本 {{version}} 已就绪，将在下次启动时安装。",
+    "restart_update": "立即重启"
   },
   "overlay": {
     "cancelHint": "Esc 取消",

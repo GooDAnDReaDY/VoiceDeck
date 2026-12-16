@@ -394,7 +394,8 @@
     "local_only": "すべてローカルで動作します。音声とテキストが PC の外に出ることはありません。",
     "silent_updates_hint": "3 時間ごとに確認します。更新をダウンロードして検証し、次回起動時にインストールします。",
     "update_checks_hint": "VoiceDeck の実行中に 3 時間ごとに確認します。",
-    "update_ready": "バージョン {{version}} の準備ができました。次回起動時にインストールされます。"
+    "update_ready": "バージョン {{version}} の準備ができました。次回起動時にインストールされます。",
+    "restart_update": "今すぐ再起動"
   },
   "overlay": {
     "cancelHint": "Esc でキャンセル",

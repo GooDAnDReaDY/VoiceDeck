@@ -703,4 +703,19 @@ mod tests {
             .unwrap()
             .ends_with("/releases/download/beta/beta.json"));
     }
+
+    #[test]
+    fn windows_updates_run_the_installer_without_a_window() {
+        for config in [
+            include_str!("../tauri.conf.json"),
+            include_str!("../tauri.public.conf.json"),
+        ] {
+            let config: serde_json::Value = serde_json::from_str(config).expect("valid JSON");
+            assert_eq!(
+                config.pointer("/plugins/updater/windows/installMode"),
+                Some(&serde_json::Value::String("quiet".into())),
+                "updater must launch the NSIS installer with /S (no installer window)"
+            );
+        }
+    }
 }

@@ -394,7 +394,8 @@
     "local_only": "Tout s'exécute localement. L'audio et le texte ne quittent jamais votre ordinateur.",
     "silent_updates_hint": "Vérifie toutes les 3 heures. Télécharge et vérifie la mise à jour, puis l’installe au prochain démarrage.",
     "update_checks_hint": "Toutes les 3 heures pendant que VoiceDeck est ouvert.",
-    "update_ready": "La version {{version}} est prête ; elle s’installera au prochain démarrage."
+    "update_ready": "La version {{version}} est prête ; elle s’installera au prochain démarrage.",
+    "restart_update": "Redémarrer maintenant"
   },
   "overlay": {
     "cancelHint": "Échap pour annuler",
