@@ -11,6 +11,14 @@ test("studio shell boots and renders the workspace", async ({ page }) => {
   await expect(page.getByText("Local dictation")).toBeVisible();
 });
 
+test("studio renders when history stats have no daily or models fields", async ({ page }) => {
+  await installTauriMock(page, "studio", { get_history_stats: {} });
+  await page.goto(root);
+  await expect(page.getByRole("button", { name: "Overview & Deck" })).toBeVisible();
+  await page.getByRole("button", { name: "System & Logs" }).click();
+  await expect(page.getByRole("button", { name: "Import settings" })).toBeVisible();
+});
+
 test("input and output toggles reach the backend", async ({ page }) => {
   await installTauriMock(page, "studio");
   await page.goto(root);

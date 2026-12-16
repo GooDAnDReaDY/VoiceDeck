@@ -84,7 +84,7 @@ export function OverviewTab({
     .sort((a, b) => Number(activeJob(b.status)) - Number(activeJob(a.status)) || b.id - a.id)
     .slice(0, 5);
   const todayKey = new Date().toISOString().slice(0, 10);
-  const todayCount = stats?.daily.find((d) => d.date === todayKey)?.count ?? 0;
+  const todayCount = (stats?.daily ?? []).find((d) => d.date === todayKey)?.count ?? 0;
   useEffect(() => {
     // Opening Overview refreshes availability; the shared deck state updates
     // the Studio badge and the Flyout banner.
