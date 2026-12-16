@@ -31,7 +31,8 @@ limitations below.
 | `train.py` | implemented | Three-head token classifier, class-weighted focal CE, early stopping, safetensors checkpoints, CPU/CUDA |
 | `evaluate.py` | implemented | Exact/WER/CER, deletion F0.5 by tier, punct F1, protected spans, do-no-harm, idempotency, ITN/safety slices |
 | `export_onnx.py` | implemented | ONNX export + dynamic int8, parity check, size report |
-| `synthesize_silero.py` | implemented (dry-run; not run yet) | Silero V5 CIS Base (MIT) synthesis to 16 kHz mono WAV, stress marks, manifest + provenance; audio kept private |
+| `synthesize_silero.py` | implemented (dry-run; smoke 2 phrases run) | Silero V5 CIS Base (MIT) synthesis to 16 kHz mono WAV, stress marks, manifest + provenance; audio kept private |
+| `prepare_silero_scenarios.py` | implemented | Filter generated RU pairs into Cyrillic-only filler/clean/raw/restart scenarios JSONL outside repo |
 | `transcribe_asr.py` | implemented (not run yet) | Run VoiceDeck worker over audio manifest for raw/e2e profiles with resume and optional e2e→raw punctuation strip |
 | `teacher_label.py` | optional skeleton | Offline weak labels from permissive open teachers (never third-party cleanup-tagger weights) |
 | `test_stage1.py` | unit tests | Dry-run/helpers tests for Stage 1 synthesis and ASR scripts |
@@ -194,9 +195,21 @@ the text stream and live recordings. ASR may map `эм` to forms such as `Им`;
 capture real filler variants from the transcript micro-profile.
 
 Prepare scenarios with `generate_texts.py` (e.g. 40k RU pairs with fillers,
-repeats, protected spans) and put the private audio output **outside git**
-(for example `/mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio`). Dry-run
-does not load torch/Silero and writes nothing:
+repeats, protected spans), then build the Cyrillic-only Silero scenario file
+with `prepare_silero_scenarios.py` (private output outside git):
+
+```bash
+python3 training/cleanup/prepare_silero_scenarios.py \
+  --input /mnt/c/Users/vadim/AppData/Local/Temp/vd-train/train_ru_v7.jsonl \
+  --out /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-scenarios/scenarios-ru-4000.jsonl \
+  --count 4000 --seed 783
+```
+
+The prepared RU set has 4000 unique scenarios: 2400 filler, 640 restart
+(`нет, точнее`), 480 clean and 480 raw; all Cyrillic-only, no Latin/digits/code.
+Put the private audio output **outside git** (for example
+`/mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio`). Dry-run does not load
+torch/Silero and writes nothing:
 
 ```bash
 PYTHONPATH=/home/vadim/vd-silero-deps /opt/vd-cleanup-venv/bin/python \

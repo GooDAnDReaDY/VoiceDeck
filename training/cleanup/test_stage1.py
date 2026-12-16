@@ -10,6 +10,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import prepare_silero_scenarios as scenario_gen  # noqa: E402
 import synthesize_silero as silero_synth  # noqa: E402
 import transcribe_asr as asr_driver  # noqa: E402
 
@@ -88,6 +89,17 @@ class SileroSynthesisPlanTests(unittest.TestCase):
         inside_repo = Path(__file__).resolve().parents[2] / "tmp-stage1-audio"
         with self.assertRaises(SystemExit):
             silero_synth.checked_out_dir(str(inside_repo))
+
+    def test_scenario_filter_and_restart_builder(self):
+        self.assertIsNotNone(scenario_gen.speakable("Купи хлеб и молоко."))
+        self.assertIsNone(scenario_gen.speakable("Открой GitHub."))
+        self.assertIsNone(scenario_gen.speakable("В 09:00 встреча."))
+        restart = scenario_gen.make_restart(
+            "Купи хлеб и молоко.", __import__("random").Random(1)
+        )
+        self.assertIsNotNone(restart)
+        self.assertIn("нет, точнее", restart)
+        self.assertTrue(restart.endswith("Купи хлеб и молоко."))
 
 
 class AsrProfileTests(unittest.TestCase):
