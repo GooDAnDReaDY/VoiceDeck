@@ -10,7 +10,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import build_stage1_pairs as stage1_pairs  # noqa: E402
 import prepare_silero_scenarios as scenario_gen  # noqa: E402
+import prepare_silero_segments as segment_gen  # noqa: E402
 import synthesize_silero as silero_synth  # noqa: E402
 import transcribe_asr as asr_driver  # noqa: E402
 
@@ -103,6 +105,22 @@ class SileroSynthesisPlanTests(unittest.TestCase):
 
 
 class AsrProfileTests(unittest.TestCase):
+    def test_stage1_pair_filter_skips_asr_word_errors(self):
+        ok, reason = stage1_pairs.keep_transcript(
+            {"hypothesis": "Ну, проверь, пожалуйста, файл.", "reference": "Проверь, пожалуйста, файл."}
+        )
+        self.assertTrue(ok)
+        self.assertEqual(reason, "ok")
+        bad, reason = stage1_pairs.keep_transcript(
+            {"hypothesis": "Проверь тетрадь.", "reference": "Проверь файл."}
+        )
+        self.assertFalse(bad)
+        self.assertEqual(reason, "asr_word_error")
+
+    def test_segment_sentence_join_and_length(self):
+        self.assertEqual(segment_gen.sentence_join("Проверь файл", "Купи хлеб."), "Проверь файл. Купи хлеб.")
+        self.assertEqual(segment_gen.sentence_join("Проверь файл.", "Купи хлеб."), "Проверь файл. Купи хлеб.")
+
     def test_raw_profile_strips_case_and_punctuation_outside_protected(self):
         text = "Привет, GitHub Actions! Проверь `npm run build` и https://example.com/a."
         raw = asr_driver.raw_profile_from_e2e(text)

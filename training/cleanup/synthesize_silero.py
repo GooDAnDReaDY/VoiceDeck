@@ -213,6 +213,11 @@ def main() -> int:
     parser.add_argument("--sample-rate", type=int, default=SILERO_SAMPLE_RATE, help="Silero output rate")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--seed", type=int, default=783)
+    parser.add_argument(
+        "--pad-to-seconds",
+        type=float,
+        help="require each clip <= N seconds and pad trailing silence to exactly N seconds",
+    )
     parser.add_argument("--device", default="auto", help="auto, cpu, cuda, cuda:0 ...")
     parser.add_argument(
         "--stress",
@@ -337,6 +342,19 @@ def main() -> int:
             else:
                 samples = audio
             pcm = resample_to_16k(samples, args.sample_rate)
+            speech_ms = round(len(pcm) / 2 / OUTPUT_SAMPLE_RATE * 1000.0)
+            padded_seconds = None
+            if args.pad_to_seconds:
+                if args.pad_to_seconds <= 0:
+                    raise SystemExit("--pad-to-seconds must be > 0")
+                target_bytes = int(round(args.pad_to_seconds * OUTPUT_SAMPLE_RATE)) * 2
+                if len(pcm) > target_bytes:
+                    raise SystemExit(
+                        f"{row_id}: audio {speech_ms} ms exceeds "
+                        f"--pad-to-seconds {args.pad_to_seconds}; shorten scenario text"
+                    )
+                pcm = pcm + b"\x00" * (target_bytes - len(pcm))
+                padded_seconds = args.pad_to_seconds
             audio_path = audio_dir / f"{row_id}.wav"
             write_wav_atomic(audio_path, pcm)
             audio_hash = hashlib.sha256(audio_path.read_bytes()).hexdigest()
@@ -352,7 +370,9 @@ def main() -> int:
                 "stress": args.stress,
                 "silero_sample_rate": SILERO_SAMPLE_RATE,
                 "sample_rate": OUTPUT_SAMPLE_RATE,
+                "speech_ms": speech_ms,
                 "duration_ms": duration_ms,
+                "padded_to_seconds": padded_seconds,
                 "audio_sha256": audio_hash,
                 "meta": row.get("meta", {}),
             }

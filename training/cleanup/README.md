@@ -33,6 +33,8 @@ limitations below.
 | `export_onnx.py` | implemented | ONNX export + dynamic int8, parity check, size report |
 | `synthesize_silero.py` | implemented (dry-run; smoke 2 phrases run) | Silero V5 CIS Base (MIT) synthesis to 16 kHz mono WAV, stress marks, manifest + provenance; audio kept private |
 | `prepare_silero_scenarios.py` | implemented | Filter generated RU pairs into Cyrillic-only filler/clean/raw/restart scenarios JSONL outside repo |
+| `prepare_silero_segments.py` | implemented | Combine short scenarios into ~10-second multi-phrase segments JSONL |
+| `build_stage1_pairs.py` | implemented | Filter ASR transcripts to rows where reference words appear in order; emit train pairs JSONL |
 | `transcribe_asr.py` | implemented (not run yet) | Run VoiceDeck worker over audio manifest for raw/e2e profiles with resume and optional e2e→raw punctuation strip |
 | `teacher_label.py` | optional skeleton | Offline weak labels from permissive open teachers (never third-party cleanup-tagger weights) |
 | `test_stage1.py` | unit tests | Dry-run/helpers tests for Stage 1 synthesis and ASR scripts |
@@ -207,6 +209,27 @@ python3 training/cleanup/prepare_silero_scenarios.py \
 
 The prepared RU set has 4000 unique scenarios: 2400 filler, 640 restart
 (`нет, точнее`), 480 clean and 480 raw; all Cyrillic-only, no Latin/digits/code.
+
+For 5000 exact 10-second multi-phrase segments, combine short scenarios and
+pad trailing silence in the synthesizer:
+
+```bash
+python3 training/cleanup/prepare_silero_segments.py \
+  --input /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-scenarios/scenarios-ru-4000.jsonl \
+  --out /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-scenarios/segments-ru-5000.jsonl \
+  --count 5000 --seed 783
+PYTHONPATH=/home/vadim/vd-silero-deps /opt/vd-cleanup-venv/bin/python \
+  training/cleanup/synthesize_silero.py \
+  --input /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-scenarios/segments-ru-5000.jsonl \
+  --out-dir /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio-segments-5000 \
+  --model-id v5_cis_base_nostress --voice random --stress auto --seed 783 \
+  --skip-latin --pad-to-seconds 10
+```
+
+`--pad-to-seconds 10` requires each synthesized speech clip to be <=10 s
+(aborts if speech is longer, so shorten the text) and pads trailing silence
+to exactly 10.000 s; `manifest.jsonl` keeps both `speech_ms` and `duration_ms`.
+
 Put the private audio output **outside git** (for example
 `/mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio`). Dry-run does not load
 torch/Silero and writes nothing:
@@ -238,7 +261,16 @@ python training/cleanup/transcribe_asr.py `
   --model C:\Users\vadim\AppData\Roaming\com.goodandready.voicedeck\models\gigaam-v4-e2e-rnnt-Q5_K_M.gguf `
   --voicedeck C:\Users\vadim\AppData\Local\VoiceDeck\voicedeck.exe `
   --profile e2e --backend auto --limit 10 --dry-run
+python training/cleanup/build_stage1_pairs.py `
+  --transcripts C:\Users\vadim\VoiceDeck-cleanup\asr_gigaam_e2e.jsonl `
+  --out C:\Users\vadim\VoiceDeck-cleanup\stage1_pairs_ru.jsonl `
+  --language ru
 ```
+
+`build_stage1_pairs.py` keeps only transcripts whose clean reference words
+appear in order inside the ASR hypothesis (filler/restart/punctuation/case
+differences allowed) and skips ASR substitutions or missing words, with
+counts in `stage1_pairs_ru.jsonl.meta.json`.
 
 `--dry-run` validates the manifest without starting the worker. Remove it
 for a smoke run. For a raw profile with an E2E-only model, use
