@@ -1,0 +1,708 @@
+{
+  "entries": 100,
+  "wer": 0.0559,
+  "cer": 0.0259,
+  "rtf": 0.019,
+  "details": [
+    {
+      "audio": "../audio/fleurs/en/1003119935936341070.wav",
+      "wer": 0.0526,
+      "cer": 0.0123,
+      "reference": "However, due to the slow communication channels, styles in the west could lag behind by 25 to 30 year.",
+      "hypothesis": "However, due to the slow communication channels styles in the West could lag behind by 25 to 30 years."
+    },
+    {
+      "audio": "../audio/fleurs/en/10052240106321793346.wav",
+      "wer": 0.0952,
+      "cer": 0.0341,
+      "reference": "All nouns, alongside the word Sie for you, always begin with a capital letter, even in the middle of a sentence.",
+      "hypothesis": "All nouns alongside the world say for you always begin with a capital letter even in the middle of a sentence."
+    },
+    {
+      "audio": "../audio/fleurs/en/10167324587744183095.wav",
+      "wer": 0.0303,
+      "cer": 0.0195,
+      "reference": "To the north and within easy reach is the romantic and fascinating town of Sintra and which was made famous to foreigners after a glowing account of its splendours recorded by Lord Byron.",
+      "hypothesis": "To the north and within easy reach is the romantic and fascinating town of Sintra and which was made famous to foreigners after a glowing account of its splendorous recorded by Lord Byron."
+    },
+    {
+      "audio": "../audio/fleurs/en/10197164397713068203.wav",
+      "wer": 0.0667,
+      "cer": 0.0267,
+      "reference": "The cabbage juice changes color depending on how acidic or basic (alkaline) the chemical is.",
+      "hypothesis": "The cabbage juice changes color depending on how acidic basic alkaline the chemical is."
+    },
+    {
+      "audio": "../audio/fleurs/en/10233995782544396174.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "Many people don't think about them as dinosaurs because they have feathers and can fly.",
+      "hypothesis": "Many people don't think about them as dinosaurs because they have feathers and can fly."
+    },
+    {
+      "audio": "../audio/fleurs/en/10235738076911595987.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "The hospital has followed protocol for infection control, including separating the patient from others to prevent possible infection of others.",
+      "hypothesis": "The hospital has followed protocol for infection control including separating the patient from others to prevent possible infection of others."
+    },
+    {
+      "audio": "../audio/fleurs/en/10323357556845456822.wav",
+      "wer": 0.125,
+      "cer": 0.0,
+      "reference": "The Northern Marianas emergency management office said that there were no damages reported in the nation.",
+      "hypothesis": "The Northern Mariana's Emergency Management Office said that there were no damages reported in the nation."
+    },
+    {
+      "audio": "../audio/fleurs/en/10335587906469246566.wav",
+      "wer": 0.0625,
+      "cer": 0.0341,
+      "reference": "Twentieth century research has shown that there are two pools of genetic variation: hidden and expressed.",
+      "hypothesis": "Twentieth-century research has shown that there are 2 pools of genetic variation hidden and expressed."
+    },
+    {
+      "audio": "../audio/fleurs/en/10344335557154974057.wav",
+      "wer": 0.087,
+      "cer": 0.0816,
+      "reference": "The aspect ratio of this format (dividing by twelve to obtain the simplest whole-number ratio) is therefore said to be 3:2.",
+      "hypothesis": "The aspect ratio of this format dividing by 12 to obtain the simplest whole number ratio is therefore said to be 3 to 2."
+    },
+    {
+      "audio": "../audio/fleurs/en/1036771894648013441.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "As light pollution in their heyday was not the kind of problem it is today, they are usually located in cities or at campuses, easier to reach than those built in modern times.",
+      "hypothesis": "As light pollution in their heyday was not the kind of problem it is today, they are usually located in cities or at campuses easier to reach than those built in modern times."
+    },
+    {
+      "audio": "../audio/fleurs/en/1038214857203833067.wav",
+      "wer": 0.0667,
+      "cer": 0.0141,
+      "reference": "Through the night between 150 and 200 copies were made, now known as \"Dunlap broadsides\".",
+      "hypothesis": "Through the night between 150 and 200 copies were made now known as Denlap Broadsides."
+    },
+    {
+      "audio": "../audio/fleurs/en/10383288285905292158.wav",
+      "wer": 0.0526,
+      "cer": 0.0168,
+      "reference": "For example, each year students from Bennet School in North Carolina design a website about their trip to the State Capital, each year the website gets remodeled, but old versions are kept online to serve as a scrapbook.",
+      "hypothesis": "For example, each year students from Bennett School in North Carolina designed a website about their trip to the state capital. Each year the website gets remodeled, but old versions are kept online to serve as a scrapbook."
+    },
+    {
+      "audio": "../audio/fleurs/en/10405958125670257178.wav",
+      "wer": 0.0345,
+      "cer": 0.0078,
+      "reference": "Lion prides act much like packs of wolves or dogs, animals surprisingly similar to lions (but not other big cats) in behavior, and also very deadly to their prey.",
+      "hypothesis": "Lion prides acts much like packs of wolves or dogs animals surprisingly similar to lions, but not other big cats in behavior and also very deadly to their prey."
+    },
+    {
+      "audio": "../audio/fleurs/en/10411016628242228511.wav",
+      "wer": 0.0909,
+      "cer": 0.0481,
+      "reference": "The city is also the base to climb the Nyiragongo volcano along with some of the cheapest Mountain Gorilla tracking in Africa.",
+      "hypothesis": "The city is also the base to climb the Nyragango volcano along with some of the cheapest mountain gorilla trafficking in Africa."
+    },
+    {
+      "audio": "../audio/fleurs/en/1042003289011443756.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "The Internet combines elements of both mass and interpersonal communication.",
+      "hypothesis": "The Internet combines elements of both mass and interpersonal communication."
+    },
+    {
+      "audio": "../audio/fleurs/en/1043394666292127188.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "These theories look at what it is about certain people that make them want the things that they do and what things in their environment will make them do or not do certain things.",
+      "hypothesis": "These theories look at what it is about certain people that make them want the things that they do and what things in their environment will make them do or not do certain things."
+    },
+    {
+      "audio": "../audio/fleurs/en/1045619486290403122.wav",
+      "wer": 0.0714,
+      "cer": 0.0661,
+      "reference": "For example, the most common still image photography format in the world is 35mm, which was the dominant film size at the close of the analog film era.",
+      "hypothesis": "For example the most common still image photography format in the world is 35 millimeter, which was the dominant film size at the close of the analog film era."
+    },
+    {
+      "audio": "../audio/fleurs/en/1046653381869710616.wav",
+      "wer": 0.1053,
+      "cer": 0.04,
+      "reference": "The term safari in popular use refers to overland travel to view the stunning African wildlife, particularly on savanna.",
+      "hypothesis": "The term safari in popular loose refers to overland travel to view the stunning African wildlife, particularly on Savannah."
+    },
+    {
+      "audio": "../audio/fleurs/en/10471564175308895403.wav",
+      "wer": 0.0667,
+      "cer": 0.0678,
+      "reference": "But there are a lot of things about birds that still look like a dinosaur.",
+      "hypothesis": "But there are a lot of things about Earth that still look like a dinosaur."
+    },
+    {
+      "audio": "../audio/fleurs/en/10481451226514948764.wav",
+      "wer": 0.1111,
+      "cer": 0.0319,
+      "reference": "Women: It is recommended that any women travellers say that they are married, regardless of actual marital status.",
+      "hypothesis": "Women is recommended that any women travelers say that they are married regardless of actual marital status."
+    },
+    {
+      "audio": "../audio/fleurs/en/10492135991603561867.wav",
+      "wer": 0.0625,
+      "cer": 0.0139,
+      "reference": "In some areas boiling water for a minute is enough, in others several minutes are needed.",
+      "hypothesis": "In some areas, boiling water for a minute is enough, in other several minutes are needed."
+    },
+    {
+      "audio": "../audio/fleurs/en/10492761258488775721.wav",
+      "wer": 0.1739,
+      "cer": 0.069,
+      "reference": "Anyone who's going to drive at high latitudes or over mountain passes should consider the possibility of snow, ice, or freezing temperatures.",
+      "hypothesis": "Anyone who is going to drive at hot latitudes or overmutant passes should consider the possibility of snow, ice or freezing temperatures."
+    },
+    {
+      "audio": "../audio/fleurs/en/10536763405165824117.wav",
+      "wer": 0.1053,
+      "cer": 0.0625,
+      "reference": "As a result, two fish species have become extinct, and two others have become endangered, including the humpback chub.",
+      "hypothesis": "As a result, 2 fish species have become extinct and 2 others have become endangered including the humpback chub."
+    },
+    {
+      "audio": "../audio/fleurs/en/1054805305879816018.wav",
+      "wer": 0.0345,
+      "cer": 0.0157,
+      "reference": "It was ruled by the \"Vichy\" French. These were French people who had made peace with the Germans in 1940 and worked with the invaders instead of fighting them.",
+      "hypothesis": "It was ruled by the Vicki French. These were French people who had made peace with the Germans in 1940 and worked with the invaders instead of fighting them."
+    },
+    {
+      "audio": "../audio/fleurs/en/10550734868852131138.wav",
+      "wer": 0.2,
+      "cer": 0.0875,
+      "reference": "On 15 August 1940, the Allies invaded southern France, the invasion was called \"Operation Dragoon\".",
+      "hypothesis": "On August 15 1940 the Allies invaded southern France and the invasion was called Operation Dragoon."
+    },
+    {
+      "audio": "../audio/fleurs/en/10614481583312370701.wav",
+      "wer": 0.0909,
+      "cer": 0.0737,
+      "reference": "Alloys are basically a mixture of two or more metals. Don't forget that there are many elements on the periodic table.",
+      "hypothesis": "Alloys are basically a mixture of 2 or more metals don't forget there are many elements on the periodic table."
+    },
+    {
+      "audio": "../audio/fleurs/en/10622204403793540766.wav",
+      "wer": 0.0526,
+      "cer": 0.0168,
+      "reference": "For example, each year students from Bennet School in North Carolina design a website about their trip to the State Capital, each year the website gets remodeled, but old versions are kept online to serve as a scrapbook.",
+      "hypothesis": "For example, each year students from Bennett School in North Carolina design a website about their trip to the state capital. Each year the website gets remodeled but older versions are kept online to serve as a scrapbook."
+    },
+    {
+      "audio": "../audio/fleurs/en/10731896540541531669.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "His work is of such recognized quality and detail that he is one of the very few \"household names\" among philatelists. Some specialize in collecting his work alone.",
+      "hypothesis": "His work is of such recognized quality and detail that he is one of the very few household names among philatelists some specialize in collecting his work alone."
+    },
+    {
+      "audio": "../audio/fleurs/en/10751756685109361684.wav",
+      "wer": 0.1765,
+      "cer": 0.0814,
+      "reference": "Danielle Lantagne, a UN expert on the disease, stated the outbreak was likely caused by the peacekeepers.",
+      "hypothesis": "Daniel Lantagine, a UN expert on the disease, stated that the outbreak was likely caused by the peacekeepers."
+    },
+    {
+      "audio": "../audio/fleurs/en/10768814098664478369.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "The other nominations include Best Picture, Director, Cinematography, Costume Design, Film-editing, Original Score, Production Design, Sound Editing, Sound Mixing and Original Screenplay.",
+      "hypothesis": "The other nominations include best picture director cinematography, costume design, film editing, original score, production design, sound editing, sound mixing and original screenplay."
+    },
+    {
+      "audio": "../audio/fleurs/en/10849792007407044602.wav",
+      "wer": 0.1667,
+      "cer": 0.0521,
+      "reference": "Virtual teams are held to the same standards of excellence as conventional teams, but there are subtle differences.",
+      "hypothesis": "Ritual teams are held to the same standard of excellence as conventional teens, but there are subtle differences."
+    },
+    {
+      "audio": "../audio/fleurs/en/10861831846737909528.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "In the north the region is bounded by the Sahel, and in the south and west by the Atlantic Ocean.",
+      "hypothesis": "In the north the region is bounded by the Sahel and in the south and west by the Atlantic Ocean."
+    },
+    {
+      "audio": "../audio/fleurs/en/10894616243452123700.wav",
+      "wer": 0.0385,
+      "cer": 0.0357,
+      "reference": "A well rounded athlete, the tiger can climb (though not well), swim, leap great distances and pull with five times the force of a strong human.",
+      "hypothesis": "A well-rounded athlete, the tiger can climb, though not well, swim, leap great distances and pull with 5 times the force of a strong human."
+    },
+    {
+      "audio": "../audio/fleurs/en/10899527843662463911.wav",
+      "wer": 0.2,
+      "cer": 0.0169,
+      "reference": "He was subsequently relocated to Addenbrooke's Hospital in Cambridge.",
+      "hypothesis": "He was subsequently relocated to Addenbrooks Hospital in Cambridge."
+    },
+    {
+      "audio": "../audio/fleurs/en/10903101168349732260.wav",
+      "wer": 0.1111,
+      "cer": 0.0946,
+      "reference": "The pyramid sound and light show is one of the most interesting things in the area for kids.",
+      "hypothesis": "The Pyramid Silent and Light Show is one of the most interesting themes in the area for kids."
+    },
+    {
+      "audio": "../audio/fleurs/en/10933070083389897676.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "Due to the underwater topology the return flow is concentrated at a few deeper sections, and a fast current to deep water may form there.",
+      "hypothesis": "Due to the underwater topology the return flow is concentrated at a few deeper sections and a fast current to deep water may form there."
+    },
+    {
+      "audio": "../audio/fleurs/en/10937407360976471523.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "The crash occurred high up in mountainous terrain, and is believed to have been the result of hostile fire.",
+      "hypothesis": "The crash occurred high up in mountainous terrain and is believed to have been the result of hostile fire."
+    },
+    {
+      "audio": "../audio/fleurs/en/10938576782105608041.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "Blogs can also help improve student writing. While students often begin their blog experience with sloppy grammar and spelling, the presence of an audience generally changes that.",
+      "hypothesis": "Blogs can also help improve student writing. While students often begin their blog experience with sloppy grammar and spelling, the presence of an audience generally changes that."
+    },
+    {
+      "audio": "../audio/fleurs/en/10969774925516121312.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "This is an important way to distinguish between some verbs and objects.",
+      "hypothesis": "This is an important way to distinguish between some verbs and objects."
+    },
+    {
+      "audio": "../audio/fleurs/en/11060294228176938598.wav",
+      "wer": 0.1053,
+      "cer": 0.0625,
+      "reference": "As a result, two fish species have become extinct, and two others have become endangered, including the humpback chub.",
+      "hypothesis": "As a result, 2 fish species have become extinct and 2 others have become endangered, including the humpback chub."
+    },
+    {
+      "audio": "../audio/fleurs/en/1107772981946748169.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "But there are a lot of things about birds that still look like a dinosaur.",
+      "hypothesis": "But there are a lot of things about birds that still look like a dinosaur."
+    },
+    {
+      "audio": "../audio/fleurs/en/1111475259790805601.wav",
+      "wer": 0.0345,
+      "cer": 0.0065,
+      "reference": "Oliver Sacks, in his paper The President's Speech, indicated how people who are unable to understand speech because of brain damage are nevertheless able to assess sincerity accurately.",
+      "hypothesis": "Oliver Sachs, in his paper \"The President's Speech\" indicated how people who are unable to understand speech because of brain damage are nevertheless able to assess sincerity accurately."
+    },
+    {
+      "audio": "../audio/fleurs/en/11147918080606585533.wav",
+      "wer": 0.0556,
+      "cer": 0.0244,
+      "reference": "Goats seem to have been first domesticated roughly 10,000 years ago in the Zagros Mountains of Iran.",
+      "hypothesis": "Goats seem to have been first domesticated roughly 10 000 years ago in the zogras mountains of Iran."
+    },
+    {
+      "audio": "../audio/fleurs/en/1116140877447157610.wav",
+      "wer": 0.0435,
+      "cer": 0.0093,
+      "reference": "Travellers are strongly advised to be aware of any risk of severe weather affecting their area as they may affect any travel plans.",
+      "hypothesis": "Travelers are strongly advised to be aware of any risk of severe weather affecting their area as they may affect any travel plans."
+    },
+    {
+      "audio": "../audio/fleurs/en/1116401173651214130.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "During this period of European history, the Catholic Church, which had become rich and powerful, came under scrutiny.",
+      "hypothesis": "During this period of European history the Catholic Church which had become rich and powerful came under scrutiny."
+    },
+    {
+      "audio": "../audio/fleurs/en/11200231708585274851.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "As knowledge of Greek declined, the West found itself cut off from its Greek philosophical and scientific roots.",
+      "hypothesis": "As knowledge of Greek declined, the West found itself cut off from its Greek philosophical and scientific roots."
+    },
+    {
+      "audio": "../audio/fleurs/en/11260391063812418810.wav",
+      "wer": 0.2,
+      "cer": 0.0,
+      "reference": "Last week, METI announced that Apple had informed it of 34 additional overheating incidents, which the company called \"non-serious.\"",
+      "hypothesis": "Last weekMeti announced that Apple had informed it of 34 additional overheating incidents which the company called nonserious."
+    },
+    {
+      "audio": "../audio/fleurs/en/11265842188315045636.wav",
+      "wer": 0.2174,
+      "cer": 0.1875,
+      "reference": "Vatican City's population is around 800. It is the smallest independent country in the world and the country with the lowest population.",
+      "hypothesis": "Vatican city population is around 800. It is the smallest independent country in the world and the population."
+    },
+    {
+      "audio": "../audio/fleurs/en/11318597463051480163.wav",
+      "wer": 0.0294,
+      "cer": 0.0179,
+      "reference": "Mrs. Kirchner announced her intention to run for president at the Argentine Theatre, the same location she used to start her 2005 campaign for the Senate as member of the Buenos Aires province delegation.",
+      "hypothesis": "Mrs. Kirchner announced her intention to run for president at the Argentine Theatre same location she used to start her 2005 campaign for the Senate as member of the Buenos Aires province delegation."
+    },
+    {
+      "audio": "../audio/fleurs/en/11374239868879585530.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "The hot chocolate is up to Belgian standards. Fruit juices are pricey but excellent.",
+      "hypothesis": "The hot chocolate is up to Belgian standards. Fruit juices are pricey but excellent."
+    },
+    {
+      "audio": "../audio/fleurs/en/11426556553252626005.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "The harbor was the site of an infamous naval standoff in 1889 when seven ships from Germany, the US, and Britain refused to leave the harbor.",
+      "hypothesis": "The harbor was the site of an infamous naval standoff in 1889 when seven ships from Germany, the US and Britain refused to leave the harbor."
+    },
+    {
+      "audio": "../audio/fleurs/en/11459777646810052940.wav",
+      "wer": 0.0417,
+      "cer": 0.0273,
+      "reference": "Built by the Egyptians in the third century BCE, the Great Pyramid is one of many large pyramid structures built to honor dead Pharaoh.",
+      "hypothesis": "Built by the Egyptians in the 3rd century BCE, the Great Pyramid is one of many large pyramid structures built to honor Dead Pharaoh."
+    },
+    {
+      "audio": "../audio/fleurs/en/1146643745158029931.wav",
+      "wer": 0.0909,
+      "cer": 0.0,
+      "reference": "A civilization is a singular culture shared by a significant large group of people who live and work co-operatively, a society.",
+      "hypothesis": "A civilization is a singular culture shared by a significant large group of people who live and work cooperatively a society."
+    },
+    {
+      "audio": "../audio/fleurs/en/11483786862560523973.wav",
+      "wer": 0.1212,
+      "cer": 0.0519,
+      "reference": "To the north and within easy reach is the romantic and fascinating town of Sintra and which was made famous to foreigners after a glowing account of its splendours recorded by Lord Byron.",
+      "hypothesis": "To the north and within easy reach is the romantic and fascinating town of Centra in which was made famous to foreigners after a glowing account of its splendors recorded by Lord Bryan."
+    },
+    {
+      "audio": "../audio/fleurs/en/11497310594035767755.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "Lion prides act much like packs of wolves or dogs, animals surprisingly similar to lions (but not other big cats) in behavior, and also very deadly to their prey.",
+      "hypothesis": "Lion prides act much like packs of wolves or dogs, animals surprisingly similar to lions but not other big cats in behavior and also very deadly to their prey."
+    },
+    {
+      "audio": "../audio/fleurs/en/11504385604540375365.wav",
+      "wer": 0.05,
+      "cer": 0.019,
+      "reference": "Scientists hope to understand how planets form, especially how the Earth formed, since comets collided with the Earth long ago.",
+      "hypothesis": "Scientists hope to understand how planets form, especially how the Earth forms, since comets collided with the Earth long ago."
+    },
+    {
+      "audio": "../audio/fleurs/en/11525263464519603482.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "Most modern research telescopes are enormous facilities in remote areas with favorable atmospheric conditions.",
+      "hypothesis": "Most modern research telescopes are enormous facilities in remote areas with favorable atmospheric conditions."
+    },
+    {
+      "audio": "../audio/fleurs/en/1153104690713813269.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "If you have watched the movie National Treasure, you may think a treasure map was written on the back of the Declaration of Independence.",
+      "hypothesis": "If you have watched the movie National Treasure, you may think a treasure map was written on the back of the Declaration of Independence."
+    },
+    {
+      "audio": "../audio/fleurs/en/11536232800365538941.wav",
+      "wer": 0.04,
+      "cer": 0.0244,
+      "reference": "The Sundarbans are the largest littoral mangrove belt in the world, stretching 80 km (50 mi) into the Bangladeshi and Indian hinterland from the coast.",
+      "hypothesis": "The Sundarbans are the largest littoral mangrove belt in the world stretching 80 km 50 miles into the Bangladeshi and Indian hinterland from the coast."
+    },
+    {
+      "audio": "../audio/fleurs/en/11554335886429174193.wav",
+      "wer": 0.0345,
+      "cer": 0.0234,
+      "reference": "Generally speaking, two behaviors can emerge as managers begin to lead their former peers. One end of the spectrum is trying to remain “one of the guys” (or gals).",
+      "hypothesis": "Generally speaking 2 behaviors can emerge as managers begin to lead their former peers: one end of the spectrum is trying to remain one of the guys or gals."
+    },
+    {
+      "audio": "../audio/fleurs/en/11559094331412401332.wav",
+      "wer": 0.0476,
+      "cer": 0.0185,
+      "reference": "Hydrogen ions are protons that had their electrons stripped off them (since Hydrogen atoms consist of one proton and one electron).",
+      "hypothesis": "Hydrogen ions are protons that have their electrons stripped off them, since hydrogen atoms consist of one proton and one electron."
+    },
+    {
+      "audio": "../audio/fleurs/en/11593450817032542587.wav",
+      "wer": 0.04,
+      "cer": 0.0244,
+      "reference": "The Sundarbans are the largest littoral mangrove belt in the world, stretching 80 km (50 mi) into the Bangladeshi and Indian hinterland from the coast.",
+      "hypothesis": "The Sundarbans are the largest littoral mangrove belt in the world stretching 80 km 50 miles into the Bangladeshi and Indian hinterland from the coast."
+    },
+    {
+      "audio": "../audio/fleurs/en/11596505942268625598.wav",
+      "wer": 0.2222,
+      "cer": 0.125,
+      "reference": "Throughout 1960s, Brzezinski worked for John F. Kennedy as his advisor and then the Lyndon B. Johnson administration.",
+      "hypothesis": "Throughout the 1960s, Brzinsky worked for John F. Kennedy as his advisor in the Lyndon B. Johnson administration."
+    },
+    {
+      "audio": "../audio/fleurs/en/11617272550749387741.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "Cuomo, 53, began his governorship earlier this year and signed a bill last month legalizing same-sex marriage.",
+      "hypothesis": "Cuomo 53 began his governorship earlier this year and signed a bill last month legalizing same-sex marriage."
+    },
+    {
+      "audio": "../audio/fleurs/en/11665346626937246597.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "Television reports show white smoke coming from the plant.",
+      "hypothesis": "Television reports show white smoke coming from the plant."
+    },
+    {
+      "audio": "../audio/fleurs/en/11668734600035674277.wav",
+      "wer": 0.3333,
+      "cer": 0.0693,
+      "reference": "The ruling party, South West Africa People's Organisation (SWAPO), also retained a majority in the parliamentary elections.",
+      "hypothesis": "The ruling party's Southwest Africa Peoples Organization also retained a majority in the parliamentary elections."
+    },
+    {
+      "audio": "../audio/fleurs/en/11670188897888947692.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "Nothing can be seen other than the clear, beautiful sky above and the many surrounding mountains. Very little of this world can be seen or heard from inside the cave.",
+      "hypothesis": "Nothing can be seen other than the clear beautiful sky above and the many surrounding mountains. Very little of this world can be seen or heard from inside the cave."
+    },
+    {
+      "audio": "../audio/fleurs/en/11705046490861852963.wav",
+      "wer": 0.0667,
+      "cer": 0.0469,
+      "reference": "First, most riders wear riding boots with a heel and a smooth, quite narrow, sole.",
+      "hypothesis": "First, most riders wearing riding boots with a heel and a smooth, quite narrow sole."
+    },
+    {
+      "audio": "../audio/fleurs/en/11766033532714442721.wav",
+      "wer": 0.0667,
+      "cer": 0.0455,
+      "reference": "Since 1966 the Sundarbans have been a wildlife sanctuary, and it is estimated that there are now 400 Royal Bengal tigers and about 30,000 spotted deer in the area.",
+      "hypothesis": "Since 1966 the Sundarbans have been a wildlife sanctuary and is estimated there are now 400 royal Bengal tigers and about 30 000 spotted deer in the area."
+    },
+    {
+      "audio": "../audio/fleurs/en/11781376959217630586.wav",
+      "wer": 0.0417,
+      "cer": 0.0077,
+      "reference": "The Plitvice Lakes national park is heavily forested, mainly with beech, spruce, and fir trees, and features a mixture of Alpine and Mediterranean vegetation.",
+      "hypothesis": "The Plidvice Lakes National Park is heavily forested mainly with beech spruce and fir trees and features a mixture of alpine and Mediterranean vegetation."
+    },
+    {
+      "audio": "../audio/fleurs/en/11820398005906165915.wav",
+      "wer": 0.0526,
+      "cer": 0.0189,
+      "reference": "Also after the Revolution occupations were open to all male applicants allowing the most ambitious and successful to succeed.",
+      "hypothesis": "Also after the Revolution occupations were opened to all male applicants, allowing the most ambitious and successful to succeed."
+    },
+    {
+      "audio": "../audio/fleurs/en/11827077161070295147.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "The scenes are displayed on the pyramids and the different pyramids are lit up.",
+      "hypothesis": "The scenes are displayed on the pyramids and the different pyramids are lit up."
+    },
+    {
+      "audio": "../audio/fleurs/en/11853072634976133891.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "These couples may choose to make an adoption plan for their baby.",
+      "hypothesis": "These couples may choose to make an adoption plan for their baby."
+    },
+    {
+      "audio": "../audio/fleurs/en/11880309600276730497.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "Similarly, by having a Schengen visa, you do not need to apply for visas to each of the Schengen member countries separately, hence saving time, money and paperwork.",
+      "hypothesis": "Similarly, by having a Schengen visa you do not need to apply for visas to each of the Schengen member countries separately hence saving time, money and paperwork."
+    },
+    {
+      "audio": "../audio/fleurs/en/11966709226632417907.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "Everything in the Universe is made of matter. All matter is made of tiny particles called atoms.",
+      "hypothesis": "Everything in the universe is made of matter. All matter is made of tiny particles called atoms."
+    },
+    {
+      "audio": "../audio/fleurs/en/11974497390699501411.wav",
+      "wer": 0.1667,
+      "cer": 0.0702,
+      "reference": "The find also grants insight into the evolution of feathers in birds.",
+      "hypothesis": "The find also grasps insight into the evolution of feathers and birds."
+    },
+    {
+      "audio": "../audio/fleurs/en/11987168412167267165.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "The moisture on your hands will react with the outer layers, which will feel funny and form a sort of shell.",
+      "hypothesis": "The moisture on your hands will react with the outer layers which will feel funny and form a sort of shell."
+    },
+    {
+      "audio": "../audio/fleurs/en/12018418318980824126.wav",
+      "wer": 0.125,
+      "cer": 0.0,
+      "reference": "This is called a chemical's pH. You can make an indicator using red cabbage juice.",
+      "hypothesis": "This is called a chemicals pH. You can make an indicator using red cabbage juice."
+    },
+    {
+      "audio": "../audio/fleurs/en/12156117084384995618.wav",
+      "wer": 0.0952,
+      "cer": 0.0,
+      "reference": "Only mutations in germ-line cells can be passed on to children, while mutations elsewhere can cause cell-death or cancer.",
+      "hypothesis": "Only mutations in germline cells can be passed on to children while mutations elsewhere can cause cell death or cancer."
+    },
+    {
+      "audio": "../audio/fleurs/en/12164368102080603077.wav",
+      "wer": 0.0833,
+      "cer": 0.1333,
+      "reference": "The governor's office said nineteen of the injured were police officers.",
+      "hypothesis": "The governor's office said 19 of the injured were police officers."
+    },
+    {
+      "audio": "../audio/fleurs/en/1218355507714944126.wav",
+      "wer": 0.0417,
+      "cer": 0.0189,
+      "reference": "In its early days, the show was featured solely at the long-running internet radio site TogiNet Radio, a site focused on talk radio.",
+      "hypothesis": "In its early days the show was featured solely at the long-running internet radio site TokyNet Radio, a site focused on talk radio."
+    },
+    {
+      "audio": "../audio/fleurs/en/12190760535244332971.wav",
+      "wer": 0.0606,
+      "cer": 0.0429,
+      "reference": "The Giza Plateau, or \"Giza Necropolis\" in the Egyptian Valley of the Dead contains several pyramids (of which the great pyramid is the largest), several small tombs, several temples, and the great Sphinx.",
+      "hypothesis": "The Giza Plateau or Giza Necropolis in the Egyptian valley of the deck contains several pyramids of which the great pyramid is the largest several tombs several temples and the great sphinx."
+    },
+    {
+      "audio": "../audio/fleurs/en/12200368278244671662.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "These couples may choose to make an adoption plan for their baby.",
+      "hypothesis": "These couples may choose to make an adoption plan for their baby."
+    },
+    {
+      "audio": "../audio/fleurs/en/12230326991067783666.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "USA Gymnastics and the USOC have the same goal — making the sport of gymnastics, and others, as safe as possible for athletes to follow their dreams in a safe, positive and empowered environment.",
+      "hypothesis": "USA Gymnastics and the USOC have the same goal, making the sport of gymnastics and others as safe as possible for athletes to follow their dreams in a safe positive and empowered environment."
+    },
+    {
+      "audio": "../audio/fleurs/en/12239464249642485259.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "MS is a disease that affects the central nervous system, which is made up of the brain, the spinal cord and the optic nerve.",
+      "hypothesis": "MS is a disease that affects the central nervous system which is made up of the brain, the spinal cord and the optic nerve."
+    },
+    {
+      "audio": "../audio/fleurs/en/12316410148883063626.wav",
+      "wer": 0.0455,
+      "cer": 0.0106,
+      "reference": "Sharing a field trip virtually is also a great way to reflect a on a trip and share experiences with future classes.",
+      "hypothesis": "Sharing a field trip virtually is also a great way to reflect on a trip and share experiences with future classes."
+    },
+    {
+      "audio": "../audio/fleurs/en/12356293452530186109.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "Everyone participates in society and uses transportation systems. Almost everyone complains about transportation systems.",
+      "hypothesis": "Everyone participates in society and uses transportation systems. Almost everyone complains about transportation systems."
+    },
+    {
+      "audio": "../audio/fleurs/en/12381237049043414166.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "Muhammad was deeply interested in matters beyond this mundane life. He used to frequent a cave that became known as “Hira‘” on the Mountain of “Noor” (light) for contemplation.",
+      "hypothesis": "Muhammad was deeply interested in matters beyond this mundane life. He used to frequent a cave that became known as Hira on the Mountain of Noor light for contemplation."
+    },
+    {
+      "audio": "../audio/fleurs/en/12382404601461539160.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "On some routes, the larger companies have their own planes, but for other routes and smaller firms there was a problem.",
+      "hypothesis": "On some routes, the larger companies have their own planes, but for other routes and smaller firms there was a problem."
+    },
+    {
+      "audio": "../audio/fleurs/en/1242235796224521830.wav",
+      "wer": 0.0323,
+      "cer": 0.0071,
+      "reference": "The parade of buildings that make the Hong Kong skyline has been likened to a glittering bar chart that is made apparent by the presence of the waters of Victoria Harbour.",
+      "hypothesis": "The parade of buildings that make the Hong Kong skyline has been likened to a glittering bar chart that is made apparent by the presence of the waters of Victoria Harbor."
+    },
+    {
+      "audio": "../audio/fleurs/en/12442340605801616197.wav",
+      "wer": 0.087,
+      "cer": 0.0816,
+      "reference": "The aspect ratio of this format (dividing by twelve to obtain the simplest whole-number ratio) is therefore said to be 3:2.",
+      "hypothesis": "The aspect ratio of this format dividing by 12 to obtain the simplest whole number ratio is therefore said to be 3 to 2."
+    },
+    {
+      "audio": "../audio/fleurs/en/12462354014280856258.wav",
+      "wer": 0.1,
+      "cer": 0.0763,
+      "reference": "The age where the events took place is commonly referred as the High Middle Ages the period of European history in the 11th, 12th, and 13th centuries (AD 1000–1300).",
+      "hypothesis": "The age where the events took place is commonly referred as the high middle ages, the period of European history in the eleventh, 12th and 13th centuries or 1000 to 1300."
+    },
+    {
+      "audio": "../audio/fleurs/en/12517884865939916901.wav",
+      "wer": 0.037,
+      "cer": 0.0219,
+      "reference": "It states that the most effective place for the main subject is at the intersection of lines dividing the image into thirds vertically and horizontally (see example).",
+      "hypothesis": "It states that the most effective place for the main subject is at the intersection of lines dividing the image into firs vertically and horizontally see example."
+    },
+    {
+      "audio": "../audio/fleurs/en/125194026787628519.wav",
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference": "Cuomo, 53, began his governorship earlier this year and signed a bill last month legalizing same-sex marriage.",
+      "hypothesis": "Cuomo 53 began his governorship earlier this year and signed a bill last month legalizing same-sex marriage."
+    },
+    {
+      "audio": "../audio/fleurs/en/12519810849995407480.wav",
+      "wer": 0.0645,
+      "cer": 0.0,
+      "reference": "It may also be beneficial for one to buy a Wild Card, which provides entry to either selections of parks in South Africa or all of the South African National Parks.",
+      "hypothesis": "It may also be beneficial for one to buy a wildcard which provides entry to either selections of parks in South Africa or all of the South African national parks."
+    },
+    {
+      "audio": "../audio/fleurs/en/12570605547501325774.wav",
+      "wer": 0.2353,
+      "cer": 0.1566,
+      "reference": "The same month saw another airliner overrun a runway at Mashhad and strike a wall, killing seventeen.",
+      "hypothesis": "The same month saw another airliner overrun a runway at Machad and Strikele Wall killing 17."
+    },
+    {
+      "audio": "../audio/fleurs/en/12596201646041937807.wav",
+      "wer": 0.0833,
+      "cer": 0.0351,
+      "reference": "The find also grants insight into the evolution of feathers in birds.",
+      "hypothesis": "The find also grants insight into the evolution of feathers and birds."
+    },
+    {
+      "audio": "../audio/fleurs/en/12596571867015231445.wav",
+      "wer": 0.0667,
+      "cer": 0.0676,
+      "reference": "Mosasaurus was the apex predator of its time, so it feared nothing, except other mosasaurs.",
+      "hypothesis": "Mosas was the apex predator of its time so it feared nothing except other mosasaurs."
+    },
+    {
+      "audio": "../audio/fleurs/en/1261572251451962704.wav",
+      "wer": 0.0667,
+      "cer": 0.0341,
+      "reference": "Six hostages, including the children and elderly, were released early, as were the Filipino photographers.",
+      "hypothesis": "Six hostages, including the children elderly, were released early as were the Filipino photographers."
+    },
+    {
+      "audio": "../audio/fleurs/en/12618421744672029626.wav",
+      "wer": 0.1538,
+      "cer": 0.0526,
+      "reference": "Beyond Wednesday's event, Carpanedo competed in two individual races at the Championships.",
+      "hypothesis": "Beyond Wednesday's event Carpanado competed in 2 individual races at the championships."
+    }
+  ]
+}
