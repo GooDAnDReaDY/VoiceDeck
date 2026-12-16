@@ -1,0 +1,12 @@
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update -qq && apt-get install -y -qq \
+    build-essential cmake ninja-build libvulkan-dev glslang-tools spirv-headers \
+    curl ca-certificates \
+    && curl -fsSL https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.3.275.tar.gz \
+       | tar -xz -C /tmp \
+    && cp -r /tmp/Vulkan-Headers-1.3.275/include/vulkan /usr/include/ \
+    && cp -r /tmp/Vulkan-Headers-1.3.275/include/vk_video /usr/include/ \
+    && rm -rf /tmp/Vulkan-Headers-1.3.275 /var/lib/apt/lists/*
+COPY glslc-shim.sh /usr/local/bin/glslc
+RUN chmod 755 /usr/local/bin/glslc

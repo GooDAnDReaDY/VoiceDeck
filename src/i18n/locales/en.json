@@ -535,7 +535,7 @@
     "microphone": "Microphone",
     "hotkey": "Dictation hotkey",
     "platform": "Session",
-    "wayland": "experimental: bind `voicedeck --toggle` to a compositor key",
+    "wayland": "confirm shortcuts in the Wayland system dialog or bind `voicedeck --toggle` in your compositor",
     "fix": "Set up",
     "dismiss": "Dismiss"
   },

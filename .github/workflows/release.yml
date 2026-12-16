@@ -345,25 +345,55 @@ jobs:
             libfuse2 patchelf
       - run: npm ci
       - run: npm run build
+      - name: Build dynamic-backends release binary
+        run: |
+          npx tauri build --features "custom-protocol dynamic-backends" --no-bundle \
+            --config src-tauri/tauri.public.conf.json
+      - name: Stage Linux runtime libraries
+        run: bash scripts/prepare-linux-gpu.sh
       - name: Build packages with the public configuration
         run: |
-          npx tauri build --bundles deb,appimage \
+          npx tauri bundle --features "custom-protocol dynamic-backends" \
+            --bundles deb,appimage \
             --config src-tauri/tauri.public.conf.json
       - name: Check the CPU floor
         run: |
           set -euo pipefail
           # The C/C++ ASR libraries are the only native code built here; the
           # Rust side may carry runtime-dispatched SIMD that CPUID guards.
-          libs="$(find src-tauri/target/release/build -path '*transcribe-cpp-sys*/out/lib/*.a' 2>/dev/null)"
-          test -n "$libs"
-          count="$(for lib in $libs; do objdump -d "$lib"; done | grep -c '%zmm' || true)"
-          echo "AVX-512 instructions in the native ASR libraries: $count"
+          # The baseline x64 module is the universal CPU variant; AVX-512
+          # variants are separate opt-in modules selected by CPUID.
+          baseline="$(find src-tauri/target/release/build -path '*transcribe-cpp-sys*/out/lib/libggml-cpu-x64.so' 2>/dev/null | head -1)"
+          test -n "$baseline"
+          count="$(objdump -d "$baseline" | grep -c '%zmm' || true)"
+          echo "AVX-512 instructions in the baseline CPU backend: $count"
           cc="$(find src-tauri/target/release/build -path '*transcribe-cpp-sys*/out/build/compile_commands.json' 2>/dev/null | head -1)"
           if [ -n "$cc" ] && grep -q -- '-march=native' "$cc"; then
             echo "native C/C++ libraries are tuned to the build host; keep GGML_NATIVE=OFF" >&2
             exit 1
           fi
           test "$count" = "0"
+      - name: Verify Linux package resources and RUNPATH
+        run: |
+          set -euo pipefail
+          deb="$(find src-tauri/target/release/bundle -type f -name 'VoiceDeck_*.deb' | head -1)"
+          test -n "$deb"
+          rm -rf /tmp/vd-deb-check && mkdir -p /tmp/vd-deb-check
+          dpkg-deb -x "$deb" /tmp/vd-deb-check
+          test -f /tmp/vd-deb-check/usr/bin/voicedeck
+          test -f /tmp/vd-deb-check/usr/lib/VoiceDeck/linux-libs/libtranscribe.so.0.6
+          test -f /tmp/vd-deb-check/usr/lib/VoiceDeck/linux-libs/libggml-base.so.1
+          test -n "$(find /tmp/vd-deb-check/usr/lib/VoiceDeck/linux-libs -name 'libggml-cpu-x64.so' -print -quit)"
+          rpath="$(patchelf --print-rpath /tmp/vd-deb-check/usr/bin/voicedeck)"
+          echo "voicedeck RUNPATH: $rpath"
+          case "$rpath" in
+            *'$ORIGIN/../lib/VoiceDeck/linux-libs'*) ;;
+            *) echo "unexpected RUNPATH: $rpath" >&2; exit 1 ;;
+          esac
+          if LD_LIBRARY_PATH="/tmp/vd-deb-check/usr/lib/VoiceDeck/linux-libs" ldd /tmp/vd-deb-check/usr/bin/voicedeck | grep -q 'not found'; then
+            LD_LIBRARY_PATH="/tmp/vd-deb-check/usr/lib/VoiceDeck/linux-libs" ldd /tmp/vd-deb-check/usr/bin/voicedeck
+            exit 1
+          fi
       - name: Collect packages
         run: |
           set -euo pipefail

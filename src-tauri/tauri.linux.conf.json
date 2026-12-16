@@ -4,6 +4,9 @@
       "deb",
       "appimage"
     ],
+    "resources": [
+      "linux-libs/"
+    ],
     "linux": {
       "deb": {
         "depends": [

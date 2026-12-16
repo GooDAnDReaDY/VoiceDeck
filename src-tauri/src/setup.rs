@@ -118,8 +118,14 @@ pub fn report_blocked(app: &tauri::AppHandle, block: &DictationBlock) {
 #[cfg(target_os = "linux")]
 fn platform_check_for(session: Option<&str>) -> (bool, String) {
     if session.is_some_and(|value| value.eq_ignore_ascii_case("wayland")) {
-        // Wayland global shortcuts depend on the compositor; the CLI toggle
-        // is the supported path, so the checklist must not call it ready.
+        // Wayland needs the GlobalShortcuts portal; without a bound portal
+        // session the CLI/compositor binding stays the documented fallback.
+        if crate::hotkey_portal::bound() {
+            return (true, "wayland-portal".to_string());
+        }
+        if let Some(error) = crate::hotkey_portal::last_error() {
+            log::debug!("wayland portal not ready: {error}");
+        }
         return (false, "wayland".to_string());
     }
     (true, "x11".to_string())

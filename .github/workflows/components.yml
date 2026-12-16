@@ -1,0 +1,72 @@
+name: Linux components
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-components:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.99.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            src-tauri/translate-worker -> target
+          shared-key: components-linux
+          cache-on-failure: true
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build python3-pip
+          python3 -m pip install --user cmake
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build Linux translation worker
+        run: |
+          cargo build --locked --release --manifest-path src-tauri/translate-worker/Cargo.toml
+          mkdir -p artifacts
+          install -m755 src-tauri/translate-worker/target/release/translate-worker \
+            artifacts/mt-worker__translate-worker
+      - name: Build Ubuntu 22.04 Vulkan module image
+        run: DOCKER_BUILDKIT=1 docker build -t vd-vulkan-2204 -f scripts/Dockerfile.vulkan-2204 scripts
+      - name: Checkout pinned transcribe.cpp
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/handy-computer/transcribe.cpp /tmp/transcribe.cpp
+          git -C /tmp/transcribe.cpp checkout fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+      - name: Build Vulkan backend module
+        run: |
+          mkdir -p /tmp/vd-vulkan-build artifacts
+          docker run --rm \
+            -v /tmp/transcribe.cpp:/src:ro \
+            -v /tmp/vd-vulkan-build:/build \
+            -w /build vd-vulkan-2204 bash -lc '
+              set -euo pipefail
+              cmake -G Ninja /src -DCMAKE_BUILD_TYPE=Release \
+                -DTRANSCRIBE_BUILD_SHARED=ON -DTRANSCRIBE_GGML_BACKEND_DL=ON \
+                -DTRANSCRIBE_VULKAN=ON -DTRANSCRIBE_BUILD_TESTS=OFF \
+                -DTRANSCRIBE_BUILD_EXAMPLES=OFF -DTRANSCRIBE_BUILD_TOOLS=OFF \
+                -DGGML_NATIVE=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF \
+                -DGGML_BMI2=OFF -DGGML_AVX512=OFF
+              cmake --build . --target ggml-vulkan -j 4
+            '
+          cp /tmp/vd-vulkan-build/bin/libggml-vulkan.so \
+            artifacts/vulkan-backend__libggml-vulkan.so
+      - name: Verify artifacts
+        run: |
+          set -euo pipefail
+          test -x artifacts/mt-worker__translate-worker
+          test -f artifacts/vulkan-backend__libggml-vulkan.so
+          sha256sum artifacts/*
+          objdump -T artifacts/vulkan-backend__libggml-vulkan.so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-components
+          if-no-files-found: error
+          path: artifacts/*

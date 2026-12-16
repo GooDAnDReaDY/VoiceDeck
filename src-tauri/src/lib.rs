@@ -36,6 +36,8 @@ mod history;
 mod history_chat;
 mod hooks;
 mod hotkey_manager;
+#[cfg(target_os = "linux")]
+mod hotkey_portal;
 #[cfg(windows)]
 mod keyboard_hook;
 #[cfg(target_os = "linux")]
@@ -103,49 +105,152 @@ pub fn require_desktop(window: &tauri::Window) -> Result<(), String> {
     }
 }
 
+/// Linux distributes the transcribe.cpp shared libraries and CPU backend
+/// variants as read-only app resources, while the ggml loader takes a single
+/// directory for both bundled CPU variants and downloaded GPU modules. Copy
+/// the small CPU modules into the user-writable backend directory at startup.
+#[cfg(target_os = "linux")]
+fn provision_linux_backend_modules(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Ok(resource_dir) = app.path().resource_dir() else {
+        return;
+    };
+    let source = resource_dir.join("linux-libs");
+    if !source.is_dir() {
+        return;
+    }
+    let Some(dst) = runtime_packages::backend_module_dir() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&source) else {
+        return;
+    };
+    if let Err(error) = std::fs::create_dir_all(&dst) {
+        log::warn!("linux backends: cannot create {}: {error}", dst.display());
+        return;
+    }
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("libggml-cpu-") || !name.ends_with(".so") {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let target = dst.join(name);
+        if let Ok(current) = std::fs::symlink_metadata(&target) {
+            if current.file_type().is_file() && current.len() == meta.len() {
+                continue;
+            }
+        }
+        let partial = dst.join(format!("{name}.partial"));
+        let _ = std::fs::remove_file(&partial);
+        match std::fs::copy(&path, &partial).and_then(|_| std::fs::rename(&partial, &target)) {
+            Ok(()) => log::debug!("linux backends: provisioned {name}"),
+            Err(error) => {
+                let _ = std::fs::remove_file(&partial);
+                log::warn!("linux backends: cannot copy {name}: {error}");
+            }
+        }
+    }
+}
+
 fn backend_module_present(name: &str) -> bool {
     if !cfg!(feature = "dynamic-backends") {
         return true;
     }
-    let Some(path) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
-    else {
+    let Some(path) = runtime_packages::backend_module_dir().map(|dir| dir.join(name)) else {
         return false;
     };
     path.is_file() && runtime_packages::backend_module_verified(name, &path)
 }
 
+#[cfg(windows)]
+const CUDA_MODULE: &str = "ggml-cuda.dll";
+#[cfg(target_os = "linux")]
+const CUDA_MODULE: &str = "libggml-cuda.so";
+#[cfg(not(any(windows, target_os = "linux")))]
+const CUDA_MODULE: &str = "";
+
+#[cfg(windows)]
+const VULKAN_MODULE: &str = "ggml-vulkan.dll";
+#[cfg(target_os = "linux")]
+const VULKAN_MODULE: &str = "libggml-vulkan.so";
+#[cfg(not(any(windows, target_os = "linux")))]
+const VULKAN_MODULE: &str = "";
+
 fn cuda_module_present() -> bool {
-    backend_module_present("ggml-cuda.dll")
+    !CUDA_MODULE.is_empty() && backend_module_present(CUDA_MODULE)
 }
 
 fn vulkan_module_present() -> bool {
-    backend_module_present("ggml-vulkan.dll")
+    !VULKAN_MODULE.is_empty() && backend_module_present(VULKAN_MODULE)
+}
+
+/// Linux system library search directories (`LD_LIBRARY_PATH` first, then the
+/// multiarch and legacy paths used by Debian/Ubuntu and Fedora).
+#[cfg(target_os = "linux")]
+fn linux_library_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
+    for dir in [
+        "/usr/local/lib",
+        "/usr/local/cuda/lib64",
+        "/usr/lib/x86_64-linux-gnu",
+        "/usr/lib64",
+        "/usr/lib",
+        "/lib/x86_64-linux-gnu",
+        "/lib64",
+        "/lib",
+    ] {
+        dirs.push(std::path::PathBuf::from(dir));
+    }
+    dirs
 }
 
 /// CUDA is delay-loaded: the app must start on machines without the CUDA
 /// Toolkit. Check the three runtime DLLs before registering the backend.
 pub(crate) fn cuda_system_present() -> bool {
-    let dlls = ["cudart64_13.dll", "cublas64_13.dll", "cublasLt64_13.dll"];
-    let managed = runtime_packages::cuda_dir();
-    let mut dirs = Vec::new();
-    if let Ok(base) = std::env::var("CUDA_PATH") {
-        let base = std::path::PathBuf::from(base);
-        dirs.push(base.join("bin"));
-        dirs.push(base.join("bin").join("x64"));
-    }
-    if let Some(path) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&path));
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            dirs.push(dir.to_path_buf());
+    #[cfg(windows)]
+    {
+        let dlls = ["cudart64_13.dll", "cublas64_13.dll", "cublasLt64_13.dll"];
+        let managed = runtime_packages::cuda_dir();
+        let mut dirs = Vec::new();
+        if let Ok(base) = std::env::var("CUDA_PATH") {
+            let base = std::path::PathBuf::from(base);
+            dirs.push(base.join("bin"));
+            dirs.push(base.join("bin").join("x64"));
         }
+        if let Some(path) = std::env::var_os("PATH") {
+            dirs.extend(std::env::split_paths(&path));
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                dirs.push(dir.to_path_buf());
+            }
+        }
+        dirs.retain(|dir| managed.as_deref() != Some(dir.as_path()));
+        return dlls
+            .iter()
+            .all(|dll| dirs.iter().any(|dir| dir.join(dll).is_file()));
     }
-    dirs.retain(|dir| managed.as_deref() != Some(dir.as_path()));
-    dlls.iter()
-        .all(|dll| dirs.iter().any(|dir| dir.join(dll).is_file()))
+    #[cfg(target_os = "linux")]
+    {
+        let libs = ["libcudart.so.13", "libcublas.so.13", "libcublasLt.so.13"];
+        return linux_library_dirs()
+            .iter()
+            .any(|dir| libs.iter().all(|lib| dir.join(lib).is_file()));
+    }
+    #[allow(unreachable_code)]
+    false
 }
 
 fn cuda_runtime_present() -> bool {
@@ -153,33 +258,47 @@ fn cuda_runtime_present() -> bool {
 }
 
 pub(crate) fn vulkan_system_present() -> bool {
-    let managed = runtime_packages::vulkan_dir();
-    let mut dirs = Vec::new();
-    if let Ok(windir) = std::env::var("SystemRoot") {
-        dirs.push(std::path::PathBuf::from(windir).join("System32"));
-    }
-    if let Some(path) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&path));
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            dirs.push(dir.to_path_buf());
+    #[cfg(windows)]
+    {
+        let managed = runtime_packages::vulkan_dir();
+        let mut dirs = Vec::new();
+        if let Ok(windir) = std::env::var("SystemRoot") {
+            dirs.push(std::path::PathBuf::from(windir).join("System32"));
         }
+        if let Some(path) = std::env::var_os("PATH") {
+            dirs.extend(std::env::split_paths(&path));
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                dirs.push(dir.to_path_buf());
+            }
+        }
+        dirs.retain(|dir| managed.as_deref() != Some(dir.as_path()));
+        return dirs.iter().any(|dir| dir.join("vulkan-1.dll").is_file());
     }
-    dirs.retain(|dir| managed.as_deref() != Some(dir.as_path()));
-    dirs.iter().any(|dir| dir.join("vulkan-1.dll").is_file())
+    #[cfg(target_os = "linux")]
+    {
+        // Linux always uses the system Vulkan loader; drivers install it.
+        return linux_library_dirs()
+            .iter()
+            .any(|dir| dir.join("libvulkan.so.1").is_file());
+    }
+    #[allow(unreachable_code)]
+    false
 }
 
 fn vulkan_runtime_present() -> bool {
     vulkan_module_present() && (vulkan_system_present() || runtime_packages::vulkan_installed())
 }
 
+#[cfg(windows)]
 static MANAGED_RUNTIME_PATHS: std::sync::Mutex<Vec<std::path::PathBuf>> =
     std::sync::Mutex::new(Vec::new());
 
 /// Rebuild PATH with the currently verified runtime dirs first. Directories
 /// added by an earlier pass are removed even when their package no longer
 /// verifies, so a corrupt managed DLL cannot stay reachable through PATH.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn rebuild_path(
     current: impl IntoIterator<Item = std::path::PathBuf>,
     managed: &[std::path::PathBuf],
@@ -196,46 +315,49 @@ fn rebuild_path(
 }
 
 fn prepare_runtime_paths() {
-    let mut desired: Vec<std::path::PathBuf> = Vec::new();
-    // Only expose managed DLL directories after their hashes match the
-    // component manifest; existence alone is not enough for the loader.
-    if runtime_packages::cuda_installed() {
-        if let Some(dir) = runtime_packages::cuda_dir().filter(|d| d.is_dir()) {
-            desired.push(dir);
-        }
-    }
-    if runtime_packages::vulkan_installed() {
-        if let Some(dir) = runtime_packages::vulkan_dir().filter(|d| d.is_dir()) {
-            desired.push(dir);
-        }
-    }
-    if let Ok(base) = std::env::var("CUDA_PATH") {
-        let base = std::path::PathBuf::from(base);
-        for dir in [base.join("bin").join("x64"), base.join("bin")] {
-            if dir.is_dir() {
+    #[cfg(windows)]
+    {
+        let mut desired: Vec<std::path::PathBuf> = Vec::new();
+        // Only expose managed DLL directories after their hashes match the
+        // component manifest; existence alone is not enough for the loader.
+        if runtime_packages::cuda_installed() {
+            if let Some(dir) = runtime_packages::cuda_dir().filter(|d| d.is_dir()) {
                 desired.push(dir);
             }
         }
-    }
+        if runtime_packages::vulkan_installed() {
+            if let Some(dir) = runtime_packages::vulkan_dir().filter(|d| d.is_dir()) {
+                desired.push(dir);
+            }
+        }
+        if let Ok(base) = std::env::var("CUDA_PATH") {
+            let base = std::path::PathBuf::from(base);
+            for dir in [base.join("bin").join("x64"), base.join("bin")] {
+                if dir.is_dir() {
+                    desired.push(dir);
+                }
+            }
+        }
 
-    let mut known = MANAGED_RUNTIME_PATHS
-        .lock()
-        .map(|mut guard| std::mem::take(&mut *guard))
-        .unwrap_or_default();
-    // A fresh worker inherits PATH from the GUI. Strip the known managed
-    // locations even if this process never added them itself, so an inherited
-    // stale DLL directory cannot survive a failed hash check.
-    known.extend(runtime_packages::cuda_dir());
-    known.extend(runtime_packages::vulkan_dir());
-    let current = std::env::var_os("PATH")
-        .map(|old| std::env::split_paths(&old).collect::<Vec<_>>())
-        .unwrap_or_default();
-    let merged = rebuild_path(current, &known, &desired);
-    if let Ok(joined) = std::env::join_paths(&merged) {
-        std::env::set_var("PATH", joined);
-    }
-    if let Ok(mut guard) = MANAGED_RUNTIME_PATHS.lock() {
-        *guard = desired;
+        let mut known = MANAGED_RUNTIME_PATHS
+            .lock()
+            .map(|mut guard| std::mem::take(&mut *guard))
+            .unwrap_or_default();
+        // A fresh worker inherits PATH from the GUI. Strip the known managed
+        // locations even if this process never added them itself, so an inherited
+        // stale DLL directory cannot survive a failed hash check.
+        known.extend(runtime_packages::cuda_dir());
+        known.extend(runtime_packages::vulkan_dir());
+        let current = std::env::var_os("PATH")
+            .map(|old| std::env::split_paths(&old).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let merged = rebuild_path(current, &known, &desired);
+        if let Ok(joined) = std::env::join_paths(&merged) {
+            std::env::set_var("PATH", joined);
+        }
+        if let Ok(mut guard) = MANAGED_RUNTIME_PATHS.lock() {
+            *guard = desired;
+        }
     }
 }
 
@@ -262,9 +384,7 @@ pub(crate) fn init_backends_safe() {
                     allowed = BackendMask::from_bits(allowed.bits() & !BackendMask::VULKAN.bits());
                 }
                 let module_dir = if cfg!(feature = "dynamic-backends") {
-                    std::env::current_exe()
-                        .ok()
-                        .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))
+                    runtime_packages::backend_module_dir()
                 } else {
                     None
                 };
@@ -1267,7 +1387,10 @@ pub fn run() {
         .setup(move |app| {
             secrets::migrate_legacy_key(app.handle());
             #[cfg(target_os = "linux")]
-            linux_audio::silence_errors();
+            {
+                linux_audio::silence_errors();
+                provision_linux_backend_modules(app.handle());
+            }
             audio_manager::init_silero_vad(app.handle());
             local_llm::autostart(app.handle().clone());
             #[cfg(target_os = "linux")]
