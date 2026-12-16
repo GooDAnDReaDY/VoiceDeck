@@ -170,7 +170,25 @@ manifest, scored from JSONL results.
 
 | Benchmark | Entries | WER | CER | RTF |
 | --- | ---: | ---: | ---: | ---: |
-| _Your run — see `benchmarks/README.md`_ | | | | |
+| GigaAM v4 Q5_K_M · CPU Linux · FLEURS-ru | 100 | 3.94% | 1.09% | 0.020 |
+| GigaAM v4 Q5_K_M · CPU Windows · FLEURS-ru | 100 | 3.99% | 1.06% | 0.020 |
+| GigaAM v4 Q5_K_M · CUDA Windows · FLEURS-ru | 100 | 4.04% | 1.05% | 0.013 |
+| GigaAM v4 Q5_K_M · CPU Linux · FLEURS-en | 100 | 5.59% | 2.59% | 0.019 |
+| GigaAM v4 Q5_K_M · CPU Windows · FLEURS-en | 100 | 5.41% | 2.49% | 0.020 |
+| GigaAM v4 Q5_K_M · CUDA Windows · FLEURS-en | 100 | 5.55% | 2.60% | 0.014 |
+| Whisper Base Q5_K_M · CPU Linux · FLEURS-ru | 100 | 23.10% | 6.08% | 0.028 |
+| Whisper Base Q5_K_M · CPU Linux · FLEURS-en | 100 | 10.58% | 5.22% | 0.029 |
+| Whisper Tiny Q5_K_M · CPU Linux · FLEURS-ru | 100 | 34.65% | 8.95% | 0.018 |
+| Whisper Tiny Q5_K_M · CPU Windows · FLEURS-ru | 100 | 34.49% | 8.77% | 0.014 |
+| Whisper Tiny Q5_K_M · CUDA Windows · FLEURS-ru | 100 | 34.23% | 8.70% | 0.007 |
+| Whisper Tiny Q5_K_M · CPU Linux · FLEURS-en | 100 | 14.63% | 6.69% | 0.017 |
+| Whisper Tiny Q5_K_M · CPU Windows · FLEURS-en | 100 | 15.10% | 6.80% | 0.013 |
+| Whisper Tiny Q5_K_M · CUDA Windows · FLEURS-en | 100 | 15.42% | 7.05% | 0.006 |
+
+Linux rows: Ubuntu 26.04 VM, 4 vCPU, CPU backend. Windows rows: Windows PC,
+CPU backend and NVIDIA CUDA backend on RTX 4070 Ti 16 GB. Each row uses 100
+FLEURS test utterances per language (pinned corpus and runner in
+[`benchmarks/README.md`](benchmarks/README.md)).
 
 ## Model licenses
 
