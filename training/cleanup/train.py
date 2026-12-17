@@ -332,6 +332,11 @@ def main() -> int:
         default=0.0,
         help="KL weight keeping core heads close to the initial checkpoint",
     )
+    parser.add_argument(
+        "--distill-nonquote-only",
+        action="store_true",
+        help="apply core KL distillation only to rows without quote targets",
+    )
     args = parser.parse_args()
     pairs_path = checked_path(args.pairs, must_exist=True)
     out_dir = checked_path(args.out, must_exist=False)
@@ -512,25 +517,29 @@ def main() -> int:
                         batch.get("token_type_ids"),
                     )
                 mask = batch["attention_mask"].bool()
-                temp = 2.0
-                distill = (
-                    F.kl_div(
-                        F.log_softmax(del_logits[mask] / temp, dim=-1),
-                        F.softmax(t_del[mask] / temp, dim=-1),
-                        reduction="batchmean",
-                    )
-                    + F.kl_div(
-                        F.log_softmax(punct_logits[mask] / temp, dim=-1),
-                        F.softmax(t_punct[mask] / temp, dim=-1),
-                        reduction="batchmean",
-                    )
-                    + F.kl_div(
-                        F.log_softmax(case_logits[mask] / temp, dim=-1),
-                        F.softmax(t_case[mask] / temp, dim=-1),
-                        reduction="batchmean",
-                    )
-                ) * (temp * temp) / 3.0
-                loss = loss + args.distill_core_weight * distill
+                if args.distill_nonquote_only:
+                    has_quote = (batch["quote_ids"] > 0).any(dim=1)
+                    mask = mask & (~has_quote).unsqueeze(1)
+                if mask.any():
+                    temp = 2.0
+                    distill = (
+                        F.kl_div(
+                            F.log_softmax(del_logits[mask] / temp, dim=-1),
+                            F.softmax(t_del[mask] / temp, dim=-1),
+                            reduction="batchmean",
+                        )
+                        + F.kl_div(
+                            F.log_softmax(punct_logits[mask] / temp, dim=-1),
+                            F.softmax(t_punct[mask] / temp, dim=-1),
+                            reduction="batchmean",
+                        )
+                        + F.kl_div(
+                            F.log_softmax(case_logits[mask] / temp, dim=-1),
+                            F.softmax(t_case[mask] / temp, dim=-1),
+                            reduction="batchmean",
+                        )
+                    ) * (temp * temp) / 3.0
+                    loss = loss + args.distill_core_weight * distill
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()

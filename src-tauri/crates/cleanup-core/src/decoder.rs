@@ -158,6 +158,14 @@ const LOWERCASE_FUNCTION_WORDS: &[&str] = &[
     "ещё",
     "её",
     "же",
+    "значит",
+    "наоборот",
+    "наконец",
+    "кстати",
+    "например",
+    "конечно",
+    "следовательно",
+    "впрочем",
     "за",
     "забронируй",
     "запиши",
@@ -511,6 +519,87 @@ const SENTENCE_PERIOD_NEXT: &[&str] = &[
 const COLON_CUE_WORDS: &[&str] = &["важно", "дел", "помни", "цитату"];
 const SEMICOLON_NEXT_WORDS: &[&str] = &["потом"];
 const DASH_CUE_WORDS: &[&str] = &["дон", "каренина", "маргарита", "мир", "ночь", "товарища"];
+
+// Cues that introduce a quoted title/name directly, without punctuation
+// before the opening quote ("файл «...»", "компания «...»"). "цитату" is not
+// here: "Прочитай цитату: «...»" keeps its colon.
+const QUOTE_INTRO_CUES: &[&str] = &[
+    "компания",
+    "компании",
+    "компанию",
+    "проект",
+    "файл",
+    "файла",
+    "файлу",
+    "книга",
+    "книге",
+    "книгу",
+    "фильм",
+    "фильма",
+    "статья",
+    "статье",
+    "статью",
+    "текст",
+    "текста",
+    "текстом",
+    "названием",
+    "документ",
+    "документа",
+    "документом",
+    "сообщение",
+    "сообщения",
+    "сообщением",
+];
+const COLON_BAD_NEXT: &[&str] = &[
+    "с",
+    "со",
+    "на",
+    "в",
+    "во",
+    "к",
+    "ко",
+    "по",
+    "из",
+    "от",
+    "до",
+    "за",
+    "у",
+    "о",
+    "об",
+    "для",
+    "при",
+    "про",
+    "через",
+    "после",
+    "перед",
+    "под",
+    "над",
+    "между",
+    "и",
+    "а",
+    "но",
+    "или",
+];
+const SUBORDINATE_COMMA_NEXT: &[&str] = &[
+    "что",
+    "чтобы",
+    "как",
+    "если",
+    "когда",
+    "где",
+    "куда",
+    "почему",
+    "зачем",
+    "который",
+    "которая",
+    "которое",
+    "которые",
+    "хотя",
+    "потому",
+    "поэтому",
+    "причем",
+    "причём",
+];
 
 const COMPOUND_NUMBER_WORDS: &[&str] = &[
     "восемнадцати",
@@ -1256,7 +1345,7 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
         }
         sentence_start = false;
 
-        let punct: String = if raw_is_punctuated {
+        let mut punct: String = if raw_is_punctuated {
             let next_index = next_kept[index];
             let model_punct = label.punct_after.as_str();
             match next_index {
@@ -1293,6 +1382,7 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
                             resolved = ":".to_string();
                         } else if model_punct == ";"
                             && SEMICOLON_NEXT_WORDS.contains(&next_norm.as_str())
+                            && !quote_closes.contains_key(&index)
                         {
                             resolved = ";".to_string();
                         } else if model_punct == "—" && DASH_CUE_WORDS.contains(&cur_norm.as_str())
@@ -1389,6 +1479,40 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             }
             resolved
         };
+
+        if let Some(next_kept_index) = next_kept[index] {
+            let next_norm = normalize_unit(&units[next_kept_index].text);
+            let cur_norm = normalize_unit(&unit.text);
+            let next_starts_quote = quote_opens.contains_key(&next_kept_index);
+            if punct == ":"
+                && SUBORDINATE_COMMA_NEXT.contains(&next_norm.as_str())
+                && !next_starts_quote
+            {
+                punct = ",".to_string();
+            }
+            if punct == ":"
+                && COLON_BAD_NEXT.contains(&next_norm.as_str())
+                && !COLON_CUE_WORDS.contains(&cur_norm.as_str())
+                && !next_starts_quote
+            {
+                punct = "none".to_string();
+            }
+            if next_starts_quote
+                && QUOTE_INTRO_CUES.contains(&cur_norm.as_str())
+                && matches!(punct.as_str(), ":" | "—" | ",")
+            {
+                punct = "none".to_string();
+            }
+            if punct == "," && cur_norm == "конечно" && next_norm == "же" {
+                punct = "none".to_string();
+            }
+            if punct == "," && cur_norm == "кстати" && next_norm == "говоря" {
+                punct = "none".to_string();
+            }
+            if punct == "," && cur_norm == "потому" && next_norm == "что" {
+                punct = "none".to_string();
+            }
+        }
 
         let mut rendered = String::new();
         if let Some(opens) = quote_opens.get(&index) {
@@ -1489,6 +1613,57 @@ mod tests {
             let result = cleanup_from_labels(raw, &keep_labels(count)).expect("cleanup");
             assert_eq!(result, expected, "raw: {raw}");
         }
+    }
+
+    #[test]
+    fn colon_and_clause_guards_match_python_reference() {
+        let cases = [
+            (
+                "он сказал чтобы мы проверили отчёт",
+                &[
+                    ("KEEP", "none", "keep"),
+                    ("KEEP", ":", "keep"),
+                    ("KEEP", "none", "keep"),
+                    ("KEEP", "none", "keep"),
+                    ("KEEP", "none", "keep"),
+                    ("KEEP", ".", "keep"),
+                ][..],
+                "Он сказал, чтобы мы проверили отчёт.",
+            ),
+            (
+                "слово интернет пишется с двумя буквами",
+                &[
+                    ("KEEP", "none", "keep"),
+                    ("KEEP", "none", "keep"),
+                    ("KEEP", ":", "keep"),
+                    ("KEEP", "none", "keep"),
+                    ("KEEP", "none", "keep"),
+                    ("KEEP", ".", "keep"),
+                ][..],
+                "Слово интернет пишется с двумя буквами.",
+            ),
+        ];
+        for (raw, rows, expected) in cases {
+            let result = cleanup_from_labels(raw, &labels(rows)).expect("cleanup");
+            assert_eq!(result, expected, "raw: {raw}");
+        }
+    }
+
+    #[test]
+    fn quote_intro_cue_removes_extra_punctuation_before_raw_quote() {
+        let raw = "он открыл файл \"тихий сад\"";
+        let result = cleanup_from_labels(
+            raw,
+            &labels(&[
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "—", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", ".", "keep"),
+            ]),
+        )
+        .expect("cleanup");
+        assert_eq!(result, "Он открыл файл \"тихий сад\".");
     }
 
     #[test]

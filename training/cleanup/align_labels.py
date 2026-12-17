@@ -51,6 +51,8 @@ LOWERCASE_FUNCTION_WORDS = {
     "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать",
     "двадцать", "тридцать", "сорок", "пятьдесят", "шестьдесят",
     "семьдесят", "восемьдесят", "девяносто", "сто", "тысяча",
+    "значит", "наоборот", "наконец", "кстати", "например", "конечно",
+    "следовательно", "впрочем",
     "напиши", "отправь", "проверь", "найди", "позвони", "перезвони",
     "скажи", "купи", "запиши", "напомни", "подготовь", "оплати",
     "забронируй", "удали", "открой", "запусти", "обнови", "сохрани",
@@ -137,6 +139,29 @@ COLON_CUE_WORDS = {"дел", "важно", "помни", "цитату"}
 SEMICOLON_NEXT_WORDS = {"потом"}
 DASH_CUE_WORDS = {"дон", "каренина", "товарища", "мир", "маргарита", "ночь"}
 SPEECH_VERBS = {"сказал", "сказала", "сказали", "спросил", "спросила", "ответил", "ответила", "произнёс", "произнес", "добавил", "добавила", "воскликнул", "воскликнула", "заметил", "заметила", "подумал", "подумала", "говорит", "говорят", "гласит", "сказано"}
+# Cues that introduce a quoted title/name directly, without punctuation
+# before the opening quote ("файл «...»", "компания «...»"). "цитату" is not
+# here: "Прочитай цитату: «...»" keeps its colon.
+QUOTE_INTRO_CUES = {
+    "компания", "компании", "компанию", "проект", "файл", "файла", "файлу",
+    "книга", "книге", "книгу", "фильм", "фильма", "статья", "статье",
+    "статью", "текст", "текста", "текстом", "названием", "документ",
+    "документа", "документом", "сообщение", "сообщения", "сообщением",
+}
+# Cues after which the first word inside a quoted title/name is capitalized.
+QUOTE_TITLE_CUES = QUOTE_INTRO_CUES | {"название", "проекта"}
+# Prepositions/conjunctions that cannot directly follow a colon unless the
+# colon is licensed by an explicit cue word.
+COLON_BAD_NEXT = {
+    "с", "со", "на", "в", "во", "к", "ко", "по", "из", "от", "до", "за", "у",
+    "о", "об", "для", "при", "про", "через", "после", "перед", "под", "над",
+    "между", "и", "а", "но", "или",
+}
+SUBORDINATE_COMMA_NEXT = {
+    "что", "чтобы", "как", "если", "когда", "где", "куда", "почему", "зачем",
+    "который", "которая", "которое", "которые", "хотя", "потому", "поэтому",
+    "причем", "причём",
+}
 COMPOUND_NUMBER_WORDS = {
     "один", "одна", "одно", "одной", "одном", "одного",
     "два", "две", "двух", "двум", "двумя",
@@ -689,6 +714,7 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
     parts: list[str] = []
     sentence_start = True
     previous_kept = None
+    previous_words: list[str] = []
     last_output_punct: str | None = None
     for index, (unit, label) in enumerate(zip(units, labels)):
         if not kept[index]:
@@ -788,7 +814,10 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 if model_punct == ":" and cur_norm in COLON_CUE_WORDS:
                     punct = ":"
                 elif (
-                    model_punct == ";" and next_norm in SEMICOLON_NEXT_WORDS
+                    model_punct == ";"
+                    and next_norm in SEMICOLON_NEXT_WORDS
+                    and not quote_closes.get(index)
+                    and index not in predicted_closes
                 ):
                     punct = ";"
                 elif model_punct == "—" and cur_norm in DASH_CUE_WORDS:
@@ -893,9 +922,44 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 next_norm = normalize_unit(next_unit["text"])
                 if next_norm not in SPEECH_VERBS:
                     punct = "none"
+            next_norm = normalize_unit(next_unit["text"])
+            cur_norm = normalize_unit(unit["text"])
+            next_starts_quote = (
+                next_index in predicted_opens or next_index in quote_opens
+            )
+            if punct == ":" and next_norm in SUBORDINATE_COMMA_NEXT and not next_starts_quote:
+                punct = ","
+            if (
+                punct == ":"
+                and next_norm in COLON_BAD_NEXT
+                and cur_norm not in COLON_CUE_WORDS
+                and not next_starts_quote
+            ):
+                punct = "none"
+            if (
+                next_starts_quote
+                and cur_norm in QUOTE_INTRO_CUES
+                and punct in (":", "—", ",")
+            ):
+                punct = "none"
+            if punct == "," and cur_norm == "конечно" and next_norm == "же":
+                punct = "none"
+            if punct == "," and cur_norm == "кстати" and next_norm == "говоря":
+                punct = "none"
+            if punct == "," and cur_norm == "потому" and next_norm == "что":
+                punct = "none"
         open_mark = quote_opens.get(index, "") or ("«" if index in predicted_opens else "")
         close_mark = quote_closes.get(index, "") or ("»" if index in predicted_closes else "")
-        if open_mark and last_output_punct == ":" and not unit["protected"]:
+        quote_title_context = (
+            index in predicted_opens
+            and last_output_punct != ":"
+            and any(word in QUOTE_TITLE_CUES for word in previous_words[-4:])
+        )
+        if (
+            open_mark
+            and (last_output_punct == ":" or quote_title_context)
+            and not unit["protected"]
+        ):
             for position, ch in enumerate(surface):
                 if ch.isalpha():
                     surface = surface[:position] + ch.upper() + surface[position + 1 :]
@@ -905,6 +969,9 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
         surface = open_mark + surface + close_mark + render_punctuation(punct)
         parts.append(surface)
         previous_kept = normalize_unit(unit["text"])
+        previous_words.append(previous_kept)
+        if len(previous_words) > 8:
+            previous_words.pop(0)
         last_output_punct = punct
         if punct in (".", "!", "?", "\n"):
             sentence_start = True

@@ -87,6 +87,9 @@ class Runner:
         self.model = train.CleanupModel(self.checkpoint["base_name"]).to(self.device)
         state = load_file(str(weights_path), device=str(self.device))
         self.model.load_state_dict(state, strict=False)
+        self.has_quote_head = "quote" in self.checkpoint.get("labels", {}) and any(
+            key.startswith("quote_head.") for key in state
+        )
         self.model.eval()
         self.max_length = max_length or int(self.checkpoint["max_length"])
         self.window = window
@@ -125,9 +128,10 @@ class Runner:
             accum[0][index] += F.log_softmax(del_logits[0, position], dim=-1).float().cpu() * weight
             accum[1][index] += F.log_softmax(punct_logits[0, position], dim=-1).float().cpu() * weight
             accum[2][index] += F.log_softmax(case_logits[0, position], dim=-1).float().cpu() * weight
-            accum[3][index] += (
-                F.log_softmax(quote_logits[0, position], dim=-1).float().cpu() * weight
-            )
+            if self.has_quote_head:
+                accum[3][index] += (
+                    F.log_softmax(quote_logits[0, position], dim=-1).float().cpu() * weight
+                )
             counts[index] += weight
 
     def predict_labels(self, raw_text: str) -> tuple[list[dict], list[dict]]:
@@ -380,6 +384,11 @@ def main() -> int:
     parser.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"])
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--no-idempotency", action="store_true")
+    parser.add_argument(
+        "--ignore-quotes",
+        action="store_true",
+        help="disable quote-head predictions (core-only parity check)",
+    )
     parser.add_argument("--predictions", help="optional JSONL of per-row predictions")
     parser.add_argument("--window", type=int, default=96, help="sliding-window units")
     parser.add_argument("--overlap", type=int, default=16, help="sliding-window overlap units")
@@ -397,9 +406,11 @@ def main() -> int:
     if not rows:
         raise SystemExit("no benchmark rows selected")
     runner = Runner(ckpt_dir, args.device, window=args.window, overlap=args.overlap)
+    if args.ignore_quotes:
+        runner.has_quote_head = False
     print(
         f"eval device={runner.device} rows={len(rows)} language={args.language} "
-        f"base={runner.checkpoint['base_name']}",
+        f"base={runner.checkpoint['base_name']} quote_head={runner.has_quote_head}",
         flush=True,
     )
     report = evaluate_rows(runner, rows, with_idempotency=not args.no_idempotency)
@@ -408,6 +419,7 @@ def main() -> int:
         "benchmark": str(benchmark_path),
         "language": args.language,
         "limit": args.limit,
+        "quote_head": runner.has_quote_head,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

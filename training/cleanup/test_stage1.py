@@ -342,6 +342,45 @@ class AsrProfileTests(unittest.TestCase):
             labels = align.align_pair(raw, target)
             self.assertEqual(align.cleanup_from_labels(raw, labels), target, raw)
 
+    def test_decoder_guards_quote_intro_and_clause_punctuation(self):
+        import align_labels as align
+
+        cases = [
+            (
+                "отправь сообщение с текстом план утверждён анне",
+                "Отправь сообщение с текстом «План утверждён» Анне.",
+            ),
+            (
+                "сохрани документ под названием новый горизонт",
+                "Сохрани документ под названием «Новый горизонт».",
+            ),
+            (
+                "он сказал чтобы мы проверили отчёт",
+                "Он сказал, чтобы мы проверили отчёт.",
+            ),
+            (
+                "это значит что встреча перенесена",
+                "Это значит, что встреча перенесена.",
+            ),
+            (
+                "слово интернет пишется: с двумя буквами",
+                "Слово интернет пишется с двумя буквами.",
+            ),
+        ]
+        for raw, target in cases:
+            labels = align.align_pair(raw, target)
+            self.assertEqual(align.cleanup_from_labels(raw, labels), target, raw)
+
+    def test_decoder_does_not_override_raw_comma_after_quote_with_semicolon(self):
+        import align_labels as align
+
+        raw = 'Он открыл "Пуск", потом закрыл.'
+        labels = align.align_pair(raw, raw)
+        units = align.extract_units(raw)
+        push_index = next(i for i, unit in enumerate(units) if unit["text"] == "Пуск")
+        labels[push_index]["punct_after"] = ";"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
+
     def test_punctuation_rule_benchmark_roundtrips(self):
         import align_labels as align
 

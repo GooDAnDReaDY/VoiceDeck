@@ -36329,5 +36329,111 @@
    }
   ],
   "expected": "Позвони по номеру +7 495 123-45-67 после обеда."
+ },
+ {
+  "id": "guard-colon-subordinate",
+  "raw": "он сказал чтобы мы проверили отчёт",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Он сказал, чтобы мы проверили отчёт."
+ },
+ {
+  "id": "guard-colon-preposition",
+  "raw": "слово интернет пишется: с двумя буквами",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Слово интернет пишется с двумя буквами."
+ },
+ {
+  "id": "guard-quote-intro-dash",
+  "raw": "он открыл файл \"тихий сад\"",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Он открыл файл \"Тихий сад\"."
  }
 ]

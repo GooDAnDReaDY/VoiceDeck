@@ -95,6 +95,11 @@ Legend:
 | Book, film, company and project titles are quoted | `в книге мастер и маргарита` → `В книге «Мастер и Маргарита».` | M quote head |
 | Passwords and code words are quoted | `пароль от wi-fi роза 7 7` → `... — «роза 7 7».` | M quote head + D numeric-period guard |
 | Existing paired quotation marks are preserved, including `"..."` → `"..."` | `Он открыл "Пуск", потом закрыл.` | D |
+| No colon/dash/comma before a quote after direct-introduction cues (`компания`, `проект`, `файл`, `книга`, `фильм`, `статья`, `текстом`, `названием`, `документ`) | `сохрани документ под названием «Новый горизонт».` | D |
+| First word inside a quoted title/company name is capitalized when the cue is a title cue | `компания «Ромашка»`, `название проекта — «Северный ветер»` | M quote head + D title-context guard |
+| Colon before a subordinate conjunction becomes a comma | `он сказал: чтобы мы проверили` → `Он сказал, чтобы мы проверили.` | D |
+| Colon before a preposition/conjunction without a colon cue is dropped | `слово интернет пишется: с двумя буквами` → `... пишется с двумя буквами.` | D |
+| Raw comma after a closing quote is not replaced by a semicolon before `потом` | `Он открыл "Пуск", потом закрыл.` | D |
 | Do not add a stray `—` after a closed quote before a non-speech verb | `в статье «Тихий Дон» говорится` | D guard |
 | Punctuation after a closing quote follows the quoted sentence | `Он сказал: «Я вернусь завтра».` | M + D |
 
@@ -117,10 +122,24 @@ Legend:
   `cleanup_from_labels`.
 - `generate_texts.py` — future v18 synthetic training adds a `rule_punct`
   slice built from the same rule matrix (intro words, `пожалуйста`,
-  `потому что`, `то есть`, clauses, homogeneous members).
+  `потому что`, `то есть`, clauses, homogeneous members), expanded quote
+  templates (direct speech, citation, comma-containing proverbs), hard
+  negatives (`quote_negative`) and ambiguous-word negatives (`rule_negative`).
 - Decoder constraints are mirrored in `align_labels.py` (reference) and
   `cleanup-core/src/decoder.rs` (runtime), and covered by Python unit tests and
   `tests/fixtures/decoder_cases.json` parity cases.
 - The quote-head model (BIO `QUOTE_LABELS`) is trained separately and is not
   part of the current v17 runtime; quote rows validate the target behavior for
   v18, while raw existing quotes and decoder guards are already active.
+
+## Current quote-model status (2026-12-17)
+
+- v17 remains the production model (no quote head; synthetic core 99.4%).
+- Pure LoRA experiments (rank 8/16, frozen core heads with KL distillation,
+  then trainable core heads with `--distill-nonquote-only`) are documented in
+  the experiment logs. The best current candidate is **c4** (rank 16,
+  oversampled quote/negative dataset, 3 epochs): quote benchmark exact
+  **95.8% (23/24)**, punctuation-rule benchmark **98.1% (51/52)**, core-only
+  `benchmark_v1` exact **99.2%** (v17: 99.4%). It is **not accepted or
+  deployed** until core parity reaches 99.4% and false quotes on
+  `benchmark_v1` are eliminated; the runtime still ships v17.

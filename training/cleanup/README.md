@@ -38,7 +38,7 @@ below.
 | `data/benchmark_punctuation_ru_v18.jsonl` | dev validation | 52 rule-driven Russian cases (intro words, politeness commas, clauses, numerals, quotes, dash/colon, do-no-harm); round-trip checked |
 | `align_labels.py` | implemented | Align raw units to clean target, emit atom labels, rebuild text via allowed edits; sentence-start capitalization rule; deterministic intro/`пожалуйста`/`потому что`/`то есть` comma rules; quote BIO labels and guards |
 | `train.py` | implemented | Three-head token classifier, class-weighted focal CE, early stopping, safetensors checkpoints, CPU/CUDA |
-| `evaluate.py` | implemented | Exact/WER/CER, deletion F0.5 by tier, punct F1, protected spans, do-no-harm, idempotency, ITN/safety slices |
+| `evaluate.py` | implemented | Exact/WER/CER, deletion F0.5 by tier, punct F1, protected spans, do-no-harm, idempotency, ITN/safety slices; detects whether the checkpoint actually has a quote head and supports `--ignore-quotes` for core-only parity |
 | `export_onnx.py` | implemented | ONNX export + dynamic int8, parity check, size report |
 | `synthesize_silero.py` | implemented (run: 4000 phrases + 5000 10s segments) | Silero V5 CIS Base (MIT) synthesis to 16 kHz mono WAV, stress marks, manifest + provenance; audio kept private |
 | `prepare_silero_scenarios.py` | implemented (run) | Filter generated RU pairs into Cyrillic-only filler/clean/raw/restart scenarios JSONL outside repo |
