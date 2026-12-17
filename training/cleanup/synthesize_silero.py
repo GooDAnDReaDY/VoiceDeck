@@ -210,6 +210,11 @@ def main() -> int:
         default="v5_cis_base_nostress",
     )
     parser.add_argument("--voice", default="random", help="random or a speaker id")
+    parser.add_argument(
+        "--voice-list",
+        default="",
+        help="comma-separated speaker ids to restrict the random voice pool",
+    )
     parser.add_argument("--sample-rate", type=int, default=SILERO_SAMPLE_RATE, help="Silero output rate")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--seed", type=int, default=783)
@@ -309,6 +314,16 @@ def main() -> int:
     if hasattr(model, "eval"):
         model.eval()
     voices = available_voices(model, "ru")
+    if args.voice_list:
+        requested_voices = [item.strip() for item in args.voice_list.split(",") if item.strip()]
+        missing_voices = [item for item in requested_voices if item not in voices]
+        if missing_voices:
+            raise SystemExit(f"unknown voice(s) in --voice-list: {missing_voices}")
+        if args.voice != "random" and args.voice not in requested_voices:
+            raise SystemExit("--voice must be included in --voice-list")
+        voices = [name for name in voices if name in set(requested_voices)]
+        if not voices:
+            raise SystemExit("--voice-list selected no voices")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     audio_dir = out_dir / "audio"
