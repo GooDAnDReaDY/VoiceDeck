@@ -175,6 +175,8 @@ const LOWERCASE_FUNCTION_WORDS: &[&str] = &[
     "днем",
     "ночью",
     "сейчас",
+    "спасибо",
+    "правду",
     "за",
     "забронируй",
     "запиши",
@@ -1497,6 +1499,14 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             let next_norm = normalize_unit(&units[next_kept_index].text);
             let cur_norm = normalize_unit(&unit.text);
             let next_starts_quote = quote_opens.contains_key(&next_kept_index);
+            if punct == "."
+                && (unit.protected || canonical_surface(&cur_norm).is_some())
+                && matches!(next_norm.as_str(), "перед" | "после")
+            {
+                // "Обнови Redis перед релизом." — a protected token or brand
+                // followed by a lowercase preposition is one phrase.
+                punct = "none".to_string();
+            }
             if punct == ":"
                 && SUBORDINATE_COMMA_NEXT.contains(&next_norm.as_str())
                 && !next_starts_quote

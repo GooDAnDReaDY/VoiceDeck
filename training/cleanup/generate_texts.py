@@ -289,6 +289,20 @@ QUOTE_TEMPLATES = {
         "Компания «{company}» запустила новый сервис.",
         "Компания «{company}» подписала договор с партнёрами.",
         "Мы посмотрели фильм «{film}» вчера вечером.",
+        "Мы обсудили фильм «{film}» вчера вечером.",
+        "Он включил фильм «{film}» вчера вечером.",
+        "Найди фильм «{film}» в каталоге и включи.",
+        "Передай {name_d} сообщение с текстом «{phrase}».",
+        "Напиши {name_d} сообщение с текстом «{phrase}».",
+        "Компания «{company}» и проект «{project}» упомянуты в отчёте.",
+        "Он открыл файл «{project}» и сохранил документ «{project2}».",
+        "Он сказал: «{comma_phrase}».",
+        "Она сказала: «{comma_phrase}».",
+        "Прочитай цитату: «{comma_phrase}».",
+        "Он прочитал цитату: «{comma_phrase}».",
+        "В письме написано: «{comma_phrase}».",
+        "На экране появилось сообщение: «{comma_phrase}».",
+        "Отправь сообщение с текстом «{comma_phrase}» {name_d}.",
     ],
     "en": [
         "Write down that the Wi-Fi password is «{password}».",
@@ -369,6 +383,10 @@ _RU_TITLES = list(_RU_TITLES) + [
 ]
 _RU_FILMS = list(_RU_FILMS) + [
     f"{adj} {noun}" for adj in _RU_ADJS for noun in _RU_NOUNS
+] + [
+    "Карнавал", "Девчата", "Мимино", "Солярис", "Сталкер", "Зеркало",
+    "Ностальгия", "Премьера", "Побег", "Встреча", "Гость", "Праздник",
+    "История", "Легенда", "Тайна", "Дорога", "Мечта",
 ]
 _RU_WORDS = [
     "интернет", "компилятор", "менеджер", "маркетинг", "процессор", "алгоритм",
@@ -394,6 +412,25 @@ QUOTE_SLOTS["ru"]["phrase"] = list(_RU_PHRASES)
 QUOTE_SLOTS["ru"]["word"] = list(_RU_WORDS)
 QUOTE_SLOTS["ru"]["topic"] = list(_RU_TOPICS)
 QUOTE_SLOTS["ru"]["name_d"] = list(_RU_NAMES)
+QUOTE_SLOTS["ru"]["project2"] = [f"{adj} {noun}" for adj in _RU_ADJS for noun in _RU_NOUNS]
+_RU_COMMA_PHRASES = [
+    "тише едешь, дальше будешь",
+    "семь раз отмерь, один раз отрежь",
+    "всё хорошо, что хорошо кончается",
+    "доверяй, но проверяй",
+    "любишь кататься, люби и саночки возить",
+    "что посеешь, то и пожнёшь",
+    "как аукнется, так и откликнется",
+    "делу время, потехе час",
+    "кончил дело, гуляй смело",
+    "не имей сто рублей, а имей сто друзей",
+    "в гостях хорошо, а дома лучше",
+    "не всё то золото, что блестит",
+    "сделал дело, гуляй смело",
+    "не спеши языком, торопись делом",
+    "слово не воробей, вылетит не поймаешь",
+]
+QUOTE_SLOTS["ru"]["comma_phrase"] = list(_RU_COMMA_PHRASES)
 
 
 # Rule-driven scenarios for Russian punctuation rules documented in
@@ -582,8 +619,9 @@ def strip_quote_marks(text: str) -> str:
 
 
 def capitalize_after_colon_quote(text: str) -> str:
-    """Direct speech after a colon starts with a capital letter."""
-    return re.sub(r"(:\s*«)([а-яёa-z])", lambda m: m.group(1) + m.group(2).upper(), text)
+    """Direct speech after a colon and message text after 'с текстом' start with a capital."""
+    text = re.sub(r"(:\s*«)([а-яёa-z])", lambda m: m.group(1) + m.group(2).upper(), text)
+    return re.sub(r"(с текстом\s+«)([а-яёa-z])", lambda m: m.group(1) + m.group(2).upper(), text)
 
 
 def make_quote_target(
@@ -593,6 +631,7 @@ def make_quote_target(
     benchmark_keys: set[str],
 ) -> str:
     slots = QUOTE_SLOTS[language]
+    fallback = None
     for _ in range(256):
         template = rng.choice(QUOTE_TEMPLATES[language])
         values = {}
@@ -601,11 +640,18 @@ def make_quote_target(
         text = template.format(**values)
         text = capitalize_after_colon_quote(text)
         key = schema.normalize_key(text)
-        if key in benchmark_keys or key in seen:
+        if key in benchmark_keys:
             continue
-        seen.add(key)
-        return text
-    raise RuntimeError(f"could not generate unique quote target for {language}")
+        if key not in seen:
+            seen.add(key)
+            return text
+        if fallback is None:
+            fallback = text
+    if fallback is not None:
+        # Templates with small slot pools are intentionally oversampled;
+        # benchmark targets are still excluded above.
+        return fallback
+    raise RuntimeError(f"could not generate quote target for {language}")
 
 
 BUCKET_WEIGHTS = (

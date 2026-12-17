@@ -426,6 +426,35 @@ class AsrProfileTests(unittest.TestCase):
             "Мы посмотрели фильм вчера вечером.",
         )
 
+    def test_decoder_aligns_message_quotes_and_proverb_commas(self):
+        import align_labels as align
+
+        cases = [
+            (
+                "передай анне сообщение с текстом я приду через час",
+                "Передай Анне сообщение с текстом «Я приду через час».",
+            ),
+            (
+                "отправь сообщение с текстом задача выполнена сергею",
+                "Отправь сообщение с текстом «Задача выполнена» Сергею.",
+            ),
+            (
+                "он сказал тише едешь дальше будешь",
+                "Он сказал: «Тише едешь, дальше будешь».",
+            ),
+            (
+                "прочитай цитату тише едешь дальше будешь",
+                "Прочитай цитату: «Тише едешь, дальше будешь».",
+            ),
+            (
+                "компания ранний ветер арендовала помещение в екатеринбурге",
+                "Компания «Ранний ветер» арендовала помещение в Екатеринбурге.",
+            ),
+        ]
+        for raw, target in cases:
+            labels = align.align_pair(raw, target)
+            self.assertEqual(align.cleanup_from_labels(raw, labels), target, raw)
+
     def test_quote_benchmark_roundtrips(self):
         import align_labels as align
 

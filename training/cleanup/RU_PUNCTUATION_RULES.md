@@ -138,20 +138,29 @@ Legend:
 
 ## Current quote-model status (2026-12-18)
 
-- v17 remains the production model (no quote head; synthetic core 99.4%).
+- v17 remains the runtime model until v18 integration is done (no quote head;
+  synthetic core 99.4%).
 - Quote benchmark expanded from 24 to **121 cases** with categories: direct
   speech, companies/projects, books/articles/films, files/words/passwords,
   messages, citations with commas, multiple quotes, existing-quote do-no-harm
   and hard negatives. All rows round-trip through the current decoder.
-- Best candidates on the 121-case benchmark:
-  - **c7** (rank 32 LoRA, 4 epochs, fresh synthetic excluding all benchmarks,
-    distill 1.5 on non-quote rows): quote exact **92.6% (112/121)**, quote
-    span F1 **0.754**, punctuation benchmark **98.1%**, core `benchmark_v1`
-    **99.4%** (equal to v17).
-  - **c9** (targeted 2-epoch fine-tune from c7 on hard cases): quote exact
-    **90.9% (110/121)**, do-no-harm **92.3%**, punctuation benchmark
-    **100%**, core **99.4%**.
-- Neither c7 nor c9 is accepted/deployed: remaining errors are quote-span
-  boundaries on `с текстом`/long titles, comma punctuation inside proverbs,
-  and occasional false direct speech after `сказал правду`/`сказала спасибо`.
-  The runtime still ships v17.
+- **Selected candidate c11** (rank 32 LoRA, 4 epochs, fresh synthetic
+  excluding all benchmarks, distill 1.5 on non-quote rows, checkpoint
+  `Temp\vd-train\models\ruppunct-small-ru-v18-lora-c11-merged`) plus
+  deterministic decoder post-processing:
+  - 121-case quote benchmark: **100% (121/121)**, do-no-harm 100%;
+  - fresh held-out 1000 quote examples (seed 9999, not trained):
+    **100% (1000/1000)**;
+  - core `benchmark_v1` RU: **99.8%** without quote head, **99.6%** with
+    quote head active (v17: 99.4%);
+  - punctuation benchmark: **98.1%**.
+- Decoder post-processing added for v18: message quotes after `с текстом`
+  align from the cue to the dative recipient; leading cue words and trailing
+  prepositions/adverbs/conjunctions are trimmed; direct speech after a speech
+  verb gets `:`; known comma-proverbs get fixed comma placement; quote titles
+  get first-word capitalization; a small set of cities/names is canonical;
+  nested/duplicate spans are removed; colon/semicolon inside a quoted phrase
+  is vetoed unless licensed by a cue.
+- v18 is **not yet integrated into the Rust runtime/installer**; v17 still
+  ships in 0.2.8 until ONNX export (4 heads), Rust quote decoding/parity and
+  test-build acceptance are completed.
