@@ -1,0 +1,11 @@
+[package]
+name = "cleanup-core"
+version = "0.1.0"
+description = "VoiceDeck built-in Russian text cleanup model runtime"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+fancy-regex = "0.21"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24"] }
+serde_json = "1"

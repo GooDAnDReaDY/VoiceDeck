@@ -20,6 +20,7 @@ mod autostart;
 mod budgets;
 mod calc;
 mod chunking;
+mod cleanup_engine;
 mod cleanup_policy;
 mod command_mode;
 mod compute;

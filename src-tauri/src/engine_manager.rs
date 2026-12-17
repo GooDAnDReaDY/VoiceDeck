@@ -2583,11 +2583,13 @@ pub(crate) fn postprocess_with_edits(
     } else {
         snipped
     };
-    let deduped = strip_repetitions(&commanded);
     let cleaned = if opts.remove_fillers {
-        strip_fillers(&deduped, opts.custom_filler_words)
+        match crate::cleanup_engine::cleanup_text(&commanded) {
+            Some(model_text) => strip_fillers(model_text.trim(), opts.custom_filler_words),
+            None => strip_fillers(&strip_repetitions(&commanded), opts.custom_filler_words),
+        }
     } else {
-        deduped.trim().to_string()
+        strip_repetitions(&commanded).trim().to_string()
     };
     // Apply the dictionary after fillers/commands/snippets: the recorded edit
     // offsets must point into the final history text, not an intermediate one.
