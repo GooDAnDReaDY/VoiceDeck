@@ -41,6 +41,22 @@ def is_subsequence(needle: list[str], haystack: list[str]) -> bool:
     return position == len(needle)
 
 
+def is_cleanable(raw: str, target: str) -> bool:
+    units = align.extract_units(raw)
+    labels = align.align_pair(raw, target)
+    has_marker = any(
+        align.normalize_unit(unit["text"]) in align.REPAIR_MARKERS for unit in units
+    )
+    for label in labels:
+        delete = label["delete"]
+        if delete in ("KEEP", "FILLER_VOCAL", "FILLER_DISCOURSE", "REPEAT"):
+            continue
+        if delete in ("B-REPAIR", "I-REPAIR") and has_marker:
+            continue
+        return False
+    return True
+
+
 def keep_transcript(row: dict) -> tuple[bool, str]:
     raw = str(row.get("hypothesis") or "").strip()
     target = str(row.get("reference") or "").strip()
@@ -54,6 +70,8 @@ def keep_transcript(row: dict) -> tuple[bool, str]:
     target_norm = [align.normalize_unit(unit["text"]) for unit in target_units]
     if not is_subsequence(target_norm, raw_norm):
         return False, "asr_word_error"
+    if not is_cleanable(raw, target):
+        return False, "asr_artifact"
     return True, "ok"
 
 

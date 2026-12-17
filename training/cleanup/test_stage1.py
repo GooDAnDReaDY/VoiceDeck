@@ -105,6 +105,27 @@ class SileroSynthesisPlanTests(unittest.TestCase):
 
 
 class AsrProfileTests(unittest.TestCase):
+    def test_repeat_and_repair_decoder_rules(self):
+        import align_labels as align
+
+        raw = "проверь нет точнее проверь счёт"
+        target = "Проверь счёт."
+        labels = align.align_pair(raw, target)
+        cleaned = align.cleanup_from_labels(raw, labels)
+        self.assertEqual(cleaned, target)
+
+    def test_stage1_pair_filter_skips_asr_artifacts(self):
+        ok, reason = stage1_pairs.keep_transcript(
+            {"hypothesis": "Проверь файл вот.", "reference": "Проверь файл."}
+        )
+        self.assertTrue(ok)
+        self.assertEqual(reason, "ok")
+        bad, reason = stage1_pairs.keep_transcript(
+            {"hypothesis": "Эве проверь файл.", "reference": "Проверь файл."}
+        )
+        self.assertFalse(bad)
+        self.assertEqual(reason, "asr_artifact")
+
     def test_stage1_pair_filter_skips_asr_word_errors(self):
         ok, reason = stage1_pairs.keep_transcript(
             {"hypothesis": "Ну, проверь, пожалуйста, файл.", "reference": "Проверь, пожалуйста, файл."}

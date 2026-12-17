@@ -33,8 +33,7 @@ DISCOURSE_SINGLE = {
 
 # Function words that stay lowercase mid-sentence even if the case head
 # over-predicts capitalization on unseen context.
-LOWERCASE_FUNCTION_WORDS = {
-    "не", "ни", "и", "а", "но", "в", "во", "на", "с", "со", "к", "ко", "по",
+LOWERCASE_FUNCTION_WORDS = {    "не", "ни", "и", "а", "но", "в", "во", "на", "с", "со", "к", "ко", "по",
     "из", "от", "до", "за", "у", "о", "об", "что", "как", "же", "бы", "ли",
     "то", "для", "при", "про", "через", "после", "перед", "под", "над",
     "между", "или", "если", "когда", "где", "чем", "тем", "это", "этот",
@@ -85,6 +84,11 @@ PUNCT_CHARS = {
     "—": "—", "–": "—", "-": "—", "\n": "\n",
 }
 IGNORED_GAP_CHARS = set(" \t\r\n«»\"'()[]{}“”‘’")
+CLAUSE_COMMA_NEXT = {
+    "а", "но", "что", "чтобы", "если", "когда", "пожалуйста", "однако",
+    "поэтому", "потому", "хотя", "который", "которая", "которое", "которые",
+    "где", "куда", "причём", "причем",
+}
 
 
 def checked_path(raw: str, must_exist: bool) -> Path:
@@ -302,6 +306,24 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
     allowed_fillers = _filler_class_map(units)
     raw_spans = schema.protected_spans(raw_text)
     raw_is_punctuated = _raw_is_punctuated(raw_text, raw_spans)
+    repair_allowed: set[int] = set()
+    block_index = 0
+    while block_index < len(units):
+        if labels[block_index]["delete"] == "KEEP":
+            block_index += 1
+            continue
+        block_start = block_index
+        while block_index < len(units) and labels[block_index]["delete"] != "KEEP":
+            block_index += 1
+        block = range(block_start, block_index)
+        has_repair_label = any(
+            labels[j]["delete"] in ("B-REPAIR", "I-REPAIR") for j in block
+        )
+        has_marker = any(
+            normalize_unit(units[j]["text"]) in REPAIR_MARKERS for j in block
+        )
+        if has_repair_label and has_marker:
+            repair_allowed.update(block)
     kept = [False] * len(units)
     previous_kept: str | None = None
     for index, (unit, label) in enumerate(zip(units, labels)):
@@ -313,10 +335,14 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 delete in ("FILLER_VOCAL", "FILLER_DISCOURSE")
                 and index in allowed_fillers
             )
-            # Decoder safety veto: only delete recognized fillers or an exact
-            # adjacent repeat. This keeps the model from dropping valid words
-            # such as "как" or "же" on unseen context.
-            if not (allowed_repeat or allowed_filler):
+            allowed_repair = (
+                delete in ("B-REPAIR", "I-REPAIR") and index in repair_allowed
+            )
+            # Decoder safety veto: only delete recognized fillers, an exact
+            # adjacent repeat, or a repair block that contains a repair marker
+            # ("нет", "точнее", "вернее"). This keeps the model from dropping
+            # valid words on unseen context.
+            if not (allowed_repeat or allowed_filler or allowed_repair):
                 delete = "KEEP"
         if delete != "KEEP" and not unit["protected"]:
             continue
@@ -377,6 +403,26 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                     punct = "none"
             else:
                 punct = _gap_punct(raw_text, unit["end"], len(raw_text))
+            # Punctuated input: near protected spans keep raw marks (the
+            # model sometimes hallucinates a period/comma there); elsewhere
+            # let the model restore clause punctuation lost by ASR.
+            next_index = next_kept[index]
+            model_punct = label["punct_after"]
+            protected_context = unit["protected"] or (
+                next_index is not None and units[next_index]["protected"]
+            )
+            if not protected_context:
+                # Do not let the model insert a new sentence period where raw
+                # had no mark; keep model marks when it repairs existing
+                # punctuation or predicts a non-period mark.
+                if model_punct != "." or punct != "none":
+                    punct = model_punct
+            elif next_index is not None and model_punct != punct:
+                next_norm = normalize_unit(units[next_index]["text"])
+                if model_punct in (":", ";"):
+                    punct = model_punct
+                elif model_punct == "," and next_norm in CLAUSE_COMMA_NEXT:
+                    punct = ","
         else:
             punct = label["punct_after"]
             next_index = next_kept[index]
