@@ -320,8 +320,11 @@ Ambiguous words (`наконец`, `значит`, `наоборот`) are inten
 the model. `data/benchmark_punctuation_ru_v18.jsonl` contains 52 validation
 cases covering these rules and hard negatives; every row round-trips through
 `align_pair` + `cleanup_from_labels`. `generate_texts.py` adds a `rule_punct`
-slice to future synthetic training data. Quote-head training remains paused
-until the owner's PC is free; v17 remains the production model.
+slice to future synthetic training data. Deterministic ITN in
+`cleanup-core/src/itn.rs` formats dictated Russian phone numbers and explicit
+technical symbols between ASCII tokens (`нижнее подчёркивание` → `_`,
+`дефис` → `-`, `точка` → `.`). Quote-head training remains paused until the
+owner's PC is free; v17 remains the production model.
 
 ## Stage 1 — Silero→ASR (run for RU stream A)
 

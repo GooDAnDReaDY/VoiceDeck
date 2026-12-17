@@ -2588,7 +2588,7 @@ pub(crate) fn postprocess_with_edits(
             Some(model_text) => strip_fillers(model_text.trim(), opts.custom_filler_words),
             None => strip_fillers(&strip_repetitions(&commanded), opts.custom_filler_words),
         };
-        cleanup_core::itn::normalize_phones(&base)
+        cleanup_core::itn::normalize(&base)
     } else {
         strip_repetitions(&commanded).trim().to_string()
     };
@@ -3611,6 +3611,28 @@ mod cleanup_tests {
             },
         );
         assert_eq!(off, "позвони +7 4 9 5 1 2 3 4 5 6 7 сегодня");
+    }
+
+    #[test]
+    fn deterministic_technical_symbol_itn_runs_when_cleanup_is_on() {
+        let input = "cleanup нижнее подчёркивание int 8 точка onnx";
+        assert_eq!(cleanup(input, &[], &[], 0.18), "cleanup_int8.onnx");
+        let words: Vec<String> = Vec::new();
+        let off = postprocess(
+            input,
+            &CleanupOptions {
+                custom_words: &words,
+                custom_filler_words: &[],
+                word_correction_threshold: 0.18,
+                remove_fillers: false,
+                trailing_space: false,
+                voice_commands: false,
+                snippets: &[],
+                snippet_vars: &crate::snippets::Variables::default(),
+                punct_rules: &[],
+            },
+        );
+        assert_eq!(off, input);
     }
 
     #[test]

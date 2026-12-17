@@ -85,6 +85,7 @@ Legend:
 | Protected URLs, e-mails, paths, code, versions, dates and numeric tokens keep exact bytes | `https://example.com/docs/42`, `v0.2.8` | D schema |
 | Format dictated Russian 11-digit phones as `+7 XXX XXX-XX-XX` | `+7 4 9 5 1 2 3 4 5 6 7` → `+7 495 123-45-67` | ITN |
 | Keep other 11-digit/invalid runs, versions, dates, URLs and 12-digit IDs untouched | `0.2.8`, `2026-12-17`, `123456789012` | ITN |
+| Format explicitly dictated technical symbols between ASCII tokens | `cleanup нижнее подчёркивание int 8 точка onnx` → `cleanup_int8.onnx`, `front дефис end` → `front-end` | ITN |
 
 ## Direct speech and quotation marks
 

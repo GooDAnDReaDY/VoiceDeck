@@ -95,9 +95,122 @@ pub fn normalize_phones(text: &str) -> String {
     out
 }
 
+/// Format explicitly dictated technical symbols inside ASCII identifiers.
+///
+/// Only conversions between two ASCII alphanumeric tokens are applied, so
+/// normal Russian phrases such as "моя точка зрения" stay untouched. The
+/// function is idempotent.
+pub fn normalize_technical_symbols(text: &str) -> String {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut tokens: Vec<(usize, usize, String)> = Vec::new();
+    let mut index = 0usize;
+    while index < chars.len() {
+        let (start, ch) = chars[index];
+        if ch.is_alphanumeric() {
+            let mut end_index = index;
+            let mut word = String::new();
+            while end_index < chars.len() && chars[end_index].1.is_alphanumeric() {
+                word.push(chars[end_index].1);
+                end_index += 1;
+            }
+            let end = if end_index < chars.len() {
+                chars[end_index].0
+            } else {
+                text.len()
+            };
+            tokens.push((start, end, word.to_lowercase()));
+            index = end_index;
+        } else {
+            index += 1;
+        }
+    }
+    let is_ascii_token = |token: &(usize, usize, String)| -> bool {
+        !token.2.is_empty() && token.2.chars().all(|ch| ch.is_ascii_alphanumeric())
+    };
+    let gap_is_whitespace = |from: usize, to: usize| -> bool {
+        text.get(from..to)
+            .is_some_and(|gap| gap.chars().all(char::is_whitespace))
+    };
+    let mut replacements: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut token_index = 0usize;
+    while token_index < tokens.len() {
+        let lower = tokens[token_index].2.as_str();
+        if lower == "нижнее"
+            && token_index + 2 < tokens.len()
+            && matches!(
+                tokens[token_index + 1].2.as_str(),
+                "подчёркивание" | "подчеркивание"
+            )
+        {
+            let prev = &tokens[token_index - 1];
+            let next = &tokens[token_index + 2];
+            if token_index > 0
+                && is_ascii_token(prev)
+                && is_ascii_token(next)
+                && gap_is_whitespace(prev.1, tokens[token_index].0)
+                && gap_is_whitespace(tokens[token_index].1, tokens[token_index + 1].0)
+                && gap_is_whitespace(tokens[token_index + 1].1, next.0)
+            {
+                replacements.push((prev.1, next.0, "_"));
+                // "int 8" in an explicitly dictated identifier is one token:
+                // "cleanup нижнее подчёркивание int 8" -> "cleanup_int8".
+                if let Some(after) = tokens.get(token_index + 3) {
+                    if is_ascii_token(after)
+                        && gap_is_whitespace(next.1, after.0)
+                        && !next.2.is_empty()
+                        && next.2.chars().all(|ch| ch.is_ascii_alphabetic())
+                        && !after.2.is_empty()
+                        && after.2.chars().all(|ch| ch.is_ascii_digit())
+                    {
+                        replacements.push((next.1, after.0, ""));
+                    }
+                }
+                token_index += 3;
+                continue;
+            }
+        }
+        let symbol = match lower {
+            "дефис" => Some("-"),
+            "точка" => Some("."),
+            _ => None,
+        };
+        if let Some(symbol) = symbol {
+            if token_index > 0 && token_index + 1 < tokens.len() {
+                let prev = &tokens[token_index - 1];
+                let next = &tokens[token_index + 1];
+                if is_ascii_token(prev)
+                    && is_ascii_token(next)
+                    && gap_is_whitespace(prev.1, tokens[token_index].0)
+                    && gap_is_whitespace(tokens[token_index].1, next.0)
+                {
+                    replacements.push((prev.1, next.0, symbol));
+                }
+            }
+        }
+        token_index += 1;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut copied_until = 0usize;
+    for (start, end, replacement) in replacements {
+        if start < copied_until {
+            continue;
+        }
+        out.push_str(&text[copied_until..start]);
+        out.push_str(replacement);
+        copied_until = end;
+    }
+    out.push_str(&text[copied_until..]);
+    out
+}
+
+/// Apply all deterministic ITN passes in pipeline order.
+pub fn normalize(text: &str) -> String {
+    normalize_phones(&normalize_technical_symbols(text))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::normalize_phones;
+    use super::{normalize, normalize_phones, normalize_technical_symbols};
 
     #[test]
     fn formats_spaced_plus_seven_phone() {
@@ -130,5 +243,44 @@ mod tests {
         let once = normalize_phones("+7 4 9 5 1 2 3 4 5 6 7");
         assert_eq!(once, "+7 495 123-45-67");
         assert_eq!(normalize_phones(&once), once);
+    }
+
+    #[test]
+    fn formats_explicit_technical_identifiers() {
+        assert_eq!(
+            normalize_technical_symbols("cleanup нижнее подчёркивание int 8 точка onnx"),
+            "cleanup_int8.onnx"
+        );
+        assert_eq!(
+            normalize_technical_symbols("cleanup нижнее подчеркивание int8"),
+            "cleanup_int8"
+        );
+        assert_eq!(normalize_technical_symbols("front дефис end"), "front-end");
+        assert_eq!(normalize_technical_symbols("a дефис b дефис c"), "a-b-c");
+        assert_eq!(
+            normalize_technical_symbols("Cleanup Нижнее Подчёркивание Int"),
+            "Cleanup_Int"
+        );
+    }
+
+    #[test]
+    fn leaves_ordinary_russian_phrases_untouched() {
+        for text in [
+            "моя точка зрения важна",
+            "поставь нижнее подчёркивание здесь",
+            "это дефис а не тире",
+            "версия точка",
+            "обычный текст без символов.",
+        ] {
+            assert_eq!(normalize_technical_symbols(text), text);
+        }
+        assert_eq!(normalize_technical_symbols("a точка b"), "a.b");
+    }
+
+    #[test]
+    fn technical_symbol_itn_is_idempotent() {
+        let once = normalize("cleanup нижнее подчёркивание int 8 точка onnx");
+        assert_eq!(once, "cleanup_int8.onnx");
+        assert_eq!(normalize(&once), once);
     }
 }
