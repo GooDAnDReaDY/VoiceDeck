@@ -2584,10 +2584,11 @@ pub(crate) fn postprocess_with_edits(
         snipped
     };
     let cleaned = if opts.remove_fillers {
-        match crate::cleanup_engine::cleanup_text(&commanded) {
+        let base = match crate::cleanup_engine::cleanup_text(&commanded) {
             Some(model_text) => strip_fillers(model_text.trim(), opts.custom_filler_words),
             None => strip_fillers(&strip_repetitions(&commanded), opts.custom_filler_words),
-        }
+        };
+        cleanup_core::itn::normalize_phones(&base)
     } else {
         strip_repetitions(&commanded).trim().to_string()
     };
@@ -3588,6 +3589,28 @@ mod cleanup_tests {
     fn builtin_and_custom_fillers_are_removed() {
         let out = cleanup("э, привет как бы мир uh", &[], &["как бы"], 0.18);
         assert_eq!(out, "привет мир");
+    }
+
+    #[test]
+    fn deterministic_phone_itn_formats_phone_when_cleanup_is_on() {
+        let out = cleanup("позвони +7 4 9 5 1 2 3 4 5 6 7 сегодня", &[], &[], 0.18);
+        assert_eq!(out, "позвони +7 495 123-45-67 сегодня");
+        let words: Vec<String> = Vec::new();
+        let off = postprocess(
+            "позвони +7 4 9 5 1 2 3 4 5 6 7 сегодня",
+            &CleanupOptions {
+                custom_words: &words,
+                custom_filler_words: &[],
+                word_correction_threshold: 0.18,
+                remove_fillers: false,
+                trailing_space: false,
+                voice_commands: false,
+                snippets: &[],
+                snippet_vars: &crate::snippets::Variables::default(),
+                punct_rules: &[],
+            },
+        );
+        assert_eq!(off, "позвони +7 4 9 5 1 2 3 4 5 6 7 сегодня");
     }
 
     #[test]

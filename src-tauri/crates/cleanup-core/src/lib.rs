@@ -4,5 +4,6 @@
 #![forbid(unsafe_code)]
 
 pub mod decoder;
+pub mod itn;
 pub mod onnx;
 pub mod tokenizer;
