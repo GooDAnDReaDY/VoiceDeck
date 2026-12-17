@@ -113,9 +113,16 @@ CLAUSE_COMMA_NEXT = {
     "где", "куда", "причём", "причем",
 }
 INTRO_COMMA_WORDS = {
-    "во-первых", "во-вторых", "в-третьих", "в-четвёртых", "в-пятых",
+    "во-первых", "во-вторых", "в-третьих", "в-четвёртых", "в-четвертых", "в-пятых",
     "наконец", "например", "конечно", "кстати", "впрочем", "значит",
     "следовательно", "наоборот", "пожалуйста", "сожалению",
+}
+# Intro words that are unambiguously followed by a comma on unpunctuated
+# dictation. Ambiguous words ("наконец", "значит", "наоборот") are left to
+# the model: they can be sentence members without a comma.
+INTRO_ALWAYS_COMMA_WORDS = {
+    "во-первых", "во-вторых", "в-третьих", "в-четвёртых", "в-четвертых", "в-пятых",
+    "например", "конечно", "кстати", "впрочем", "следовательно",
 }
 SENTENCE_PERIOD_NEXT = {
     "купи", "проверь", "отправь", "напиши", "найди", "позвони", "скажи",
@@ -806,13 +813,59 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                     and punct in (".", ",", ";", ":", "—", "?")
                 ):
                     punct = "none"
-                if next_norm == "пожалуйста" and punct == "none":
+                at_quote_end = bool(quote_closes.get(index)) or index in predicted_closes
+                if (
+                    next_norm == "пожалуйста"
+                    and punct == "none"
+                    and not at_quote_end
+                ):
                     punct = ","
                 if (
                     normalize_unit(unit["text"]) == "пожалуйста"
                     and punct in ("none", ",")
+                    and not at_quote_end
                 ):
                     punct = ","
+                # Introductory words always take a following comma on
+                # unpunctuated dictation, including at sentence start:
+                # "Во-первых, проверь..." / "К сожалению, отчёт не готов."
+                # "Конечно же" and "кстати говоря" keep the comma after the
+                # second word, not between the two. A word that closes a quote
+                # does not force a comma outside the quote: the model decides
+                # the outer punctuation.
+                if punct == "none" and not at_quote_end:
+                    if cur_norm in INTRO_ALWAYS_COMMA_WORDS and not (
+                        cur_norm == "конечно" and next_norm == "же"
+                    ) and not (cur_norm == "кстати" and next_norm == "говоря"):
+                        punct = ","
+                    elif (
+                        cur_norm == "же"
+                        and previous_kept == "конечно"
+                        and next_norm not in (".", ",", "!", "?", ";", ":", "—")
+                    ):
+                        punct = ","
+                    elif (
+                        cur_norm == "говоря"
+                        and previous_kept == "кстати"
+                        and next_norm not in (".", ",", "!", "?", ";", ":", "—")
+                    ):
+                        punct = ","
+                    elif cur_norm == "сожалению" and previous_kept == "к":
+                        punct = ","
+                    elif next_norm == "потому":
+                        next_next = next_kept[next_index]
+                        if (
+                            next_next is not None
+                            and normalize_unit(units[next_next]["text"]) == "что"
+                        ):
+                            punct = ","
+                    elif next_norm == "то":
+                        next_next = next_kept[next_index]
+                        if (
+                            next_next is not None
+                            and normalize_unit(units[next_next]["text"]) == "есть"
+                        ):
+                            punct = ","
                 if (
                     normalize_unit(unit["text"]) == "забудь"
                     and previous_kept == "не"

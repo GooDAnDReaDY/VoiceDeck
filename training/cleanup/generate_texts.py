@@ -322,6 +322,97 @@ QUOTE_SLOTS["ru"]["topic"] = list(_RU_TOPICS)
 QUOTE_SLOTS["ru"]["name_d"] = list(_RU_NAMES)
 
 
+# Rule-driven scenarios for Russian punctuation rules documented in
+# RU_PUNCTUATION_RULES.md. They complement the quote scenarios and give the
+# model enough examples of intro words, politeness commas, "потому что",
+# "то есть" and compound clauses to learn the non-deterministic rules.
+RULE_PUNCT_TEMPLATES = {
+    "ru": [
+        "Во-первых, {person} {action} {place}.",
+        "Во-вторых, {person} {action} {place}.",
+        "В-третьих, {person} {action} {place}.",
+        "В-четвёртых, {person} {action} {place}.",
+        "Например, {person} {action} {place}.",
+        "Конечно, {person} {action} {place}.",
+        "Конечно же, {person} {action} {place}.",
+        "К сожалению, {person} не {action}.",
+        "Кстати, {person} {action} {place}.",
+        "Кстати говоря, {person} {action} {place}.",
+        "Впрочем, {person} {action} {place}.",
+        "Следовательно, {person} {action} {place}.",
+        "Пожалуйста, проверь {doc} и {item}.",
+        "Проверь, пожалуйста, {doc} и {item}.",
+        "Отправь {doc} {name_d}, пожалуйста.",
+        "Скажи, пожалуйста, где находится {project}.",
+        "Мы остались дома, потому что {clause2}.",
+        "Я не пришёл, потому что {clause2}.",
+        "Проверь {doc}, то есть {doc2}.",
+        "Проверь {doc}, а потом отправь {doc2} {name_d}.",
+        "Проверь {doc}, но не отправляй.",
+        "Купи {item} и {item2}, пожалуйста.",
+        "Если {condition}, позвони {name_d}.",
+        "Когда {condition}, позвони {name_d}.",
+        "Список дел: {doc}, {item} и {item2}.",
+        "Важно: проверь {doc} до {time}.",
+        "Помни: {name_nom} позвонит после {time}.",
+    ],
+    "en": [
+        "First, {person} {action} {place}.",
+        "For example, {person} {action} {place}.",
+        "Of course, {person} {action} {place}.",
+        "Please check {doc} and {item}.",
+        "Check {doc}, please.",
+        "We stayed home because {clause2}.",
+        "Check {doc}, that is, {doc2}.",
+        "Check {doc}, but do not send it.",
+    ],
+}
+
+RULE_SLOTS = {
+    "ru": {
+        "person": [
+            "Иван", "Анна", "Сергей", "Мария", "Алексей", "Ольга",
+            "Павел", "Екатерина", "Дмитрий", "Наталья",
+        ],
+        "action": [
+            "проверил отчёт", "позвонил Анне", "купил билеты",
+            "отправил письмо", "закончил проект", "вернулся домой",
+            "нашёл ключи", "подготовил презентацию", "проверил таблицу",
+            "написал письмо",
+        ],
+        "place": [
+            "в офисе", "дома", "на работе", "в Москве", "в Казани",
+            "в библиотеке", "на почте", "в театре",
+        ],
+        "clause2": [
+            "завтра будет дождь", "мама уже купила билеты",
+            "собрание начнётся в десять", "врач принимает только утром",
+            "нужно продлить пропуск", "посылка пришла на почту",
+            "кот опять спрятал ключи", "молоко закончилось",
+            "отчёт уже готов", "поезд приходит вечером",
+        ],
+        "condition": [
+            "завтра будет дождь", "будет свободное время",
+            "поезд придёт вечером", "отчёт будет готов",
+            "собрание начнётся в десять",
+        ],
+    },
+    "en": {
+        "person": ["Anna", "Ivan", "Maria", "Sergey", "Olga", "Pavel"],
+        "action": [
+            "checked the report", "called Anna", "bought tickets",
+            "sent the letter", "finished the project", "came home",
+        ],
+        "place": ["at the office", "at home", "at work", "in Moscow", "in Kazan"],
+        "clause2": [
+            "it will rain tomorrow", "mom already bought the tickets",
+            "the meeting starts at ten", "the report is ready",
+        ],
+        "condition": ["it rains tomorrow", "the report is ready", "the train arrives tonight"],
+    },
+}
+
+
 def strip_quote_marks(text: str) -> str:
     return text.replace("«", "").replace("»", "")
 
@@ -354,9 +445,28 @@ BUCKET_WEIGHTS = (
 )
 
 
+def make_rule_punct_target(
+    language: str,
+    rng: random.Random,
+    seen: set[str],
+    benchmark_keys: set[str],
+) -> str:
+    templates = RULE_PUNCT_TEMPLATES[language]
+    for _ in range(256):
+        template = rng.choice(templates)
+        text = render_template(template, language, rng)
+        key = schema.normalize_key(text)
+        if key in benchmark_keys or key in seen:
+            continue
+        seen.add(key)
+        return text
+    raise RuntimeError(f"could not generate unique rule-punctuation target for {language}")
+
+
 def render_template(template: str, language: str, rng: random.Random) -> str:
     slots = dict(bench.SLOTS[language])
     slots.update(EXTRA_SLOTS.get(language, {}))
+    slots.update(RULE_SLOTS.get(language, {}))
     chosen: dict[str, str] = {}
     for key in re.findall(r"\{(\w+)\}", template):
         if key in chosen:
@@ -511,6 +621,7 @@ def generate_pairs(language: str, count: int, seed: int, benchmark_path: Path) -
         if profile == "gigaam_dev":
             domain = "it"
         quote_case = rng.random() < 0.15
+        rule_case = (not quote_case) and rng.random() < 0.06
         is_safety = rng.random() < 0.12
         if quote_case:
             profile = weighted_choice(
@@ -518,6 +629,14 @@ def generate_pairs(language: str, count: int, seed: int, benchmark_path: Path) -
                 (("raw_unpunctuated", 0.40), ("e2e_punctuated", 0.60)),
             )
             target = make_quote_target(language, rng, seen, benchmark_keys)
+            bucket = schema.length_bucket(target)
+            is_safety = False
+        elif rule_case:
+            profile = weighted_choice(
+                rng,
+                (("raw_unpunctuated", 0.45), ("e2e_punctuated", 0.55)),
+            )
+            target = make_rule_punct_target(language, rng, seen, benchmark_keys)
             bucket = schema.length_bucket(target)
             is_safety = False
         elif is_safety:
@@ -553,6 +672,8 @@ def generate_pairs(language: str, count: int, seed: int, benchmark_path: Path) -
             if profile != "e2e_clean":
                 raw = strip_quote_marks(raw)
             slices.append("quotes")
+        if rule_case:
+            slices.append("rule_punct")
         if profile != "e2e_clean" and not quote_case and rng.random() < 0.04:
             raw = insert_repeat(raw, rng)
             slices.append("repeat")

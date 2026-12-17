@@ -303,6 +303,61 @@ class AsrProfileTests(unittest.TestCase):
         labels[last_title]["punct_after"] = "—"
         self.assertEqual(align.cleanup_from_labels(raw, labels), target)
 
+    def test_decoder_adds_intro_word_commas(self):
+        import align_labels as align
+
+        cases = [
+            ("во-первых проверь отчёт", "Во-первых, проверь отчёт."),
+            ("например завтра будет дождь", "Например, завтра будет дождь."),
+            ("конечно же всё готово", "Конечно же, всё готово."),
+            ("кстати говоря отчёт готов", "Кстати говоря, отчёт готов."),
+            ("к сожалению отчёт не готов", "К сожалению, отчёт не готов."),
+            ("следовательно заказ уже доставлен", "Следовательно, заказ уже доставлен."),
+        ]
+        for raw, target in cases:
+            labels = align.align_pair(raw, target)
+            self.assertEqual(align.cleanup_from_labels(raw, labels), target, raw)
+
+    def test_decoder_adds_commas_for_compound_conjunctions_and_please(self):
+        import align_labels as align
+
+        cases = [
+            ("я не пришёл потому что заболел", "Я не пришёл, потому что заболел."),
+            ("проверь отчёт то есть таблицу", "Проверь отчёт, то есть таблицу."),
+            ("пожалуйста проверь отчёт", "Пожалуйста, проверь отчёт."),
+            ("проверь пожалуйста отчёт", "Проверь, пожалуйста, отчёт."),
+            ("отправь письмо пожалуйста", "Отправь письмо, пожалуйста."),
+        ]
+        for raw, target in cases:
+            labels = align.align_pair(raw, target)
+            self.assertEqual(align.cleanup_from_labels(raw, labels), target, raw)
+
+    def test_decoder_does_not_force_commas_around_ambiguous_words(self):
+        import align_labels as align
+
+        for raw, target in [
+            ("он пришёл наконец", "Он пришёл наконец."),
+            ("он сделал это наоборот", "Он сделал это наоборот."),
+        ]:
+            labels = align.align_pair(raw, target)
+            self.assertEqual(align.cleanup_from_labels(raw, labels), target, raw)
+
+    def test_punctuation_rule_benchmark_roundtrips(self):
+        import align_labels as align
+
+        path = HERE / "data" / "benchmark_punctuation_ru_v18.jsonl"
+        rows = [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertGreaterEqual(len(rows), 50)
+        self.assertEqual(len({row["id"] for row in rows}), len(rows))
+        for row in rows:
+            labels = align.align_pair(row["raw_text"], row["target_text"])
+            cleaned = align.cleanup_from_labels(row["raw_text"], labels)
+            self.assertEqual(cleaned, row["target_text"], row["id"])
+
 
 if __name__ == "__main__":
     unittest.main()

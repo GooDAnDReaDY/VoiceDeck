@@ -33,8 +33,10 @@ below.
 | `benchmark_common.py` | implemented | ONNX Runtime input construction, percentiles, RSS/model-size helpers |
 | `benchmark_cpu.py` | implemented | CPU ONNX latency/memory benchmark: p50/p95 per thread count and sequence length |
 | `benchmark_gpu.py` | implemented | GPU benchmark (CUDA / DirectML) with cold/warm, VRAM and optional CPU comparison |
-| `generate_texts.py` | implemented (v0) | Deterministic synthetic RU/EN scenarios: fillers, long docs, protected spans, extra `: ; —` punctuation; benchmark targets excluded |
-| `align_labels.py` | implemented | Align raw units to clean target, emit atom labels, rebuild text via allowed edits; sentence-start capitalization rule |
+| `generate_texts.py` | implemented (v0) | Deterministic synthetic RU/EN scenarios: fillers, long docs, protected spans, extra `: ; —` punctuation; rule-driven `rule_punct` slice (intro words, `пожалуйста`, `потому что`, `то есть`); benchmark targets excluded |
+| `RU_PUNCTUATION_RULES.md` | implemented | Russian punctuation rule matrix: deterministic decoder rules (D), model rules (M), ITN rules and ambiguous cases (X) |
+| `data/benchmark_punctuation_ru_v18.jsonl` | dev validation | 52 rule-driven Russian cases (intro words, politeness commas, clauses, numerals, quotes, dash/colon, do-no-harm); round-trip checked |
+| `align_labels.py` | implemented | Align raw units to clean target, emit atom labels, rebuild text via allowed edits; sentence-start capitalization rule; deterministic intro/`пожалуйста`/`потому что`/`то есть` comma rules; quote BIO labels and guards |
 | `train.py` | implemented | Three-head token classifier, class-weighted focal CE, early stopping, safetensors checkpoints, CPU/CUDA |
 | `evaluate.py` | implemented | Exact/WER/CER, deletion F0.5 by tier, punct F1, protected spans, do-no-harm, idempotency, ITN/safety slices |
 | `export_onnx.py` | implemented | ONNX export + dynamic int8, parity check, size report |
@@ -297,6 +299,29 @@ Remaining 4 holdout errors of v17: 3 preserved ASR quotes around book titles
 ONNX int8 27.93 MB (fp32 111.11 MB, argmax parity 1.0); CPU p95 @64 tokens
 1/2/4 threads 1.120/1.011/0.752 ms (CUDA ORT slower -> CPU default). Report:
 `reports/ruppunct-small-ru-v17.json`.
+
+## Punctuation rules v18 (CPU-only preparation)
+
+`RU_PUNCTUATION_RULES.md` records the rule matrix for Direction 1: which
+Russian punctuation rules are safe to enforce deterministically, which ones the
+model must learn from rule-driven examples, and which are ambiguous. The
+deterministic comma rules implemented in both `align_labels.py` and
+`cleanup-core/src/decoder.rs` cover:
+
+- intro words `во-первых`/`во-вторых`/`в-третьих`/`в-четвёртых`/`в-пятых`,
+  `например`, `конечно`, `кстати`, `впрочем`, `следовательно`, plus
+  `конечно же` and `кстати говоря` (comma after the second word);
+- `к сожалению` (comma after `сожалению`);
+- `пожалуйста` at the start/middle/end of a sentence;
+- comma before `потому что` and explanatory `то есть`;
+- existing compound-numeral, protected-span, quote-wrapper and safety guards.
+
+Ambiguous words (`наконец`, `значит`, `наоборот`) are intentionally left to
+the model. `data/benchmark_punctuation_ru_v18.jsonl` contains 52 validation
+cases covering these rules and hard negatives; every row round-trips through
+`align_pair` + `cleanup_from_labels`. `generate_texts.py` adds a `rule_punct`
+slice to future synthetic training data. Quote-head training remains paused
+until the owner's PC is free; v17 remains the production model.
 
 ## Stage 1 — Silero→ASR (run for RU stream A)
 

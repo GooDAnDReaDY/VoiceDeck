@@ -446,6 +446,22 @@ const INTRO_COMMA_WORDS: &[&str] = &[
     "сожалению",
 ];
 
+// Intro words that are unambiguously followed by a comma on unpunctuated
+// dictation. Ambiguous words ("наконец", "значит", "наоборот") are left to
+// the model: they can be sentence members without a comma.
+const INTRO_ALWAYS_COMMA_WORDS: &[&str] = &[
+    "в-пятых",
+    "в-третьих",
+    "в-четвёртых",
+    "во-вторых",
+    "во-первых",
+    "впрочем",
+    "например",
+    "конечно",
+    "кстати",
+    "следовательно",
+];
+
 const SENTENCE_PERIOD_NEXT: &[&str] = &[
     "анна",
     "важно",
@@ -1311,11 +1327,46 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
                     // шестом") with a punctuation mark.
                     resolved = "none".to_string();
                 }
-                if next_norm == "пожалуйста" && resolved == "none" {
+                let at_quote_end = quote_closes.contains_key(&index);
+                if next_norm == "пожалуйста" && resolved == "none" && !at_quote_end {
                     resolved = ",".to_string();
                 }
-                if cur_norm == "пожалуйста" && (resolved == "none" || resolved == ",") {
+                if cur_norm == "пожалуйста"
+                    && (resolved == "none" || resolved == ",")
+                    && !at_quote_end
+                {
                     resolved = ",".to_string();
+                }
+                // Introductory words always take a following comma on
+                // unpunctuated dictation, including at sentence start:
+                // "Во-первых, проверь..." / "К сожалению, отчёт не готов."
+                // "Конечно же" and "кстати говоря" keep the comma after the
+                // second word, not between the two. A word that closes a quote
+                // does not force a comma outside the quote: the model decides
+                // the outer punctuation.
+                if resolved == "none" && !at_quote_end {
+                    let next_next = next_kept[next_kept_index];
+                    let next_next_norm = next_next.map(|i| normalize_unit(&units[i].text));
+                    if INTRO_ALWAYS_COMMA_WORDS.contains(&cur_norm.as_str())
+                        && !(cur_norm == "конечно" && next_norm == "же")
+                        && !(cur_norm == "кстати" && next_norm == "говоря")
+                    {
+                        resolved = ",".to_string();
+                    } else if cur_norm == "же" && previous_kept.as_deref() == Some("конечно")
+                    {
+                        resolved = ",".to_string();
+                    } else if cur_norm == "говоря" && previous_kept.as_deref() == Some("кстати")
+                    {
+                        resolved = ",".to_string();
+                    } else if cur_norm == "сожалению" && previous_kept.as_deref() == Some("к")
+                    {
+                        resolved = ",".to_string();
+                    } else if next_norm == "потому" && next_next_norm.as_deref() == Some("что")
+                    {
+                        resolved = ",".to_string();
+                    } else if next_norm == "то" && next_next_norm.as_deref() == Some("есть") {
+                        resolved = ",".to_string();
+                    }
                 }
                 if cur_norm == "забудь"
                     && previous_kept.as_deref() == Some("не")
@@ -1392,6 +1443,64 @@ mod tests {
         rows.iter()
             .map(|&(delete, punct, case)| Label::new(delete, punct, case))
             .collect()
+    }
+
+    fn keep_labels(count: usize) -> Vec<Label> {
+        vec![Label::new("KEEP", "none", "keep"); count]
+    }
+
+    #[test]
+    fn intro_words_get_a_following_comma_on_unpunctuated_input() {
+        for (raw, expected) in [
+            ("во-первых проверь отчёт", "Во-первых, проверь отчёт."),
+            (
+                "например завтра будет дождь",
+                "Например, завтра будет дождь.",
+            ),
+            ("конечно же всё готово", "Конечно же, всё готово."),
+            ("кстати говоря отчёт готов", "Кстати говоря, отчёт готов."),
+            ("к сожалению отчёт не готов", "К сожалению, отчёт не готов."),
+            (
+                "следовательно заказ уже доставлен",
+                "Следовательно, заказ уже доставлен.",
+            ),
+        ] {
+            let count = extract_units(raw).len();
+            let result = cleanup_from_labels(raw, &keep_labels(count)).expect("cleanup");
+            assert_eq!(result, expected, "raw: {raw}");
+        }
+    }
+
+    #[test]
+    fn compound_conjunctions_get_a_leading_comma_on_unpunctuated_input() {
+        for (raw, expected) in [
+            (
+                "я не пришёл потому что заболел",
+                "Я не пришёл, потому что заболел.",
+            ),
+            (
+                "проверь отчёт то есть таблицу",
+                "Проверь отчёт, то есть таблицу.",
+            ),
+            ("проверь пожалуйста отчёт", "Проверь, пожалуйста, отчёт."),
+            ("отправь письмо пожалуйста", "Отправь письмо, пожалуйста."),
+        ] {
+            let count = extract_units(raw).len();
+            let result = cleanup_from_labels(raw, &keep_labels(count)).expect("cleanup");
+            assert_eq!(result, expected, "raw: {raw}");
+        }
+    }
+
+    #[test]
+    fn ambiguous_intro_like_words_are_not_forced_to_take_a_comma() {
+        for (raw, expected) in [
+            ("он пришёл наконец", "Он пришёл наконец."),
+            ("он сделал это наоборот", "Он сделал это наоборот."),
+        ] {
+            let count = extract_units(raw).len();
+            let result = cleanup_from_labels(raw, &keep_labels(count)).expect("cleanup");
+            assert_eq!(result, expected, "raw: {raw}");
+        }
     }
 
     #[test]

@@ -34452,5 +34452,1882 @@
    }
   ],
   "expected": "Я хотел вернее я планировал."
+ },
+ {
+  "id": "punct-ru-v18-001",
+  "raw": "как бы во-первых проверь отчёт",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Во-первых, проверь отчёт."
+ },
+ {
+  "id": "punct-ru-v18-002",
+  "raw": "вот во-вторых отправь письмо анне",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "capitalize"
+   }
+  ],
+  "expected": "Во-вторых, отправь письмо Анне."
+ },
+ {
+  "id": "punct-ru-v18-003",
+  "raw": "короче в-третьих позвони эм сергею",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "capitalize"
+   }
+  ],
+  "expected": "В-третьих, позвони Сергею."
+ },
+ {
+  "id": "punct-ru-v18-004",
+  "raw": "э-э в-четвёртых проверь настройки",
+  "labels": [
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "В-четвёртых, проверь настройки."
+ },
+ {
+  "id": "punct-ru-v18-005",
+  "raw": "ну например завтра будет дождь",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Например, завтра будет дождь."
+ },
+ {
+  "id": "punct-ru-v18-006",
+  "raw": "вот конечно всё готово",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Конечно, всё готово."
+ },
+ {
+  "id": "punct-ru-v18-007",
+  "raw": "вот конечно же всё готово",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Конечно же, всё готово."
+ },
+ {
+  "id": "punct-ru-v18-008",
+  "raw": "э-э к сожалению отчёт типа ещё не готов",
+  "labels": [
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "К сожалению, отчёт ещё не готов."
+ },
+ {
+  "id": "punct-ru-v18-009",
+  "raw": "как бы кстати анна уже купила билеты",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Кстати, Анна уже купила билеты."
+ },
+ {
+  "id": "punct-ru-v18-010",
+  "raw": "ну кстати говоря отчёт лежит на эм столе",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Кстати говоря, отчёт лежит на столе."
+ },
+ {
+  "id": "punct-ru-v18-011",
+  "raw": "как бы впрочем можно перенести встречу",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Впрочем, можно перенести встречу."
+ },
+ {
+  "id": "punct-ru-v18-012",
+  "raw": "короче следовательно заказ уже доставлен э-э",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   }
+  ],
+  "expected": "Следовательно, заказ уже доставлен."
+ },
+ {
+  "id": "punct-ru-v18-013",
+  "raw": "вот он пришёл наконец",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Он пришёл наконец."
+ },
+ {
+  "id": "punct-ru-v18-014",
+  "raw": "типа он сделал ну это наоборот",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Он сделал это наоборот."
+ },
+ {
+  "id": "punct-ru-v18-015",
+  "raw": "вот это короче значит что встреча перенесена",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Это значит, что встреча перенесена."
+ },
+ {
+  "id": "punct-ru-v18-016",
+  "raw": "эм пожалуйста проверь отчёт э-э",
+  "labels": [
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   }
+  ],
+  "expected": "Пожалуйста, проверь отчёт."
+ },
+ {
+  "id": "punct-ru-v18-017",
+  "raw": "ну проверь пожалуйста отчёт",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Проверь, пожалуйста, отчёт."
+ },
+ {
+  "id": "punct-ru-v18-018",
+  "raw": "как бы отправь письмо пожалуйста",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Отправь письмо, пожалуйста."
+ },
+ {
+  "id": "punct-ru-v18-019",
+  "raw": "короче эм скажи пожалуйста где находится офис",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Скажи, пожалуйста, где находится офис."
+ },
+ {
+  "id": "punct-ru-v18-020",
+  "raw": "короче пожалуйста не забудь взять зарядку эм",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   }
+  ],
+  "expected": "Пожалуйста, не забудь взять зарядку."
+ },
+ {
+  "id": "punct-ru-v18-021",
+  "raw": "эм я не пришёл типа потому что заболел",
+  "labels": [
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Я не пришёл, потому что заболел."
+ },
+ {
+  "id": "punct-ru-v18-022",
+  "raw": "как бы мы остались дома потому что завтра будет дождь",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Мы остались дома, потому что завтра будет дождь."
+ },
+ {
+  "id": "punct-ru-v18-023",
+  "raw": "э-э проверь отчёт то есть таблицу",
+  "labels": [
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Проверь отчёт, то есть таблицу."
+ },
+ {
+  "id": "punct-ru-v18-024",
+  "raw": "ну встреча перенесена то есть начнём позже",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Встреча перенесена, то есть начнём позже."
+ },
+ {
+  "id": "punct-ru-v18-025",
+  "raw": "вот эм купи хлеб молоко и сыр",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Купи хлеб, молоко и сыр."
+ },
+ {
+  "id": "punct-ru-v18-026",
+  "raw": "как бы проверь отчёт а как бы потом отправь письмо",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Проверь отчёт, а потом отправь письмо."
+ },
+ {
+  "id": "punct-ru-v18-027",
+  "raw": "эм проверь отчёт но не отправляй",
+  "labels": [
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Проверь отчёт, но не отправляй."
+ },
+ {
+  "id": "punct-ru-v18-028",
+  "raw": "как бы если завтра будет дождь мы останемся дома",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Если завтра будет дождь, мы останемся дома."
+ },
+ {
+  "id": "punct-ru-v18-029",
+  "raw": "короче типа когда заказ пришёл на почту я сразу его забрал",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Когда заказ пришёл на почту, я сразу его забрал."
+ },
+ {
+  "id": "punct-ru-v18-030",
+  "raw": "эм я знаю что отчёт готов",
+  "labels": [
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Я знаю, что отчёт готов."
+ },
+ {
+  "id": "punct-ru-v18-031",
+  "raw": "ну он сказал чтобы мы проверили отчёт",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Он сказал, чтобы мы проверили отчёт."
+ },
+ {
+  "id": "punct-ru-v18-032",
+  "raw": "ну это отчёт который нужно проверить",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Это отчёт, который нужно проверить."
+ },
+ {
+  "id": "punct-ru-v18-033",
+  "raw": "короче список дел хлеб молоко и сыр",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Список дел: хлеб, молоко и сыр."
+ },
+ {
+  "id": "punct-ru-v18-034",
+  "raw": "как бы важно проверь отчёт до полудня эм",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   }
+  ],
+  "expected": "Важно: проверь отчёт до полудня."
+ },
+ {
+  "id": "punct-ru-v18-035",
+  "raw": "вот помни анна позвонит после обеда",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Помни: Анна позвонит после обеда."
+ },
+ {
+  "id": "punct-ru-v18-036",
+  "raw": "ну в две тысячи двадцать шестом году мы начали проект",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "В две тысячи двадцать шестом году мы начали проект."
+ },
+ {
+  "id": "punct-ru-v18-037",
+  "raw": "вот это стоит три тысячи двести рублей и пятьдесят копеек",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Это стоит три тысячи двести рублей и пятьдесят копеек."
+ },
+ {
+  "id": "punct-ru-v18-038",
+  "raw": "короче короче он решил задачу за три минуты",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Он решил задачу за три минуты."
+ },
+ {
+  "id": "punct-ru-v18-045",
+  "raw": "как бы тихий дон любимый роман нашего короче отца",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Тихий Дон — любимый роман нашего отца."
+ },
+ {
+  "id": "punct-ru-v18-046",
+  "raw": "вот война и мир любимая книга отца",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Война и мир — любимая книга отца."
+ },
+ {
+  "id": "punct-ru-v18-047",
+  "raw": "как бы проверь отчёт э-э потом отправь письмо анне",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ";",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "capitalize"
+   }
+  ],
+  "expected": "Проверь отчёт; потом отправь письмо Анне."
+ },
+ {
+  "id": "punct-ru-v18-048",
+  "raw": "эм сделай rebase типа в ветке feature/api проверь логи после старта",
+  "labels": [
+   {
+    "delete": "FILLER_VOCAL",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Сделай rebase в ветке feature/api — проверь логи после старта."
+ },
+ {
+  "id": "punct-ru-v18-049",
+  "raw": "Привет, Анна! Как дела?",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "!",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "?",
+    "case": "keep"
+   }
+  ],
+  "expected": "Привет, Анна! Как дела?"
+ },
+ {
+  "id": "punct-ru-v18-050",
+  "raw": "Спасибо большое, всё работает отлично.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Спасибо большое, всё работает отлично."
+ },
+ {
+  "id": "punct-ru-v18-051",
+  "raw": "Открой https://example.com/docs/42 и проверь статус.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Открой https://example.com/docs/42 и проверь статус."
+ },
+ {
+  "id": "punct-ru-v18-052",
+  "raw": "Позвони по номеру +7 495 123-45-67 после обеда.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep"
+   }
+  ],
+  "expected": "Позвони по номеру +7 495 123-45-67 после обеда."
  }
 ]
