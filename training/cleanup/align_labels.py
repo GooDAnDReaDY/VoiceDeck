@@ -129,6 +129,7 @@ SENTENCE_PERIOD_NEXT = {
 COLON_CUE_WORDS = {"дел", "важно", "помни", "цитату"}
 SEMICOLON_NEXT_WORDS = {"потом"}
 DASH_CUE_WORDS = {"дон", "каренина", "товарища", "мир", "маргарита", "ночь"}
+SPEECH_VERBS = {"сказал", "сказала", "сказали", "спросил", "спросила", "ответил", "ответила", "произнёс", "произнес", "добавил", "добавила", "воскликнул", "воскликнула", "заметил", "заметила", "подумал", "подумала", "говорит", "говорят", "гласит", "сказано"}
 COMPOUND_NUMBER_WORDS = {
     "один", "одна", "одно", "одной", "одном", "одного",
     "два", "две", "двух", "двум", "двумя",
@@ -825,8 +826,29 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                         punct = "none"
                     if punct == "," and not _is_numeric_like(next_unit["text"]):
                         punct = "none"
+        if next_index is not None:
+            next_unit = units[next_index]
+            if (
+                punct == "."
+                and unit["protected"]
+                and next_unit["protected"]
+                and _is_numeric_like(unit["text"])
+                and _is_numeric_like(next_unit["text"])
+            ):
+                punct = "none"
+            if punct == "—" and (quote_closes.get(index) or index in predicted_closes):
+                next_norm = normalize_unit(next_unit["text"])
+                if next_norm not in SPEECH_VERBS:
+                    punct = "none"
         open_mark = quote_opens.get(index, "") or ("«" if index in predicted_opens else "")
         close_mark = quote_closes.get(index, "") or ("»" if index in predicted_closes else "")
+        if open_mark and last_output_punct == ":" and not unit["protected"]:
+            for position, ch in enumerate(surface):
+                if ch.isalpha():
+                    surface = surface[:position] + ch.upper() + surface[position + 1 :]
+                    break
+                if ch.isdigit():
+                    break
         surface = open_mark + surface + close_mark + render_punctuation(punct)
         parts.append(surface)
         previous_kept = normalize_unit(unit["text"])

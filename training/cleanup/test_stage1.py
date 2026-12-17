@@ -270,5 +270,39 @@ class AsrProfileTests(unittest.TestCase):
         self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
 
 
+    def test_decoder_blocks_period_between_adjacent_numbers_in_quote(self):
+        import align_labels as align
+
+        raw = "запиши что пароль от Wi-Fi роза 7 7"
+        target = "Запиши, что пароль от Wi-Fi — «роза 7 7»."
+        labels = align.align_pair(raw, target)
+        units = align.extract_units(raw)
+        first_seven = next(i for i, unit in enumerate(units) if unit["text"] == "7")
+        labels[first_seven]["punct_after"] = "."
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
+    def test_decoder_capitalizes_direct_speech_after_colon_quote(self):
+        import align_labels as align
+
+        raw = "он сказал я вернусь завтра"
+        target = "Он сказал: «Я вернусь завтра»."
+        labels = align.align_pair(raw, target)
+        units = align.extract_units(raw)
+        ya = next(i for i, unit in enumerate(units) if unit["text"] == "я")
+        labels[ya]["case"] = "keep"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
+    def test_decoder_drops_stray_dash_after_closed_quote_before_non_speech_verb(self):
+        import align_labels as align
+
+        raw = "в статье тихий дон говорится о традициях"
+        target = "В статье «Тихий Дон» говорится о традициях."
+        labels = align.align_pair(raw, target)
+        units = align.extract_units(raw)
+        last_title = next(i for i, unit in enumerate(units) if unit["text"] == "дон")
+        labels[last_title]["punct_after"] = "—"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
+
 if __name__ == "__main__":
     unittest.main()
