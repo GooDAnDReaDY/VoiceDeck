@@ -104,10 +104,16 @@ def focal_cross_entropy(logits, targets, weight=None, gamma=0.0, ignore_index=-1
     return loss.mean()
 
 
-def build_rows(pairs_path: Path, language: str | None, drop_mismatch: bool):
+def build_rows(
+    pairs_path: Path,
+    language: str | None,
+    drop_mismatch: bool,
+    mask_punct_sources: set[str] | None = None,
+):
     rows = []
     total = 0
     skipped_mismatch = 0
+    mask_sources = mask_punct_sources or set()
     with pairs_path.open(encoding="utf-8") as handle:
         for line in handle:
             line = line.strip()
@@ -133,6 +139,7 @@ def build_rows(pairs_path: Path, language: str | None, drop_mismatch: bool):
                     "id": row.get("id", f"row-{total}"),
                     "units": units,
                     "labels": labels,
+                    "mask_punct": bool(row.get("source") in mask_sources),
                 }
             )
     return rows, total, skipped_mismatch
@@ -173,7 +180,8 @@ def collate_factory(tokenizer, max_length):
                 if label["delete"] not in DELETE_TO_ID:
                     continue
                 delete_ids[b, position] = DELETE_TO_ID[label["delete"]]
-                punct_ids[b, position] = PUNCT_TO_ID[label["punct_after"]]
+                if not row.get("mask_punct"):
+                    punct_ids[b, position] = PUNCT_TO_ID[label["punct_after"]]
                 case_ids[b, position] = CASE_TO_ID[label["case"]]
         encoded["delete_ids"] = delete_ids
         encoded["punct_ids"] = punct_ids
@@ -241,6 +249,11 @@ def main() -> int:
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     parser.add_argument("--keep-mismatch", action="store_true")
+    parser.add_argument(
+        "--mask-punct-sources",
+        default="",
+        help="comma-separated pair sources whose punctuation loss is masked",
+    )
     parser.add_argument("--log-every", type=int, default=50)
     args = parser.parse_args()
     pairs_path = checked_path(args.pairs, must_exist=True)
@@ -258,8 +271,16 @@ def main() -> int:
     else:
         device = torch.device("cpu")
 
+    mask_punct_sources = {
+        item.strip()
+        for item in args.mask_punct_sources.split(",")
+        if item.strip()
+    }
     rows, total, skipped = build_rows(
-        pairs_path, args.language, drop_mismatch=not args.keep_mismatch
+        pairs_path,
+        args.language,
+        drop_mismatch=not args.keep_mismatch,
+        mask_punct_sources=mask_punct_sources,
     )
     random.Random(args.seed).shuffle(rows)
     if args.max_train and len(rows) > args.max_train:

@@ -176,6 +176,19 @@ class AsrProfileTests(unittest.TestCase):
         )
         self.assertEqual(align.cleanup_from_labels(raw, labels), target)
 
+    def test_decoder_does_not_split_compound_numeral(self):
+        import align_labels as align
+
+        raw = "в двух тысячах двадцать шестом году мы переехали"
+        labels = align.align_pair(raw, raw)
+        units = align.extract_units(raw)
+        index = next(i for i, unit in enumerate(units) if unit["text"] == "тысячах")
+        labels[index]["punct_after"] = "."
+        self.assertEqual(
+            align.cleanup_from_labels(raw, labels),
+            "В двух тысячах двадцать шестом году мы переехали.",
+        )
+
     def test_stage1_pair_filter_skips_asr_artifacts(self):
         ok, reason = stage1_pairs.keep_transcript(
             {"hypothesis": "Проверь файл вот.", "reference": "Проверь файл."}

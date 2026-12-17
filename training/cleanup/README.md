@@ -7,17 +7,20 @@ models target <=50 MB int8, fast CPU inference (p95 <=50 ms after warm-up) and
 an optional GPU path.
 
 Stage 0 (schema, fixed benchmark, latency runners), a text-only RU prototype,
-and the first RU real-audio Stage 1 iteration (Silero TTS -> GigaAM v4 ASR ->
-cleanup model v9) are implemented. On the fixed synthetic RU benchmark v9
-scores 99.4% exact (safety 99%, ITN 100%, do-no-harm 100%, idempotency 100%);
-on 712 cleanable held-out real TTS->ASR pairs it scores 99.3% exact (WER 0.02%,
-CER 0%, delete F0.5 0.9929, idempotency 100%) with the live-safe selective
-punctuation policy (v7 baseline on the old 718-row split: 52.0%). The 712-row
-holdout excludes 6 non-cleanable rows containing protected/ASR-content
-artifacts or repair deletions after the last marker. Thirty-four real owner
-recordings retain 34/34 protected spans, preserve quotes and show no cleanup
-regressions. Teacher labeling remains an optional skeleton. See metrics and
-limitations below.
+the first RU real-audio Stage 1 iteration (Silero TTS -> GigaAM v4 ASR ->
+cleanup model v9), and the selected live-adapted model v17 are implemented.
+On the fixed synthetic RU benchmark v17 scores 99.4% exact (safety 99%,
+ITN 100%, do-no-harm 100%, idempotency 100%); on 712 cleanable held-out real
+TTS->ASR pairs it scores 99.44% exact (708/712; 3 residual diffs are preserved
+ASR quotation marks while the synthetic reference omits quotes, 1 is a
+repeated-sentence split; WER 0%, CER 0%, delete F0.5 0.9987, idempotency 100%).
+On 14,198 real YouTube transcripts (19 streams) v17 preserves all 3013
+protected-span rows, produces 0 empty outputs, and reaches 93.7% idempotency
+(with the hardened decoder). The 712-row holdout excludes 6 non-cleanable rows
+containing protected/ASR-content artifacts or repair deletions after the last
+marker. Thirty-four real owner recordings retain 34/34 protected spans.
+Teacher labeling remains an optional skeleton. See metrics and limitations
+below.
 
 ## Files
 
@@ -225,7 +228,7 @@ still far below 50 ms). CUDA ORT is slower for this 3-layer model
 (64-token p95 ~16.6 ms) -> CPU default. Report:
 `reports/ruppunct-small-ru-v9.json`.
 
-Live validation on 34 real owner recordings with final decoder: 34/34 protected spans preserved; quotes retained; false mid-sentence capitalization fixed; 17/34 rows cleaned. A v10 experiment with 5x real training weight was rejected (it dropped synthetic exact to 98.2%), so v9 remains selected.
+Live validation on 34 real owner recordings with final decoder: 34/34 protected spans preserved; quotes retained; false mid-sentence capitalization fixed; 17/34 rows cleaned. A v10 experiment with 5x real training weight was rejected (it dropped synthetic exact to 98.2%), so v9 remained the base for the later live-adaptation pass.
 
 YouTube live check (2026-12-17, private local audio): 7 streams (21 h 56 min)
 were sliced at pause boundaries into 5251 ~15 s segments and transcribed with
@@ -240,7 +243,7 @@ restoration limited to cue contexts; sentence-boundary punctuation fixes.
 Domain-adaptation experiments v11–v15 on YouTube pseudo-pairs raised live
 idempotency to ~97% and cut non-filler deletions sharply, but regressed the
 clean Stage 1 holdout or fixed synthetic benchmark below 99%; they were
-rejected and v9 remains selected.
+rejected. The selected live-adapted model is v17 (below).
 
 A second YouTube batch (12 interviews, 37 h 26 min, 8960 ~15 s segments, 8953
 non-empty transcripts) showed the same picture: 85.4% rows changed, 1867
@@ -266,6 +269,34 @@ Remaining limitations of Stage 1 iteration:
   streams (5251 segments) are private local artifacts, not committed (the new
   voice batches are only partially transcribed);
 - English Standard still waits for the RU real-data gate.
+
+## Selected live-adapted model (v17)
+
+v17 is a two-epoch fine-tune from v9 on 65,367 labeled rows: 40,000 synthetic
++ Stage1 TTS x6 (14,148) + real YouTube pseudo-pairs from both private batches
+(12,703: 4432 from batch 1 + 8271 from batch 2, with one held-out video per
+batch). Real targets deterministically remove fillers/repeats while preserving
+raw punctuation/case, and punctuation loss is masked on those rows so the
+clean-trained punctuation behavior is not diluted. Training: 2 epochs, batch
+64, max_length 192, lr 2e-5, 124 s on RTX 4070 Ti SUPER. v16 (same idea with
+real x2 and lr 3e-5) scored only 99.0%% synthetic / ITN 95% and was rejected.
+
+| Metric | v9 | v17 |
+| --- | ---: | ---: |
+| Fixed synthetic RU exact | 99.4% | **99.4%** |
+| Synthetic ITN / do-no-harm / idempotency | 100% / 100% / 100% | **100% / 100% / 100%** |
+| Stage 1 clean holdout exact (712) | 99.3% | **99.44%** (708/712) |
+| Stage 1 holdout WER / CER | 0.02% / 0.0% | **0.0% / 0.0%** |
+| Stage 1 holdout delete F0.5 | 0.9929 | **0.9987** |
+| YouTube live idempotency (14,198) | 91.5% | **93.7%** |
+| YouTube protected-span rows / losses | 3013 / 0 | **3013 / 0** |
+| YouTube empty outputs | 0 | **0** |
+
+Remaining 4 holdout errors of v17: 3 preserved ASR quotes around book titles
+(the synthetic reference omits quotes) and 1 missed repeated-sentence split.
+ONNX int8 27.93 MB (fp32 111.11 MB, argmax parity 1.0); CPU p95 @64 tokens
+1/2/4 threads 1.120/1.011/0.752 ms (CUDA ORT slower -> CPU default). Report:
+`reports/ruppunct-small-ru-v17.json`.
 
 ## Stage 1 — Silero→ASR (run for RU stream A)
 

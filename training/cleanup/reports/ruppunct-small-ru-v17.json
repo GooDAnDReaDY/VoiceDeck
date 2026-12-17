@@ -1,0 +1,465 @@
+{
+  "model": "ruppunct-small-ru-v17",
+  "selected": true,
+  "checkpoint": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v17",
+  "base_model": "ruppunct-small-ru-v9",
+  "training": {
+    "init_from": "ruppunct-small-ru-v9",
+    "synthetic_pairs": 40000,
+    "stage1_tts_pairs": 14148,
+    "stage1_tts_copies": 6,
+    "youtube_real_train_pairs": 12703,
+    "youtube_real_copies": 1,
+    "mask_punct_sources": [
+      "youtube-real-v1"
+    ],
+    "total_pairs": 66851,
+    "labeled_rows": 65367,
+    "train_rows": 60138,
+    "val_rows": 5229,
+    "epochs": 2,
+    "batch_size": 64,
+    "max_length": 192,
+    "lr": 2e-05,
+    "seed": 48,
+    "best_val_loss": 0.018447017476030784,
+    "notes": "Fine-tuned from v9 with punctuation loss masked on YouTube real rows (deterministic fillers/repeats removed, punctuation/case preserved in targets). Keeps clean-punctuation head behavior while adapting deletion/keep decisions on live speech."
+  },
+  "onnx": {
+    "base_name": "RUPunct/RUPunct_small",
+    "quantize": "int8",
+    "opset": 17,
+    "max_length": 192,
+    "fp32_path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v17-onnx/cleanup_fp32.onnx",
+    "fp32_size_mb": 111.11,
+    "final_path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v17-onnx/cleanup_int8.onnx",
+    "final_size_mb": 27.93,
+    "labels": {
+      "delete": [
+        "KEEP",
+        "FILLER_VOCAL",
+        "REPEAT",
+        "FILLER_DISCOURSE",
+        "B-REPAIR",
+        "I-REPAIR"
+      ],
+      "punct_after": [
+        "none",
+        ",",
+        ".",
+        "?",
+        "!",
+        ":",
+        ";",
+        "—",
+        "\n"
+      ],
+      "case": [
+        "keep",
+        "capitalize",
+        "lower",
+        "upper"
+      ]
+    },
+    "head_argmax_agreement_with_fp32": {
+      "delete": 1.0,
+      "punct_after": 1.0,
+      "case": 1.0
+    }
+  },
+  "eval_real_holdout": {
+    "n": 712,
+    "exact_match": 0.9944,
+    "wer": 0.0,
+    "cer": 0.0,
+    "delete_f05": {
+      "precision": 0.9984,
+      "recall": 1.0,
+      "f": 0.9987,
+      "tp": 1254,
+      "fp": 2,
+      "fn": 0
+    },
+    "tiers": {
+      "FILLER_VOCAL": {
+        "gold": 82,
+        "recall": 1.0,
+        "correct": 82,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "REPEAT": {
+        "gold": 9,
+        "recall": 1.0,
+        "correct": 9,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "FILLER_DISCOURSE": {
+        "gold": 796,
+        "recall": 1.0,
+        "correct": 796,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "B-REPAIR": {
+        "gold": 97,
+        "recall": 1.0,
+        "correct": 97,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "I-REPAIR": {
+        "gold": 270,
+        "recall": 1.0,
+        "correct": 270,
+        "fn": 0,
+        "wrong_class": 0
+      }
+    },
+    "punct_f1": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f": 1.0,
+      "tp": 1590,
+      "fp": 0,
+      "fn": 0
+    },
+    "protected_spans": {
+      "rows": 0,
+      "preserved": 0,
+      "rate": 0.0
+    },
+    "do_no_harm": {
+      "n": 0,
+      "exact": 0.0,
+      "false_edit_rate": 0.0
+    },
+    "itn_anti_patterns": {
+      "n": 0,
+      "exact": 0.0,
+      "cer": 0.0
+    },
+    "idempotency": {
+      "n": 712,
+      "rate": 1.0
+    },
+    "slices": {
+      "profile_e2e": {
+        "n": 712,
+        "exact": 0.9944,
+        "cer": 0.0
+      },
+      "stage1": {
+        "n": 712,
+        "exact": 0.9944,
+        "cer": 0.0
+      }
+    }
+  },
+  "eval_synthetic_benchmark": {
+    "n": 500,
+    "exact_match": 0.994,
+    "wer": 0.0,
+    "cer": 0.0,
+    "delete_f05": {
+      "precision": 0.9716,
+      "recall": 1.0,
+      "f": 0.9772,
+      "tp": 651,
+      "fp": 19,
+      "fn": 0
+    },
+    "tiers": {
+      "FILLER_VOCAL": {
+        "gold": 152,
+        "recall": 1.0,
+        "correct": 152,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "REPEAT": {
+        "gold": 0,
+        "recall": 0.0,
+        "correct": 0,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "FILLER_DISCOURSE": {
+        "gold": 499,
+        "recall": 1.0,
+        "correct": 499,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "B-REPAIR": {
+        "gold": 0,
+        "recall": 0.0,
+        "correct": 0,
+        "fn": 0,
+        "wrong_class": 0
+      },
+      "I-REPAIR": {
+        "gold": 0,
+        "recall": 0.0,
+        "correct": 0,
+        "fn": 0,
+        "wrong_class": 0
+      }
+    },
+    "punct_f1": {
+      "precision": 0.9985,
+      "recall": 0.9987,
+      "f": 0.9986,
+      "tp": 3947,
+      "fp": 6,
+      "fn": 5
+    },
+    "protected_spans": {
+      "rows": 149,
+      "preserved": 149,
+      "rate": 1.0
+    },
+    "do_no_harm": {
+      "n": 70,
+      "exact": 1.0,
+      "false_edit_rate": 0.0
+    },
+    "itn_anti_patterns": {
+      "n": 20,
+      "exact": 1.0,
+      "cer": 0.0
+    },
+    "idempotency": {
+      "n": 500,
+      "rate": 1.0
+    },
+    "slices": {
+      "do_no_harm": {
+        "n": 70,
+        "exact": 1.0,
+        "cer": 0.0
+      },
+      "filler": {
+        "n": 430,
+        "exact": 0.993,
+        "cer": 0.0
+      },
+      "gigaam_dev": {
+        "n": 50,
+        "exact": 1.0,
+        "cer": 0.0
+      },
+      "it_code_switch": {
+        "n": 90,
+        "exact": 1.0,
+        "cer": 0.0
+      },
+      "itn_anti_patterns": {
+        "n": 20,
+        "exact": 1.0,
+        "cer": 0.0
+      },
+      "safety": {
+        "n": 100,
+        "exact": 0.99,
+        "cer": 0.0
+      }
+    }
+  },
+  "cpu_benchmark": {
+    "benchmark": "cleanup-cpu-latency-v1",
+    "providers": [
+      "CPUExecutionProvider"
+    ],
+    "models": [
+      {
+        "model": "v17",
+        "path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v17-onnx/cleanup_int8.onnx",
+        "size_mb": 27.93,
+        "rss_after_load_mb": 184.0,
+        "results": [
+          {
+            "seq_len": 16,
+            "batch": 1,
+            "threads": 1,
+            "runs": 30,
+            "p50_ms": 0.323,
+            "p95_ms": 0.407,
+            "mean_ms": 0.336,
+            "max_ms": 0.453,
+            "peak_rss_mb": 105.0
+          },
+          {
+            "seq_len": 64,
+            "batch": 1,
+            "threads": 1,
+            "runs": 30,
+            "p50_ms": 1.072,
+            "p95_ms": 1.12,
+            "mean_ms": 1.077,
+            "max_ms": 1.225,
+            "peak_rss_mb": 105.0
+          },
+          {
+            "seq_len": 128,
+            "batch": 1,
+            "threads": 1,
+            "runs": 30,
+            "p50_ms": 2.268,
+            "p95_ms": 2.375,
+            "mean_ms": 2.267,
+            "max_ms": 2.51,
+            "peak_rss_mb": 105.0
+          },
+          {
+            "seq_len": 256,
+            "batch": 1,
+            "threads": 1,
+            "runs": 30,
+            "p50_ms": 5.576,
+            "p95_ms": 5.727,
+            "mean_ms": 5.579,
+            "max_ms": 5.757,
+            "peak_rss_mb": 105.0
+          },
+          {
+            "seq_len": 16,
+            "batch": 1,
+            "threads": 2,
+            "runs": 30,
+            "p50_ms": 0.269,
+            "p95_ms": 0.348,
+            "mean_ms": 0.28,
+            "max_ms": 0.38,
+            "peak_rss_mb": 158.6
+          },
+          {
+            "seq_len": 64,
+            "batch": 1,
+            "threads": 2,
+            "runs": 30,
+            "p50_ms": 0.919,
+            "p95_ms": 1.011,
+            "mean_ms": 0.891,
+            "max_ms": 1.099,
+            "peak_rss_mb": 158.6
+          },
+          {
+            "seq_len": 128,
+            "batch": 1,
+            "threads": 2,
+            "runs": 30,
+            "p50_ms": 1.565,
+            "p95_ms": 1.67,
+            "mean_ms": 1.574,
+            "max_ms": 1.707,
+            "peak_rss_mb": 158.6
+          },
+          {
+            "seq_len": 256,
+            "batch": 1,
+            "threads": 2,
+            "runs": 30,
+            "p50_ms": 4.018,
+            "p95_ms": 4.298,
+            "mean_ms": 4.075,
+            "max_ms": 4.683,
+            "peak_rss_mb": 158.6
+          },
+          {
+            "seq_len": 16,
+            "batch": 1,
+            "threads": 4,
+            "runs": 30,
+            "p50_ms": 0.248,
+            "p95_ms": 0.387,
+            "mean_ms": 0.275,
+            "max_ms": 0.73,
+            "peak_rss_mb": 184.0
+          },
+          {
+            "seq_len": 64,
+            "batch": 1,
+            "threads": 4,
+            "runs": 30,
+            "p50_ms": 0.613,
+            "p95_ms": 0.752,
+            "mean_ms": 0.635,
+            "max_ms": 0.997,
+            "peak_rss_mb": 184.0
+          },
+          {
+            "seq_len": 128,
+            "batch": 1,
+            "threads": 4,
+            "runs": 30,
+            "p50_ms": 1.206,
+            "p95_ms": 1.44,
+            "mean_ms": 1.254,
+            "max_ms": 1.649,
+            "peak_rss_mb": 184.0
+          },
+          {
+            "seq_len": 256,
+            "batch": 1,
+            "threads": 4,
+            "runs": 30,
+            "p50_ms": 2.902,
+            "p95_ms": 3.859,
+            "mean_ms": 3.098,
+            "max_ms": 4.582,
+            "peak_rss_mb": 184.0
+          }
+        ]
+      }
+    ]
+  },
+  "youtube_live_check": {
+    "streams": 19,
+    "audio_hours": 59.35,
+    "segments": 14211,
+    "nonempty_transcripts": 14198,
+    "changed": 12228,
+    "changed_rate": 0.8612,
+    "non_idempotent": 890,
+    "idempotency_rate": 0.9373,
+    "empty_clean": 0,
+    "protected_rows": 3013,
+    "protected_bad": 0,
+    "raw_units": 531410,
+    "clean_units": 500109,
+    "deleted_filler_like": 28311,
+    "deleted_nonfiller": 2992,
+    "notes": "v17 decoded with hardened decoder; protected spans 0 losses; non-filler deletions include legitimate adjacent repeats and repair restarts."
+  },
+  "comparison_v9": {
+    "synthetic_benchmark_exact": 0.994,
+    "stage1_holdout_exact": 0.993,
+    "youtube_idempotency_rate": 0.915,
+    "youtube_protected_bad": 0,
+    "notes": "v17 keeps synthetic 99.4% and ITN 100% while improving clean Stage 1 holdout to 99.44% and live idempotency to 93.7%."
+  },
+  "rejected_experiments": [
+    {
+      "model": "ruppunct-small-ru-v11",
+      "reason": "synthetic 98.8% / TTS holdout 98.2%"
+    },
+    {
+      "model": "ruppunct-small-ru-v12",
+      "reason": "TTS holdout 98.6%"
+    },
+    {
+      "model": "ruppunct-small-ru-v13",
+      "reason": "synthetic 98.2% / TTS holdout 98.6%"
+    },
+    {
+      "model": "ruppunct-small-ru-v15",
+      "reason": "synthetic 97.6% / TTS holdout 97.6%"
+    },
+    {
+      "model": "ruppunct-small-ru-v16",
+      "reason": "synthetic 99.0% / ITN 95% (v17 better)"
+    }
+  ]
+}
