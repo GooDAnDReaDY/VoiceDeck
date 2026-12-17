@@ -1419,6 +1419,9 @@ pub fn run() {
             local_llm::stop_local_llm,
         ])
         .setup(move |app| {
+            if let Ok(dir) = app.path().resource_dir() {
+                cleanup_engine::set_resource_dir(dir);
+            }
             secrets::migrate_legacy_key(app.handle());
             #[cfg(target_os = "linux")]
             {
