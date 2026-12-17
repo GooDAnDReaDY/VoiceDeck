@@ -1,0 +1,240 @@
+"""Unit tests for Stage 1 helpers (no model download/audio generation)."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import build_stage1_pairs as stage1_pairs  # noqa: E402
+import prepare_silero_scenarios as scenario_gen  # noqa: E402
+import prepare_silero_segments as segment_gen  # noqa: E402
+import synthesize_silero as silero_synth  # noqa: E402
+import transcribe_asr as asr_driver  # noqa: E402
+
+
+class SileroSynthesisPlanTests(unittest.TestCase):
+    def test_load_scenarios_accepts_raw_text_and_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "scenarios.jsonl"
+            path.write_text(
+                "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "id": "demo-1",
+                                "language": "ru",
+                                "raw_text": "ну проверь файл",
+                                "target_text": "Проверь файл.",
+                            },
+                            ensure_ascii=False,
+                        ),
+                        "",
+                        json.dumps(
+                            {
+                                "id": "demo-2",
+                                "speak_text": "эм открой GitHub",
+                                "reference": "Открой GitHub.",
+                                "meta": {"slice": "test"},
+                            },
+                            ensure_ascii=False,
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            rows = silero_synth.load_scenarios(path)
+            self.assertEqual([row["id"] for row in rows], ["demo-1", "demo-2"])
+            self.assertEqual(rows[0]["reference"], "Проверь файл.")
+            self.assertEqual(rows[1]["speak_text"], "эм открой GitHub")
+            self.assertEqual(rows[1]["meta"], {"slice": "test"})
+
+    def test_load_scenarios_rejects_bad_id_and_language(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bad.jsonl"
+            path.write_text(
+                json.dumps({"id": "../escape", "raw_text": "ну привет"}) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(SystemExit):
+                silero_synth.load_scenarios(path)
+            path.write_text(
+                json.dumps({"id": "en-1", "language": "en", "raw_text": "hello"}) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(SystemExit):
+                silero_synth.load_scenarios(path)
+
+    def test_voice_selection_is_deterministic_and_validated(self):
+        voices = ["ru_a", "ru_b", "ru_c"]
+        first = silero_synth.select_voice_for_row(voices, "random", 783, "demo-1")
+        second = silero_synth.select_voice_for_row(voices, "random", 783, "demo-1")
+        self.assertEqual(first, second)
+        self.assertIn(first, voices)
+        self.assertEqual(
+            silero_synth.select_voice_for_row(voices, "ru_b", 783, "demo-1"), "ru_b"
+        )
+        with self.assertRaises(SystemExit):
+            silero_synth.select_voice_for_row(voices, "ru_missing", 783, "demo-1")
+
+    def test_private_output_must_be_outside_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(
+                silero_synth.checked_out_dir(str(Path(tmp) / "audio")),
+                (Path(tmp) / "audio").resolve(),
+            )
+        inside_repo = Path(__file__).resolve().parents[2] / "tmp-stage1-audio"
+        with self.assertRaises(SystemExit):
+            silero_synth.checked_out_dir(str(inside_repo))
+
+    def test_scenario_filter_and_restart_builder(self):
+        self.assertIsNotNone(scenario_gen.speakable("Купи хлеб и молоко."))
+        self.assertIsNone(scenario_gen.speakable("Открой GitHub."))
+        self.assertIsNone(scenario_gen.speakable("В 09:00 встреча."))
+        restart = scenario_gen.make_restart(
+            "Купи хлеб и молоко.", __import__("random").Random(1)
+        )
+        self.assertIsNotNone(restart)
+        self.assertIn("нет, точнее", restart)
+        self.assertTrue(restart.endswith("Купи хлеб и молоко."))
+
+
+class AsrProfileTests(unittest.TestCase):
+    def test_repeat_and_repair_decoder_rules(self):
+        import align_labels as align
+
+        raw = "проверь нет точнее проверь счёт"
+        target = "Проверь счёт."
+        labels = align.align_pair(raw, target)
+        cleaned = align.cleanup_from_labels(raw, labels)
+        self.assertEqual(cleaned, target)
+
+    def test_decoder_preserves_paired_quotes(self):
+        import align_labels as align
+
+        raw = 'Он открыл "Пуск", потом закрыл.'
+        labels = align.align_pair(raw, raw)
+        self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
+
+    def test_decoder_vetoes_false_mid_sentence_capitalization(self):
+        import align_labels as align
+
+        raw = "Он сказал странно, я не вижу проблем."
+        labels = align.align_pair(raw, raw)
+        units = align.extract_units(raw)
+        index = next(i for i, unit in enumerate(units) if unit["text"] == "я")
+        labels[index]["case"] = "capitalize"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
+        raw_dash = "Тихий Дон — Любимый роман."
+        target_dash = "Тихий Дон — любимый роман."
+        dash_labels = align.align_pair(raw_dash, target_dash)
+        dash_units = align.extract_units(raw_dash)
+        dash_index = next(
+            i for i, unit in enumerate(dash_units) if unit["text"] == "Любимый"
+        )
+        dash_labels[dash_index]["case"] = "capitalize"
+        self.assertEqual(
+            align.cleanup_from_labels(raw_dash, dash_labels), target_dash
+        )
+
+    def test_decoder_keeps_terminal_mark_after_deleted_repeats(self):
+        import align_labels as align
+
+        raw = "Всем привет, привет, привет!"
+        labels = align.align_pair(raw, raw)
+        units = align.extract_units(raw)
+        self.assertEqual([u["text"] for u in units], ["Всем", "привет", "привет", "привет"])
+        labels[2]["delete"] = "REPEAT"
+        labels[3]["delete"] = "REPEAT"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), "Всем привет!")
+
+    def test_decoder_repair_block_requires_repeated_content(self):
+        import align_labels as align
+
+        raw = "Но в правилах там написано: нет, у меня было по-другому."
+        labels = align.align_pair(raw, raw)
+        units = align.extract_units(raw)
+        texts = [u["text"] for u in units]
+        labels[texts.index("написано")]["delete"] = "B-REPAIR"
+        labels[texts.index("нет")]["delete"] = "I-REPAIR"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
+
+    def test_align_pair_keeps_first_of_repeated_words(self):
+        import align_labels as align
+
+        raw = "Всем привет, привет, привет!"
+        target = "Всем привет!"
+        labels = align.align_pair(raw, target)
+        self.assertEqual(
+            [label["delete"] for label in labels],
+            ["KEEP", "KEEP", "REPEAT", "REPEAT"],
+        )
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
+    def test_decoder_does_not_split_compound_numeral(self):
+        import align_labels as align
+
+        raw = "в двух тысячах двадцать шестом году мы переехали"
+        labels = align.align_pair(raw, raw)
+        units = align.extract_units(raw)
+        index = next(i for i, unit in enumerate(units) if unit["text"] == "тысячах")
+        labels[index]["punct_after"] = "."
+        self.assertEqual(
+            align.cleanup_from_labels(raw, labels),
+            "В двух тысячах двадцать шестом году мы переехали.",
+        )
+
+    def test_stage1_pair_filter_skips_asr_artifacts(self):
+        ok, reason = stage1_pairs.keep_transcript(
+            {"hypothesis": "Проверь файл вот.", "reference": "Проверь файл."}
+        )
+        self.assertTrue(ok)
+        self.assertEqual(reason, "ok")
+        bad, reason = stage1_pairs.keep_transcript(
+            {"hypothesis": "Эве проверь файл.", "reference": "Проверь файл."}
+        )
+        self.assertFalse(bad)
+        self.assertEqual(reason, "asr_artifact")
+
+    def test_stage1_pair_filter_skips_asr_word_errors(self):
+        ok, reason = stage1_pairs.keep_transcript(
+            {"hypothesis": "Ну, проверь, пожалуйста, файл.", "reference": "Проверь, пожалуйста, файл."}
+        )
+        self.assertTrue(ok)
+        self.assertEqual(reason, "ok")
+        bad, reason = stage1_pairs.keep_transcript(
+            {"hypothesis": "Проверь тетрадь.", "reference": "Проверь файл."}
+        )
+        self.assertFalse(bad)
+        self.assertEqual(reason, "asr_word_error")
+
+    def test_segment_sentence_join_and_length(self):
+        self.assertEqual(segment_gen.sentence_join("Проверь файл", "Купи хлеб."), "Проверь файл. Купи хлеб.")
+        self.assertEqual(segment_gen.sentence_join("Проверь файл.", "Купи хлеб."), "Проверь файл. Купи хлеб.")
+
+    def test_raw_profile_strips_case_and_punctuation_outside_protected(self):
+        text = "Привет, GitHub Actions! Проверь `npm run build` и https://example.com/a."
+        raw = asr_driver.raw_profile_from_e2e(text)
+        self.assertTrue(raw.startswith("привет "))
+        self.assertIn("GitHub actions", raw)
+        self.assertIn("`npm run build`", raw)
+        self.assertIn("https://example.com/a", raw)
+        self.assertNotIn(",", raw)
+        self.assertNotIn("!", raw)
+        self.assertNotIn("Проверь", raw)
+
+    def test_raw_profile_preserves_email_and_versions(self):
+        text = "Отправь письмо на support@example.com до версии v0.2.8."
+        raw = asr_driver.raw_profile_from_e2e(text)
+        self.assertIn("support@example.com", raw)
+        self.assertIn("v0.2.8", raw)
+        self.assertTrue(raw.endswith("v0.2.8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

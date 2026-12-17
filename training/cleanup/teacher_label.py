@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Optional Stage 1 scaffold: weak labels from open punctuation/case teachers.
 
-Only permissively licensed teachers (e.g. Horizon-Labs Apache-2.0 weak labels)
-may be used. Hex CleanupTagger weights are never used or distilled.
+Only permissively licensed teachers (e.g. Apache-2.0 weak labels) may be
+used. Third-party cleanup-tagger weights are never used or distilled.
 """
 from __future__ import annotations
 

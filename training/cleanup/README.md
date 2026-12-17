@@ -6,12 +6,21 @@ restoration, protected-span preservation and deterministic ITN rules. Standard
 models target <=50 MB int8, fast CPU inference (p95 <=50 ms after warm-up) and
 an optional GPU path.
 
-Stage 0 (schema, fixed benchmark, latency runners) and a text-only RU prototype
-(Stage 1/2) are implemented: `RUPunct/RUPunct_small` v7 scores 99.8% exact on
-the fixed RU benchmark slice (single miss is a quote example not representable
-by the current punctuation labels). Real Silero synthesis, ASR transcription
-and teacher labeling remain Stage 1 skeletons; see the prototype metrics and
-limitations below.
+Stage 0 (schema, fixed benchmark, latency runners), a text-only RU prototype,
+the first RU real-audio Stage 1 iteration (Silero TTS -> GigaAM v4 ASR ->
+cleanup model v9), and the selected live-adapted model v17 are implemented.
+On the fixed synthetic RU benchmark v17 scores 99.4% exact (safety 99%,
+ITN 100%, do-no-harm 100%, idempotency 100%); on 712 cleanable held-out real
+TTS->ASR pairs it scores 99.44% exact (708/712; 3 residual diffs are preserved
+ASR quotation marks while the synthetic reference omits quotes, 1 is a
+repeated-sentence split; WER 0%, CER 0%, delete F0.5 0.9987, idempotency 100%).
+On 14,198 real YouTube transcripts (19 streams) v17 preserves all 3013
+protected-span rows, produces 0 empty outputs, and reaches 93.7% idempotency
+(with the hardened decoder). The 712-row holdout excludes 6 non-cleanable rows
+containing protected/ASR-content artifacts or repair deletions after the last
+marker. Thirty-four real owner recordings retain 34/34 protected spans.
+Teacher labeling remains an optional skeleton. See metrics and limitations
+below.
 
 ## Files
 
@@ -29,13 +38,18 @@ limitations below.
 | `train.py` | implemented | Three-head token classifier, class-weighted focal CE, early stopping, safetensors checkpoints, CPU/CUDA |
 | `evaluate.py` | implemented | Exact/WER/CER, deletion F0.5 by tier, punct F1, protected spans, do-no-harm, idempotency, ITN/safety slices |
 | `export_onnx.py` | implemented | ONNX export + dynamic int8, parity check, size report |
-| `synthesize_silero.py` | Stage 1 skeleton | Silero V5 CIS Base (MIT) synthesis, audio kept private |
-| `transcribe_asr.py` | Stage 1 skeleton | Run raw and E2E VoiceDeck ASR profiles over audio |
-| `teacher_label.py` | optional skeleton | Offline weak labels from permissive open teachers (never Hex weights) |
+| `synthesize_silero.py` | implemented (run: 4000 phrases + 5000 10s segments) | Silero V5 CIS Base (MIT) synthesis to 16 kHz mono WAV, stress marks, manifest + provenance; audio kept private |
+| `prepare_silero_scenarios.py` | implemented (run) | Filter generated RU pairs into Cyrillic-only filler/clean/raw/restart scenarios JSONL outside repo |
+| `prepare_silero_segments.py` | implemented (run) | Combine short scenarios into ~10-second multi-phrase segments JSONL |
+| `build_stage1_pairs.py` | implemented (run) | Filter ASR transcripts to recoverable cleanups; emit train pairs JSONL with counts |
+| `split_stage1_pairs.py` | implemented (run) | Deterministic leak-free train/val/test split by source scenario |
+| `transcribe_asr.py` | implemented (run: GigaAM v4 on 4000 + 5000) | Run VoiceDeck worker over audio manifest for raw/e2e profiles with resume and optional e2e→raw punctuation strip |
+| `teacher_label.py` | optional skeleton | Offline weak labels from permissive open teachers (never third-party cleanup-tagger weights) |
+| `test_stage1.py` | unit tests | Dry-run/helpers tests for Stage 1 synthesis and ASR scripts |
 
-The text-only prototype covers Stage 1 stream B and Stage 2 training; audio
-synthesis and ASR transcription remain to be wired for real speech-domain
-coverage (streams A/C).
+The text-only prototype covers Stage 1 stream B and Stage 2 training; Stage 1
+scripts are prepared for streams A/C (Silero TTS and real ASR) but have not
+been executed yet.
 
 ## Benchmark v1
 
@@ -170,6 +184,226 @@ Known limitations of this prototype (not full acceptance yet):
 - English prototype is intentionally not started until RU passes the real
   Stage 1 data gate.
 
+## Stage 1 RU real-data iteration (v9)
+
+Run on 2026-12-17 (RTX 4070 Ti SUPER, WSL2):
+
+- Generated 4000 Cyrillic-only Silero V5 CIS Base phrases (filler/clean/raw/
+  restart mix) and 5000 unique exact-10.000 s segments (2-3 phrases each,
+  5128/5300 valid candidates; 172 slow-voice clips skipped over 10 s).
+- Transcribed both sets with installed VoiceDeck `gigaam-v4-e2e-rnnt-Q5_K_M`
+  on CUDA. Filtered ASR word errors/artifacts: 2098/4000 phrase pairs and
+  1837/5000 segment pairs stayed cleanable (protected/ASR-content artifacts
+  and repair deletions after the last marker excluded).
+- Split by hashed source scenario (no phrase leakage). Initial v9 training
+  used 2390 real train pairs (40,000 synthetic + 3x = 47,170; 6 epochs,
+  batch 64, max_length 192, 253 s). After the stricter artifact filter the
+  rebuilt split is **train 2358 / val 360 / test 352** (865 mixed-split
+  segments dropped); evaluation below uses the 712 clean holdout pairs.
+- Decoder final policy: conservative on punctuated input (trust raw
+  punctuation, restore model `:`/`;`/`—`, clause comma before clause words or
+  after introductory words, and sentence period before sentence-start hints);
+  trust model punctuation across a deleted filler boundary; repair blocks
+  delete only up to the last repair marker; paired quotation marks preserved;
+  false mid-sentence capitalization of lowercase non-proper words vetoed;
+  lowercase after colon/dash except canonical brands and proper nouns.
+- Live-safe validation on 34 real owner recordings with final decoder:
+  34/34 protected spans preserved (0 failures), 17/34 rows cleaned; quotes
+  preserved, false mid-sentence capitalization fixed.
+
+| Metric | v7 (synthetic only) | v9 (Stage 1 mixed) |
+| --- | ---: | ---: |
+| Real Stage 1 holdout exact (712 cleanable pairs) | 52.0% | **99.3%** |
+| Real holdout WER / CER | 9.0% / 7.1% | **0.02% / 0.0%** |
+| Real holdout delete F0.5 | 0.899 | **0.9929** |
+| Real holdout idempotency | 98.1% | **100%** |
+| Fixed synthetic RU exact | 99.8% | 99.4% |
+| Synthetic safety / ITN / do-no-harm | 99% / 100% / 100% | 99% / 100% / 100% |
+| Synthetic idempotency | 100% | 100% |
+
+Export: `ruppunct-small-ru-v9-onnx/cleanup_int8.onnx` **27.93 MB** (fp32
+111.11 MB, argmax parity 1.0). CPU p95 (WSL2, 1/2/4 threads) @64 tokens:
+1.191 / 0.917 / 0.706 ms; @256 tokens: 6.877 / 4.833 / 7.170 ms (noisy run,
+still far below 50 ms). CUDA ORT is slower for this 3-layer model
+(64-token p95 ~16.6 ms) -> CPU default. Report:
+`reports/ruppunct-small-ru-v9.json`.
+
+Live validation on 34 real owner recordings with final decoder: 34/34 protected spans preserved; quotes retained; false mid-sentence capitalization fixed; 17/34 rows cleaned. A v10 experiment with 5x real training weight was rejected (it dropped synthetic exact to 98.2%), so v9 remained the base for the later live-adaptation pass.
+
+YouTube live check (2026-12-17, private local audio): 7 streams (21 h 56 min)
+were sliced at pause boundaries into 5251 ~15 s segments and transcribed with
+GigaAM v4 e2e (5245 non-empty transcripts). With the hardened decoder v9
+changed 4598 rows (87.7%), preserved all 1146 protected-span rows (0 losses),
+produced 0 empty outputs, deleted 11 071 filler-like tokens plus 1145 other
+tokens (mostly legitimate adjacent repeats and repair restarts), and was
+idempotent on 90.9% of rows. Decoder fixes from this check: paired quotation
+marks preserved; hyphenated numeric tokens (`26-м`, `8-9-й`) kept whole;
+repair blocks require repeated content after the marker; colon/semicolon/dash
+restoration limited to cue contexts; sentence-boundary punctuation fixes.
+Domain-adaptation experiments v11–v15 on YouTube pseudo-pairs raised live
+idempotency to ~97% and cut non-filler deletions sharply, but regressed the
+clean Stage 1 holdout or fixed synthetic benchmark below 99%; they were
+rejected. The selected live-adapted model is v17 (below).
+
+A second YouTube batch (12 interviews, 37 h 26 min, 8960 ~15 s segments, 8953
+non-empty transcripts) showed the same picture: 85.4% rows changed, 1867
+protected-span rows with 0 losses, 0 empty outputs, 91.9% idempotency, 17 206
+filler-like and 1543 other deletions. Combined over both batches (19 streams,
+59 h 21 min, 14 198 non-empty transcripts): 0 protected losses across 3013
+rows, 0 empty outputs, 91.5% idempotency; non-filler deletions include
+legitimate repeats and restart corrections.
+
+Remaining limitations of Stage 1 iteration:
+- 5 residual errors on the 712-pair clean holdout: 3 are raw ASR quotation
+  marks around book titles preserved by the quote-safe decoder while the
+  synthetic reference omits quotes, 1 isolated ASR filler letter and 1 missed
+  sentence split on a repeated sentence; TTS-to-real domain gap remains;
+- quote restoration on unpunctuated input is not in the label schema (raw
+  quotes are preserved only when present); rare filler spellings (`эм` -> ASR
+  `Им`/`ам`/`эве`) remain out-of-lexicon;
+- live YouTube transcripts still show 90.9% idempotency and occasional false
+  sentence boundaries/repair deletions on spontaneous speech; raw-punctuation
+  pseudo-labels conflict with clean TTS/synthetic targets, so further gains
+  need curated real references;
+- 4000 phrase + 5000 segment + 8024 voice-batch audio files and the 7 YouTube
+  streams (5251 segments) are private local artifacts, not committed (the new
+  voice batches are only partially transcribed);
+- English Standard still waits for the RU real-data gate.
+
+## Selected live-adapted model (v17)
+
+v17 is a two-epoch fine-tune from v9 on 65,367 labeled rows: 40,000 synthetic
++ Stage1 TTS x6 (14,148) + real YouTube pseudo-pairs from both private batches
+(12,703: 4432 from batch 1 + 8271 from batch 2, with one held-out video per
+batch). Real targets deterministically remove fillers/repeats while preserving
+raw punctuation/case, and punctuation loss is masked on those rows so the
+clean-trained punctuation behavior is not diluted. Training: 2 epochs, batch
+64, max_length 192, lr 2e-5, 124 s on RTX 4070 Ti SUPER. v16 (same idea with
+real x2 and lr 3e-5) scored only 99.0%% synthetic / ITN 95% and was rejected.
+
+| Metric | v9 | v17 |
+| --- | ---: | ---: |
+| Fixed synthetic RU exact | 99.4% | **99.4%** |
+| Synthetic ITN / do-no-harm / idempotency | 100% / 100% / 100% | **100% / 100% / 100%** |
+| Stage 1 clean holdout exact (712) | 99.3% | **99.44%** (708/712) |
+| Stage 1 holdout WER / CER | 0.02% / 0.0% | **0.0% / 0.0%** |
+| Stage 1 holdout delete F0.5 | 0.9929 | **0.9987** |
+| YouTube live idempotency (14,198) | 91.5% | **93.7%** |
+| YouTube protected-span rows / losses | 3013 / 0 | **3013 / 0** |
+| YouTube empty outputs | 0 | **0** |
+
+Remaining 4 holdout errors of v17: 3 preserved ASR quotes around book titles
+(the synthetic reference omits quotes) and 1 missed repeated-sentence split.
+ONNX int8 27.93 MB (fp32 111.11 MB, argmax parity 1.0); CPU p95 @64 tokens
+1/2/4 threads 1.120/1.011/0.752 ms (CUDA ORT slower -> CPU default). Report:
+`reports/ruppunct-small-ru-v17.json`.
+
+## Stage 1 — Silero→ASR (run for RU stream A)
+
+Silero V5 CIS Base (`v5_cis_base_nostress`, MIT `LICENSE_CIS`, Russian voices)
+is used only at dataset-generation time; it is never shipped in the app.
+Install the generation extras when the PC is free. If
+`/opt/vd-cleanup-venv` is root-owned (current owner PC), install to a
+user-owned target and pass it through `PYTHONPATH`:
+
+```bash
+/opt/vd-cleanup-venv/bin/python -m pip install --no-deps \
+  --target ~/vd-silero-deps silero silero-stress omegaconf
+export PYTHONPATH=~/vd-silero-deps
+```
+
+Smoke observations (2026-12-16): V5 CIS Base speaks Cyrillic only; Latin
+terms/URLs/code (`config.yaml`, `GitHub Actions`) are dropped or garbled by
+the model and should be skipped for stream A (`--skip-latin`) or covered by
+the text stream and live recordings. ASR may map `эм` to forms such as `Им`;
+capture real filler variants from the transcript micro-profile.
+
+Prepare scenarios with `generate_texts.py` (e.g. 40k RU pairs with fillers,
+repeats, protected spans), then build the Cyrillic-only Silero scenario file
+with `prepare_silero_scenarios.py` (private output outside git):
+
+```bash
+python3 training/cleanup/prepare_silero_scenarios.py \
+  --input /mnt/c/Users/vadim/AppData/Local/Temp/vd-train/train_ru_v7.jsonl \
+  --out /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-scenarios/scenarios-ru-4000.jsonl \
+  --count 4000 --seed 783
+```
+
+The prepared RU set has 4000 unique scenarios: 2400 filler, 640 restart
+(`нет, точнее`), 480 clean and 480 raw; all Cyrillic-only, no Latin/digits/code.
+
+For 5000 exact 10-second multi-phrase segments, combine short scenarios and
+pad trailing silence in the synthesizer:
+
+```bash
+python3 training/cleanup/prepare_silero_segments.py \
+  --input /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-scenarios/scenarios-ru-4000.jsonl \
+  --out /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-scenarios/segments-ru-5000.jsonl \
+  --count 5000 --seed 783
+PYTHONPATH=/home/vadim/vd-silero-deps /opt/vd-cleanup-venv/bin/python \
+  training/cleanup/synthesize_silero.py \
+  --input /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-scenarios/segments-ru-5000.jsonl \
+  --out-dir /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio-segments-5000 \
+  --model-id v5_cis_base_nostress --voice random --stress auto --seed 783 \
+  --skip-latin --pad-to-seconds 10
+```
+
+`--pad-to-seconds 10` requires each synthesized speech clip to be <=10 s
+(aborts if speech is longer, so shorten the text) and pads trailing silence
+to exactly 10.000 s; `manifest.jsonl` keeps both `speech_ms` and `duration_ms`.
+Add `--skip-over-pad` to skip rare slow-voice clips longer than 10 s instead
+of aborting (use extra candidates, e.g. 5300 scenarios for >=5000 valid clips).
+
+Put the private audio output **outside git** (for example
+`/mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio`). Dry-run does not load
+torch/Silero and writes nothing:
+
+```bash
+PYTHONPATH=/home/vadim/vd-silero-deps /opt/vd-cleanup-venv/bin/python \
+  training/cleanup/synthesize_silero.py \
+  --input /mnt/c/Users/vadim/AppData/Local/Temp/vd-train/train_ru_v7.jsonl \
+  --out-dir /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio-script \
+  --model-id v5_cis_base_nostress --voice random --stress auto --seed 783 \
+  --skip-latin --dry-run
+```
+
+After the PC is free, remove `--dry-run` (and add `--limit 200` for the first
+smoke). The script writes `audio/<id>.wav` (16 kHz mono PCM16), appends
+`manifest.jsonl` with audio SHA-256/voice/model/reference fields and writes
+`provenance.json` (input hash, model license, voices, samplerate, timestamp).
+It resumes by skipping ids already in the manifest. Silero's packaged model
+returns `None` from `.to(device)` in this version, so the script keeps the
+original model object after moving it.
+
+Then transcribe the same manifest through the installed VoiceDeck worker on
+the owner PC. Use the actual exe and downloaded GGUF path:
+
+```powershell
+python training/cleanup/transcribe_asr.py `
+  --manifest C:\Users\vadim\VoiceDeck-cleanup\silero-audio-script\manifest.jsonl `
+  --out C:\Users\vadim\VoiceDeck-cleanup\asr_gigaam_e2e.jsonl `
+  --model C:\Users\vadim\AppData\Roaming\com.goodandready.voicedeck\models\gigaam-v4-e2e-rnnt-Q5_K_M.gguf `
+  --voicedeck C:\Users\vadim\AppData\Local\VoiceDeck\voicedeck.exe `
+  --profile e2e --backend auto --limit 10 --dry-run
+python training/cleanup/build_stage1_pairs.py `
+  --transcripts C:\Users\vadim\VoiceDeck-cleanup\asr_gigaam_e2e.jsonl `
+  --out C:\Users\vadim\VoiceDeck-cleanup\stage1_pairs_ru.jsonl `
+  --language ru
+```
+
+`build_stage1_pairs.py` keeps only transcripts whose clean reference words
+appear in order inside the ASR hypothesis (filler/restart/punctuation/case
+differences allowed) and skips ASR substitutions or missing words, with
+counts in `stage1_pairs_ru.jsonl.meta.json`.
+
+`--dry-run` validates the manifest without starting the worker. Remove it
+for a smoke run. For a raw profile with an E2E-only model, use
+`--profile raw --raw-mode strip-e2e`: punctuation and case are stripped
+outside protected spans and the model's original text is kept in `model_text`;
+use `--profile raw --raw-mode direct` with a truly raw CTC/RNN-T model.
+Rows include `id, language, audio, reference, profile, model, hypothesis,
+duration_ms, infer_ms` for the alignment step (`align_labels.py`).
+
 ## Candidate latency benchmarks
 
 Install the benchmark extra in a throwaway venv (outside git):
@@ -213,7 +447,7 @@ available) and an optional CPU baseline (`--no-cpu-compare` disables it).
 - Stage 1 audio/datasets stay private and must have recorded provenance
   (license/permission, URL, date, hash). Only compatible licenses: MIT,
   Apache-2.0, CC-BY, public domain, GPL-compatible.
-- Never use or distill Hex CleanupTagger weights.
+- Never use or distill third-party cleanup-tagger weights.
 - The fixed benchmark is frozen before training; no train/validation data may
   be copied into it.
 
@@ -222,5 +456,5 @@ available) and an optional CPU baseline (`--no-cpu-compare` disables it).
 ```bash
 python3 -m py_compile training/cleanup/*.py
 python3 training/cleanup/generate_benchmark.py
-python3 -m unittest training/cleanup/test_schema.py
+python3 -m unittest training/cleanup/test_schema.py training/cleanup/test_stage1.py
 ```
