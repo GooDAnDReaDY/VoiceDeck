@@ -227,6 +227,21 @@ still far below 50 ms). CUDA ORT is slower for this 3-layer model
 
 Live validation on 34 real owner recordings with final decoder: 34/34 protected spans preserved; quotes retained; false mid-sentence capitalization fixed; 17/34 rows cleaned. A v10 experiment with 5x real training weight was rejected (it dropped synthetic exact to 98.2%), so v9 remains selected.
 
+YouTube live check (2026-12-17, private local audio): 7 streams (21 h 56 min)
+were sliced at pause boundaries into 5251 ~15 s segments and transcribed with
+GigaAM v4 e2e (5245 non-empty transcripts). With the hardened decoder v9
+changed 4598 rows (87.7%), preserved all 1146 protected-span rows (0 losses),
+produced 0 empty outputs, deleted 11 071 filler-like tokens plus 1145 other
+tokens (mostly legitimate adjacent repeats and repair restarts), and was
+idempotent on 90.9% of rows. Decoder fixes from this check: paired quotation
+marks preserved; hyphenated numeric tokens (`26-м`, `8-9-й`) kept whole;
+repair blocks require repeated content after the marker; colon/semicolon/dash
+restoration limited to cue contexts; sentence-boundary punctuation fixes.
+Domain-adaptation experiments v11–v15 on YouTube pseudo-pairs raised live
+idempotency to ~97% and cut non-filler deletions sharply, but regressed the
+clean Stage 1 holdout or fixed synthetic benchmark below 99%; they were
+rejected and v9 remains selected.
+
 Remaining limitations of Stage 1 iteration:
 - 5 residual errors on the 712-pair clean holdout: 3 are raw ASR quotation
   marks around book titles preserved by the quote-safe decoder while the
@@ -235,9 +250,13 @@ Remaining limitations of Stage 1 iteration:
 - quote restoration on unpunctuated input is not in the label schema (raw
   quotes are preserved only when present); rare filler spellings (`эм` -> ASR
   `Им`/`ам`/`эве`) remain out-of-lexicon;
-- 4000 phrase + 5000 segment + 8024 voice-batch audio files are private local
-  artifacts, not committed (the new voice batches are only partially
-  transcribed);
+- live YouTube transcripts still show 90.9% idempotency and occasional false
+  sentence boundaries/repair deletions on spontaneous speech; raw-punctuation
+  pseudo-labels conflict with clean TTS/synthetic targets, so further gains
+  need curated real references;
+- 4000 phrase + 5000 segment + 8024 voice-batch audio files and the 7 YouTube
+  streams (5251 segments) are private local artifacts, not committed (the new
+  voice batches are only partially transcribed);
 - English Standard still waits for the RU real-data gate.
 
 ## Stage 1 — Silero→ASR (run for RU stream A)

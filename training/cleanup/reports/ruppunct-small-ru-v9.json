@@ -540,5 +540,58 @@
     "real_holdout_exact": 0.851,
     "synthetic_exact": 0.982,
     "reason": "same real score, worse synthetic benchmark"
-  }
+  },
+  "youtube_live_check": {
+    "date": "2026-12-17",
+    "streams": 7,
+    "audio_hours": 21.95,
+    "segments": 5251,
+    "nonempty_transcripts": 5245,
+    "changed_rows": 4598,
+    "changed_rate": 0.8766,
+    "idempotency_rate": 0.9089,
+    "non_idempotent": 478,
+    "protected_rows": 1146,
+    "protected_bad": 0,
+    "empty_clean": 0,
+    "raw_units": 188960,
+    "clean_units": 176744,
+    "deleted_filler_like": 11071,
+    "deleted_nonfiller": 1145,
+    "notes": "v9 with hardened decoder (quote preservation, hyphenated numeric tokens, repair repeat check, punctuation cue restrictions, boundary punctuation). Non-filler deletions include legitimate adjacent repeats and repair restarts. Domain-adapted v11-v15 experiments improved live idempotency to ~97% but regressed clean holdout/benchmark below 99% and were rejected."
+  },
+  "rejected_live_adaptation_experiments": [
+    {
+      "model": "ruppunct-small-ru-v11",
+      "synthetic_exact": 0.988,
+      "tts_holdout_exact": 0.9817,
+      "youtube_pseudo_holdout_exact": 0.5691,
+      "live_idempotency": 0.9741,
+      "reason": "TTS holdout below 99%"
+    },
+    {
+      "model": "ruppunct-small-ru-v12",
+      "synthetic_exact": 0.99,
+      "tts_holdout_exact": 0.986,
+      "youtube_pseudo_holdout_exact": 0.5447,
+      "live_idempotency": 0.9706,
+      "reason": "TTS holdout below 99%"
+    },
+    {
+      "model": "ruppunct-small-ru-v13",
+      "synthetic_exact": 0.982,
+      "tts_holdout_exact": 0.986,
+      "youtube_pseudo_holdout_exact": 0.3937,
+      "live_idempotency": 0.9695,
+      "reason": "TTS holdout and synthetic below 99%"
+    },
+    {
+      "model": "ruppunct-small-ru-v15",
+      "synthetic_exact": 0.976,
+      "tts_holdout_exact": 0.9761,
+      "youtube_pseudo_holdout_exact": 0.2801,
+      "live_idempotency": 0.9533,
+      "reason": "TTS holdout and synthetic below 99%"
+    }
+  ]
 }

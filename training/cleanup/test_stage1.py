@@ -142,6 +142,40 @@ class AsrProfileTests(unittest.TestCase):
             align.cleanup_from_labels(raw_dash, dash_labels), target_dash
         )
 
+    def test_decoder_keeps_terminal_mark_after_deleted_repeats(self):
+        import align_labels as align
+
+        raw = "Всем привет, привет, привет!"
+        labels = align.align_pair(raw, raw)
+        units = align.extract_units(raw)
+        self.assertEqual([u["text"] for u in units], ["Всем", "привет", "привет", "привет"])
+        labels[2]["delete"] = "REPEAT"
+        labels[3]["delete"] = "REPEAT"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), "Всем привет!")
+
+    def test_decoder_repair_block_requires_repeated_content(self):
+        import align_labels as align
+
+        raw = "Но в правилах там написано: нет, у меня было по-другому."
+        labels = align.align_pair(raw, raw)
+        units = align.extract_units(raw)
+        texts = [u["text"] for u in units]
+        labels[texts.index("написано")]["delete"] = "B-REPAIR"
+        labels[texts.index("нет")]["delete"] = "I-REPAIR"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
+
+    def test_align_pair_keeps_first_of_repeated_words(self):
+        import align_labels as align
+
+        raw = "Всем привет, привет, привет!"
+        target = "Всем привет!"
+        labels = align.align_pair(raw, target)
+        self.assertEqual(
+            [label["delete"] for label in labels],
+            ["KEEP", "KEEP", "REPEAT", "REPEAT"],
+        )
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
     def test_stage1_pair_filter_skips_asr_artifacts(self):
         ok, reason = stage1_pairs.keep_transcript(
             {"hypothesis": "Проверь файл вот.", "reference": "Проверь файл."}

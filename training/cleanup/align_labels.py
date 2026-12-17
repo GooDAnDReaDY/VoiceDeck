@@ -126,6 +126,9 @@ SENTENCE_PERIOD_NEXT = {
     "важно", "тихий",
     "война", "анна", "мастер", "однажды", "много", "поздним", "поздней",
 }
+COLON_CUE_WORDS = {"дел", "важно", "помни", "цитату"}
+SEMICOLON_NEXT_WORDS = {"потом"}
+DASH_CUE_WORDS = {"дон", "каренина", "товарища", "мир", "маргарита", "ночь"}
 
 
 def checked_path(raw: str, must_exist: bool) -> Path:
@@ -302,6 +305,46 @@ def align_pair(raw_text: str, target_text: str) -> list[dict]:
                         "punct_after": "none",
                         "case": "keep",
                     }
+    # Adjacent repeated words: prefer keeping the first occurrence and label
+    # later duplicates REPEAT. SequenceMatcher often aligns the last occurrence
+    # to the following context, which otherwise leaves ambiguous repair labels.
+    for index in range(len(raw_units)):
+        if labels[index]["delete"] != "KEEP":
+            continue
+        start = index
+        while (
+            start > 0
+            and labels[start - 1]["delete"] != "KEEP"
+            and raw_norm[start - 1] == raw_norm[index]
+        ):
+            start -= 1
+        if start == index:
+            continue
+        keep_punct = labels[index]["punct_after"]
+        keep_case = labels[index]["case"]
+        labels[start] = {
+            "delete": "KEEP",
+            "punct_after": keep_punct,
+            "case": keep_case,
+        }
+        for duplicate in range(start + 1, index + 1):
+            labels[duplicate] = {
+                "delete": "REPEAT",
+                "punct_after": "none",
+                "case": "keep",
+            }
+    # A deleted token matching the last kept word is an adjacent repeat once
+    # intervening fillers are removed.
+    last_kept_norm: str | None = None
+    for index, label in enumerate(labels):
+        if label["delete"] == "KEEP":
+            last_kept_norm = raw_norm[index]
+        elif last_kept_norm is not None and raw_norm[index] == last_kept_norm:
+            labels[index] = {
+                "delete": "REPEAT",
+                "punct_after": "none",
+                "case": "keep",
+            }
     return labels
 
 
@@ -426,9 +469,37 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 for j in block
                 if normalize_unit(units[j]["text"]) in REPAIR_MARKERS
             )
-            # Never delete meaningful words after the repair marker; a
-            # restart corrects the false start, it does not drop the suffix.
-            repair_allowed.update(j for j in block if j <= last_marker)
+            deletable = list(range(block_start, last_marker + 1))
+            content = [
+                j
+                for j in deletable
+                if j not in allowed_fillers
+                and normalize_unit(units[j]["text"]) not in REPAIR_MARKERS
+            ]
+            next_norms = [
+                normalize_unit(units[j]["text"])
+                for j in range(block_index, min(len(units), block_index + 8))
+            ]
+            repeated_after = False
+            for j in content:
+                token = normalize_unit(units[j]["text"])
+                if token in next_norms:
+                    repeated_after = True
+                    break
+                parts = token.split("-")
+                if len(parts) > 1 and len(set(parts)) == 1 and any(
+                    part in next_norms for part in parts
+                ):
+                    repeated_after = True
+                    break
+            # A restart corrects a false start: the corrected phrase after
+            # the marker normally repeats at least one deleted content word.
+            # If it does not, "нет" is probably a meaningful word, not a
+            # repair marker, and the block is kept verbatim.
+            if not content or repeated_after:
+                # Never delete meaningful words after the repair marker; a
+                # restart corrects the false start, it does not drop the suffix.
+                repair_allowed.update(deletable)
     kept = [False] * len(units)
     previous_kept: str | None = None
     for index, (unit, label) in enumerate(zip(units, labels)):
@@ -488,10 +559,21 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 # On punctuated ASR output, trust its casing mid-sentence
                 # unless the word is a known proper noun or brand.
                 case = "keep"
+            lower_after_punct = (
+                last_output_punct == ":"
+                and previous_kept in {"дел", "важно", "помни"}
+            ) or (
+                last_output_punct == ";" and normalized_surface == "потом"
+            ) or (
+                last_output_punct == "—"
+                and normalized_surface
+                in {"любимый", "любимая", "любимое", "любимые"}
+            )
             if (
                 case != "lower"
                 and not sentence_start
-                and last_output_punct in (":", ";", "—")
+                and lower_after_punct
+                and not quote_opens.get(index)
                 and surface[:1].isupper()
                 and surface.lower() not in CANONICAL_SURFACE
                 and surface.lower() not in PROPER_CASE_WORDS
@@ -522,20 +604,22 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
         if raw_is_punctuated:
             next_index = next_kept[index]
             model_punct = label["punct_after"]
-            if index + 1 < len(units):
-                if kept[index + 1]:
-                    punct = _gap_punct(
-                        raw_text, unit["end"], units[index + 1]["start"]
-                    )
-                else:
-                    # The next raw unit is a deleted filler/repair; trust the
-                    # model for the target punctuation of this boundary rather
-                    # than the raw ASR mark around the filler.
-                    punct = model_punct
-            else:
-                punct = _gap_punct(raw_text, unit["end"], len(raw_text))
+            if next_index is None:
+                # All remaining raw units are deleted fillers/repeats:
+                # keep the utterance-final raw mark (or a terminal model mark).
+                punct = _gap_punct(raw_text, units[-1]["end"], len(raw_text))
                 if model_punct in (".", "!", "?") and model_punct != punct:
-                    punct = model_punct
+                    if punct == "none" or (punct == "?" and model_punct == "."):
+                        punct = model_punct
+            elif kept[index + 1]:
+                punct = _gap_punct(
+                    raw_text, unit["end"], units[index + 1]["start"]
+                )
+            else:
+                # The next raw unit is a deleted filler/repair; trust the
+                # model for the target punctuation of this boundary rather
+                # than the raw ASR mark around the filler.
+                punct = model_punct
             # Selective restoration on punctuated input: trust raw marks
             # except where the model restores clause punctuation that ASR
             # commonly loses (colon/semicolon, comma before clause words or
@@ -543,8 +627,14 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             if next_index is not None and model_punct != punct:
                 next_norm = normalize_unit(units[next_index]["text"])
                 cur_norm = normalize_unit(unit["text"])
-                if model_punct in (":", ";", "—"):
-                    punct = model_punct
+                if model_punct == ":" and cur_norm in COLON_CUE_WORDS:
+                    punct = ":"
+                elif (
+                    model_punct == ";" and next_norm in SEMICOLON_NEXT_WORDS
+                ):
+                    punct = ";"
+                elif model_punct == "—" and cur_norm in DASH_CUE_WORDS:
+                    punct = "—"
                 elif model_punct == "," and (
                     next_norm in CLAUSE_COMMA_NEXT
                     or cur_norm in INTRO_COMMA_WORDS

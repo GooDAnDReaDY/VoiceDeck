@@ -19,7 +19,7 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from safetensors.torch import save_file
+from safetensors.torch import load_file, save_file
 from torch.utils.data import DataLoader, Dataset
 from transformers import AutoModel, AutoTokenizer
 
@@ -224,6 +224,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pairs", required=True, help="raw/target pairs JSONL")
     parser.add_argument("--base", default="cointegrated/rubert-tiny2")
+    parser.add_argument(
+        "--init",
+        default="",
+        help="optional previous CleanupModel checkpoint directory to initialize weights",
+    )
     parser.add_argument("--language", default="ru", choices=["ru", "en"])
     parser.add_argument("--out", required=True, help="checkpoint directory")
     parser.add_argument("--epochs", type=int, default=3)
@@ -272,6 +277,17 @@ def main() -> int:
 
     tokenizer = AutoTokenizer.from_pretrained(args.base)
     model = CleanupModel(args.base).to(device)
+    if args.init:
+        init_candidate = Path(args.init).expanduser()
+        if ".." in init_candidate.parts:
+            raise SystemExit("parent-directory traversal is not allowed")
+        init_dir = init_candidate.resolve()
+        init_weights = init_dir / "model.safetensors"
+        if not init_weights.is_file():
+            raise SystemExit(f"init checkpoint not found: {init_weights}")
+        init_state = load_file(str(init_weights), device=str(device))
+        model.load_state_dict(init_state)
+        print(f"initialized model weights from {init_dir}", flush=True)
     print(f"device={device} ({torch.cuda.get_device_name(0) if device.type == 'cuda' else 'CPU'}) base={args.base}", flush=True)
     collate = collate_factory(tokenizer, args.max_length)
     train_loader = DataLoader(

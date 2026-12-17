@@ -157,6 +157,13 @@ class SchemaTests(unittest.TestCase):
         self.assertIn((text.index("/home"), text.index("yaml") + 4), spans)
         self.assertIn((text.index("SHA-256"), text.index("SHA-256") + 7), spans)
 
+    def test_hyphenated_numeric_tokens_stay_single_protected_span(self):
+        for token in ("8-9-й", "26-м", "2024-2025", "2000-х"):
+            self.assertEqual(schema.protected_spans(token), [(0, len(token))])
+        spans = schema.protected_spans("в 26-м и 8-9-й день")
+        self.assertTrue(any(end - start == 4 for start, end in spans))
+        self.assertTrue(any(end - start == 5 for start, end in spans))
+
 
 class BenchmarkTests(unittest.TestCase):
     def test_fixed_benchmark_meta_matches_file(self):

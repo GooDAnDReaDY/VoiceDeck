@@ -171,6 +171,15 @@ def main() -> int:
                 }
                 if args.profile == "raw" and args.raw_mode == "strip-e2e":
                     result["model_text"] = model_text
+                for extra_key in (
+                    "video_id",
+                    "video_title",
+                    "source_url",
+                    "start_ms",
+                    "end_ms",
+                ):
+                    if extra_key in entry:
+                        result[extra_key] = entry[extra_key]
                 output.write(json.dumps(result, ensure_ascii=False) + "\n")
                 output.flush()
                 done_ids.add(row_id)
