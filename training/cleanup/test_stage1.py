@@ -266,8 +266,7 @@ class AsrProfileTests(unittest.TestCase):
 
         raw = 'Он открыл "Пуск", потом закрыл.'
         labels = align.align_pair(raw, raw)
-        self.assertTrue(all(label["quote_open"] == "none" for label in labels))
-        self.assertTrue(all(label["quote_close"] == "none" for label in labels))
+        self.assertTrue(all(label["quote"] == "O" for label in labels))
         self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
 
 

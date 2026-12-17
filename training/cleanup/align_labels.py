@@ -351,10 +351,12 @@ def _apply_quote_labels(
             first <= raw_first and raw_last <= last for first, last in raw_ranges
         ):
             continue
-        if labels[raw_first].get("delete") == "KEEP":
-            labels[raw_first]["quote_open"] = "«"
-        if labels[raw_last].get("delete") == "KEEP":
-            labels[raw_last]["quote_close"] = "»"
+        started = False
+        for raw_index in mapped:
+            if raw_index is None or labels[raw_index].get("delete") != "KEEP":
+                continue
+            labels[raw_index]["quote"] = "B-QUOTE" if not started else "I-QUOTE"
+            started = True
 
 
 def align_pair(raw_text: str, target_text: str) -> list[dict]:
@@ -367,8 +369,7 @@ def align_pair(raw_text: str, target_text: str) -> list[dict]:
             "delete": "KEEP",
             "punct_after": "none",
             "case": "keep",
-            "quote_open": "none",
-            "quote_close": "none",
+            "quote": "O",
         }
         for _ in raw_units
     ]
@@ -400,8 +401,7 @@ def align_pair(raw_text: str, target_text: str) -> list[dict]:
                         if raw_unit["protected"] or target_unit["protected"]
                         else case_label(raw_unit["text"], target_unit["text"])
                     ),
-                    "quote_open": "none",
-                    "quote_close": "none",
+                    "quote": "O",
                 }
         elif tag == "delete":
             for ri in range(i1, i2):
@@ -462,12 +462,10 @@ def align_pair(raw_text: str, target_text: str) -> list[dict]:
                 "delete": "REPEAT",
                 "punct_after": "none",
                 "case": "keep",
-                "quote_open": "none",
-                "quote_close": "none",
+                "quote": "O",
             }
     for label in labels:
-        label.setdefault("quote_open", "none")
-        label.setdefault("quote_close", "none")
+        label.setdefault("quote", "O")
     _apply_quote_labels(
         raw_text, target_text, raw_units, target_units, target_to_raw, labels
     )
@@ -651,6 +649,29 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
         kept[index] = True
         previous_kept = normalize_unit(unit["text"])
     quote_opens, quote_closes = _quote_wrappers(raw_text, raw_spans, units, kept)
+    predicted_opens: set[int] = set()
+    predicted_closes: set[int] = set()
+    in_quote = False
+    last_kept_index: int | None = None
+    for scan_index, scan_kept in enumerate(kept):
+        if not scan_kept:
+            continue
+        tag = labels[scan_index].get("quote", "O")
+        if tag == "B-QUOTE":
+            if in_quote and last_kept_index is not None:
+                predicted_closes.add(last_kept_index)
+            predicted_opens.add(scan_index)
+            in_quote = True
+        elif tag == "I-QUOTE":
+            if not in_quote:
+                predicted_opens.add(scan_index)
+                in_quote = True
+        elif in_quote and last_kept_index is not None:
+            predicted_closes.add(last_kept_index)
+            in_quote = False
+        last_kept_index = scan_index
+    if in_quote and last_kept_index is not None:
+        predicted_closes.add(last_kept_index)
     next_kept: list[int | None] = [None] * len(units)
     upcoming: int | None = None
     for index in range(len(units) - 1, -1, -1):
@@ -673,7 +694,7 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 and not sentence_start
                 and normalized_surface in LOWERCASE_FUNCTION_WORDS
                 and not quote_opens.get(index)
-                and label.get("quote_open") != "«"
+                and label.get("quote", "O") == "O"
             ):
                 case = "keep"
             if (
@@ -702,7 +723,7 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 and not sentence_start
                 and lower_after_punct
                 and not quote_opens.get(index)
-                and label.get("quote_open") != "«"
+                and label.get("quote", "O") == "O"
                 and surface[:1].isupper()
                 and surface.lower() not in CANONICAL_SURFACE
                 and surface.lower() not in PROPER_CASE_WORDS
@@ -804,10 +825,8 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                         punct = "none"
                     if punct == "," and not _is_numeric_like(next_unit["text"]):
                         punct = "none"
-        predicted_open = "«" if label.get("quote_open") == "«" else ""
-        predicted_close = "»" if label.get("quote_close") == "»" else ""
-        open_mark = quote_opens.get(index, "") or predicted_open
-        close_mark = quote_closes.get(index, "") or predicted_close
+        open_mark = quote_opens.get(index, "") or ("«" if index in predicted_opens else "")
+        close_mark = quote_closes.get(index, "") or ("»" if index in predicted_closes else "")
         surface = open_mark + surface + close_mark + render_punctuation(punct)
         parts.append(surface)
         previous_kept = normalize_unit(unit["text"])

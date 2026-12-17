@@ -25,8 +25,7 @@ import train
 DELETE_LABELS = schema.DELETE_LABELS
 PUNCT_LABELS = schema.PUNCT_LABELS
 CASE_LABELS = schema.CASE_LABELS
-QUOTE_OPEN_LABELS = schema.QUOTE_OPEN_LABELS
-QUOTE_CLOSE_LABELS = schema.QUOTE_CLOSE_LABELS
+QUOTE_LABELS = schema.QUOTE_LABELS
 
 
 def checked_path(raw: str, must_exist: bool) -> Path:
@@ -104,13 +103,7 @@ class Runner:
         word_ids = encoded.word_ids(0)
         encoded = {key: value.to(self.device) for key, value in encoded.items()}
         with torch.no_grad():
-            (
-                del_logits,
-                punct_logits,
-                case_logits,
-                quote_open_logits,
-                quote_close_logits,
-            ) = self.model(
+            del_logits, punct_logits, case_logits, quote_logits = self.model(
                 encoded["input_ids"],
                 encoded["attention_mask"],
                 encoded.get("token_type_ids"),
@@ -133,10 +126,7 @@ class Runner:
             accum[1][index] += F.log_softmax(punct_logits[0, position], dim=-1).float().cpu() * weight
             accum[2][index] += F.log_softmax(case_logits[0, position], dim=-1).float().cpu() * weight
             accum[3][index] += (
-                F.log_softmax(quote_open_logits[0, position], dim=-1).float().cpu() * weight
-            )
-            accum[4][index] += (
-                F.log_softmax(quote_close_logits[0, position], dim=-1).float().cpu() * weight
+                F.log_softmax(quote_logits[0, position], dim=-1).float().cpu() * weight
             )
             counts[index] += weight
 
@@ -148,8 +138,7 @@ class Runner:
         delete_acc = torch.zeros(size, len(DELETE_LABELS))
         punct_acc = torch.zeros(size, len(PUNCT_LABELS))
         case_acc = torch.zeros(size, len(CASE_LABELS))
-        quote_open_acc = torch.zeros(size, len(QUOTE_OPEN_LABELS))
-        quote_close_acc = torch.zeros(size, len(QUOTE_CLOSE_LABELS))
+        quote_acc = torch.zeros(size, len(QUOTE_LABELS))
         counts = torch.zeros(size)
         step = max(1, self.window - self.overlap)
         start = 0
@@ -163,8 +152,7 @@ class Runner:
                     delete_acc,
                     punct_acc,
                     case_acc,
-                    quote_open_acc,
-                    quote_close_acc,
+                    quote_acc,
                 ),
                 counts,
             )
@@ -179,12 +167,7 @@ class Runner:
                     "delete": DELETE_LABELS[int((delete_acc[index] / denom).argmax())],
                     "punct_after": PUNCT_LABELS[int((punct_acc[index] / denom).argmax())],
                     "case": CASE_LABELS[int((case_acc[index] / denom).argmax())],
-                    "quote_open": QUOTE_OPEN_LABELS[
-                        int((quote_open_acc[index] / denom).argmax())
-                    ],
-                    "quote_close": QUOTE_CLOSE_LABELS[
-                        int((quote_close_acc[index] / denom).argmax())
-                    ],
+                    "quote": QUOTE_LABELS[int((quote_acc[index] / denom).argmax())],
                 }
             )
             if unit["protected"]:
@@ -217,6 +200,31 @@ def prf(tp: int, fp: int, fn: int, beta: float = 1.0) -> dict:
     }
 
 
+def quote_spans(labels: list[dict]) -> set[tuple[int, int]]:
+    """Extract balanced quote spans from BIO labels over kept units."""
+    spans: list[tuple[int, int]] = []
+    start: int | None = None
+    last: int | None = None
+    for index, label in enumerate(labels):
+        if label.get("delete") != "KEEP":
+            continue
+        tag = label.get("quote", "O")
+        if tag == "B-QUOTE":
+            if start is not None and last is not None:
+                spans.append((start, last))
+            start = last = index
+        elif tag == "I-QUOTE":
+            if start is None:
+                start = index
+            last = index
+        elif start is not None and last is not None:
+            spans.append((start, last))
+            start = last = None
+    if start is not None and last is not None:
+        spans.append((start, last))
+    return set(spans)
+
+
 def evaluate_rows(runner: Runner, rows: list[dict], with_idempotency: bool = True) -> dict:
     totals = Counter()
     delete_tp = delete_fp = delete_fn = 0
@@ -226,8 +234,7 @@ def evaluate_rows(runner: Runner, rows: list[dict], with_idempotency: bool = Tru
     }
     punct_tp = punct_fp = punct_fn = 0
     protected_total = protected_preserved = 0
-    quote_open_tp = quote_open_fp = quote_open_fn = 0
-    quote_close_tp = quote_close_fp = quote_close_fn = 0
+    quote_tp = quote_fp = quote_fn = 0
     slice_stats: dict[str, Counter] = {}
     itn_stats = Counter()
     clean_stats = Counter()
@@ -238,6 +245,11 @@ def evaluate_rows(runner: Runner, rows: list[dict], with_idempotency: bool = Tru
         gold_labels = align.align_pair(raw, target)
         pred_labels, units = runner.predict_labels(raw)
         hypothesis = align.cleanup_from_labels(raw, pred_labels) if units else raw.strip()
+        gold_quotes = quote_spans(gold_labels)
+        pred_quotes = quote_spans(pred_labels)
+        quote_tp += len(gold_quotes & pred_quotes)
+        quote_fp += len(pred_quotes - gold_quotes)
+        quote_fn += len(gold_quotes - pred_quotes)
         ref_words = normalize_words(target)
         hyp_words = normalize_words(hypothesis)
         ref_chars = list("".join(ref_words))
@@ -274,25 +286,6 @@ def evaluate_rows(runner: Runner, rows: list[dict], with_idempotency: bool = Tru
                     punct_fn += 1
                 elif pred["punct_after"] != "none":
                     punct_fp += 1
-                for gold_value, pred_value, bucket in (
-                    (gold.get("quote_open", "none"), pred.get("quote_open", "none"), "open"),
-                    (gold.get("quote_close", "none"), pred.get("quote_close", "none"), "close"),
-                ):
-                    if gold_value != "none" and pred_value == gold_value:
-                        if bucket == "open":
-                            quote_open_tp += 1
-                        else:
-                            quote_close_tp += 1
-                    elif gold_value != "none":
-                        if bucket == "open":
-                            quote_open_fn += 1
-                        else:
-                            quote_close_fn += 1
-                    elif pred_value != "none":
-                        if bucket == "open":
-                            quote_open_fp += 1
-                        else:
-                            quote_close_fp += 1
         raw_spans = schema.protected_spans(raw)
         if raw_spans:
             protected_total += 1
@@ -346,8 +339,7 @@ def evaluate_rows(runner: Runner, rows: list[dict], with_idempotency: bool = Tru
             for name, stat in tier_counts.items()
         },
         "punct_f1": prf(punct_tp, punct_fp, punct_fn, 1.0),
-        "quote_open_f1": prf(quote_open_tp, quote_open_fp, quote_open_fn, 1.0),
-        "quote_close_f1": prf(quote_close_tp, quote_close_fp, quote_close_fn, 1.0),
+        "quote_f1": prf(quote_tp, quote_fp, quote_fn, 1.0),
         "protected_spans": {
             "rows": protected_total,
             "preserved": protected_preserved,
