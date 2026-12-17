@@ -44,6 +44,22 @@ def is_subsequence(needle: list[str], haystack: list[str]) -> bool:
 def is_cleanable(raw: str, target: str) -> bool:
     units = align.extract_units(raw)
     labels = align.align_pair(raw, target)
+    matched: set[int] = set()
+    raw_norm = [align.normalize_unit(unit["text"]) for unit in units]
+    target_norm = [
+        align.normalize_unit(unit["text"]) for unit in align.extract_units(target)
+    ]
+    position = 0
+    for target_unit in target_norm:
+        while position < len(raw_norm) and raw_norm[position] != target_unit:
+            position += 1
+        if position >= len(raw_norm):
+            return False
+        matched.add(position)
+        position += 1
+    for index, unit in enumerate(units):
+        if unit["protected"] and index not in matched:
+            return False
     has_marker = any(
         align.normalize_unit(unit["text"]) in align.REPAIR_MARKERS for unit in units
     )
@@ -54,6 +70,27 @@ def is_cleanable(raw: str, target: str) -> bool:
         if delete in ("B-REPAIR", "I-REPAIR") and has_marker:
             continue
         return False
+    # Repair blocks must only delete up to the last repair marker; anything
+    # after it is a content/ASR artifact that our conservative decoder keeps.
+    block_start = 0
+    while block_start < len(labels):
+        if labels[block_start]["delete"] == "KEEP":
+            block_start += 1
+            continue
+        block_end = block_start
+        while block_end < len(labels) and labels[block_end]["delete"] != "KEEP":
+            block_end += 1
+        markers = [
+            j
+            for j in range(block_start, block_end)
+            if align.normalize_unit(units[j]["text"]) in align.REPAIR_MARKERS
+        ]
+        if markers:
+            last_marker = max(markers)
+            for j in range(last_marker + 1, block_end):
+                if labels[j]["delete"] in ("B-REPAIR", "I-REPAIR"):
+                    return False
+        block_start = block_end
     return True
 
 

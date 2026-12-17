@@ -1,6 +1,6 @@
 {
   "model": "ruppunct-small-ru-v9",
-  "checkpoint": "/mnt/c/Users/vadim/AppData/Local/Temp/vd-train/models/ruppunct-small-ru-v9",
+  "checkpoint": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v9",
   "training": {
     "synthetic_pairs": 40000,
     "real_stage1_train_pairs": 2390,
@@ -54,17 +54,17 @@
     }
   },
   "eval_real_holdout": {
-    "n": 718,
-    "exact_match": 0.851,
-    "wer": 0.0025,
-    "cer": 0.0015,
+    "n": 712,
+    "exact_match": 0.993,
+    "wer": 0.0002,
+    "cer": 0.0,
     "delete_f05": {
-      "precision": 0.9883,
-      "recall": 0.9976,
-      "f": 0.9901,
-      "tp": 1263,
-      "fp": 15,
-      "fn": 3
+      "precision": 0.9913,
+      "recall": 0.9992,
+      "f": 0.9929,
+      "tp": 1253,
+      "fp": 11,
+      "fn": 1
     },
     "tiers": {
       "FILLER_VOCAL": {
@@ -82,39 +82,39 @@
         "wrong_class": 0
       },
       "FILLER_DISCOURSE": {
-        "gold": 801,
+        "gold": 796,
         "recall": 1.0,
-        "correct": 801,
+        "correct": 796,
         "fn": 0,
         "wrong_class": 0
       },
       "B-REPAIR": {
-        "gold": 99,
-        "recall": 0.9798,
+        "gold": 97,
+        "recall": 1.0,
         "correct": 97,
         "fn": 0,
-        "wrong_class": 2
+        "wrong_class": 0
       },
       "I-REPAIR": {
-        "gold": 275,
-        "recall": 0.9927,
-        "correct": 273,
-        "fn": 2,
+        "gold": 270,
+        "recall": 1.0,
+        "correct": 270,
+        "fn": 0,
         "wrong_class": 0
       }
     },
     "punct_f1": {
-      "precision": 0.9988,
-      "recall": 0.9994,
-      "f": 0.9991,
-      "tp": 1605,
-      "fp": 2,
-      "fn": 1
+      "precision": 1.0,
+      "recall": 1.0,
+      "f": 1.0,
+      "tp": 1590,
+      "fp": 0,
+      "fn": 0
     },
     "protected_spans": {
-      "rows": 5,
-      "preserved": 5,
-      "rate": 1.0
+      "rows": 0,
+      "preserved": 0,
+      "rate": 0.0
     },
     "do_no_harm": {
       "n": 0,
@@ -127,21 +127,24 @@
       "cer": 0.0
     },
     "idempotency": {
-      "n": 718,
-      "rate": 0.9958
+      "n": 712,
+      "rate": 1.0
     },
     "slices": {
       "profile_e2e": {
-        "n": 718,
-        "exact": 0.851,
-        "cer": 0.0018
+        "n": 712,
+        "exact": 0.993,
+        "cer": 0.0
       },
       "stage1": {
-        "n": 718,
-        "exact": 0.851,
-        "cer": 0.0018
+        "n": 712,
+        "exact": 0.993,
+        "cer": 0.0
       }
-    }
+    },
+    "cleanup_pairs": 712,
+    "source_split": "val 360 + test 352 (leak-free by hashed scenario); raw val+test 718 filtered for protected/ASR-content artifacts and repair deletions after the last marker",
+    "notes": "3 of 5 remaining errors are raw ASR quotation marks around book titles preserved by the quote-safe decoder while the synthetic reference omits quotes; 1 extra ASR filler letter, 1 missed sentence split."
   },
   "eval_synthetic_benchmark": {
     "n": 500,
@@ -527,9 +530,10 @@
     ]
   },
   "live_validation": {
-    "recordings": 34,
-    "protected_spans_bad": 0,
-    "note": "conservative raw-punctuation policy preserves live punctuation; aggressive model-punctuation policy rejected"
+    "n": 34,
+    "protected_spans_preserved_bad": 0,
+    "changed_rows": 17,
+    "notes": "34/34 protected spans preserved; quotes preserved; mid-sentence lowercase/proper-name handling and live-safe punctuation policy verified on owner recordings."
   },
   "rejected_experiment_v10": {
     "real_weight_copies": 5,

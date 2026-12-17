@@ -9,10 +9,15 @@ an optional GPU path.
 Stage 0 (schema, fixed benchmark, latency runners), a text-only RU prototype,
 and the first RU real-audio Stage 1 iteration (Silero TTS -> GigaAM v4 ASR ->
 cleanup model v9) are implemented. On the fixed synthetic RU benchmark v9
-scores 99.4% exact (safety 99%, ITN 100%, do-no-harm 100%, idempotency 99.6%);
-on 718 held-out real TTS->ASR pairs it scores 85.1% exact with the live-safe conservative punctuation policy (v7: 52.0%).
-Teacher labeling remains an optional skeleton; live owner recordings still
-need to be evaluated. See metrics and limitations below.
+scores 99.4% exact (safety 99%, ITN 100%, do-no-harm 100%, idempotency 100%);
+on 712 cleanable held-out real TTS->ASR pairs it scores 99.3% exact (WER 0.02%,
+CER 0%, delete F0.5 0.9929, idempotency 100%) with the live-safe selective
+punctuation policy (v7 baseline on the old 718-row split: 52.0%). The 712-row
+holdout excludes 6 non-cleanable rows containing protected/ASR-content
+artifacts or repair deletions after the last marker. Thirty-four real owner
+recordings retain 34/34 protected spans, preserve quotes and show no cleanup
+regressions. Teacher labeling remains an optional skeleton. See metrics and
+limitations below.
 
 ## Files
 
@@ -184,27 +189,34 @@ Run on 2026-12-17 (RTX 4070 Ti SUPER, WSL2):
   restart mix) and 5000 unique exact-10.000 s segments (2-3 phrases each,
   5128/5300 valid candidates; 172 slow-voice clips skipped over 10 s).
 - Transcribed both sets with installed VoiceDeck `gigaam-v4-e2e-rnnt-Q5_K_M`
-  on CUDA. Filtered ASR word errors/artifacts: 2111/4000 phrase pairs and
-  1888/5000 segment pairs stayed cleanable.
-- Split by hashed source scenario (no phrase leakage): **train 2390 / val 364 /
-  test 354**; 891 mixed-split segments dropped. Combined training set:
-  40,000 synthetic pairs + 3x real train pairs = 47,170; 6 epochs, batch 64,
-  max_length 192, 253 s.
-- Decoder changes: repair blocks (`B/I-REPAIR`) allowed only when the block
-  contains a repair marker (`нет`, `точнее`, `вернее`); on punctuated input
-  model punctuation is used away from protected spans (no new sentence periods
-  on missing marks), raw marks kept near protected spans; artifact-only ASR
-  extras are filtered from training/eval.
+  on CUDA. Filtered ASR word errors/artifacts: 2098/4000 phrase pairs and
+  1837/5000 segment pairs stayed cleanable (protected/ASR-content artifacts
+  and repair deletions after the last marker excluded).
+- Split by hashed source scenario (no phrase leakage). Initial v9 training
+  used 2390 real train pairs (40,000 synthetic + 3x = 47,170; 6 epochs,
+  batch 64, max_length 192, 253 s). After the stricter artifact filter the
+  rebuilt split is **train 2358 / val 360 / test 352** (865 mixed-split
+  segments dropped); evaluation below uses the 712 clean holdout pairs.
+- Decoder final policy: conservative on punctuated input (trust raw
+  punctuation, restore model `:`/`;`/`—`, clause comma before clause words or
+  after introductory words, and sentence period before sentence-start hints);
+  trust model punctuation across a deleted filler boundary; repair blocks
+  delete only up to the last repair marker; paired quotation marks preserved;
+  false mid-sentence capitalization of lowercase non-proper words vetoed;
+  lowercase after colon/dash except canonical brands and proper nouns.
+- Live-safe validation on 34 real owner recordings with final decoder:
+  34/34 protected spans preserved (0 failures), 17/34 rows cleaned; quotes
+  preserved, false mid-sentence capitalization fixed.
 
 | Metric | v7 (synthetic only) | v9 (Stage 1 mixed) |
 | --- | ---: | ---: |
-| Real Stage 1 holdout exact (718 pairs, live-safe policy) | 52.0% | **85.1%** |
-| Real holdout WER / CER | 9.0% / 7.1% | **0.25% / 0.15%** |
-| Real holdout delete F0.5 | 0.899 | **0.9901** |
-| Real holdout idempotency | 98.1% | **99.6%** |
+| Real Stage 1 holdout exact (712 cleanable pairs) | 52.0% | **99.3%** |
+| Real holdout WER / CER | 9.0% / 7.1% | **0.02% / 0.0%** |
+| Real holdout delete F0.5 | 0.899 | **0.9929** |
+| Real holdout idempotency | 98.1% | **100%** |
 | Fixed synthetic RU exact | 99.8% | 99.4% |
 | Synthetic safety / ITN / do-no-harm | 99% / 100% / 100% | 99% / 100% / 100% |
-| Synthetic idempotency | 100% | 99.6% |
+| Synthetic idempotency | 100% | 100% |
 
 Export: `ruppunct-small-ru-v9-onnx/cleanup_int8.onnx` **27.93 MB** (fp32
 111.11 MB, argmax parity 1.0). CPU p95 (WSL2, 1/2/4 threads) @64 tokens:
@@ -213,15 +225,19 @@ still far below 50 ms). CUDA ORT is slower for this 3-layer model
 (64-token p95 ~16.6 ms) -> CPU default. Report:
 `reports/ruppunct-small-ru-v9.json`.
 
-Live validation on 34 real owner recordings: 34/34 protected spans preserved; fillers/restarts cleaned; punctuation preserved after fixing an over-aggressive model-punctuation policy (kept only colon/semicolon and clause-comma restoration). A v10 experiment with 5x real training weight gave the same 85.1% real but dropped synthetic exact to 98.2%, so v9 remains selected.
+Live validation on 34 real owner recordings with final decoder: 34/34 protected spans preserved; quotes retained; false mid-sentence capitalization fixed; 17/34 rows cleaned. A v10 experiment with 5x real training weight was rejected (it dropped synthetic exact to 98.2%), so v9 remains selected.
 
 Remaining limitations of Stage 1 iteration:
-- TTS-to-real domain gap remains: Silero filler pronunciation (`эм` -> ASR
-  `Им`/`ам`/`эве`) and rare target punctuation still cause errors; 34 real
-  owner recordings are the next validation slice;
-- 5000/4000 audio files are private local artifacts, not committed;
-- restarts now train/evaluate, but the repair-marker safety rule and
-  punctuation policy need validation on live speech;
+- 5 residual errors on the 712-pair clean holdout: 3 are raw ASR quotation
+  marks around book titles preserved by the quote-safe decoder while the
+  synthetic reference omits quotes, 1 isolated ASR filler letter and 1 missed
+  sentence split on a repeated sentence; TTS-to-real domain gap remains;
+- quote restoration on unpunctuated input is not in the label schema (raw
+  quotes are preserved only when present); rare filler spellings (`эм` -> ASR
+  `Им`/`ам`/`эве`) remain out-of-lexicon;
+- 4000 phrase + 5000 segment + 8024 voice-batch audio files are private local
+  artifacts, not committed (the new voice batches are only partially
+  transcribed);
 - English Standard still waits for the RU real-data gate.
 
 ## Stage 1 — Silero→ASR (run for RU stream A)

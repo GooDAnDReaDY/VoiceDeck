@@ -114,6 +114,34 @@ class AsrProfileTests(unittest.TestCase):
         cleaned = align.cleanup_from_labels(raw, labels)
         self.assertEqual(cleaned, target)
 
+    def test_decoder_preserves_paired_quotes(self):
+        import align_labels as align
+
+        raw = 'Он открыл "Пуск", потом закрыл.'
+        labels = align.align_pair(raw, raw)
+        self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
+
+    def test_decoder_vetoes_false_mid_sentence_capitalization(self):
+        import align_labels as align
+
+        raw = "Он сказал странно, я не вижу проблем."
+        labels = align.align_pair(raw, raw)
+        units = align.extract_units(raw)
+        index = next(i for i, unit in enumerate(units) if unit["text"] == "я")
+        labels[index]["case"] = "capitalize"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
+        raw_dash = "Тихий Дон — Любимый роман."
+        target_dash = "Тихий Дон — любимый роман."
+        dash_labels = align.align_pair(raw_dash, target_dash)
+        dash_units = align.extract_units(raw_dash)
+        dash_index = next(
+            i for i, unit in enumerate(dash_units) if unit["text"] == "Любимый"
+        )
+        dash_labels[dash_index]["case"] = "capitalize"
+        self.assertEqual(
+            align.cleanup_from_labels(raw_dash, dash_labels), target_dash
+        )
+
     def test_stage1_pair_filter_skips_asr_artifacts(self):
         ok, reason = stage1_pairs.keep_transcript(
             {"hypothesis": "Проверь файл вот.", "reference": "Проверь файл."}

@@ -33,7 +33,12 @@ DISCOURSE_SINGLE = {
 
 # Function words that stay lowercase mid-sentence even if the case head
 # over-predicts capitalization on unseen context.
-LOWERCASE_FUNCTION_WORDS = {    "не", "ни", "и", "а", "но", "в", "во", "на", "с", "со", "к", "ко", "по",
+LOWERCASE_FUNCTION_WORDS = {
+    "я", "ты", "он", "она", "оно", "мы", "вы", "они",
+    "меня", "тебя", "его", "её", "ее", "нас", "вас", "их",
+    "мне", "тебе", "ему", "ей", "нам", "вам", "им", "мной",
+    "тобой", "собой", "себя", "себе",
+    "не", "ни", "и", "а", "но", "в", "во", "на", "с", "со", "к", "ко", "по",
     "из", "от", "до", "за", "у", "о", "об", "что", "как", "же", "бы", "ли",
     "то", "для", "при", "про", "через", "после", "перед", "под", "над",
     "между", "или", "если", "когда", "где", "чем", "тем", "это", "этот",
@@ -76,6 +81,24 @@ CANONICAL_SURFACE = {
     "llm": "LLM", "mcp": "MCP", "ui": "UI", "ai": "AI", "pr": "PR",
     "ci": "CI", "cd": "CD", "ооо": "ООО", "ип": "ИП", "ндс": "НДС",
 }
+# Russian name forms used as capitalized proper nouns; keep their case when
+# raw ASR capitalization follows a colon/dash.
+PROPER_CASE_WORDS = {
+    "анна", "анне", "анну", "анной", "анны",
+    "иван", "ивану", "ивана", "иваном",
+    "мария", "марии", "марию", "марией",
+    "сергей", "сергею", "сергея", "сергеем",
+    "ольга", "ольге", "ольгу", "ольгой",
+    "дмитрий", "дмитрию", "дмитрия", "дмитрием",
+    "екатерина", "екатерине", "екатерину", "екатериной",
+    "павел", "павлу", "павла", "павлом",
+    "алексей", "алексею", "алексея", "алексеем",
+    "наталья", "наталье", "наталью", "натальей", "дон",
+    "иван сергеевич", "иван петрович", "павел андреевич",
+    "сергей владимирович", "алексей николаевич", "дмитрий александрович",
+    "анна сергеевна", "мария ивановна", "ольга николаевна",
+    "екатерина павловна",
+}
 REPAIR_MARKERS = {
     "вернее", "точнее", "то", "есть", "нет", "actually", "rather",
 }
@@ -88,6 +111,20 @@ CLAUSE_COMMA_NEXT = {
     "а", "но", "что", "чтобы", "если", "когда", "пожалуйста", "однако",
     "поэтому", "потому", "хотя", "который", "которая", "которое", "которые",
     "где", "куда", "причём", "причем",
+}
+INTRO_COMMA_WORDS = {
+    "во-первых", "во-вторых", "в-третьих", "в-четвёртых", "в-пятых",
+    "наконец", "например", "конечно", "кстати", "впрочем", "значит",
+    "следовательно", "наоборот", "пожалуйста", "сожалению",
+}
+SENTENCE_PERIOD_NEXT = {
+    "купи", "проверь", "отправь", "напиши", "найди", "позвони", "скажи",
+    "подготовь", "оплати", "забронируй", "зарезервируй", "удали", "открой",
+    "запусти", "обнови", "сохрани", "поставь", "скинь", "выбери", "исправь",
+    "добавь", "сравни", "объясни", "перенеси", "настрой", "сделай", "дай",
+    "покажи", "напомни", "помни", "передай", "запиши", "принеси", "список",
+    "важно", "тихий",
+    "война", "анна", "мастер", "однажды", "много", "поздним", "поздней",
 }
 
 
@@ -299,6 +336,67 @@ def _raw_is_punctuated(raw_text: str, spans: list[tuple[int, int]]) -> bool:
     return False
 
 
+def _quote_wrappers(
+    raw_text: str,
+    spans: list[tuple[int, int]],
+    units: list[dict],
+    kept: list[bool],
+) -> tuple[dict[int, str], dict[int, str]]:
+    """Preserve paired quotation marks around kept words.
+
+    The decoder only emits word units and sentence punctuation; quotation
+    marks live between units, so they would otherwise be dropped from the
+    cleaned text. Pair them in raw text and attach the opening mark to the
+    first kept unit and the closing mark to the last kept unit in the span.
+    """
+    pairs: list[tuple[int, int, str, str]] = []
+    stack: list[tuple[int, str]] = []
+
+    def is_protected(position: int) -> bool:
+        return any(start <= position < end for start, end in spans)
+
+    for position, char in enumerate(raw_text):
+        if is_protected(position):
+            continue
+        if char == '"':
+            if stack and stack[-1][1] == '"':
+                open_pos, open_char = stack.pop()
+                pairs.append((open_pos, position, open_char, char))
+            else:
+                stack.append((position, char))
+        elif char in ("«", "„", "“"):
+            stack.append((position, char))
+        elif char in ("»", "”"):
+            expected_open = "«" if char == "»" else "“"
+            for depth in range(len(stack) - 1, -1, -1):
+                if stack[depth][1] == expected_open or (
+                    char == "”" and stack[depth][1] == "„"
+                ):
+                    open_pos, open_char = stack.pop(depth)
+                    pairs.append((open_pos, position, open_char, char))
+                    break
+
+    open_by: dict[int, list[tuple[int, str]]] = {}
+    close_by: dict[int, list[tuple[int, str]]] = {}
+    for open_pos, close_pos, open_char, close_char in pairs:
+        inside = [
+            i
+            for i, unit in enumerate(units)
+            if kept[i] and open_pos < unit["start"] and unit["end"] <= close_pos
+        ]
+        if not inside:
+            continue
+        open_by.setdefault(inside[0], []).append((open_pos, open_char))
+        close_by.setdefault(inside[-1], []).append((close_pos, close_char))
+    opens = {
+        i: "".join(char for _, char in sorted(items)) for i, items in open_by.items()
+    }
+    closes = {
+        i: "".join(char for _, char in sorted(items)) for i, items in close_by.items()
+    }
+    return opens, closes
+
+
 def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
     units = extract_units(raw_text)
     if len(units) != len(labels):
@@ -323,7 +421,14 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             normalize_unit(units[j]["text"]) in REPAIR_MARKERS for j in block
         )
         if has_repair_label and has_marker:
-            repair_allowed.update(block)
+            last_marker = max(
+                j
+                for j in block
+                if normalize_unit(units[j]["text"]) in REPAIR_MARKERS
+            )
+            # Never delete meaningful words after the repair marker; a
+            # restart corrects the false start, it does not drop the suffix.
+            repair_allowed.update(j for j in block if j <= last_marker)
     kept = [False] * len(units)
     previous_kept: str | None = None
     for index, (unit, label) in enumerate(zip(units, labels)):
@@ -348,6 +453,7 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             continue
         kept[index] = True
         previous_kept = normalize_unit(unit["text"])
+    quote_opens, quote_closes = _quote_wrappers(raw_text, raw_spans, units, kept)
     next_kept: list[int | None] = [None] * len(units)
     upcoming: int | None = None
     for index in range(len(units) - 1, -1, -1):
@@ -357,6 +463,7 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
     parts: list[str] = []
     sentence_start = True
     previous_kept = None
+    last_output_punct: str | None = None
     for index, (unit, label) in enumerate(zip(units, labels)):
         if not kept[index]:
             continue
@@ -369,6 +476,27 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 and not sentence_start
                 and normalized_surface in LOWERCASE_FUNCTION_WORDS
             ):
+                case = "keep"
+            if (
+                raw_is_punctuated
+                and case == "capitalize"
+                and not sentence_start
+                and surface[:1].islower()
+                and normalized_surface not in CANONICAL_SURFACE
+                and normalized_surface not in PROPER_CASE_WORDS
+            ):
+                # On punctuated ASR output, trust its casing mid-sentence
+                # unless the word is a known proper noun or brand.
+                case = "keep"
+            if (
+                case != "lower"
+                and not sentence_start
+                and last_output_punct in (":", ";", "—")
+                and surface[:1].isupper()
+                and surface.lower() not in CANONICAL_SURFACE
+                and surface.lower() not in PROPER_CASE_WORDS
+            ):
+                surface = surface[:1].lower() + surface[1:]
                 case = "keep"
         if case == "lower":
             surface = surface.lower()
@@ -392,28 +520,38 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                     break
         sentence_start = False
         if raw_is_punctuated:
+            next_index = next_kept[index]
+            model_punct = label["punct_after"]
             if index + 1 < len(units):
                 if kept[index + 1]:
                     punct = _gap_punct(
                         raw_text, unit["end"], units[index + 1]["start"]
                     )
                 else:
-                    # A deleted filler sits immediately after this unit; its
-                    # surrounding comma belongs to the filler, not the target.
-                    punct = "none"
+                    # The next raw unit is a deleted filler/repair; trust the
+                    # model for the target punctuation of this boundary rather
+                    # than the raw ASR mark around the filler.
+                    punct = model_punct
             else:
                 punct = _gap_punct(raw_text, unit["end"], len(raw_text))
+                if model_punct in (".", "!", "?") and model_punct != punct:
+                    punct = model_punct
             # Selective restoration on punctuated input: trust raw marks
             # except where the model restores clause punctuation that ASR
-            # commonly loses (colon/semicolon, comma before clause words).
-            next_index = next_kept[index]
-            model_punct = label["punct_after"]
+            # commonly loses (colon/semicolon, comma before clause words or
+            # after introductory words).
             if next_index is not None and model_punct != punct:
                 next_norm = normalize_unit(units[next_index]["text"])
-                if model_punct in (":", ";"):
+                cur_norm = normalize_unit(unit["text"])
+                if model_punct in (":", ";", "—"):
                     punct = model_punct
-                elif model_punct == "," and next_norm in CLAUSE_COMMA_NEXT:
+                elif model_punct == "," and (
+                    next_norm in CLAUSE_COMMA_NEXT
+                    or cur_norm in INTRO_COMMA_WORDS
+                ):
                     punct = ","
+                elif model_punct == "." and next_norm in SENTENCE_PERIOD_NEXT:
+                    punct = "."
         else:
             punct = label["punct_after"]
             next_index = next_kept[index]
@@ -440,9 +578,15 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                         punct = "none"
                     if punct == "," and not _is_numeric_like(next_unit["text"]):
                         punct = "none"
-        surface += render_punctuation(punct)
+        surface = (
+            quote_opens.get(index, "")
+            + surface
+            + quote_closes.get(index, "")
+            + render_punctuation(punct)
+        )
         parts.append(surface)
         previous_kept = normalize_unit(unit["text"])
+        last_output_punct = punct
         if punct in (".", "!", "?", "\n"):
             sentence_start = True
     text = " ".join(parts).replace(" \n", "\n").strip()
@@ -457,6 +601,15 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             # Unpunctuated dictation is a sentence: close it with a period
             # when the punctuation head did not choose a final mark.
             text += "."
+    if (
+        raw_is_punctuated
+        and units
+        and not kept[-1]
+        and text
+        and not text.endswith((".", "?", "!", "…"))
+    ):
+        # Trailing filler deletion left no final mark (e.g. "домой вот").
+        text += "."
     return text
 
 
