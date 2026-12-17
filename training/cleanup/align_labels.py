@@ -150,6 +150,12 @@ QUOTE_INTRO_CUES = {
 }
 # Cues after which the first word inside a quoted title/name is capitalized.
 QUOTE_TITLE_CUES = QUOTE_INTRO_CUES | {"название", "проекта"}
+# Cues that make a single-word quote legitimate ("слово «интернет»",
+# "компания «Ромашка»", "пароль ... «роза»"). Single-word quotes without a
+# cue or a colon are almost always quote-head false positives.
+QUOTE_SINGLE_WORD_CUES = QUOTE_TITLE_CUES | {
+    "слово", "слова", "словом", "входа", "пароль",
+}
 # Prepositions/conjunctions that cannot directly follow a colon unless the
 # colon is licensed by an explicit cue word.
 COLON_BAD_NEXT = {
@@ -705,6 +711,56 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
         last_kept_index = scan_index
     if in_quote and last_kept_index is not None:
         predicted_closes.add(last_kept_index)
+    kept_indices = [i for i, value in enumerate(kept) if value]
+    kept_position = {idx: pos for pos, idx in enumerate(kept_indices)}
+    previous_kept_index: dict[int, int | None] = {}
+    previous_idx: int | None = None
+    for idx in kept_indices:
+        previous_kept_index[idx] = previous_idx
+        previous_idx = idx
+    spans: list[tuple[int, int]] = []
+    span_start: int | None = None
+    span_last: int | None = None
+    for idx in kept_indices:
+        if idx in predicted_opens:
+            if span_start is not None and span_last is not None:
+                spans.append((span_start, span_last))
+            span_start = idx
+            span_last = idx
+        elif span_start is not None:
+            span_last = idx
+        if idx in predicted_closes and span_start is not None and span_last is not None:
+            spans.append((span_start, span_last))
+            span_start = None
+            span_last = None
+    if span_start is not None and span_last is not None:
+        spans.append((span_start, span_last))
+    filtered_opens: set[int] = set()
+    filtered_closes: set[int] = set()
+    for span_start, span_last in spans:
+        keep_span = True
+        if span_start == span_last:
+            prev_idx = previous_kept_index.get(span_start)
+            after_colon = False
+            if prev_idx is not None:
+                prev_unit = units[prev_idx]
+                raw_gap = _gap_punct(raw_text, prev_unit["end"], units[span_start]["start"])
+                after_colon = (
+                    labels[prev_idx].get("punct_after") == ":" or raw_gap == ":"
+                )
+            position = kept_position[span_start]
+            context = [
+                normalize_unit(units[j]["text"])
+                for j in kept_indices[max(0, position - 4) : position]
+            ]
+            valid_cue = any(word in QUOTE_SINGLE_WORD_CUES for word in context)
+            if not after_colon and not valid_cue:
+                keep_span = False
+        if keep_span:
+            filtered_opens.add(span_start)
+            filtered_closes.add(span_last)
+    predicted_opens = filtered_opens
+    predicted_closes = filtered_closes
     next_kept: list[int | None] = [None] * len(units)
     upcoming: int | None = None
     for index in range(len(units) - 1, -1, -1):

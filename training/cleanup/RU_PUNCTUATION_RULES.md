@@ -131,15 +131,20 @@ Legend:
 - The quote-head model (BIO `QUOTE_LABELS`) is trained separately and is not
   part of the current v17 runtime; quote rows validate the target behavior for
   v18, while raw existing quotes and decoder guards are already active.
+- A single-word predicted quote without a title/intro cue or a colon is
+  dropped by the decoder (guards against lone false-positive spans such as
+  `«7»` or `«готово»`); legitimate cues (`слово`, `компания`, `фильм`,
+  `книга`, `файл`, `пароль`, ...) and direct speech after a colon keep it.
 
 ## Current quote-model status (2026-12-17)
 
 - v17 remains the production model (no quote head; synthetic core 99.4%).
 - Pure LoRA experiments (rank 8/16, frozen core heads with KL distillation,
   then trainable core heads with `--distill-nonquote-only`) are documented in
-  the experiment logs. The best current candidate is **c4** (rank 16,
-  oversampled quote/negative dataset, 3 epochs): quote benchmark exact
-  **95.8% (23/24)**, punctuation-rule benchmark **98.1% (51/52)**, core-only
-  `benchmark_v1` exact **99.2%** (v17: 99.4%). It is **not accepted or
-  deployed** until core parity reaches 99.4% and false quotes on
-  `benchmark_v1` are eliminated; the runtime still ships v17.
+  the experiment logs. The best current candidate is **c5** (rank 16,
+  oversampled quote/negative dataset, 3 epochs, distill 1.5): quote benchmark
+  exact **95.8% (23/24)**, do-no-harm **6/6**, punctuation-rule benchmark
+  **94.2% (49/52)**, core `benchmark_v1` exact **99.4%** (equal to v17; also
+  99.4% with quote head enabled). It is **not accepted or deployed** until the
+  remaining company-name quote case and the 100–200-case quote benchmark are
+  verified; the runtime still ships v17.

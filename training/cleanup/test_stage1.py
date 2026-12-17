@@ -381,6 +381,30 @@ class AsrProfileTests(unittest.TestCase):
         labels[push_index]["punct_after"] = ";"
         self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
 
+    def test_decoder_filters_unjustified_single_word_quotes(self):
+        import align_labels as align
+
+        # A lone numeric token after a password is not a quoted span.
+        raw = "пароль от Wi-Fi — роза 7 7"
+        target = "Пароль от Wi-Fi — роза 7 7."
+        labels = align.align_pair(raw, target)
+        units = align.extract_units(raw)
+        last_seven = len(units) - 1
+        labels[last_seven]["quote"] = "B-QUOTE"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
+        # A cue word keeps a legitimate single-word quote.
+        raw_word = "слово интернет пишется с двумя буквами"
+        target_word = "Слово «интернет» пишется с двумя буквами."
+        labels = align.align_pair(raw_word, target_word)
+        self.assertEqual(align.cleanup_from_labels(raw_word, labels), target_word)
+
+        # Direct speech after a colon keeps its single-word quote.
+        raw_speech = "он сказал да"
+        target_speech = "Он сказал: «Да»."
+        labels = align.align_pair(raw_speech, target_speech)
+        self.assertEqual(align.cleanup_from_labels(raw_speech, labels), target_speech)
+
     def test_punctuation_rule_benchmark_roundtrips(self):
         import align_labels as align
 
