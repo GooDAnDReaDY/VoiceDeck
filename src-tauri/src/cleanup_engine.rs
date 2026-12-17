@@ -225,9 +225,20 @@ fn install_model() -> Result<PathBuf, String> {
     Ok(target)
 }
 
+fn auto_install_allowed() -> bool {
+    if cfg!(test) {
+        std::env::var_os("VOICEDECK_CLEANUP_TEST_DOWNLOAD").is_some()
+    } else {
+        true
+    }
+}
+
 fn ensure_model_dir() -> Option<PathBuf> {
     if let Some(dir) = model_dir() {
         return Some(dir);
+    }
+    if !auto_install_allowed() {
+        return None;
     }
     if DOWNLOAD_ATTEMPTED.swap(true, Ordering::SeqCst) {
         return None;
@@ -290,6 +301,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("vd-cleanup-auto-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::env::set_var("XDG_DATA_HOME", &root);
+        std::env::set_var("VOICEDECK_CLEANUP_TEST_DOWNLOAD", "1");
         std::env::remove_var("VOICEDECK_CLEANUP_MODEL_DIR");
         let fixture = include_str!("../crates/cleanup-core/tests/fixtures/onnx_cases.json");
         let cases: serde_json::Value = serde_json::from_str(fixture).expect("fixture");
