@@ -89,7 +89,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dab5db65d9e33907b08e7f738e7ec6a3bce55b4a2d6fcad5da2dc00f28dd5800"
 dependencies = [
  "anyhow",
- "ct2rs-sys",
+ "ct2rs-sys 0.11.5",
  "sentencepiece",
 ]
 
@@ -98,6 +98,19 @@ name = "ct2rs-sys"
 version = "0.11.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e95b5ee3f3907640a71a022dd93b4a09193b50c36b29d6c7940993a97e5b800"
+dependencies = [
+ "anyhow",
+ "cmake",
+ "cxx",
+ "cxx-build",
+ "walkdir",
+]
+
+[[package]]
+name = "ct2rs-sys"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f830ac34c96ac3ac423a2be6856aaa3824734bc414784ac42bf48e185c8af284"
 dependencies = [
  "anyhow",
  "cmake",
@@ -463,7 +476,7 @@ name = "translate-worker"
 version = "0.1.0"
 dependencies = [
  "ct2rs",
- "ct2rs-sys",
+ "ct2rs-sys 0.12.0",
  "serde_json",
 ]
 
