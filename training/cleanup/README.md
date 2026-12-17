@@ -242,6 +242,14 @@ idempotency to ~97% and cut non-filler deletions sharply, but regressed the
 clean Stage 1 holdout or fixed synthetic benchmark below 99%; they were
 rejected and v9 remains selected.
 
+A second YouTube batch (12 interviews, 37 h 26 min, 8960 ~15 s segments, 8953
+non-empty transcripts) showed the same picture: 85.4% rows changed, 1867
+protected-span rows with 0 losses, 0 empty outputs, 91.9% idempotency, 17 206
+filler-like and 1543 other deletions. Combined over both batches (19 streams,
+59 h 21 min, 14 198 non-empty transcripts): 0 protected losses across 3013
+rows, 0 empty outputs, 91.5% idempotency; non-filler deletions include
+legitimate repeats and restart corrections.
+
 Remaining limitations of Stage 1 iteration:
 - 5 residual errors on the 712-pair clean holdout: 3 are raw ASR quotation
   marks around book titles preserved by the quote-safe decoder while the
