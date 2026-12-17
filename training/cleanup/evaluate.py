@@ -25,6 +25,8 @@ import train
 DELETE_LABELS = schema.DELETE_LABELS
 PUNCT_LABELS = schema.PUNCT_LABELS
 CASE_LABELS = schema.CASE_LABELS
+QUOTE_OPEN_LABELS = schema.QUOTE_OPEN_LABELS
+QUOTE_CLOSE_LABELS = schema.QUOTE_CLOSE_LABELS
 
 
 def checked_path(raw: str, must_exist: bool) -> Path:
@@ -85,7 +87,7 @@ class Runner:
             raise SystemExit("CUDA requested but unavailable")
         self.model = train.CleanupModel(self.checkpoint["base_name"]).to(self.device)
         state = load_file(str(weights_path), device=str(self.device))
-        self.model.load_state_dict(state)
+        self.model.load_state_dict(state, strict=False)
         self.model.eval()
         self.max_length = max_length or int(self.checkpoint["max_length"])
         self.window = window
@@ -102,7 +104,13 @@ class Runner:
         word_ids = encoded.word_ids(0)
         encoded = {key: value.to(self.device) for key, value in encoded.items()}
         with torch.no_grad():
-            del_logits, punct_logits, case_logits = self.model(
+            (
+                del_logits,
+                punct_logits,
+                case_logits,
+                quote_open_logits,
+                quote_close_logits,
+            ) = self.model(
                 encoded["input_ids"],
                 encoded["attention_mask"],
                 encoded.get("token_type_ids"),
@@ -124,6 +132,12 @@ class Runner:
             accum[0][index] += F.log_softmax(del_logits[0, position], dim=-1).float().cpu() * weight
             accum[1][index] += F.log_softmax(punct_logits[0, position], dim=-1).float().cpu() * weight
             accum[2][index] += F.log_softmax(case_logits[0, position], dim=-1).float().cpu() * weight
+            accum[3][index] += (
+                F.log_softmax(quote_open_logits[0, position], dim=-1).float().cpu() * weight
+            )
+            accum[4][index] += (
+                F.log_softmax(quote_close_logits[0, position], dim=-1).float().cpu() * weight
+            )
             counts[index] += weight
 
     def predict_labels(self, raw_text: str) -> tuple[list[dict], list[dict]]:
@@ -134,13 +148,26 @@ class Runner:
         delete_acc = torch.zeros(size, len(DELETE_LABELS))
         punct_acc = torch.zeros(size, len(PUNCT_LABELS))
         case_acc = torch.zeros(size, len(CASE_LABELS))
+        quote_open_acc = torch.zeros(size, len(QUOTE_OPEN_LABELS))
+        quote_close_acc = torch.zeros(size, len(QUOTE_CLOSE_LABELS))
         counts = torch.zeros(size)
         step = max(1, self.window - self.overlap)
         start = 0
         while start < size:
             end = min(size, start + self.window)
             texts = [unit["text"] for unit in units[start:end]]
-            self._run_units(texts, start, (delete_acc, punct_acc, case_acc), counts)
+            self._run_units(
+                texts,
+                start,
+                (
+                    delete_acc,
+                    punct_acc,
+                    case_acc,
+                    quote_open_acc,
+                    quote_close_acc,
+                ),
+                counts,
+            )
             if end >= size:
                 break
             start += step
@@ -152,6 +179,12 @@ class Runner:
                     "delete": DELETE_LABELS[int((delete_acc[index] / denom).argmax())],
                     "punct_after": PUNCT_LABELS[int((punct_acc[index] / denom).argmax())],
                     "case": CASE_LABELS[int((case_acc[index] / denom).argmax())],
+                    "quote_open": QUOTE_OPEN_LABELS[
+                        int((quote_open_acc[index] / denom).argmax())
+                    ],
+                    "quote_close": QUOTE_CLOSE_LABELS[
+                        int((quote_close_acc[index] / denom).argmax())
+                    ],
                 }
             )
             if unit["protected"]:
@@ -193,6 +226,8 @@ def evaluate_rows(runner: Runner, rows: list[dict], with_idempotency: bool = Tru
     }
     punct_tp = punct_fp = punct_fn = 0
     protected_total = protected_preserved = 0
+    quote_open_tp = quote_open_fp = quote_open_fn = 0
+    quote_close_tp = quote_close_fp = quote_close_fn = 0
     slice_stats: dict[str, Counter] = {}
     itn_stats = Counter()
     clean_stats = Counter()
@@ -239,6 +274,25 @@ def evaluate_rows(runner: Runner, rows: list[dict], with_idempotency: bool = Tru
                     punct_fn += 1
                 elif pred["punct_after"] != "none":
                     punct_fp += 1
+                for gold_value, pred_value, bucket in (
+                    (gold.get("quote_open", "none"), pred.get("quote_open", "none"), "open"),
+                    (gold.get("quote_close", "none"), pred.get("quote_close", "none"), "close"),
+                ):
+                    if gold_value != "none" and pred_value == gold_value:
+                        if bucket == "open":
+                            quote_open_tp += 1
+                        else:
+                            quote_close_tp += 1
+                    elif gold_value != "none":
+                        if bucket == "open":
+                            quote_open_fn += 1
+                        else:
+                            quote_close_fn += 1
+                    elif pred_value != "none":
+                        if bucket == "open":
+                            quote_open_fp += 1
+                        else:
+                            quote_close_fp += 1
         raw_spans = schema.protected_spans(raw)
         if raw_spans:
             protected_total += 1
@@ -292,6 +346,8 @@ def evaluate_rows(runner: Runner, rows: list[dict], with_idempotency: bool = Tru
             for name, stat in tier_counts.items()
         },
         "punct_f1": prf(punct_tp, punct_fp, punct_fn, 1.0),
+        "quote_open_f1": prf(quote_open_tp, quote_open_fp, quote_open_fn, 1.0),
+        "quote_close_f1": prf(quote_close_tp, quote_close_fp, quote_close_fn, 1.0),
         "protected_spans": {
             "rows": protected_total,
             "preserved": protected_preserved,

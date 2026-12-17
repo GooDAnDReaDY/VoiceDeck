@@ -29,9 +29,13 @@ import schema
 DELETE_LABELS = schema.DELETE_LABELS
 PUNCT_LABELS = schema.PUNCT_LABELS
 CASE_LABELS = schema.CASE_LABELS
+QUOTE_OPEN_LABELS = schema.QUOTE_OPEN_LABELS
+QUOTE_CLOSE_LABELS = schema.QUOTE_CLOSE_LABELS
 DELETE_TO_ID = {name: i for i, name in enumerate(DELETE_LABELS)}
 PUNCT_TO_ID = {name: i for i, name in enumerate(PUNCT_LABELS)}
 CASE_TO_ID = {name: i for i, name in enumerate(CASE_LABELS)}
+QUOTE_OPEN_TO_ID = {name: i for i, name in enumerate(QUOTE_OPEN_LABELS)}
+QUOTE_CLOSE_TO_ID = {name: i for i, name in enumerate(QUOTE_CLOSE_LABELS)}
 
 
 def checked_path(raw: str, must_exist: bool) -> Path:
@@ -64,6 +68,8 @@ class CleanupModel(nn.Module):
         self.delete_head = nn.Linear(hidden, len(DELETE_LABELS))
         self.punct_head = nn.Linear(hidden, len(PUNCT_LABELS))
         self.case_head = nn.Linear(hidden, len(CASE_LABELS))
+        self.quote_open_head = nn.Linear(hidden, len(QUOTE_OPEN_LABELS))
+        self.quote_close_head = nn.Linear(hidden, len(QUOTE_CLOSE_LABELS))
         self.accepts_token_type_ids = "token_type_ids" in getattr(
             self.encoder.forward, "__code__", None
         ).co_varnames if hasattr(getattr(self.encoder.forward, "__code__", None), "co_varnames") else True
@@ -85,6 +91,8 @@ class CleanupModel(nn.Module):
             self.delete_head(hidden),
             self.punct_head(hidden),
             self.case_head(hidden),
+            self.quote_open_head(hidden),
+            self.quote_close_head(hidden),
         )
 
 
@@ -145,12 +153,14 @@ def build_rows(
     return rows, total, skipped_mismatch
 
 
-def class_weight_tensor(counts, labels, device):
+def class_weight_tensor(counts, labels, device, max_weight=20.0):
     total = sum(counts.get(name, 0) for name in labels)
     weights = []
     for name in labels:
         count = counts.get(name, 0)
-        weights.append(min(20.0, total / max(1, len(labels) * count)) if count else 1.0)
+        weights.append(
+            min(max_weight, total / max(1, len(labels) * count)) if count else 1.0
+        )
     return torch.tensor(weights, dtype=torch.float32, device=device)
 
 
@@ -168,6 +178,8 @@ def collate_factory(tokenizer, max_length):
         delete_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
         punct_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
         case_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
+        quote_open_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
+        quote_close_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
         for b, row in enumerate(batch):
             seen_words = set()
             for position, word_id in enumerate(encoded.word_ids(b)):
@@ -183,9 +195,17 @@ def collate_factory(tokenizer, max_length):
                 if not row.get("mask_punct"):
                     punct_ids[b, position] = PUNCT_TO_ID[label["punct_after"]]
                 case_ids[b, position] = CASE_TO_ID[label["case"]]
+                quote_open_ids[b, position] = QUOTE_OPEN_TO_ID[
+                    label.get("quote_open", "none")
+                ]
+                quote_close_ids[b, position] = QUOTE_CLOSE_TO_ID[
+                    label.get("quote_close", "none")
+                ]
         encoded["delete_ids"] = delete_ids
         encoded["punct_ids"] = punct_ids
         encoded["case_ids"] = case_ids
+        encoded["quote_open_ids"] = quote_open_ids
+        encoded["quote_close_ids"] = quote_close_ids
         return encoded
 
     return collate
@@ -198,7 +218,13 @@ def evaluate(model, loader, weights, device):
     with torch.no_grad():
         for batch in loader:
             batch = {key: value.to(device) for key, value in batch.items()}
-            del_logits, punct_logits, case_logits = model(
+            (
+                del_logits,
+                punct_logits,
+                case_logits,
+                quote_open_logits,
+                quote_close_logits,
+            ) = model(
                 batch["input_ids"], batch["attention_mask"], batch.get("token_type_ids")
             )
             loss_del = focal_cross_entropy(
@@ -208,7 +234,24 @@ def evaluate(model, loader, weights, device):
                 punct_logits, batch["punct_ids"], weights["punct"], gamma=0.5
             )
             loss_case = focal_cross_entropy(case_logits, batch["case_ids"], gamma=0.0)
-            loss = loss_del + loss_punct + (0.3 * loss_case)
+            loss_quote_open = focal_cross_entropy(
+                quote_open_logits,
+                batch["quote_open_ids"],
+                weights["quote_open"],
+                gamma=0.0,
+            )
+            loss_quote_close = focal_cross_entropy(
+                quote_close_logits,
+                batch["quote_close_ids"],
+                weights["quote_close"],
+                gamma=0.0,
+            )
+            loss = (
+                loss_del
+                + loss_punct
+                + (0.3 * loss_case)
+                + 1.0 * (loss_quote_open + loss_quote_close)
+            )
             losses.append(loss.item())
             totals["n"] += 1
             totals["del_ok"] += (
@@ -221,10 +264,24 @@ def evaluate(model, loader, weights, device):
                 == batch["punct_ids"][batch["punct_ids"].ne(-100)]
             ).sum().item()
             totals["punct_n"] += int(batch["punct_ids"].ne(-100).sum().item())
+            totals["quote_open_ok"] += (
+                quote_open_logits.argmax(-1)[batch["quote_open_ids"].ne(-100)]
+                == batch["quote_open_ids"][batch["quote_open_ids"].ne(-100)]
+            ).sum().item()
+            totals["quote_open_n"] += int(batch["quote_open_ids"].ne(-100).sum().item())
+            totals["quote_close_ok"] += (
+                quote_close_logits.argmax(-1)[batch["quote_close_ids"].ne(-100)]
+                == batch["quote_close_ids"][batch["quote_close_ids"].ne(-100)]
+            ).sum().item()
+            totals["quote_close_n"] += int(
+                batch["quote_close_ids"].ne(-100).sum().item()
+            )
     return {
         "loss": sum(losses) / max(1, len(losses)),
         "delete_acc": totals["del_ok"] / max(1, totals["del_n"]),
         "punct_acc": totals["punct_ok"] / max(1, totals["punct_n"]),
+        "quote_open_acc": totals["quote_open_ok"] / max(1, totals["quote_open_n"]),
+        "quote_close_acc": totals["quote_close_ok"] / max(1, totals["quote_close_n"]),
     }
 
 
@@ -307,8 +364,12 @@ def main() -> int:
         if not init_weights.is_file():
             raise SystemExit(f"init checkpoint not found: {init_weights}")
         init_state = load_file(str(init_weights), device=str(device))
-        model.load_state_dict(init_state)
-        print(f"initialized model weights from {init_dir}", flush=True)
+        missing, unexpected = model.load_state_dict(init_state, strict=False)
+        print(
+            f"initialized model weights from {init_dir} "
+            f"missing={len(missing)} unexpected={len(unexpected)}",
+            flush=True,
+        )
     print(f"device={device} ({torch.cuda.get_device_name(0) if device.type == 'cuda' else 'CPU'}) base={args.base}", flush=True)
     collate = collate_factory(tokenizer, args.max_length)
     train_loader = DataLoader(
@@ -330,16 +391,28 @@ def main() -> int:
 
     delete_counts = Counter()
     punct_counts = Counter()
+    quote_open_counts = Counter()
+    quote_close_counts = Counter()
     for row in train_rows:
         for label in row["labels"]:
             delete_counts[label["delete"]] += 1
             punct_counts[label["punct_after"]] += 1
+            quote_open_counts[label.get("quote_open", "none")] += 1
+            quote_close_counts[label.get("quote_close", "none")] += 1
     weights = {
         "delete": class_weight_tensor(delete_counts, DELETE_LABELS, device),
         "punct": class_weight_tensor(punct_counts, PUNCT_LABELS, device),
+        "quote_open": class_weight_tensor(
+            quote_open_counts, QUOTE_OPEN_LABELS, device, max_weight=100.0
+        ),
+        "quote_close": class_weight_tensor(
+            quote_close_counts, QUOTE_CLOSE_LABELS, device, max_weight=100.0
+        ),
     }
     print(
-        f"delete_counts={dict(delete_counts)} punct_counts={dict(punct_counts)}",
+        f"delete_counts={dict(delete_counts)} punct_counts={dict(punct_counts)} "
+        f"quote_open_counts={dict(quote_open_counts)} "
+        f"quote_close_counts={dict(quote_close_counts)}",
         flush=True,
     )
 
@@ -365,7 +438,13 @@ def main() -> int:
             step += 1
             batch = {key: value.to(device) for key, value in batch.items()}
             optimizer.zero_grad(set_to_none=True)
-            del_logits, punct_logits, case_logits = model(
+            (
+                del_logits,
+                punct_logits,
+                case_logits,
+                quote_open_logits,
+                quote_close_logits,
+            ) = model(
                 batch["input_ids"], batch["attention_mask"], batch.get("token_type_ids")
             )
             loss_del = focal_cross_entropy(
@@ -375,7 +454,24 @@ def main() -> int:
                 punct_logits, batch["punct_ids"], weights["punct"], gamma=0.5
             )
             loss_case = focal_cross_entropy(case_logits, batch["case_ids"], gamma=0.0)
-            loss = loss_del + loss_punct + (0.3 * loss_case)
+            loss_quote_open = focal_cross_entropy(
+                quote_open_logits,
+                batch["quote_open_ids"],
+                weights["quote_open"],
+                gamma=0.0,
+            )
+            loss_quote_close = focal_cross_entropy(
+                quote_close_logits,
+                batch["quote_close_ids"],
+                weights["quote_close"],
+                gamma=0.0,
+            )
+            loss = (
+                loss_del
+                + loss_punct
+                + (0.3 * loss_case)
+                + 1.0 * (loss_quote_open + loss_quote_close)
+            )
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
@@ -406,6 +502,8 @@ def main() -> int:
                     "delete": DELETE_LABELS,
                     "punct_after": PUNCT_LABELS,
                     "case": CASE_LABELS,
+                    "quote_open": QUOTE_OPEN_LABELS,
+                    "quote_close": QUOTE_CLOSE_LABELS,
                 },
                 "args": vars(args),
                 "epoch": epoch,
@@ -416,6 +514,8 @@ def main() -> int:
                     "val_rows": len(val_rows),
                     "delete_counts": dict(delete_counts),
                     "punct_counts": dict(punct_counts),
+                    "quote_open_counts": dict(quote_open_counts),
+                    "quote_close_counts": dict(quote_close_counts),
                 },
                 "history": history,
             }

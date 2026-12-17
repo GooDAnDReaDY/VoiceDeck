@@ -239,6 +239,114 @@ EXTRA_SLOTS = {
         "tail": ["11", "23", "45", "67", "78", "89", "90"],
     }
 }
+QUOTE_TEMPLATES = {
+    "ru": [
+        "Запиши, что пароль от Wi-Fi — «{password}».",
+        "Кодовое слово для входа — «{password}».",
+        "Название проекта — «{project}».",
+        "Компания «{company}» открыла новый офис в {city}.",
+        "В книге «{title}» есть интересная глава.",
+        "Мы посмотрели фильм «{film}» вчера вечером.",
+        "Он сказал: «{phrase}».",
+        "Слово «{word}» пишется с двумя буквами.",
+        "В статье «{title}» говорится о {topic}.",
+        "Найди книгу «{title}» в библиотеке.",
+        "Отправь сообщение с текстом «{phrase}» {name_d}.",
+        "Сохрани документ под названием «{project}».",
+        "В отчёте упоминается компания «{company}» и её проект «{project}».",
+        "Он открыл файл «{project}» и проверил настройки.",
+        "Напомни, что пароль от Wi-Fi — «{password}».",
+        "Она сказала: «{phrase}» и вышла из комнаты.",
+    ],
+    "en": [
+        "Write down that the Wi-Fi password is «{password}».",
+        "Save the document as «{project}».",
+        "The company «{company}» opened a new office.",
+        "He said: «{phrase}».",
+        "Find the book «{title}» in the library.",
+        "The article «{title}» discusses {topic}.",
+        "The word «{word}» is spelled with two letters.",
+        "She said: «{phrase}» and left the room.",
+    ],
+}
+
+QUOTE_SLOTS = {
+    "ru": {
+        "password": ["роза 7 7", "сосна 42", "северный ветер 88", "кот 2026", "звёздный путь 5", "ключ 314", "весна 2025"],
+        "project": ["Северный ветер", "Новый горизонт", "Тихий сад", "Вектор роста", "Умный дом", "Утренний свет"],
+        "company": ["Ромашка", "Северный ветер", "Горизонт", "Вектор", "Импульс", "Альфа", "Тёплый дом"],
+        "city": ["Москве", "Казани", "Новосибирске", "Сочи", "Екатеринбурге", "Самаре", "Туле"],
+        "title": ["Мастер и Маргарита", "Тихий Дон", "Война и мир", "Анна Каренина", "Двадцать тысяч лье", "Белое солнце пустыни", "Унесённые ветром"],
+        "film": ["Белое солнце пустыни", "Ирония судьбы", "Служебный роман", "Один дома", "Москва слезам не верит", "В бой идут одни старики"],
+        "phrase": ["я вернусь завтра", "всё готово к встрече", "нужно проверить отчёт", "мы начинаем в девять", "да я согласен", "отчёт лежит на столе"],
+        "word": ["интернет", "компилятор", "менеджер", "маркетинг", "процессор", "алгоритм", "документ"],
+        "topic": ["экономике", "технологиях", "спорте", "путешествиях", "образовании", "истории", "музыке"],
+        "name_d": ["Анне", "Ивану", "Марии", "Алексею", "Ольге", "Сергею"],
+    },
+    "en": {
+        "password": ["rose 7 7", "pine 42", "north wind 88", "key 314", "summer 2025"],
+        "project": ["North Wind", "New Horizon", "Quiet Garden", "Vector Growth", "Smart Home"],
+        "company": ["Sunrise", "North Wind", "Horizon", "Vector", "Impulse"],
+        "title": ["War and Peace", "Quiet Don", "Anna Karenina", "The White Sun", "Gone with the Wind"],
+        "phrase": ["I will return tomorrow", "everything is ready", "we start at nine", "the report is on the table"],
+        "word": ["internet", "compiler", "manager", "marketing", "processor"],
+        "topic": ["economics", "technology", "sports", "travel", "education"],
+        "name_d": ["Anna", "Ivan", "Maria", "Alex", "Olga"],
+    },
+}
+
+
+# Composite Russian slots give the quote templates enough distinct word
+# combinations for a 40k synthetic corpus without repeating targets.
+_RU_COLORS = ["красная", "синяя", "белая", "зелёная", "тихая", "быстрая", "новая", "старая", "южная", "северная"]
+_RU_NUMBERS = ["7 7", "42", "88", "2026", "314", "5", "19", "108", "73", "2025", "64", "11"]
+_RU_ADJS = ["Северный", "Новый", "Тихий", "Умный", "Быстрый", "Ясный", "Добрый", "Ранний", "Летний", "Зимний", "Вольный", "Свежий"]
+_RU_NOUNS = ["ветер", "горизонт", "сад", "дом", "путь", "свет", "берег", "город", "мост", "лес", "луг", "остров"]
+_RU_COMPANIES = ["Ромашка", "Горизонт", "Вектор", "Импульс", "Альфа", "Восход", "Радуга", "Спутник", "Магнит", "Кварц", "Орбита", "Факел"]
+_RU_CITIES = ["Москве", "Казани", "Новосибирске", "Сочи", "Екатеринбурге", "Самаре", "Туле", "Омске", "Перми", "Уфе", "Твери", "Курске"]
+_RU_TITLES = ["Мастер и Маргарита", "Тихий Дон", "Война и мир", "Анна Каренина", "Двадцать тысяч лье", "Белое солнце пустыни", "Унесённые ветром", "Отцы и дети", "Герой нашего времени", "Преступление и наказание", "Вишнёвый сад", "Мёртвые души"]
+_RU_FILMS = ["Белое солнце пустыни", "Ирония судьбы", "Служебный роман", "Один дома", "Москва слезам не верит", "В бой идут одни старики", "Карнавал", "Любовь и голуби", "Покровские ворота", "Жестокий романс", "Весна на Заречной улице", "Девчата"]
+_RU_PHRASES = ["я вернусь завтра", "всё готово к встрече", "нужно проверить отчёт", "мы начинаем в девять", "да я согласен", "отчёт лежит на столе", "план уже утверждён", "перезвони после обеда", "встреча перенесена на пятницу", "данные сохранены", "задача выполнена", "проект готов к запуску", "я всё проверю вечером", "нужно купить билеты", "мы всё обсудим завтра", "решение уже принято"]
+_RU_WORDS = ["интернет", "компилятор", "менеджер", "маркетинг", "процессор", "алгоритм", "документ", "сервер", "интерфейс", "протокол", "каталог", "терминал"]
+_RU_TOPICS = ["экономике", "технологиях", "спорте", "путешествиях", "образовании", "истории", "музыке", "науке", "культуре", "политике", "медицине", "архитектуре"]
+_RU_NAMES = ["Анне", "Ивану", "Марии", "Алексею", "Ольге", "Сергею", "Елене", "Павлу", "Дмитрию", "Наталье", "Виктору", "Ирине"]
+QUOTE_SLOTS["ru"]["password"] = [f"{color} {number}" for color in _RU_COLORS for number in _RU_NUMBERS]
+QUOTE_SLOTS["ru"]["project"] = [f"{adj} {noun}" for adj in _RU_ADJS for noun in _RU_NOUNS]
+QUOTE_SLOTS["ru"]["company"] = list(_RU_COMPANIES) + [f"{adj} {noun}" for adj in _RU_ADJS for noun in _RU_NOUNS]
+QUOTE_SLOTS["ru"]["city"] = list(_RU_CITIES)
+QUOTE_SLOTS["ru"]["title"] = list(_RU_TITLES)
+QUOTE_SLOTS["ru"]["film"] = list(_RU_FILMS)
+QUOTE_SLOTS["ru"]["phrase"] = list(_RU_PHRASES)
+QUOTE_SLOTS["ru"]["word"] = list(_RU_WORDS)
+QUOTE_SLOTS["ru"]["topic"] = list(_RU_TOPICS)
+QUOTE_SLOTS["ru"]["name_d"] = list(_RU_NAMES)
+
+
+def strip_quote_marks(text: str) -> str:
+    return text.replace("«", "").replace("»", "")
+
+
+def make_quote_target(
+    language: str,
+    rng: random.Random,
+    seen: set[str],
+    benchmark_keys: set[str],
+) -> str:
+    slots = QUOTE_SLOTS[language]
+    for _ in range(256):
+        template = rng.choice(QUOTE_TEMPLATES[language])
+        values = {}
+        for key in re.findall(r"\{(\w+)\}", template):
+            values[key] = rng.choice(slots[key])
+        text = template.format(**values)
+        key = schema.normalize_key(text)
+        if key in benchmark_keys or key in seen:
+            continue
+        seen.add(key)
+        return text
+    raise RuntimeError(f"could not generate unique quote target for {language}")
+
+
 BUCKET_WEIGHTS = (
     ("short", 0.20),
     ("medium", 0.70),
@@ -402,13 +510,22 @@ def generate_pairs(language: str, count: int, seed: int, benchmark_path: Path) -
         profile = weighted_choice(rng, PROFILE_WEIGHTS)
         if profile == "gigaam_dev":
             domain = "it"
-        bucket = weighted_choice(rng, BUCKET_WEIGHTS)
+        quote_case = rng.random() < 0.15
         is_safety = rng.random() < 0.12
-        if is_safety:
+        if quote_case:
+            profile = weighted_choice(
+                rng,
+                (("raw_unpunctuated", 0.40), ("e2e_punctuated", 0.60)),
+            )
+            target = make_quote_target(language, rng, seen, benchmark_keys)
+            bucket = schema.length_bucket(target)
+            is_safety = False
+        elif is_safety:
             target = make_safety_target(language, rng, seen)
             domain = "ordinary"
             bucket = schema.length_bucket(target)
         else:
+            bucket = weighted_choice(rng, BUCKET_WEIGHTS)
             target = make_training_target(
                 "gigaam" if profile == "gigaam_dev" else domain,
                 bucket,
@@ -432,7 +549,11 @@ def generate_pairs(language: str, count: int, seed: int, benchmark_path: Path) -
                 slices.append("gigaam_dev")
             if is_safety:
                 slices.append("safety")
-        if profile != "e2e_clean" and rng.random() < 0.04:
+        if quote_case:
+            if profile != "e2e_clean":
+                raw = strip_quote_marks(raw)
+            slices.append("quotes")
+        if profile != "e2e_clean" and not quote_case and rng.random() < 0.04:
             raw = insert_repeat(raw, rng)
             slices.append("repeat")
         row = schema.Example(
@@ -449,7 +570,6 @@ def generate_pairs(language: str, count: int, seed: int, benchmark_path: Path) -
         ).to_dict()
         rows.append(row)
     return rows
-
 
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[2]

@@ -236,5 +236,40 @@ class AsrProfileTests(unittest.TestCase):
         self.assertTrue(raw.endswith("v0.2.8"))
 
 
+    def test_align_and_decode_inserts_context_quotes(self):
+        import align_labels as align
+
+        cases = [
+            (
+                "запиши что пароль от Wi-Fi розы семь семь",
+                "Запиши, что пароль от Wi-Fi — «розы семь семь».",
+            ),
+            (
+                "он сказал я вернусь завтра",
+                "Он сказал: «Я вернусь завтра».",
+            ),
+            (
+                "в статье новый год говорится о традициях",
+                "В статье «Новый год» говорится о традициях.",
+            ),
+            (
+                "компания ромашка открыла новый офис в казани",
+                "Компания «Ромашка» открыла новый офис в Казани.",
+            ),
+        ]
+        for raw, target in cases:
+            labels = align.align_pair(raw, target)
+            self.assertEqual(align.cleanup_from_labels(raw, labels), target, raw)
+
+    def test_align_does_not_duplicate_existing_raw_quotes(self):
+        import align_labels as align
+
+        raw = 'Он открыл "Пуск", потом закрыл.'
+        labels = align.align_pair(raw, raw)
+        self.assertTrue(all(label["quote_open"] == "none" for label in labels))
+        self.assertTrue(all(label["quote_close"] == "none" for label in labels))
+        self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
+
+
 if __name__ == "__main__":
     unittest.main()
