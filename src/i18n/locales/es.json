@@ -262,7 +262,7 @@
     "end_words_invalid": "Corrige las líneas no válidas: {{lines}}",
     "llm_fallback": "Fallback en línea",
     "llm_fallback_hint": "Si la LLM principal no está disponible, reintentar con este proveedor. El texto sale del equipo; desactivado por defecto.",
-    "hint_remove_fillers": "Elimina muletillas como «eh», «bueno» o «o sea» del texto final.",
+    "hint_remove_fillers": "Limpieza integrada del texto: elimina muletillas y repeticiones, corrige puntuación, mayúsculas y comillas, y normaliza números y teléfonos.",
     "hint_custom_fillers": "Palabras o frases propias (hasta 4 palabras) que también se eliminan.",
     "hint_word_threshold": "Cuánto puede diferir una palabra de tu vocabulario. 0,05 estricto; 0,5 permisivo.",
     "hint_long_form": "Los archivos largos se dividen por pausas para no agotar la memoria.",
