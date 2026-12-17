@@ -324,6 +324,31 @@ pub fn init(app: &tauri::AppHandle) -> Result<(), String> {
     result
 }
 
+fn register_optional(
+    app: &tauri::AppHandle,
+    role: &str,
+    combo: &str,
+    handler: fn(&tauri::AppHandle, ShortcutEvent),
+) {
+    let combo = combo.trim();
+    if combo.is_empty() {
+        return;
+    }
+    let shortcut: Shortcut = match combo.parse() {
+        Ok(shortcut) => shortcut,
+        Err(e) => {
+            log::warn!("invalid optional hotkey '{role}' ({combo}): {e}");
+            return;
+        }
+    };
+    if let Err(e) = app
+        .global_shortcut()
+        .on_shortcut(shortcut, move |app, _shortcut, event| handler(app, event))
+    {
+        log::warn!("optional hotkey '{role}' ({combo}) unavailable: {e}");
+    }
+}
+
 fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), String> {
     #[cfg(windows)]
     crate::keyboard_hook::set_transcribe_is_space(cfg.transcribe.trim() == "space");
@@ -337,10 +362,14 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
         return Ok(());
     }
 
-    let shortcut: Shortcut = cfg
-        .transcribe
+    // Dictation is the only required shortcut: without it nothing works, so
+    // the setup checklist must follow its registration only. Every extra
+    // shortcut is optional and an occupied combination (a reserved Windows
+    // key, another app) must not mark the whole hotkey setup as broken.
+    let transcribe = cfg.transcribe.trim();
+    let shortcut: Shortcut = transcribe
         .parse()
-        .map_err(|e| format!("invalid hotkey '{}': {e}", cfg.transcribe))?;
+        .map_err(|e| format!("invalid hotkey '{transcribe}': {e}"))?;
     app.global_shortcut()
         .on_shortcut(shortcut, |app, _shortcut, event| {
             handle_main(app, event, false, false, false, false);
@@ -348,192 +377,139 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
         .map_err(|e| e.to_string())?;
 
     let post = cfg.postprocess.trim();
-    if !post.is_empty() && post != cfg.transcribe {
-        let post_shortcut: Shortcut = post
-            .parse()
-            .map_err(|e| format!("invalid post-process hotkey '{post}': {e}"))?;
-        app.global_shortcut()
-            .on_shortcut(post_shortcut, |app, _shortcut, event| {
-                handle_main(app, event, true, false, false, false);
-            })
-            .map_err(|e| e.to_string())?;
+    let translate = cfg.translate.trim();
+    let edit = cfg.edit.trim();
+    let undo = cfg.undo.trim();
+    let command = cfg.command.trim();
+    let paste_last = cfg.paste_last.trim();
+    let search = cfg.search.trim();
+    let pause = cfg.pause.trim();
+
+    if !post.is_empty() && post != transcribe {
+        register_optional(app, "postprocess", post, |app, event| {
+            handle_main(app, event, true, false, false, false);
+        });
     }
 
-    let translate = cfg.translate.trim();
-    if !translate.is_empty() && translate != cfg.transcribe && translate != post {
-        let tr: Shortcut = translate
-            .parse()
-            .map_err(|e| format!("invalid translate hotkey '{translate}': {e}"))?;
-        app.global_shortcut()
-            .on_shortcut(tr, |app, _shortcut, event| {
-                handle_main(app, event, false, true, false, false);
-            })
-            .map_err(|e| e.to_string())?;
+    if !translate.is_empty() && translate != transcribe && translate != post {
+        register_optional(app, "translate", translate, |app, event| {
+            handle_main(app, event, false, true, false, false);
+        });
     }
 
     // Voice edit: copy the selection, dictate an instruction, replace it.
-    let edit = cfg.edit.trim();
     if !edit.is_empty()
-        && edit != cfg.transcribe
+        && edit != transcribe
         && edit != post
-        && edit != cfg.translate
-        && edit != cfg.command
-        && edit != cfg.paste_last
-        && edit != cfg.search
-        && edit != cfg.pause
+        && edit != translate
+        && edit != command
+        && edit != paste_last
+        && edit != search
+        && edit != pause
     {
-        let ed: Shortcut = edit
-            .parse()
-            .map_err(|e| format!("invalid edit hotkey '{edit}': {e}"))?;
-        app.global_shortcut()
-            .on_shortcut(ed, |app, _shortcut, event| {
-                handle_main(app, event, false, false, false, true);
-            })
-            .map_err(|e| e.to_string())?;
+        register_optional(app, "edit", edit, |app, event| {
+            handle_main(app, event, false, false, false, true);
+        });
     }
 
     // Undo the last insertion with Ctrl+Z (#324).
-    let undo = cfg.undo.trim();
     if !undo.is_empty()
-        && undo != cfg.transcribe
+        && undo != transcribe
         && undo != post
-        && undo != cfg.translate
-        && undo != cfg.command
-        && undo != cfg.paste_last
-        && undo != cfg.search
-        && undo != cfg.pause
-        && undo != cfg.edit
+        && undo != translate
+        && undo != command
+        && undo != paste_last
+        && undo != search
+        && undo != pause
+        && undo != edit
     {
-        let un: Shortcut = undo
-            .parse()
-            .map_err(|e| format!("invalid undo hotkey '{undo}': {e}"))?;
-        app.global_shortcut()
-            .on_shortcut(un, |app, _shortcut, event| {
-                if event.state() != ShortcutState::Pressed {
-                    return;
-                }
-                if let Err(e) = crate::paste::undo_last_dictation() {
-                    log::warn!("undo: {e}");
-                    let msg = crate::overlay::localized_message(
-                        app,
-                        "Нечего отменять",
-                        "Nothing to undo",
-                    );
-                    crate::overlay::set_state(app, "error", Some(0), Some(&msg));
-                }
-            })
-            .map_err(|e| e.to_string())?;
+        register_optional(app, "undo", undo, |app, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            if let Err(e) = crate::paste::undo_last_dictation() {
+                log::warn!("undo: {e}");
+                let msg =
+                    crate::overlay::localized_message(app, "Нечего отменять", "Nothing to undo");
+                crate::overlay::set_state(app, "error", Some(0), Some(&msg));
+            }
+        });
     }
 
     // Command Mode: dictate an app action instead of text.
-    let command = cfg.command.trim();
     if !command.is_empty()
-        && command != cfg.transcribe
+        && command != transcribe
         && command != post
-        && command != cfg.translate
-        && command != cfg.paste_last
+        && command != translate
+        && command != paste_last
     {
-        let cmd: Shortcut = command
-            .parse()
-            .map_err(|e| format!("invalid command hotkey '{command}': {e}"))?;
-        app.global_shortcut()
-            .on_shortcut(cmd, |app, _shortcut, event| {
-                handle_main(app, event, false, false, true, false);
-            })
-            .map_err(|e| e.to_string())?;
+        register_optional(app, "command", command, |app, event| {
+            handle_main(app, event, false, false, true, false);
+        });
     }
 
     // Re-paste the latest transcript: rescue path when insertion failed.
-    let paste_last = cfg.paste_last.trim();
     if !paste_last.is_empty()
-        && paste_last != cfg.transcribe
+        && paste_last != transcribe
         && paste_last != post
-        && paste_last != cfg.command
+        && paste_last != command
     {
-        let pl: Shortcut = paste_last
-            .parse()
-            .map_err(|e| format!("invalid paste-last hotkey '{paste_last}': {e}"))?;
-        app.global_shortcut()
-            .on_shortcut(pl, |app, _shortcut, event| {
-                if event.state() != ShortcutState::Pressed {
-                    return;
+        register_optional(app, "paste_last", paste_last, |app, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            match crate::history::latest_text(app) {
+                Some(text) => {
+                    crate::paste::paste_transcript(app, &text, 0);
                 }
-                match crate::history::latest_text(app) {
-                    Some(text) => {
-                        crate::paste::paste_transcript(app, &text, 0);
-                    }
-                    None => crate::overlay::set_state(
-                        app,
-                        "error",
-                        Some(0),
-                        Some("Нет недавних диктовок"),
-                    ),
+                None => {
+                    crate::overlay::set_state(app, "error", Some(0), Some("Нет недавних диктовок"))
                 }
-            })
-            .map_err(|e| e.to_string())?;
+            }
+        });
     }
 
     // Search dictations: open the flyout with the search field focused.
-    let search = cfg.search.trim();
     if !search.is_empty()
-        && search != cfg.transcribe
+        && search != transcribe
         && search != post
-        && search != cfg.translate
-        && search != cfg.command
-        && search != cfg.paste_last
+        && search != translate
+        && search != command
+        && search != paste_last
     {
-        let se: Shortcut = search
-            .parse()
-            .map_err(|e| format!("invalid search hotkey '{search}': {e}"))?;
-        app.global_shortcut()
-            .on_shortcut(se, |app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    crate::tray::show_main(app);
-                    let _ = app.emit("open-search", ());
-                }
-            })
-            .map_err(|e| e.to_string())?;
+        register_optional(app, "search", search, |app, event| {
+            if event.state() == ShortcutState::Pressed {
+                crate::tray::show_main(app);
+                let _ = app.emit("open-search", ());
+            }
+        });
     }
 
     // Pause/resume the active recording.
-    let pause = cfg.pause.trim();
     if !pause.is_empty()
-        && pause != cfg.transcribe
+        && pause != transcribe
         && pause != post
-        && pause != cfg.translate
-        && pause != cfg.command
-        && pause != cfg.paste_last
-        && pause != cfg.search
+        && pause != translate
+        && pause != command
+        && pause != paste_last
+        && pause != search
     {
-        let ps: Shortcut = pause
-            .parse()
-            .map_err(|e| format!("invalid pause hotkey '{pause}': {e}"))?;
-        app.global_shortcut()
-            .on_shortcut(ps, |app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    crate::audio_manager::toggle_pause(app);
-                }
-            })
-            .map_err(|e| e.to_string())?;
+        register_optional(app, "pause", pause, |app, event| {
+            if event.state() == ShortcutState::Pressed {
+                crate::audio_manager::toggle_pause(app);
+            }
+        });
     }
 
     // Fixed diagnostics shortcut: open Studio on System & Logs. Skip it when
     // the user has bound the same combination to dictation.
     let debug_combo = "ctrl+shift+q";
-    if debug_combo != cfg.transcribe && debug_combo != post {
-        let debug_shortcut: Shortcut = debug_combo
-            .parse()
-            .map_err(|e| format!("invalid debug hotkey '{debug_combo}': {e}"))?;
-        if let Err(e) =
-            app.global_shortcut()
-                .on_shortcut(debug_shortcut, |app, _shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        crate::tray::show_studio(app, Some("system".into()));
-                    }
-                })
-        {
-            log::warn!("debug shortcut {debug_combo} unavailable: {e}");
-        }
+    if debug_combo != transcribe && debug_combo != post {
+        register_optional(app, "debug", debug_combo, |app, event| {
+            if event.state() == ShortcutState::Pressed {
+                crate::tray::show_studio(app, Some("system".into()));
+            }
+        });
     }
     Ok(())
 }

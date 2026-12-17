@@ -112,7 +112,7 @@ export function OverviewTab({
       } | null>("get_setup_status")
         .then((status) => {
           if (status && Array.isArray(status.checks)) {
-            setSetup({ ...status, onboarded: false });
+            setSetup(status);
           }
         })
         .catch(() => {});
