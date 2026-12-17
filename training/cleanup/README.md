@@ -6,14 +6,13 @@ restoration, protected-span preservation and deterministic ITN rules. Standard
 models target <=50 MB int8, fast CPU inference (p95 <=50 ms after warm-up) and
 an optional GPU path.
 
-Stage 0 (schema, fixed benchmark, latency runners) and a text-only RU prototype
-(Stage 1/2) are implemented: `RUPunct/RUPunct_small` v7 scores 99.8% exact on
-the fixed RU benchmark slice (single miss is a quote example not representable
-by the current punctuation labels). Stage 1 audio scripts
-(`synthesize_silero.py`, `transcribe_asr.py`) are implemented and dry-run
-checked, but real synthesis/transcription has not been run yet; teacher
-labeling remains an optional skeleton; see the prototype metrics and
-limitations below.
+Stage 0 (schema, fixed benchmark, latency runners), a text-only RU prototype,
+and the first RU real-audio Stage 1 iteration (Silero TTS -> GigaAM v4 ASR ->
+cleanup model v9) are implemented. On the fixed synthetic RU benchmark v9
+scores 99.4% exact (safety 99%, ITN 100%, do-no-harm 100%, idempotency 99.6%);
+on 718 held-out real TTS->ASR pairs it scores 88.2% exact (v7: 52.0%).
+Teacher labeling remains an optional skeleton; live owner recordings still
+need to be evaluated. See metrics and limitations below.
 
 ## Files
 
@@ -31,11 +30,12 @@ limitations below.
 | `train.py` | implemented | Three-head token classifier, class-weighted focal CE, early stopping, safetensors checkpoints, CPU/CUDA |
 | `evaluate.py` | implemented | Exact/WER/CER, deletion F0.5 by tier, punct F1, protected spans, do-no-harm, idempotency, ITN/safety slices |
 | `export_onnx.py` | implemented | ONNX export + dynamic int8, parity check, size report |
-| `synthesize_silero.py` | implemented (dry-run; smoke 2 phrases run) | Silero V5 CIS Base (MIT) synthesis to 16 kHz mono WAV, stress marks, manifest + provenance; audio kept private |
-| `prepare_silero_scenarios.py` | implemented | Filter generated RU pairs into Cyrillic-only filler/clean/raw/restart scenarios JSONL outside repo |
-| `prepare_silero_segments.py` | implemented | Combine short scenarios into ~10-second multi-phrase segments JSONL |
-| `build_stage1_pairs.py` | implemented | Filter ASR transcripts to rows where reference words appear in order; emit train pairs JSONL |
-| `transcribe_asr.py` | implemented (not run yet) | Run VoiceDeck worker over audio manifest for raw/e2e profiles with resume and optional e2e→raw punctuation strip |
+| `synthesize_silero.py` | implemented (run: 4000 phrases + 5000 10s segments) | Silero V5 CIS Base (MIT) synthesis to 16 kHz mono WAV, stress marks, manifest + provenance; audio kept private |
+| `prepare_silero_scenarios.py` | implemented (run) | Filter generated RU pairs into Cyrillic-only filler/clean/raw/restart scenarios JSONL outside repo |
+| `prepare_silero_segments.py` | implemented (run) | Combine short scenarios into ~10-second multi-phrase segments JSONL |
+| `build_stage1_pairs.py` | implemented (run) | Filter ASR transcripts to recoverable cleanups; emit train pairs JSONL with counts |
+| `split_stage1_pairs.py` | implemented (run) | Deterministic leak-free train/val/test split by source scenario |
+| `transcribe_asr.py` | implemented (run: GigaAM v4 on 4000 + 5000) | Run VoiceDeck worker over audio manifest for raw/e2e profiles with resume and optional e2e→raw punctuation strip |
 | `teacher_label.py` | optional skeleton | Offline weak labels from permissive open teachers (never third-party cleanup-tagger weights) |
 | `test_stage1.py` | unit tests | Dry-run/helpers tests for Stage 1 synthesis and ASR scripts |
 
@@ -176,7 +176,53 @@ Known limitations of this prototype (not full acceptance yet):
 - English prototype is intentionally not started until RU passes the real
   Stage 1 data gate.
 
-## Stage 1 — Silero→ASR (prepared, not run yet)
+## Stage 1 RU real-data iteration (v9)
+
+Run on 2026-12-17 (RTX 4070 Ti SUPER, WSL2):
+
+- Generated 4000 Cyrillic-only Silero V5 CIS Base phrases (filler/clean/raw/
+  restart mix) and 5000 unique exact-10.000 s segments (2-3 phrases each,
+  5128/5300 valid candidates; 172 slow-voice clips skipped over 10 s).
+- Transcribed both sets with installed VoiceDeck `gigaam-v4-e2e-rnnt-Q5_K_M`
+  on CUDA. Filtered ASR word errors/artifacts: 2111/4000 phrase pairs and
+  1888/5000 segment pairs stayed cleanable.
+- Split by hashed source scenario (no phrase leakage): **train 2390 / val 364 /
+  test 354**; 891 mixed-split segments dropped. Combined training set:
+  40,000 synthetic pairs + 3x real train pairs = 47,170; 6 epochs, batch 64,
+  max_length 192, 253 s.
+- Decoder changes: repair blocks (`B/I-REPAIR`) allowed only when the block
+  contains a repair marker (`нет`, `точнее`, `вернее`); on punctuated input
+  model punctuation is used away from protected spans (no new sentence periods
+  on missing marks), raw marks kept near protected spans; artifact-only ASR
+  extras are filtered from training/eval.
+
+| Metric | v7 (synthetic only) | v9 (Stage 1 mixed) |
+| --- | ---: | ---: |
+| Real Stage 1 holdout exact (718 pairs) | 52.0% | **88.2%** |
+| Real holdout WER / CER | 9.0% / 7.1% | **0.25% / 0.15%** |
+| Real holdout delete F0.5 | 0.899 | **0.9901** |
+| Real holdout idempotency | 98.1% | **99.6%** |
+| Fixed synthetic RU exact | 99.8% | 99.4% |
+| Synthetic safety / ITN / do-no-harm | 99% / 100% / 100% | 99% / 100% / 100% |
+| Synthetic idempotency | 100% | 99.6% |
+
+Export: `ruppunct-small-ru-v9-onnx/cleanup_int8.onnx` **27.93 MB** (fp32
+111.11 MB, argmax parity 1.0). CPU p95 (WSL2, 1/2/4 threads) @64 tokens:
+1.191 / 0.917 / 0.706 ms; @256 tokens: 6.877 / 4.833 / 7.170 ms (noisy run,
+still far below 50 ms). CUDA ORT is slower for this 3-layer model
+(64-token p95 ~16.6 ms) -> CPU default. Report:
+`reports/ruppunct-small-ru-v9.json`.
+
+Remaining limitations of Stage 1 iteration:
+- TTS-to-real domain gap remains: Silero filler pronunciation (`эм` -> ASR
+  `Им`/`ам`/`эве`) and rare target punctuation still cause errors; 34 real
+  owner recordings are the next validation slice;
+- 5000/4000 audio files are private local artifacts, not committed;
+- restarts now train/evaluate, but the repair-marker safety rule and
+  punctuation policy need validation on live speech;
+- English Standard still waits for the RU real-data gate.
+
+## Stage 1 — Silero→ASR (run for RU stream A)
 
 Silero V5 CIS Base (`v5_cis_base_nostress`, MIT `LICENSE_CIS`, Russian voices)
 is used only at dataset-generation time; it is never shipped in the app.
