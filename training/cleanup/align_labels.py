@@ -52,7 +52,8 @@ LOWERCASE_FUNCTION_WORDS = {
     "двадцать", "тридцать", "сорок", "пятьдесят", "шестьдесят",
     "семьдесят", "восемьдесят", "девяносто", "сто", "тысяча",
     "значит", "наоборот", "наконец", "кстати", "например", "конечно",
-    "следовательно", "впрочем",
+    "следовательно", "впрочем", "вчера", "сегодня", "завтра", "утром",
+    "вечером", "днём", "днем", "ночью", "сейчас",
     "напиши", "отправь", "проверь", "найди", "позвони", "перезвони",
     "скажи", "купи", "запиши", "напомни", "подготовь", "оплати",
     "забронируй", "удали", "открой", "запусти", "обнови", "сохрани",
@@ -144,12 +145,16 @@ SPEECH_VERBS = {"сказал", "сказала", "сказали", "спрос�
 # here: "Прочитай цитату: «...»" keeps its colon.
 QUOTE_INTRO_CUES = {
     "компания", "компании", "компанию", "проект", "файл", "файла", "файлу",
-    "книга", "книге", "книгу", "фильм", "фильма", "статья", "статье",
-    "статью", "текст", "текста", "текстом", "названием", "документ",
-    "документа", "документом", "сообщение", "сообщения", "сообщением",
+    "книга", "книге", "книгу", "фильм", "фильма", "фильме", "статья", "статье",
+    "статью", "журнал", "журнале", "журнала", "слово", "слова", "словом",
+    "текст", "текста", "текстом", "названием", "документ",
+    "документа", "документом",
 }
 # Cues after which the first word inside a quoted title/name is capitalized.
-QUOTE_TITLE_CUES = QUOTE_INTRO_CUES | {"название", "проекта"}
+# "слово «интернет»" stays lowercase; it is only a quote-intro cue.
+QUOTE_TITLE_CUES = (QUOTE_INTRO_CUES - {"слово", "слова", "словом"}) | {
+    "проекта",
+}
 # Cues that make a single-word quote legitimate ("слово «интернет»",
 # "компания «Ромашка»", "пароль ... «роза»"). Single-word quotes without a
 # cue or a colon are almost always quote-head false positives.
@@ -983,6 +988,13 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             next_starts_quote = (
                 next_index in predicted_opens or next_index in quote_opens
             )
+            if (
+                next_index in predicted_opens
+                and cur_norm in SPEECH_VERBS
+                and punct in ("none", ",", "—")
+            ):
+                # Direct speech after a speech verb takes a colon.
+                punct = ":"
             if punct == ":" and next_norm in SUBORDINATE_COMMA_NEXT and not next_starts_quote:
                 punct = ","
             if (
@@ -995,7 +1007,7 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             if (
                 next_starts_quote
                 and cur_norm in QUOTE_INTRO_CUES
-                and punct in (":", "—", ",")
+                and punct in (":", "—", ",", ".")
             ):
                 punct = "none"
             if punct == "," and cur_norm == "конечно" and next_norm == "же":

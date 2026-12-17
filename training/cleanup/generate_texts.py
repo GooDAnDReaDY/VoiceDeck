@@ -280,6 +280,15 @@ QUOTE_TEMPLATES = {
         "Сохрани документ под названием «{project}» и отправь {name_d}.",
         "Прочитай цитату: «{phrase}».",
         "Он прочитал цитату: «{phrase}».",
+        "В журнале «{title}» вышла статья.",
+        "Он прочитал статью «{title}».",
+        "Мы обсудили фильм «{film}» и книгу «{title}».",
+        "Найди фильм «{film}» в каталоге.",
+        "Он включил фильм «{film}».",
+        "Компания «{company}» арендовала помещение в {city}.",
+        "Компания «{company}» запустила новый сервис.",
+        "Компания «{company}» подписала договор с партнёрами.",
+        "Мы посмотрели фильм «{film}» вчера вечером.",
     ],
     "en": [
         "Write down that the Wi-Fi password is «{password}».",
@@ -333,7 +342,7 @@ _RU_COMPANIES = ["Ромашка", "Горизонт", "Вектор", "Импу
 _RU_CITIES = ["Москве", "Казани", "Новосибирске", "Сочи", "Екатеринбурге", "Самаре", "Туле", "Омске", "Перми", "Уфе", "Твери", "Курске"]
 _RU_TITLES = ["Мастер и Маргарита", "Тихий Дон", "Война и мир", "Анна Каренина", "Двадцать тысяч лье", "Белое солнце пустыни", "Унесённые ветром", "Отцы и дети", "Герой нашего времени", "Преступление и наказание", "Вишнёвый сад", "Мёртвые души"]
 _RU_FILMS = ["Белое солнце пустыни", "Ирония судьбы", "Служебный роман", "Один дома", "Москва слезам не верит", "В бой идут одни старики", "Карнавал", "Любовь и голуби", "Покровские ворота", "Жестокий романс", "Весна на Заречной улице", "Девчата"]
-_RU_PHRASES = ["я вернусь завтра", "всё готово к встрече", "нужно проверить отчёт", "мы начинаем в девять", "да я согласен", "отчёт лежит на столе", "план уже утверждён", "перезвони после обеда", "встреча перенесена на пятницу", "данные сохранены", "задача выполнена", "проект готов к запуску", "я всё проверю вечером", "нужно купить билеты", "мы всё обсудим завтра", "решение уже принято", "тише едешь, дальше будешь", "семь раз отмерь, один раз отрежь", "всё хорошо, что хорошо кончается", "доверяй, но проверяй"]
+_RU_PHRASES = ["я вернусь завтра", "всё готово к встрече", "нужно проверить отчёт", "мы начинаем в девять", "да я согласен", "отчёт лежит на столе", "план уже утверждён", "перезвони после обеда", "встреча перенесена на пятницу", "данные сохранены", "задача выполнена", "проект готов к запуску", "я всё проверю вечером", "нужно купить билеты", "мы всё обсудим завтра", "решение уже принято", "тише едешь, дальше будешь", "семь раз отмерь, один раз отрежь", "всё хорошо, что хорошо кончается", "доверяй, но проверяй", "не спеши языком, торопись делом", "слово не воробей, вылетит не поймаешь", "любишь кататься, люби и саночки возить", "что посеешь, то и пожнёшь", "как аукнется, так и откликнется", "делу время, потехе час", "кончил дело, гуляй смело", "не имей сто рублей, а имей сто друзей", "в гостях хорошо, а дома лучше", "не всё то золото, что блестит", "сделал дело, гуляй смело", "утро вечера мудренее"]
 _RU_PHRASE_WHEN = ["завтра", "вечером", "после обеда", "через час", "в пятницу", "утром", "в девять", "сегодня"]
 _RU_PHRASES += [
     f"я {verb} {when}"
@@ -494,6 +503,32 @@ QUOTE_NEGATIVE_TEMPLATES = {
         "Обнови Docker Compose перед релизом.",
         "Проверь сборку React после обновления.",
         "Запусти FastAPI и проверь логи.",
+        "Обнови Redis перед релизом.",
+        "Он сказал, что {clause2}.",
+        "Она сказала, что {clause2}.",
+        "Он ответил, что {clause2}.",
+        "Он спросил, где находится {project}.",
+        "Она спросила, когда начнётся встреча.",
+        "Он сказал правду и ушёл.",
+        "Она сказала спасибо и вышла из комнаты.",
+        "Он сказал несколько слов и ушёл.",
+        "Она сказала мне о встрече.",
+        "Мы сказали ему о переносе.",
+        "Он ответил на письмо.",
+        "Она ответила на звонок.",
+        "Он спросил дорогу до вокзала.",
+        "Она спросила совета.",
+        "Он подумал о поездке.",
+        "Она подумала о завтрашнем дне.",
+        "Он заметил ошибку в отчёте.",
+        "Она заметила новую деталь.",
+        "Он добавил сахар в чай.",
+        "Она добавила ссылку в письмо.",
+        "Он крикнул другу.",
+        "Она прошептала ответ.",
+        "Мы посмотрели фильм вчера вечером.",
+        "Название проекта обсудим завтра.",
+        "В книге есть интересная глава.",
         "Скажи {name_d}, что {patronymic} перезвонит после {time_until}.",
         "Он сказал правду и ушёл.",
         "Она сказала спасибо и вышла из комнаты.",
@@ -790,7 +825,16 @@ def insert_repeat(raw: str, rng: random.Random) -> str:
     return raw[: match.end()] + " " + match.group(0) + raw[match.end() :]
 
 
-def generate_pairs(language: str, count: int, seed: int, benchmark_path: Path) -> list[dict]:
+def generate_pairs(
+    language: str,
+    count: int,
+    seed: int,
+    benchmark_path: Path,
+    quote_rate: float = 0.15,
+    quote_negative_rate: float = 0.06,
+    rule_rate: float = 0.06,
+    rule_negative_rate: float = 0.02,
+) -> list[dict]:
     benchmark_keys = {
         schema.normalize_key(row["target_text"])
         for row in schema.read_jsonl(benchmark_path)
@@ -803,16 +847,16 @@ def generate_pairs(language: str, count: int, seed: int, benchmark_path: Path) -
         profile = weighted_choice(rng, PROFILE_WEIGHTS)
         if profile == "gigaam_dev":
             domain = "it"
-        quote_case = rng.random() < 0.15
-        rule_case = (not quote_case) and rng.random() < 0.06
+        quote_case = rng.random() < quote_rate
+        rule_case = (not quote_case) and rng.random() < rule_rate
         quote_negative_case = (
-            (not quote_case) and (not rule_case) and rng.random() < 0.06
+            (not quote_case) and (not rule_case) and rng.random() < quote_negative_rate
         )
         rule_negative_case = (
             (not quote_case)
             and (not rule_case)
             and (not quote_negative_case)
-            and rng.random() < 0.02
+            and rng.random() < rule_negative_rate
         )
         is_safety = rng.random() < 0.12
         if quote_case:
@@ -911,6 +955,10 @@ def main() -> int:
     parser.add_argument("--count", type=int, default=10000)
     parser.add_argument("--seed", type=int, default=777)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--quote-rate", type=float, default=0.15)
+    parser.add_argument("--quote-negative-rate", type=float, default=0.06)
+    parser.add_argument("--rule-rate", type=float, default=0.06)
+    parser.add_argument("--rule-negative-rate", type=float, default=0.02)
     parser.add_argument(
         "--benchmark",
         default=repo_root / "training/cleanup/data/benchmark_v1.jsonl",
@@ -919,7 +967,16 @@ def main() -> int:
     benchmark_path = checked_path(args.benchmark, must_exist=True)
     out_path = checked_path(args.out, must_exist=False)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    rows = generate_pairs(args.language, args.count, args.seed, benchmark_path)
+    rows = generate_pairs(
+        args.language,
+        args.count,
+        args.seed,
+        benchmark_path,
+        quote_rate=args.quote_rate,
+        quote_negative_rate=args.quote_negative_rate,
+        rule_rate=args.rule_rate,
+        rule_negative_rate=args.rule_negative_rate,
+    )
     schema.write_jsonl(out_path, rows)
     print(f"wrote {len(rows)} {args.language} pairs to {out_path}")
     return 0

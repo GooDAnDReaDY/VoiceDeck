@@ -405,6 +405,43 @@ class AsrProfileTests(unittest.TestCase):
         labels = align.align_pair(raw_speech, target_speech)
         self.assertEqual(align.cleanup_from_labels(raw_speech, labels), target_speech)
 
+    def test_decoder_adds_colon_before_direct_speech_after_speech_verb(self):
+        import align_labels as align
+
+        raw = "он добавил решение уже принято"
+        target = "Он добавил: «Решение уже принято»."
+        labels = align.align_pair(raw, target)
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
+    def test_decoder_vetoes_mid_sentence_time_adverb_capitalization(self):
+        import align_labels as align
+
+        raw = "мы посмотрели фильм вчера вечером"
+        labels = align.align_pair(raw, raw)
+        units = align.extract_units(raw)
+        index = next(i for i, unit in enumerate(units) if unit["text"] == "вчера")
+        labels[index]["case"] = "capitalize"
+        self.assertEqual(
+            align.cleanup_from_labels(raw, labels),
+            "Мы посмотрели фильм вчера вечером.",
+        )
+
+    def test_quote_benchmark_roundtrips(self):
+        import align_labels as align
+
+        path = HERE / "data" / "benchmark_quotes_v18.jsonl"
+        rows = [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertGreaterEqual(len(rows), 120)
+        self.assertEqual(len({row["id"] for row in rows}), len(rows))
+        for row in rows:
+            labels = align.align_pair(row["raw_text"], row["target_text"])
+            cleaned = align.cleanup_from_labels(row["raw_text"], labels)
+            self.assertEqual(cleaned, row["target_text"], row["id"])
+
     def test_punctuation_rule_benchmark_roundtrips(self):
         import align_labels as align
 

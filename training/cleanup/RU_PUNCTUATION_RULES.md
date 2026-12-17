@@ -136,15 +136,22 @@ Legend:
   `«7»` or `«готово»`); legitimate cues (`слово`, `компания`, `фильм`,
   `книга`, `файл`, `пароль`, ...) and direct speech after a colon keep it.
 
-## Current quote-model status (2026-12-17)
+## Current quote-model status (2026-12-18)
 
 - v17 remains the production model (no quote head; synthetic core 99.4%).
-- Pure LoRA experiments (rank 8/16, frozen core heads with KL distillation,
-  then trainable core heads with `--distill-nonquote-only`) are documented in
-  the experiment logs. The best current candidate is **c5** (rank 16,
-  oversampled quote/negative dataset, 3 epochs, distill 1.5): quote benchmark
-  exact **95.8% (23/24)**, do-no-harm **6/6**, punctuation-rule benchmark
-  **94.2% (49/52)**, core `benchmark_v1` exact **99.4%** (equal to v17; also
-  99.4% with quote head enabled). It is **not accepted or deployed** until the
-  remaining company-name quote case and the 100–200-case quote benchmark are
-  verified; the runtime still ships v17.
+- Quote benchmark expanded from 24 to **121 cases** with categories: direct
+  speech, companies/projects, books/articles/films, files/words/passwords,
+  messages, citations with commas, multiple quotes, existing-quote do-no-harm
+  and hard negatives. All rows round-trip through the current decoder.
+- Best candidates on the 121-case benchmark:
+  - **c7** (rank 32 LoRA, 4 epochs, fresh synthetic excluding all benchmarks,
+    distill 1.5 on non-quote rows): quote exact **92.6% (112/121)**, quote
+    span F1 **0.754**, punctuation benchmark **98.1%**, core `benchmark_v1`
+    **99.4%** (equal to v17).
+  - **c9** (targeted 2-epoch fine-tune from c7 on hard cases): quote exact
+    **90.9% (110/121)**, do-no-harm **92.3%**, punctuation benchmark
+    **100%**, core **99.4%**.
+- Neither c7 nor c9 is accepted/deployed: remaining errors are quote-span
+  boundaries on `с текстом`/long titles, comma punctuation inside proverbs,
+  and occasional false direct speech after `сказал правду`/`сказала спасибо`.
+  The runtime still ships v17.

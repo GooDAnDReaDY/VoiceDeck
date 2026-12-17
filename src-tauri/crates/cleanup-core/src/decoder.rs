@@ -166,6 +166,15 @@ const LOWERCASE_FUNCTION_WORDS: &[&str] = &[
     "конечно",
     "следовательно",
     "впрочем",
+    "вчера",
+    "сегодня",
+    "завтра",
+    "утром",
+    "вечером",
+    "днём",
+    "днем",
+    "ночью",
+    "сейчас",
     "за",
     "забронируй",
     "запиши",
@@ -536,9 +545,16 @@ const QUOTE_INTRO_CUES: &[&str] = &[
     "книгу",
     "фильм",
     "фильма",
+    "фильме",
     "статья",
     "статье",
     "статью",
+    "журнал",
+    "журнале",
+    "журнала",
+    "слово",
+    "слова",
+    "словом",
     "текст",
     "текста",
     "текстом",
@@ -546,9 +562,6 @@ const QUOTE_INTRO_CUES: &[&str] = &[
     "документ",
     "документа",
     "документом",
-    "сообщение",
-    "сообщения",
-    "сообщением",
 ];
 const COLON_BAD_NEXT: &[&str] = &[
     "с",
@@ -1499,7 +1512,7 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             }
             if next_starts_quote
                 && QUOTE_INTRO_CUES.contains(&cur_norm.as_str())
-                && matches!(punct.as_str(), ":" | "—" | ",")
+                && matches!(punct.as_str(), ":" | "—" | "," | ".")
             {
                 punct = "none".to_string();
             }
