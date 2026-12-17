@@ -403,21 +403,12 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                     punct = "none"
             else:
                 punct = _gap_punct(raw_text, unit["end"], len(raw_text))
-            # Punctuated input: near protected spans keep raw marks (the
-            # model sometimes hallucinates a period/comma there); elsewhere
-            # let the model restore clause punctuation lost by ASR.
+            # Selective restoration on punctuated input: trust raw marks
+            # except where the model restores clause punctuation that ASR
+            # commonly loses (colon/semicolon, comma before clause words).
             next_index = next_kept[index]
             model_punct = label["punct_after"]
-            protected_context = unit["protected"] or (
-                next_index is not None and units[next_index]["protected"]
-            )
-            if not protected_context:
-                # Do not let the model insert a new sentence period where raw
-                # had no mark; keep model marks when it repairs existing
-                # punctuation or predicts a non-period mark.
-                if model_punct != "." or punct != "none":
-                    punct = model_punct
-            elif next_index is not None and model_punct != punct:
+            if next_index is not None and model_punct != punct:
                 next_norm = normalize_unit(units[next_index]["text"])
                 if model_punct in (":", ";"):
                     punct = model_punct
