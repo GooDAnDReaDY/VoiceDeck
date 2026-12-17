@@ -75,6 +75,8 @@ class LoRALinear(nn.Module):
 
 
 def inject_lora(model, rank: int, alpha: float) -> int:
+    for param in model.encoder.parameters():
+        param.requires_grad = False
     count = 0
     for layer in model.encoder.encoder.layer:
         attention = layer.attention
