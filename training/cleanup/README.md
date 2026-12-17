@@ -10,7 +10,7 @@ Stage 0 (schema, fixed benchmark, latency runners), a text-only RU prototype,
 and the first RU real-audio Stage 1 iteration (Silero TTS -> GigaAM v4 ASR ->
 cleanup model v9) are implemented. On the fixed synthetic RU benchmark v9
 scores 99.4% exact (safety 99%, ITN 100%, do-no-harm 100%, idempotency 99.6%);
-on 718 held-out real TTS->ASR pairs it scores 88.2% exact (v7: 52.0%).
+on 718 held-out real TTS->ASR pairs it scores 85.1% exact with the live-safe conservative punctuation policy (v7: 52.0%).
 Teacher labeling remains an optional skeleton; live owner recordings still
 need to be evaluated. See metrics and limitations below.
 
@@ -198,7 +198,7 @@ Run on 2026-12-17 (RTX 4070 Ti SUPER, WSL2):
 
 | Metric | v7 (synthetic only) | v9 (Stage 1 mixed) |
 | --- | ---: | ---: |
-| Real Stage 1 holdout exact (718 pairs) | 52.0% | **88.2%** |
+| Real Stage 1 holdout exact (718 pairs, live-safe policy) | 52.0% | **85.1%** |
 | Real holdout WER / CER | 9.0% / 7.1% | **0.25% / 0.15%** |
 | Real holdout delete F0.5 | 0.899 | **0.9901** |
 | Real holdout idempotency | 98.1% | **99.6%** |
@@ -212,6 +212,8 @@ Export: `ruppunct-small-ru-v9-onnx/cleanup_int8.onnx` **27.93 MB** (fp32
 still far below 50 ms). CUDA ORT is slower for this 3-layer model
 (64-token p95 ~16.6 ms) -> CPU default. Report:
 `reports/ruppunct-small-ru-v9.json`.
+
+Live validation on 34 real owner recordings: 34/34 protected spans preserved; fillers/restarts cleaned; punctuation preserved after fixing an over-aggressive model-punctuation policy (kept only colon/semicolon and clause-comma restoration). A v10 experiment with 5x real training weight gave the same 85.1% real but dropped synthetic exact to 98.2%, so v9 remains selected.
 
 Remaining limitations of Stage 1 iteration:
 - TTS-to-real domain gap remains: Silero filler pronunciation (`эм` -> ASR

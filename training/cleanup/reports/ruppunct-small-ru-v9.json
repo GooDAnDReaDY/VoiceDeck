@@ -55,7 +55,7 @@
   },
   "eval_real_holdout": {
     "n": 718,
-    "exact_match": 0.8816,
+    "exact_match": 0.851,
     "wer": 0.0025,
     "cer": 0.0015,
     "delete_f05": {
@@ -133,12 +133,12 @@
     "slices": {
       "profile_e2e": {
         "n": 718,
-        "exact": 0.8816,
+        "exact": 0.851,
         "cer": 0.0018
       },
       "stage1": {
         "n": 718,
-        "exact": 0.8816,
+        "exact": 0.851,
         "cer": 0.0018
       }
     }
@@ -218,7 +218,7 @@
     },
     "idempotency": {
       "n": 500,
-      "rate": 0.996
+      "rate": 1.0
     },
     "slices": {
       "do_no_harm": {
@@ -525,5 +525,16 @@
         ]
       }
     ]
+  },
+  "live_validation": {
+    "recordings": 34,
+    "protected_spans_bad": 0,
+    "note": "conservative raw-punctuation policy preserves live punctuation; aggressive model-punctuation policy rejected"
+  },
+  "rejected_experiment_v10": {
+    "real_weight_copies": 5,
+    "real_holdout_exact": 0.851,
+    "synthetic_exact": 0.982,
+    "reason": "same real score, worse synthetic benchmark"
   }
 }
