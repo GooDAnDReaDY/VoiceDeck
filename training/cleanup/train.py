@@ -211,7 +211,7 @@ def collate_factory(tokenizer, max_length):
     return collate
 
 
-def evaluate(model, loader, weights, device):
+def evaluate(model, loader, weights, device, quote_loss_weight=1.0):
     model.eval()
     totals = Counter()
     losses = []
@@ -250,7 +250,7 @@ def evaluate(model, loader, weights, device):
                 loss_del
                 + loss_punct
                 + (0.3 * loss_case)
-                + 1.0 * (loss_quote_open + loss_quote_close)
+                + quote_loss_weight * (loss_quote_open + loss_quote_close)
             )
             losses.append(loss.item())
             totals["n"] += 1
@@ -312,6 +312,22 @@ def main() -> int:
         help="comma-separated pair sources whose punctuation loss is masked",
     )
     parser.add_argument("--log-every", type=int, default=50)
+    parser.add_argument(
+        "--freeze-encoder",
+        action="store_true",
+        help="train only output heads; keep the encoder weights frozen",
+    )
+    parser.add_argument(
+        "--freeze-core-heads",
+        action="store_true",
+        help="keep delete/punct/case heads frozen and train only quote heads",
+    )
+    parser.add_argument(
+        "--quote-loss-weight",
+        type=float,
+        default=1.0,
+        help="multiplier for quote-open/quote-close losses",
+    )
     args = parser.parse_args()
     pairs_path = checked_path(args.pairs, must_exist=True)
     out_dir = checked_path(args.out, must_exist=False)
@@ -370,7 +386,20 @@ def main() -> int:
             f"missing={len(missing)} unexpected={len(unexpected)}",
             flush=True,
         )
-    print(f"device={device} ({torch.cuda.get_device_name(0) if device.type == 'cuda' else 'CPU'}) base={args.base}", flush=True)
+    if args.freeze_encoder:
+        for param in model.encoder.parameters():
+            param.requires_grad = False
+    if args.freeze_core_heads:
+        for module in (model.delete_head, model.punct_head, model.case_head):
+            for param in module.parameters():
+                param.requires_grad = False
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    total_params = sum(p.numel() for p in model.parameters())
+    print(
+        f"device={device} ({torch.cuda.get_device_name(0) if device.type == 'cuda' else 'CPU'}) "
+        f"base={args.base} trainable={trainable}/{total_params}",
+        flush=True,
+    )
     collate = collate_factory(tokenizer, args.max_length)
     train_loader = DataLoader(
         CleanupDataset(train_rows),
@@ -416,7 +445,11 @@ def main() -> int:
         flush=True,
     )
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
+    optimizer = torch.optim.AdamW(
+        [param for param in model.parameters() if param.requires_grad],
+        lr=args.lr,
+        weight_decay=0.01,
+    )
     total_steps = max(1, args.epochs * len(train_loader))
     warmup_steps = max(1, int(total_steps * 0.1))
 
@@ -470,7 +503,7 @@ def main() -> int:
                 loss_del
                 + loss_punct
                 + (0.3 * loss_case)
-                + 1.0 * (loss_quote_open + loss_quote_close)
+                + args.quote_loss_weight * (loss_quote_open + loss_quote_close)
             )
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -484,7 +517,7 @@ def main() -> int:
                     f"elapsed={time.time() - started:.1f}s",
                     flush=True,
                 )
-        metrics = evaluate(model, val_loader, weights, device)
+        metrics = evaluate(model, val_loader, weights, device, args.quote_loss_weight)
         print(f"epoch {epoch} val={metrics} elapsed={time.time() - started:.1f}s", flush=True)
         history.append({"epoch": epoch, "train_loss": sum(running) / max(1, len(running)), **metrics})
         if metrics["loss"] < best_val:
