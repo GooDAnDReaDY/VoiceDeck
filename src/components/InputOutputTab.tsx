@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeftRight,
@@ -111,11 +112,15 @@ export function InputOutputTab({
 
   useEffect(() => {
     let alive = true;
-    invoke<LanguagePrefs>("get_language_prefs")
-      .then((v) => alive && setLanguage(v))
-      .catch(() => {});
+    const load = () =>
+      invoke<LanguagePrefs>("get_language_prefs")
+        .then((v) => alive && setLanguage(v))
+        .catch(() => {});
+    load();
+    const listener = listen("settings-changed", load);
     return () => {
       alive = false;
+      void listener.then((off) => off());
     };
   }, []);
 

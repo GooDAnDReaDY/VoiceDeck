@@ -90,7 +90,7 @@ export function OverviewTab({
   useEffect(() => {
     // Opening Overview refreshes availability; the shared deck state updates
     // the Studio badge and the Flyout banner.
-    invoke("check_updates_now").catch(() => {});
+    invoke("check_updates_now", { force: false }).catch(() => {});
   }, []);
 
   const copyLast = () => {
@@ -478,8 +478,8 @@ export function OverviewTab({
           <div className="flex items-center justify-between gap-2 min-w-0">
             <span className="truncate">{t("overview.auto_model")}</span>
             <Switch
-              checked={writing?.auto_route ?? true}
-              onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? true) })}
+              checked={writing?.auto_route ?? false}
+              onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? false) })}
             />
           </div>
         </div>
@@ -572,8 +572,12 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   const [assistantResults, setAssistantResults] = useState<string[]>([]);
   const [assistantIndex, setAssistantIndex] = useState(0);
   const [assistantAction, setAssistantAction] = useState("");
+  const [assistantForId, setAssistantForId] = useState<string | null>(null);
   const [assistantError, setAssistantError] = useState("");
   const [confirmReplace, setConfirmReplace] = useState(false);
+  const assistantSeq = useRef(0);
+  const activeEntryRef = useRef<HistoryEntry | null>(null);
+  const [tagBusy, setTagBusy] = useState(false);
   const [onlyFav, setOnlyFav] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   useEffect(() => {
@@ -623,6 +627,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   const urlRef = useRef<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     const q = search.trim();
     if (!q) {
       setRemote(null);
@@ -630,10 +635,17 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     }
     const timer = window.setTimeout(() => {
       invoke<HistoryEntry[]>("search_history", { query: q, limit: 500 })
-        .then(setRemote)
-        .catch(() => setRemote(null));
+        .then((rows) => {
+          if (!cancelled) setRemote(Array.isArray(rows) ? rows : []);
+        })
+        .catch(() => {
+          if (!cancelled) setRemote(null);
+        });
     }, 250);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [search]);
 
   const filtered = useMemo(() => {
@@ -645,7 +657,8 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
       return (
         e.text.toLowerCase().includes(q) ||
         (e.translation ?? "").toLowerCase().includes(q) ||
-        e.model.toLowerCase().includes(q)
+        e.model.toLowerCase().includes(q) ||
+        (e.tags ?? []).join(" ").toLowerCase().includes(q)
       );
     });
   }, [remote, history, onlyFav, search]);
@@ -654,6 +667,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     if (filtered.length === 0) return null;
     return filtered.find((e) => e.id === selectedId) ?? filtered[0];
   }, [filtered, selectedId]);
+  activeEntryRef.current = activeEntry;
 
   const stopAudio = () => {
     if (audioRef.current) {
@@ -672,13 +686,18 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   useEffect(() => {
     stopAudio();
     setAudioError("");
+    assistantSeq.current += 1;
+    setAssistantBusy(null);
     setAssistantResults([]);
+    setAssistantIndex(0);
     setAssistantAction("");
+    setAssistantForId(null);
     setAssistantError("");
     setConfirmReplace(false);
     setEditingId(null);
     setEditBusy(false);
     setEditStatus("");
+    setTagBusy(false);
   }, [activeEntry?.id]);
 
   useEffect(() => () => stopAudio(), []);
@@ -729,6 +748,10 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
 
   const runAssistant = (action: string, variant = 0) => {
     if (!activeEntry || assistantBusy) return;
+    const entry = activeEntry;
+    const entryId = entry.id;
+    const request = ++assistantSeq.current;
+    setAssistantForId(entryId);
     setAssistantBusy(action);
     setAssistantError("");
     setConfirmReplace(false);
@@ -739,12 +762,13 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     }
     const target = action === "translate" ? output?.translate_to ?? "en" : null;
     invoke<string>("assistant_transform", {
-      text: activeEntry.text,
+      text: entry.text,
       action,
       target_language: target,
       variant,
     })
       .then((res) => {
+        if (assistantSeq.current !== request || activeEntryRef.current?.id !== entryId) return;
         if (variant === 0) {
           setAssistantResults([res]);
           setAssistantIndex(0);
@@ -755,12 +779,19 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
           setAssistantIndex((i) => i + 1);
         }
       })
-      .catch((e) => setAssistantError(String(e)))
-      .finally(() => setAssistantBusy(null));
+      .catch((e) => {
+        if (assistantSeq.current === request && activeEntryRef.current?.id === entryId) {
+          setAssistantError(String(e));
+        }
+      })
+      .finally(() => {
+        if (assistantSeq.current === request) setAssistantBusy(null);
+      });
   };
 
   const replaceWithAssistant = () => {
-    if (!activeEntry || !assistantResults[assistantIndex]) return;
+    if (!activeEntry || assistantForId !== activeEntry.id) return;
+    if (!assistantResults[assistantIndex]) return;
     invoke("apply_assistant_result", {
       id: activeEntry.id,
       text: assistantResults[assistantIndex],
@@ -822,9 +853,10 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     if (retryingId) return;
     setRetryProgress(0);
     setRetryingId(entry.id);
+    setEditStatus("");
     invoke<HistoryEntry>("retranscribe_history", { id: entry.id, model_id: rtModel || null })
       .then(refreshHistory)
-      .catch(() => {})
+      .catch((e) => setEditStatus(String(e)))
       .finally(() => {
         setRetryingId(null);
         setRetryProgress(0);
@@ -836,24 +868,28 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   };
 
   const addTag = () => {
-    if (!activeEntry) return;
+    if (!activeEntry || tagBusy) return;
     const tag = tagInput.trim();
     if (!tag) return;
     const next = Array.from(new Set([...(activeEntry.tags ?? []), tag]));
+    setTagBusy(true);
     invoke("set_history_tags", { id: activeEntry.id, tags: next })
       .then(() => {
         setTagInput("");
         refreshHistory();
       })
-      .catch(() => {});
+      .catch((e) => setEditStatus(String(e)))
+      .finally(() => setTagBusy(false));
   };
 
   const removeTag = (tag: string) => {
-    if (!activeEntry) return;
+    if (!activeEntry || tagBusy) return;
     const next = (activeEntry.tags ?? []).filter((x) => x !== tag);
+    setTagBusy(true);
     invoke("set_history_tags", { id: activeEntry.id, tags: next })
       .then(refreshHistory)
-      .catch(() => {});
+      .catch((e) => setEditStatus(String(e)))
+      .finally(() => setTagBusy(false));
   };
 
   const exportHistory = async () => {
@@ -872,9 +908,10 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   };
 
   const deleteEntry = (entry: HistoryEntry) => {
+    if (!window.confirm(t("history.delete_confirm"))) return;
     invoke("delete_history", { id: entry.id })
       .then(refreshHistory)
-      .catch(() => {});
+      .catch((e) => setEditStatus(String(e)));
   };
 
   const retryRecovery = (item: RecoveryItem) => {
@@ -895,12 +932,13 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   };
 
   const dismissRecovery = (item: RecoveryItem) => {
+    if (!window.confirm(t("history.recovery_delete_confirm"))) return;
     invoke("delete_history", { id: item.id })
       .then(() => {
         refreshHistory();
         refreshRecovery();
       })
-      .catch(() => {});
+      .catch((e) => setRecoveryError(String(e)));
   };
 
   return (
@@ -1271,7 +1309,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                       {activeEntry.text || "—"}
                     </div>
                   )}
-                  {editStatus && editingId !== activeEntry.id && (
+                  {editStatus && (
                     <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
                       {editStatus}
                     </div>
@@ -1302,7 +1340,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                         {assistantError}
                       </div>
                     )}
-                    {assistantResults.length > 0 && (
+                    {assistantResults.length > 0 && assistantForId === activeEntry.id && (
                       <div className="vd-subcard p-3 space-y-2">
                         <div className="text-xs whitespace-pre-wrap">{assistantResults[assistantIndex]}</div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -1404,7 +1442,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                     >
                       <option value="">{t("history.retry_current")}</option>
                       {models
-                        .filter((m) => m.installed)
+                        .filter((m) => m.installed && m.family !== "voxlingua")
                         .map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.name}
@@ -1450,7 +1488,9 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                       <button
                         type="button"
                         onClick={() =>
-                          invoke("restore_raw_transcript", { id: activeEntry.id }).catch(() => {})
+                          invoke("restore_raw_transcript", { id: activeEntry.id }).catch((e) =>
+                            setEditStatus(String(e)),
+                          )
                         }
                         className="vd-btn"
                       >

@@ -50,7 +50,7 @@ Press or hold a global shortcut and speak — the finished text lands at the cur
   <img src=".github/assets/demo-en.gif" alt="Hold Ctrl+Space and speak — VoiceDeck types at the cursor" width="80%" />
 </p>
 
-Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The current release ships after repeated security audits covering IPC permissions, runtime checksum verification, and signed, downgrade-protected update manifests. Windows is the primary platform; Linux X11 and Wayland are supported (Wayland binds shortcuts through the desktop portal, with compositor key bindings as a fallback), and macOS builds are not currently released. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing-policy).
+Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The current release ships after repeated security audits covering IPC permissions, runtime checksum verification, and signed update artifacts with version-bound, downgrade-protected minisign signatures. Windows is the primary platform; Linux X11 and Wayland are supported (Wayland binds shortcuts through the desktop portal, with compositor key bindings as a fallback), and macOS builds are not currently released. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing-policy).
 
 ## What you can do
 
@@ -222,7 +222,7 @@ Only files built from this repository by its GitHub Actions [release workflow](.
 - **Committers, reviewers and signing approvers:** [GooDAnDReaDY](https://github.com/GooDAnDReaDY) (Vadim). Pull requests from other contributors are reviewed before merging.
 - **Privacy:** VoiceDeck has no telemetry. It does not transfer information to other networked systems unless requested by the user or the person installing or operating it. See the [privacy policy](PRIVACY.md).
 
-Linux packages and update manifests continue to use the existing minisign signatures; post-quantum ML-DSA-65 signatures for installers and update manifests are planned next to them.
+Linux packages and release artifacts continue to use the existing minisign signatures; update manifests reference those signed artifacts and bind the signed version, which enforces the downgrade check. Post-quantum ML-DSA-65 signatures for installers are planned next to them.
 
 ## License
 

@@ -104,6 +104,9 @@ export default function Overlay() {
   if (state === "hidden") {
     return null;
   }
+  const ruFallback = (localStorage.getItem("voicedeck.lang") || navigator.language || "")
+    .toLowerCase()
+    .startsWith("ru");
 
   return (
     <div
@@ -128,9 +131,13 @@ export default function Overlay() {
         </span>
       )}
       {preview && state === "recording" && <span className="preview">{preview}</span>}
-      {state === "error" && <span className="label label-error">{msg || "Ошибка"}</span>}
+      {state === "error" && (
+        <span className="label label-error">{msg || (ruFallback ? "Ошибка" : "Error")}</span>
+      )}
       {state === "no_speech" && (
-        <span className="label">{msg || "No speech detected"}</span>
+        <span className="label">
+          {msg || (ruFallback ? "Речь не распознана" : "No speech detected")}
+        </span>
       )}
     </div>
   );

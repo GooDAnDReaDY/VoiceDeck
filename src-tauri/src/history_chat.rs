@@ -11,6 +11,8 @@ const MAX_ENTRIES: usize = 2_000;
 const MAX_SOURCES: usize = 5;
 const MAX_SNIPPET: usize = 240;
 const MAX_PROMPT_TEXT: usize = 800;
+const MAX_QUESTION_CHARS: usize = 500;
+const MAX_TERMS: usize = 12;
 
 const STOP_WORDS: &[&str] = &[
     "the",
@@ -103,15 +105,23 @@ pub struct ChatAnswer {
     pub sources: Vec<ChatSource>,
 }
 
-/// Question terms: lowercase words of at least three characters, stop words
-/// removed.
+/// Question terms: lowercase unique words of at least three characters, stop
+/// words removed and capped so a long question cannot amplify ranking scans.
 fn terms(question: &str) -> Vec<String> {
-    question
+    let mut out = Vec::new();
+    for word in question
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| word.chars().count() >= 3 && !STOP_WORDS.contains(word))
-        .map(str::to_string)
-        .collect()
+    {
+        if out.len() >= MAX_TERMS {
+            break;
+        }
+        if !out.iter().any(|existing| existing == word) {
+            out.push(word.to_string());
+        }
+    }
+    out
 }
 
 /// Sum of term occurrences in the entry text; the caller sorts by it.
@@ -164,6 +174,11 @@ pub async fn history_chat_ask(
     let question = question.trim().to_string();
     if question.is_empty() {
         return Err("question is empty".into());
+    }
+    if question.chars().count() > MAX_QUESTION_CHARS {
+        return Err(format!(
+            "question is too long (max {MAX_QUESTION_CHARS} characters)"
+        ));
     }
     tauri::async_runtime::spawn_blocking(move || {
         let entries = crate::history::recent_entries(&app, MAX_ENTRIES);

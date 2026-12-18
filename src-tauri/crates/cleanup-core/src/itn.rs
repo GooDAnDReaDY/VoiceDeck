@@ -135,7 +135,8 @@ pub fn normalize_technical_symbols(text: &str) -> String {
     let mut token_index = 0usize;
     while token_index < tokens.len() {
         let lower = tokens[token_index].2.as_str();
-        if lower == "нижнее"
+        if token_index > 0
+            && lower == "нижнее"
             && token_index + 2 < tokens.len()
             && matches!(
                 tokens[token_index + 1].2.as_str(),
@@ -144,8 +145,7 @@ pub fn normalize_technical_symbols(text: &str) -> String {
         {
             let prev = &tokens[token_index - 1];
             let next = &tokens[token_index + 2];
-            if token_index > 0
-                && is_ascii_token(prev)
+            if is_ascii_token(prev)
                 && is_ascii_token(next)
                 && gap_is_whitespace(prev.1, tokens[token_index].0)
                 && gap_is_whitespace(tokens[token_index].1, tokens[token_index + 1].0)
@@ -366,6 +366,8 @@ mod tests {
             "это дефис а не тире",
             "версия точка",
             "обычный текст без символов.",
+            "нижнее подчёркивание int 8",
+            "нижнее подчеркивание cleanup",
         ] {
             assert_eq!(normalize_technical_symbols(text), text);
         }

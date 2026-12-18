@@ -62,8 +62,6 @@ fn write_status(app: &tauri::AppHandle) -> Result<(), String> {
         "updated_at": updated_at,
     });
     let raw = serde_json::to_vec_pretty(&body).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, raw).map_err(|e| format!("write temp: {e}"))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("rename: {e}"))?;
+    crate::atomic_file::write_atomic(&path, &raw).map_err(|e| format!("write status: {e}"))?;
     Ok(())
 }

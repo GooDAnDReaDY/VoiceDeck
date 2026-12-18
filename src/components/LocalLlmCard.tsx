@@ -15,6 +15,7 @@ export function LocalLlmCard() {
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [runtimeProgress, setRuntimeProgress] = useState(0);
+  const [runtimeTotal, setRuntimeTotal] = useState(0);
   const [caseFilter, setCaseFilter] = useState("all");
 
   const refresh = () =>
@@ -38,8 +39,11 @@ export function LocalLlmCard() {
     refresh();
     const listeners = [
       listen("local-llm-refresh", refresh),
-      listen<{ id: string; downloaded: number }>("local-llm-progress", (event) => {
-        if (event.payload.id === "runtime") setRuntimeProgress(event.payload.downloaded);
+      listen<{ id: string; downloaded: number; total?: number }>("local-llm-progress", (event) => {
+        if (event.payload.id === "runtime") {
+          setRuntimeProgress(event.payload.downloaded);
+          if (event.payload.total && event.payload.total > 0) setRuntimeTotal(event.payload.total);
+        }
         setStatus((prev) =>
           prev
             ? {
@@ -107,16 +111,23 @@ export function LocalLlmCard() {
             type="button"
             className="vd-btn text-[11px]"
             disabled={!status.supported || busy === "runtime"}
-            onClick={() => run("runtime", "install_local_llm_runtime")}
+            onClick={() => {
+              setRuntimeProgress(0);
+              setRuntimeTotal(0);
+              run("runtime", "install_local_llm_runtime");
+            }}
           >
             <Download size={13} />
             {busy === "runtime" ? t("local_llm.downloading") : t("local_llm.install_runtime")}
           </button>
-          {runtimePct > 0 && (
+          {runtimePct > 0 && runtimeTotal > 0 && (
             <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--vd-border-strong)" }}>
               <div
                 className="h-full"
-                style={{ width: `${Math.min(100, (runtimePct / 25634510) * 100)}%`, background: "var(--vd-transcribing)" }}
+                style={{
+                  width: `${Math.min(100, (runtimePct / runtimeTotal) * 100)}%`,
+                  background: "var(--vd-transcribing)",
+                }}
               />
             </div>
           )}
@@ -210,7 +221,10 @@ export function LocalLlmCard() {
                       <button
                         type="button"
                         className="vd-btn text-[10px]"
-                        disabled={busy !== null || status.running}
+                        disabled={
+                          busy !== null ||
+                          (status.running && status.active_model === model.id)
+                        }
                         onClick={() => run(model.id, "remove_local_llm_model", { id: model.id })}
                       >
                         <Trash2 size={12} />

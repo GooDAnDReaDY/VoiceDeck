@@ -169,7 +169,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     invoke<string | null>("get_available_update")
       .then((v) => setAvailableUpdate(v ?? null))
       .catch(() => {});
-    invoke("check_updates_now").catch(() => {});
+    invoke("check_updates_now", { force: false }).catch(() => {});
     invoke<OnboardingState>("get_onboarding_state")
       .then((o) => {
         if (!o.onboarded) setNotice({ kind: "welcome", version: o.version });
@@ -268,6 +268,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     refreshHistory,
     refreshModels,
     refreshSettings,
+    t,
   ]);
 
   useEffect(() => {
@@ -403,7 +404,10 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         vad_backend: next.vad_backend,
         model_unload_timeout_secs: next.model_unload_timeout_secs,
         overlay_enabled: next.overlay_enabled,
-      }).catch(() => setAudio(prev));
+      }).catch((e) => {
+        setAudio((curr) => (curr === next ? prev : curr));
+        setError(String(e));
+      });
     },
     [audio],
   );
@@ -430,7 +434,10 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
       };
       const next = { ...base, ...patch };
       setOutput(next);
-      invoke("set_output_prefs", next).catch(() => setOutput(prev));
+      invoke("set_output_prefs", next).catch((e) => {
+        setOutput((curr) => (curr === next ? prev : curr));
+        setError(String(e));
+      });
     },
     [output],
   );
@@ -459,7 +466,10 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
       };
       const next = { ...base, ...patch };
       setWriting(next);
-      invoke("set_writing_prefs", next).catch(() => setWriting(prev));
+      invoke("set_writing_prefs", next).catch((e) => {
+        setWriting((curr) => (curr === next ? prev : curr));
+        setError(String(e));
+      });
     },
     [writing],
   );
@@ -474,6 +484,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
             if (patch.status_file !== undefined) setStatusFileError("");
           })
           .catch((e) => {
+            setError(String(e));
             if (patch.status_file !== undefined) setStatusFileError(String(e));
             setAppBehavior(base);
           });
@@ -493,15 +504,29 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     [appBehavior],
   );
 
-  const saveAppModes = useCallback((next: AppMode[]) => {
-    setAppModes(next);
-    invoke("set_app_modes", { modes: next }).catch(() => {});
-  }, []);
+  const saveAppModes = useCallback(
+    (next: AppMode[]) => {
+      const prev = appModes;
+      setAppModes(next);
+      invoke("set_app_modes", { modes: next }).catch((e) => {
+        setAppModes((curr) => (curr === next ? prev : curr));
+        setError(String(e));
+      });
+    },
+    [appModes],
+  );
 
-  const saveSnippets = useCallback((next: Snippet[]) => {
-    setSnippets(next);
-    invoke("set_snippets", { snippets: next }).catch(() => {});
-  }, []);
+  const saveSnippets = useCallback(
+    (next: Snippet[]) => {
+      const prev = snippets;
+      setSnippets(next);
+      invoke("set_snippets", { snippets: next }).catch((e) => {
+        setSnippets((curr) => (curr === next ? prev : curr));
+        setError(String(e));
+      });
+    },
+    [snippets],
+  );
 
   const savePostprocess = useCallback(
     (patch: Partial<PostprocessPrefs>) => {
@@ -531,7 +556,10 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
       const next = { ...base, ...patch };
       setPostprocess(next);
       const { has_api_key: _hasKey, ...payload } = next;
-      invoke("set_postprocess_prefs", payload).catch(() => setPostprocess(prev));
+      invoke("set_postprocess_prefs", payload).catch((e) => {
+        setPostprocess((curr) => (curr === next ? prev : curr));
+        setError(String(e));
+      });
     },
     [postprocess],
   );
@@ -542,7 +570,10 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
       const base: HistoryPrefs = historyPrefs ?? { history_limit: null, retention_days: null };
       const next = { ...base, ...patch };
       setHistoryPrefs(next);
-      invoke("set_history_prefs", next).catch(() => setHistoryPrefs(prev));
+      invoke("set_history_prefs", next).catch((e) => {
+        setHistoryPrefs((curr) => (curr === next ? prev : curr));
+        setError(String(e));
+      });
     },
     [historyPrefs],
   );
@@ -550,7 +581,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   const toggleAutostart = useCallback(() => {
     invoke("autostart_set", { enable: !autostart })
       .then(() => setAutostart(!autostart))
-      .catch(() => {});
+      .catch((e) => setError(String(e)));
   }, [autostart]);
 
   const exportSettings = useCallback(async () => {
@@ -566,7 +597,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     } catch (err) {
       setError(String(err));
     }
-  }, []);
+  }, [t]);
 
   const importSettings = useCallback(async () => {
     try {
@@ -592,7 +623,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     } catch (err) {
       setError(String(err));
     }
-  }, [refreshSettings]);
+  }, [refreshSettings, t]);
 
   const pickAudioFile = useCallback(async () => {
     try {
