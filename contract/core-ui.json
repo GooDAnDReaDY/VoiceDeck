@@ -145,6 +145,7 @@
     "transcribe_last",
     "translation_hide",
     "undo_last_dictation",
+    "update_history_text",
     "use_model"
   ],
   "events": [
