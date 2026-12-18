@@ -70,13 +70,13 @@
 
 ### Одной командой
 
-Windows (PowerShell) — скачивает последний установщик, проверяет SHA-256 и запускает per-user установку без диалогов:
+Windows (PowerShell) — скачивает последний установщик, проверяет закреплённую подпись обновления и SHA-256 и запускает per-user установку без диалогов:
 
 ```powershell
 irm https://raw.githubusercontent.com/GooDAnDReaDY/VoiceDeck/main/scripts/install.ps1 | iex
 ```
 
-Linux (Debian/Ubuntu x86_64) — добавляет подписанный APT-репозиторий и устанавливает `voice-deck`; остальные x86_64-дистрибутивы получают последний AppImage с проверкой SHA-256 в `~/.local/bin/voicedeck`:
+Linux (Debian/Ubuntu x86_64) — добавляет подписанный APT-репозиторий и устанавливает `voice-deck`; остальные x86_64-дистрибутивы получают последний AppImage с проверкой закреплённой подписи обновления и SHA-256 в `~/.local/bin/voicedeck`:
 
 ```bash
 curl -fsSL https://goodandready.github.io/VoiceDeck/install.sh | sh

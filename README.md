@@ -70,13 +70,13 @@ Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The cur
 
 ### One command
 
-Windows (PowerShell) — downloads the latest installer, verifies SHA-256 and runs the per-user setup silently:
+Windows (PowerShell) — downloads the latest installer, verifies its pinned updater signature and SHA-256, and runs the per-user setup silently:
 
 ```powershell
 irm https://raw.githubusercontent.com/GooDAnDReaDY/VoiceDeck/main/scripts/install.ps1 | iex
 ```
 
-Linux (Debian/Ubuntu x86_64) — adds the signed APT repository and installs `voice-deck`; other x86_64 distributions receive the latest SHA-256-verified AppImage in `~/.local/bin/voicedeck`:
+Linux (Debian/Ubuntu x86_64) — adds the signed APT repository and installs `voice-deck`; other x86_64 distributions receive the latest AppImage with pinned updater signature and SHA-256 verification in `~/.local/bin/voicedeck`:
 
 ```bash
 curl -fsSL https://goodandready.github.io/VoiceDeck/install.sh | sh

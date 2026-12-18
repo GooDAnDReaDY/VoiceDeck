@@ -25,6 +25,7 @@ parts:
     plugin: nil
     source: https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v0.2.6/VoiceDeck_0.2.6_amd64.AppImage
     source-type: file
+    source-checksum: sha256/c25ef9774734e6b50a089b0f089a52ddcc7dce780fbcd318c6b78d0765e71be9
     build-packages:
       - ca-certificates
     stage-packages:

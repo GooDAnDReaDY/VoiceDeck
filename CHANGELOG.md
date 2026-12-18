@@ -77,6 +77,13 @@ maintained in English and Russian; the public history starts at 0.2.0.
   prerelease tags skip winget cleanly, published releases cannot be overwritten
   by a workflow rerun, release builds use `--locked`, SignPath tokens are
   scoped to signing steps only, and installer/APT validation was tightened.
+  Updater signatures are produced in a separate job without build scripts or
+  npm/cargo credentials; the Windows and Linux one-line installers verify the
+  pinned minisign signature and signed version before installing; the Pages
+  APT job runs without npm and the SourceForge mirror pins the published host
+  key fingerprint; the Snap recipe pins the AppImage checksum.
+- Hotkey state lock is released before slow capture/streaming shutdown work,
+  so status, cancel and CLI controls no longer wait on a dying session.
 - Miscellaneous: history chat input/term caps, non-atomic export/status writes
   replaced with atomic writes, formatting worker shutdown on poisoned lock,
   sync envelope replay rejection, fixed `{{gb}}` interpolation in local-LLM
@@ -157,7 +164,15 @@ maintained in English and Russian; the public history starts at 0.2.0.
   prerelease-теги корректно пропускают winget, повторный запуск workflow не
   перезаписывает опубликованный релиз, релизные сборки используют `--locked`,
   токен SignPath доступен только шагам подписи, проверки установщика и APT
-  ужесточены.
+  ужесточены. Подписи обновлений создаются в отдельном job без сборочных
+  скриптов и без npm/cargo-доступа; однострочные установщики Windows и Linux
+  проверяют закреплённую minisign-подпись и подписанную версию перед
+  установкой; APT-job на Pages работает без npm, зеркало SourceForge
+  закрепляет отпечаток хостового SSH-ключа, а Snap-рецепт — контрольную сумму
+  AppImage.
+- Блокировка состояния хоткея отпускается до медленных операций остановки
+  захвата и потоковой расшифровки, поэтому статус, отмена и CLI-управление
+  больше не ждут завершения умирающей сессии.
 - Разное: ограничения ввода и числа термов в чате истории, атомарные записи
   экспорта/статуса вместо обычных, завершение worker перевода при отравленном
   мьютексе, отклонение повторно отправленных sync-конвертов, исправленная
