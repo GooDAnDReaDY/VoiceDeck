@@ -2082,8 +2082,8 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
         if let Some(cue_pos) = message_cue_pos {
             start_pos = cue_pos + 1;
             last_pos = (start_pos + 15).min(kept_indices.len() - 1);
-            for scan in (start_pos + 1)..kept_indices.len() {
-                if DATIVE_NAMES.contains(&kept_norms[scan].as_str()) {
+            for (scan, norm) in kept_norms.iter().enumerate().skip(start_pos + 1) {
+                if DATIVE_NAMES.contains(&norm.as_str()) {
                     last_pos = scan - 1;
                     break;
                 }
@@ -2155,7 +2155,7 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
                     .iter()
                     .zip(words.iter())
                     .all(|(left, right)| left == right);
-                if matched && pos <= last_pos && pos + width - 1 >= start_pos {
+                if matched && pos <= last_pos && pos + width > start_pos {
                     start_pos = start_pos.min(pos);
                     last_pos = last_pos.max(pos + width - 1);
                 }
@@ -2250,8 +2250,8 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             predicted_opens.insert(unit_start);
             predicted_closes.insert(unit_last);
             accepted_ends.push(unit_last);
-            for pos in start_pos..=last_pos {
-                quote_member.insert(kept_indices[pos]);
+            for &idx in &kept_indices[start_pos..=last_pos] {
+                quote_member.insert(idx);
             }
         }
     }
@@ -2489,24 +2489,15 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
                 if resolved == "none" && !at_quote_end {
                     let next_next = next_kept[next_kept_index];
                     let next_next_norm = next_next.map(|i| normalize_unit(&units[i].text));
-                    if INTRO_ALWAYS_COMMA_WORDS.contains(&cur_norm.as_str())
+                    if (INTRO_ALWAYS_COMMA_WORDS.contains(&cur_norm.as_str())
                         && !(cur_norm == "конечно" && next_norm == "же")
-                        && !(cur_norm == "кстати" && next_norm == "говоря")
+                        && !(cur_norm == "кстати" && next_norm == "говоря"))
+                        || (cur_norm == "же" && previous_kept.as_deref() == Some("конечно"))
+                        || (cur_norm == "говоря" && previous_kept.as_deref() == Some("кстати"))
+                        || (cur_norm == "сожалению" && previous_kept.as_deref() == Some("к"))
+                        || (next_norm == "потому" && next_next_norm.as_deref() == Some("что"))
+                        || (next_norm == "то" && next_next_norm.as_deref() == Some("есть"))
                     {
-                        resolved = ",".to_string();
-                    } else if cur_norm == "же" && previous_kept.as_deref() == Some("конечно")
-                    {
-                        resolved = ",".to_string();
-                    } else if cur_norm == "говоря" && previous_kept.as_deref() == Some("кстати")
-                    {
-                        resolved = ",".to_string();
-                    } else if cur_norm == "сожалению" && previous_kept.as_deref() == Some("к")
-                    {
-                        resolved = ",".to_string();
-                    } else if next_norm == "потому" && next_next_norm.as_deref() == Some("что")
-                    {
-                        resolved = ",".to_string();
-                    } else if next_norm == "то" && next_next_norm.as_deref() == Some("есть") {
                         resolved = ",".to_string();
                     }
                 }
