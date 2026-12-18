@@ -2585,9 +2585,16 @@ pub(crate) fn postprocess_with_edits(
         snipped
     };
     let cleaned = if opts.remove_fillers {
-        let base = match crate::cleanup_engine::cleanup_text(&commanded) {
+        // Normalize before the cleanup model too: it can otherwise insert
+        // punctuation between dictated tech identifiers or time words
+        // ("cleanup, нижнее подчёркивание int 8", "часа — тридцать минут")
+        // and prevent the deterministic passes from recognizing them. The
+        // model preserves already-normalized phones, dates, times and
+        // identifiers; normalize again after it for its own output.
+        let prepared = cleanup_core::itn::normalize(&commanded);
+        let base = match crate::cleanup_engine::cleanup_text(&prepared) {
             Some(model_text) => strip_fillers(model_text.trim(), opts.custom_filler_words),
-            None => strip_fillers(&strip_repetitions(&commanded), opts.custom_filler_words),
+            None => strip_fillers(&strip_repetitions(&prepared), opts.custom_filler_words),
         };
         cleanup_core::itn::normalize(&base)
     } else {
@@ -3634,6 +3641,23 @@ mod cleanup_tests {
             },
         );
         assert_eq!(off, input);
+    }
+
+    #[test]
+    fn deterministic_date_and_time_itn_runs_when_cleanup_is_on() {
+        assert_eq!(
+            cleanup(
+                "встреча пятнадцатого марта в три часа тридцать минут",
+                &[],
+                &[],
+                0.18
+            ),
+            "встреча 15 марта в 3:30"
+        );
+        assert_eq!(
+            cleanup("файл cleanup нижнее подчёркивание int 8", &[], &[], 0.18),
+            "файл cleanup_int8"
+        );
     }
 
     #[test]
