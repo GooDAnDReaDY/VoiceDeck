@@ -203,14 +203,109 @@ pub fn normalize_technical_symbols(text: &str) -> String {
     out
 }
 
+/// Canonicalize common Russian/ASR spellings of Wi-Fi.
+///
+/// Handles single-token (`вайфай`, `вай-фай`, `wi-fi`, `wifi`) and spaced
+/// (`вай фай`, `wi fi`) variants while leaving identifiers/URLs untouched.
+pub fn normalize_wifi_terms(text: &str) -> String {
+    fn eq_case_insensitive(left: char, right: char) -> bool {
+        let mut left = left.to_lowercase();
+        let mut right = right.to_lowercase();
+        loop {
+            match (left.next(), right.next()) {
+                (None, None) => return true,
+                (Some(a), Some(b)) if a == b => continue,
+                _ => return false,
+            }
+        }
+    }
+
+    fn match_literal_ci(text: &str, start: usize, pattern: &str) -> Option<usize> {
+        let mut end = start;
+        let mut chars = text[start..].char_indices();
+        for needle in pattern.chars() {
+            let (offset, ch) = chars.next()?;
+            if !eq_case_insensitive(ch, needle) {
+                return None;
+            }
+            end = start + offset + ch.len_utf8();
+        }
+        Some(end)
+    }
+
+    fn boundary_before(text: &str, start: usize) -> bool {
+        let Some(prev) = text[..start].chars().next_back() else {
+            return true;
+        };
+        !(prev.is_alphanumeric() || matches!(prev, '_' | '/' | '\\' | '@' | '.' | '-' | ':'))
+    }
+
+    fn boundary_after(text: &str, end: usize) -> bool {
+        let rest = &text[end..];
+        let Some(next) = rest.chars().next() else {
+            return true;
+        };
+        if next.is_alphanumeric() || matches!(next, '_' | '/' | '\\' | '@' | '-') {
+            return false;
+        }
+        if next == '.' {
+            return !rest[1..]
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '/' | '\\' | '@'));
+        }
+        if next == ':' {
+            return !rest[1..]
+                .chars()
+                .next()
+                .is_some_and(|ch| matches!(ch, '/' | '\\'));
+        }
+        true
+    }
+
+    const VARIANTS: &[&str] = &["вай фай", "вай-фай", "вайфай", "wi fi", "wi-fi", "wifi"];
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut copied_until = 0usize;
+    let mut i = 0usize;
+    while i < chars.len() {
+        let (start, _) = chars[i];
+        if !boundary_before(text, start) {
+            i += 1;
+            continue;
+        }
+        let mut matched: Option<usize> = None;
+        for variant in VARIANTS {
+            if let Some(end) = match_literal_ci(text, start, variant) {
+                if boundary_after(text, end) {
+                    matched = Some(end);
+                    break;
+                }
+            }
+        }
+        if let Some(end) = matched {
+            out.push_str(&text[copied_until..start]);
+            out.push_str("Wi-Fi");
+            copied_until = end;
+            while i < chars.len() && chars[i].0 < end {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&text[copied_until..]);
+    out
+}
+
 /// Apply all deterministic ITN passes in pipeline order.
 pub fn normalize(text: &str) -> String {
-    normalize_phones(&normalize_technical_symbols(text))
+    normalize_phones(&normalize_technical_symbols(&normalize_wifi_terms(text)))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize, normalize_phones, normalize_technical_symbols};
+    use super::{normalize, normalize_phones, normalize_technical_symbols, normalize_wifi_terms};
 
     #[test]
     fn formats_spaced_plus_seven_phone() {
@@ -282,5 +377,41 @@ mod tests {
         let once = normalize("cleanup нижнее подчёркивание int 8 точка onnx");
         assert_eq!(once, "cleanup_int8.onnx");
         assert_eq!(normalize(&once), once);
+    }
+
+    #[test]
+    fn normalizes_wifi_spellings() {
+        for (input, expected) in [
+            (
+                "Запиши, что пароль от вайфай Роза 7 7.",
+                "Запиши, что пароль от Wi-Fi Роза 7 7.",
+            ),
+            ("пароль от вай-фай", "пароль от Wi-Fi"),
+            ("пароль от вай фай", "пароль от Wi-Fi"),
+            ("wi fi и Wi-Fi", "Wi-Fi и Wi-Fi"),
+            ("wifi роутер", "Wi-Fi роутер"),
+            ("WIFI, пароль", "Wi-Fi, пароль"),
+        ] {
+            assert_eq!(normalize_wifi_terms(input), expected, "{input}");
+            let once = normalize_wifi_terms(input);
+            assert_eq!(normalize_wifi_terms(&once), once, "not idempotent: {input}");
+        }
+        assert_eq!(
+            normalize("Запиши, что пароль от вайфай Роза 7 7."),
+            "Запиши, что пароль от Wi-Fi Роза 7 7."
+        );
+    }
+
+    #[test]
+    fn wifi_normalization_skips_identifiers() {
+        for text in [
+            "https://example.com/вайфай",
+            "wifi_config",
+            "wifi.example.com",
+            "wi-fi-settings",
+            "superвайфай",
+        ] {
+            assert_eq!(normalize_wifi_terms(text), text, "{text}");
+        }
     }
 }

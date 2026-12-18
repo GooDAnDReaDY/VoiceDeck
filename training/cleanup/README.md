@@ -339,7 +339,7 @@ quote wrappers, proper-name non-lowering (`Маргарита`), proverb comma r
 `лучше один раз увидеть, чем сто раз услышать`, and no dash after a finite
 verb before `это` (`сделал это`).
 
-## Deterministic punctuation rules (v18)
+## Deterministic punctuation rules (v19)
 
 `RU_PUNCTUATION_RULES.md` records the rule matrix for Direction 1: which
 Russian punctuation rules are safe to enforce deterministically, which ones the
@@ -360,9 +360,10 @@ the model. `data/benchmark_punctuation_ru_v18.jsonl` contains 52 validation
 cases covering these rules and hard negatives; every row round-trips through
 `align_pair` + `cleanup_from_labels`. `generate_texts.py` adds a `rule_punct`
 slice to synthetic training data. Deterministic ITN in `cleanup-core/src/itn.rs`
-formats dictated Russian phone numbers and explicit technical symbols between
-ASCII tokens (`нижнее подчёркивание` → `_`, `дефис` → `-`, `точка` → `.`).
-v17 remains documented below as the live-adapted predecessor.
+formats dictated Russian phone numbers, explicit technical symbols between
+ASCII tokens (`нижнее подчёркивание` → `_`, `дефис` → `-`, `точка` → `.`) and
+canonicalizes ASR Wi-Fi spellings (`вайфай`/`вай-фай`/`вай фай`/`wi fi`/`wifi`
+→ `Wi-Fi`). v17 remains documented below as the live-adapted predecessor.
 
 ## Stage 1 — Silero→ASR (run for RU stream A)
 
