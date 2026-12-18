@@ -29,7 +29,11 @@ try {
 }
 
 if ($Version) {
-  $tag = "v" + $Version.TrimStart("v")
+  $cleanVersion = $Version.TrimStart("v")
+  if ($cleanVersion -notmatch '^\d+\.\d+\.\d+$') {
+    throw "invalid VoiceDeck version: $Version"
+  }
+  $tag = "v$cleanVersion"
   $releaseApi = "https://api.github.com/repos/$repo/releases/tags/$tag"
 } else {
   $releaseApi = "https://api.github.com/repos/$repo/releases/latest"
@@ -43,10 +47,11 @@ $headers = @{
 Say "Resolving the latest VoiceDeck release"
 $release = Invoke-RestMethod -Uri $releaseApi -Headers $headers
 $tagName = [string]$release.tag_name
-if (-not $tagName) { Fail "could not determine the release tag" }
+if ($tagName -notmatch '^v\d+\.\d+\.\d+$') { Fail "unexpected release tag: $tagName" }
 
+$expectedInstaller = "VoiceDeck_$($tagName.TrimStart('v'))_x64-setup.exe"
 $installerAsset = $release.assets |
-  Where-Object { $_.name -match '^VoiceDeck_.*_x64-setup\.exe$' } |
+  Where-Object { $_.name -eq $expectedInstaller } |
   Select-Object -First 1
 $checksumAsset = $release.assets |
   Where-Object { $_.name -eq 'SHA256SUMS' } |

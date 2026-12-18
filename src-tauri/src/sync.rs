@@ -201,6 +201,13 @@ fn merge(s: &mut Settings, p: SyncPayload) {
                 mode.auto_submit = None;
                 mode.auto_submit_key = None;
                 mode.post_insert = None;
+                mode.match_ = cap_text(mode.match_, 256);
+                if let Some(style) = mode.style.take() {
+                    mode.style = Some(cap_text(style, SYNC_MAX_WORD_LEN));
+                }
+                if let Some(prompt_id) = mode.prompt_id.take() {
+                    mode.prompt_id = Some(cap_text(prompt_id, SYNC_MAX_WORD_LEN));
+                }
                 mode
             })
             .collect(),
@@ -222,7 +229,11 @@ fn merge(s: &mut Settings, p: SyncPayload) {
     s.assistant_voice_commands = Some(p.assistant_voice_commands);
     s.ai_commands = Some(p.assistant_voice_commands);
     s.auto_route = Some(p.auto_route);
-    s.island_position = Some(p.island_position);
+    s.island_position = Some(if p.island_position.eq_ignore_ascii_case("top") {
+        "top".to_string()
+    } else {
+        "bottom".to_string()
+    });
     s.translate_to_english = Some(p.translate_to_english);
     s.translate_to = Some(cap_text(p.translate_to, SYNC_MAX_WORD_LEN));
     s.translate_from = Some(cap_text(p.translate_from, SYNC_MAX_WORD_LEN));

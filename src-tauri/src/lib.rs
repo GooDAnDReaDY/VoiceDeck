@@ -113,6 +113,12 @@ pub fn require_desktop(window: &tauri::Window) -> Result<(), String> {
 /// directory for both bundled CPU variants and downloaded GPU modules. Copy
 /// the small CPU modules into the user-writable backend directory at startup.
 #[cfg(target_os = "linux")]
+fn bundled_cpu_module_names() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static NAMES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    NAMES.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
 #[cfg(target_os = "linux")]
 fn provision_bundled_backends(source: &Path, dst: &Path) {
     let Ok(entries) = std::fs::read_dir(source) else {
@@ -136,20 +142,27 @@ fn provision_bundled_backends(source: &Path, dst: &Path) {
         if !meta.file_type().is_file() {
             continue;
         }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
         let target = dst.join(name);
-        if let Ok(current) = std::fs::symlink_metadata(&target) {
-            if current.file_type().is_file() && current.len() == meta.len() {
+        let current_ok = std::fs::symlink_metadata(&target)
+            .map(|m| m.file_type().is_file())
+            .unwrap_or(false)
+            && std::fs::read(&target).map(|b| b == bytes).unwrap_or(false);
+        if !current_ok {
+            if let Err(error) = crate::atomic_file::write_atomic(&target, &bytes) {
+                log::warn!("linux backends: cannot copy {name}: {error}");
                 continue;
             }
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
         }
-        let partial = dst.join(format!("{name}.partial"));
-        let _ = std::fs::remove_file(&partial);
-        match std::fs::copy(&path, &partial).and_then(|_| std::fs::rename(&partial, &target)) {
-            Ok(()) => log::debug!("linux backends: provisioned {name}"),
-            Err(error) => {
-                let _ = std::fs::remove_file(&partial);
-                log::warn!("linux backends: cannot copy {name}: {error}");
-            }
+        if let Ok(mut names) = bundled_cpu_module_names().lock() {
+            names.insert(name.to_string());
+        }
+        if !current_ok {
+            log::debug!("linux backends: provisioned {name}");
         }
     }
 }
@@ -393,6 +406,107 @@ fn prepare_runtime_paths() {
     }
 }
 
+const LOADER_BACKEND_NAMES: &[&str] = &[
+    "blas", "zendnn", "zdnn", "cann", "cuda", "hip", "metal", "rpc", "sycl", "vulkan", "virtgpu",
+    "opencl", "hexagon", "musa", "openvino", "cpu",
+];
+
+#[cfg(windows)]
+const BUNDLED_CPU_MODULES: &[&str] = &[
+    "ggml-cpu-alderlake.dll",
+    "ggml-cpu-cannonlake.dll",
+    "ggml-cpu-cascadelake.dll",
+    "ggml-cpu-haswell.dll",
+    "ggml-cpu-icelake.dll",
+    "ggml-cpu-sandybridge.dll",
+    "ggml-cpu-skylakex.dll",
+    "ggml-cpu-sse42.dll",
+    "ggml-cpu-x64.dll",
+];
+
+fn backend_loader_candidate(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let (prefix, ext) = if cfg!(windows) {
+        ("ggml-", ".dll")
+    } else {
+        ("libggml-", ".so")
+    };
+    if !lower.starts_with(prefix) || !lower.ends_with(ext) {
+        return false;
+    }
+    LOADER_BACKEND_NAMES.iter().any(|base| {
+        let exact = format!("{prefix}{base}{ext}");
+        let dashed = format!("{prefix}{base}-");
+        lower == exact || lower.starts_with(&dashed)
+    })
+}
+
+fn bundled_cpu_module(name: &str) -> bool {
+    #[cfg(windows)]
+    {
+        BUNDLED_CPU_MODULES.contains(&name.to_ascii_lowercase().as_str())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        bundled_cpu_module_names()
+            .lock()
+            .map(|names| names.contains(name))
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = name;
+        false
+    }
+}
+
+/// The ggml dynamic loader enumerates every `[lib]ggml-<name>-*` module in
+/// the directory and loads each one before our manifest check runs. Quarantine
+/// anything that is not a bundled CPU module or a SHA-256-verified component
+/// before the loader ever sees the directory (audit 0.2.8).
+fn sanitize_backend_modules(dir: &std::path::Path) -> Result<(), String> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let entries =
+        std::fs::read_dir(dir).map_err(|e| format!("read backend dir {}: {e}", dir.display()))?;
+    let mut quarantine: Option<std::path::PathBuf> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !backend_loader_candidate(name) {
+            continue;
+        }
+        let regular = std::fs::symlink_metadata(&path)
+            .map(|meta| meta.file_type().is_file())
+            .unwrap_or(false);
+        let allowed = regular
+            && (bundled_cpu_module(name) || runtime_packages::backend_module_verified(name, &path));
+        if allowed {
+            continue;
+        }
+        let qdir = quarantine.get_or_insert_with(|| dir.join(".quarantined-backends"));
+        let qpath = qdir.clone();
+        let _ = std::fs::create_dir_all(&qpath);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dest = qpath.join(format!("{name}.{}.{nanos}", std::process::id()));
+        if let Err(rename_err) = std::fs::rename(&path, &dest) {
+            if let Err(remove_err) = std::fs::remove_file(&path) {
+                return Err(format!(
+                    "refusing untrusted backend module {name}: quarantine failed ({rename_err}); remove failed ({remove_err})"
+                ));
+            }
+        }
+        log::warn!("backend integrity: quarantined untrusted module {name}");
+    }
+    Ok(())
+}
+
 /// Backend loading (Vulkan/CUDA driver init) recurses deeply inside the GPU
 /// drivers and overflowed the default stack twice (0.1.106 in the worker,
 /// 0.1.115 in the GUI when a second init ran on the main thread). Initialize
@@ -407,8 +521,15 @@ pub(crate) fn init_backends_safe() {
             .stack_size(64 * 1024 * 1024)
             .spawn(|| {
                 prepare_runtime_paths();
+                #[cfg(target_os = "linux")]
+                provision_linux_backend_modules_from_exe();
+                // Out-of-tree backend injection via the environment is not part
+                // of the signed component model; the registry filter below also
+                // excludes the OTHER/external bit.
+                std::env::remove_var("GGML_BACKEND_PATH");
                 use transcribe_cpp::BackendMask;
-                let mut allowed = BackendMask::ALL;
+                let mut allowed =
+                    BackendMask::from_bits(BackendMask::ALL.bits() & !BackendMask::OTHER.bits());
                 if cfg!(feature = "cuda") && !cuda_runtime_present() {
                     allowed = BackendMask::from_bits(allowed.bits() & !BackendMask::CUDA.bits());
                 }
@@ -420,6 +541,12 @@ pub(crate) fn init_backends_safe() {
                 } else {
                     None
                 };
+                if let Some(dir) = module_dir.as_deref() {
+                    if let Err(error) = sanitize_backend_modules(dir) {
+                        log::error!("backend integrity: {error}; refusing to load backends");
+                        return;
+                    }
+                }
                 let _ = transcribe_cpp::init_backends_with(module_dir.as_deref(), allowed);
             })
             .map(|handle| handle.join());
@@ -1747,5 +1874,47 @@ mod path_tests {
         let user = PathBuf::from("/usr/bin");
         let merged = rebuild_path(vec![managed.clone(), user.clone()], &[managed], &[]);
         assert_eq!(merged, vec![user]);
+    }
+}
+
+#[cfg(test)]
+mod backend_sanitize_tests {
+    use super::sanitize_backend_modules;
+
+    #[test]
+    fn quarantines_unknown_loader_modules_without_touching_core_files() {
+        let dir =
+            std::env::temp_dir().join(format!("voicedeck-backend-sanitize-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("test dir");
+
+        #[cfg(windows)]
+        let (allowed, untrusted, benign) =
+            ("ggml-cpu-x64.dll", "ggml-vulkan-evil.dll", "ggml-base.dll");
+        #[cfg(not(windows))]
+        let (allowed, untrusted, benign) = (
+            "libggml-cpu-sanitize-test.so",
+            "libggml-vulkan-evil.so",
+            "libggml.so",
+        );
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(mut names) = super::bundled_cpu_module_names().lock() {
+                names.insert(allowed.to_string());
+            }
+        }
+        for name in [allowed, untrusted, benign] {
+            std::fs::write(dir.join(name), b"fixture").expect("write fixture");
+        }
+
+        sanitize_backend_modules(&dir).expect("sanitize");
+        assert!(!dir.join(untrusted).exists(), "untrusted module survived");
+        assert!(
+            dir.join(".quarantined-backends").is_dir(),
+            "quarantine directory missing"
+        );
+        assert!(dir.join(allowed).exists(), "allowed CPU module removed");
+        assert!(dir.join(benign).exists(), "unrelated core library removed");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

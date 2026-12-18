@@ -474,6 +474,9 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     "llm_fallback_model",
     // A mirror rewrites every model download; keep it device-local too.
     "hf_endpoint",
+    // Login autostart registers with the OS immediately on import; that must
+    // stay a deliberate Studio action, never a side effect of opening a file.
+    "autostart",
 ];
 
 /// Names of the executable settings a bundle tries to set.
@@ -820,8 +823,10 @@ fn load_unlocked(app: &tauri::AppHandle) -> Settings {
     let mut settings = match read_unlocked(app) {
         Ok(s) => s,
         Err(e) => {
+            // Never migrate or write defaults after a transient read error:
+            // that would overwrite the user's real settings.json.
             log::error!("settings: {e}; keeping in-memory defaults for this read");
-            Settings::default()
+            return Settings::default();
         }
     };
     if migrate_settings(&mut settings) {
@@ -1066,6 +1071,16 @@ mod bundle_tests {
         );
         let plain = serde_json::json!({ "theme": "light" });
         assert!(blocked_bundle_keys(plain.as_object().expect("object")).is_empty());
+    }
+
+    #[test]
+    fn a_bundle_cannot_enable_login_autostart() {
+        let imported = serde_json::json!({ "theme": "light", "autostart": true });
+        let imported = imported.as_object().expect("object").clone();
+        assert_eq!(
+            blocked_bundle_keys(&imported),
+            vec!["autostart".to_string()]
+        );
     }
 
     #[test]

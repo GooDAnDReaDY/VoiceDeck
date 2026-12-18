@@ -215,8 +215,8 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
           <div className="vd-card px-3 py-2 flex items-center justify-between gap-2 text-xs">
             <span className="truncate">{t("overview.auto_model")}</span>
             <Switch
-              checked={writing?.auto_route ?? true}
-              onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? true) })}
+              checked={writing?.auto_route ?? false}
+              onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? false) })}
               label={t("overview.auto_model")}
             />
           </div>

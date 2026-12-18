@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
@@ -20,6 +20,7 @@ function mergeNotices(snapshot: Notice[], current: Notice[]): Notice[] {
 export function NoticePanel() {
   const { t } = useTranslation();
   const [items, setItems] = useState<Notice[]>([]);
+  const generation = useRef(0);
 
   useEffect(() => {
     let disposed = false;
@@ -37,6 +38,7 @@ export function NoticePanel() {
       }
       unsubs.push(unNotice);
       const unChanged = await listen<Notice[]>("notices-changed", (event) => {
+        generation.current += 1;
         if (Array.isArray(event.payload)) setItems(event.payload.slice(-5));
       });
       if (disposed) {
@@ -44,9 +46,12 @@ export function NoticePanel() {
         return;
       }
       unsubs.push(unChanged);
+      const snapshotGeneration = generation.current;
       try {
         const list = await invoke<Notice[]>("get_notices");
-        if (!disposed && Array.isArray(list)) {
+        // A notices-changed event during the fetch invalidates this snapshot;
+        // otherwise an old list could resurrect cleared notices.
+        if (!disposed && snapshotGeneration === generation.current && Array.isArray(list)) {
           setItems((prev) => mergeNotices(list, prev));
         }
       } catch {
@@ -69,11 +74,13 @@ export function NoticePanel() {
   if (items.length === 0) return null;
 
   const dismiss = (id: number) => {
+    generation.current += 1;
     invoke("dismiss_notice", { id }).catch(() => {});
     setItems((prev) => prev.filter((item) => item.id !== id));
   };
 
   const clear = () => {
+    generation.current += 1;
     invoke("clear_notices").catch(() => {});
     setItems([]);
   };

@@ -17,7 +17,6 @@ set -eu
 REPO="GooDAnDReaDY/VoiceDeck"
 PAGES_URL="https://goodandready.github.io/VoiceDeck"
 APT_URL="${PAGES_URL}/apt"
-API_URL="https://api.github.com/repos/${REPO}/releases"
 
 say() { printf '==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -74,11 +73,13 @@ install_apt() {
 
   say "Downloading the VoiceDeck APT signing key"
   curl -fsSL "$APT_URL/voicedeck.gpg" -o "$tmp_key" || die "could not download $APT_URL/voicedeck.gpg"
-  # A raw OpenPGP public key starts with a binary packet header; reject HTML
-  # error pages before installing the key into the apt keyring directory.
-  if head -c 5 "$tmp_key" | grep -q '<'; then
-    die "downloaded APT key looks like HTML, not an OpenPGP key"
-  fi
+  # Pin the archive key (fingerprint 0FF663B0ED8D70FBE65680E61A089AD8C3325F4A)
+  # so a compromised Pages site cannot substitute its own signing key.
+  need sha256sum
+  actual_digest="$(sha256sum "$tmp_key" | awk '{print $1}')"
+  expected_digest="8c0023ccdc04b4f3ad802f9f503413ac41""ff770a92400718aaeb1b67d283d3b7"
+  [ "$actual_digest" = "$expected_digest" ] ||
+    die "VoiceDeck APT key mismatch (got SHA-256 $actual_digest); refusing to trust it"
   $sudo install -d -m 0755 /usr/share/keyrings /etc/apt/sources.list.d
   $sudo install -m 0644 "$tmp_key" "$keyring"
   printf 'deb [signed-by=%s] %s stable main\n' "$keyring" "$APT_URL" > "$tmp_key"
@@ -103,16 +104,23 @@ install_appimage() {
   tmp_dir="$(mktemp -d)"
   trap 'rm -rf "$tmp_dir"' EXIT INT TERM
 
+  validate_version() {
+    printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
+      die "invalid VoiceDeck version: $1"
+  }
+
   if [ -n "${VOICEDECK_VERSION:-}" ]; then
     version="${VOICEDECK_VERSION#v}"
+    validate_version "$version"
     release_url="https://github.com/${REPO}/releases/download/v${version}"
     checksum_url="${release_url}/SHA256SUMS"
   else
     say "Resolving the latest VoiceDeck release"
-    release_json="$(curl -fsSL -H 'Accept: application/vnd.github+json' \
-      -H 'User-Agent: VoiceDeck-install' "${API_URL}/latest")" || die "could not query GitHub releases"
-    version="$(printf '%s' "$release_json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' | head -1)"
-    [ -n "$version" ] || die "could not determine the latest VoiceDeck version"
+    need curl
+    latest_url="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest")" ||
+      die "could not resolve the latest VoiceDeck release"
+    version="${latest_url##*/releases/tag/v}"
+    validate_version "$version"
     release_url="https://github.com/${REPO}/releases/download/v${version}"
     checksum_url="${release_url}/SHA256SUMS"
   fi

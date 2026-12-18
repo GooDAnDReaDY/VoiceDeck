@@ -139,14 +139,45 @@ fn new_id() -> (String, String) {
 }
 
 fn read_entries(path: &std::path::Path) -> Vec<HistoryEntry> {
-    std::fs::read_to_string(path)
-        .map(|content| {
-            content
-                .lines()
-                .filter_map(|line| serde_json::from_str(line).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    let mut corrupt = String::new();
+    for line in content.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<HistoryEntry>(line) {
+            Ok(entry) => entries.push(entry),
+            Err(_) => {
+                corrupt.push_str(line);
+                corrupt.push('\n');
+            }
+        }
+    }
+    if !corrupt.is_empty() {
+        // Keep malformed lines before any later rewrite drops them from the
+        // index. The deterministic name avoids creating a new copy per read.
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        corrupt.hash(&mut hasher);
+        let backup = path.with_extension(format!("jsonl.corrupt-{:016x}", hasher.finish()));
+        if !backup.exists() {
+            match crate::atomic_file::write_atomic(&backup, corrupt.as_bytes()) {
+                Ok(()) => log::warn!(
+                    "history: quarantined {} malformed line(s) to {}",
+                    corrupt.lines().count(),
+                    backup.display()
+                ),
+                Err(e) => log::warn!(
+                    "history: cannot save corrupt-line backup {}: {e}",
+                    backup.display()
+                ),
+            }
+        }
+    }
+    entries
 }
 
 /// Replace the JSONL index atomically: a complete temp file is renamed over

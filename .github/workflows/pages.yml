@@ -27,12 +27,12 @@ concurrency:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -54,7 +54,18 @@ jobs:
           test -n "$tag"
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
             --pattern '*.deb' --pattern 'SHA256SUMS' --dir apt-input
-          (cd apt-input && sha256sum --check --ignore-missing SHA256SUMS)
+          shopt -s nullglob
+          debs=(apt-input/*.deb)
+          test "${#debs[@]}" -eq 1 || {
+            echo "expected exactly one .deb on the release, found ${#debs[@]}" >&2
+            exit 1
+          }
+          deb_name="$(basename "${debs[0]}")"
+          grep -Eq "^[0-9a-f]{64}  ${deb_name}$" apt-input/SHA256SUMS || {
+            echo "$deb_name is not listed in SHA256SUMS" >&2
+            exit 1
+          }
+          (cd apt-input && sha256sum --check --strict --ignore-missing SHA256SUMS)
           ls -l apt-input
       - name: Build and sign APT repository
         env:
@@ -106,6 +117,9 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
