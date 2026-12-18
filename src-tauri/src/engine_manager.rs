@@ -760,7 +760,8 @@ pub(crate) fn transcribe_samples(
         settings.postprocess_enabled = Some(true);
         settings.ai_processing_enabled = Some(true);
     }
-    let vocabulary = settings.custom_words.clone().unwrap_or_default();
+    let vocabulary =
+        crate::dictionary::asr_vocabulary(&settings.custom_words.clone().unwrap_or_default());
     let preferred = settings.spoken_languages.clone().unwrap_or_default();
     let (mut language_hint, language_prompt) = selected_language(&settings);
     let mut language_source: Option<String> =

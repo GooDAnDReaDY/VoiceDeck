@@ -40,6 +40,7 @@ const APP_COMMANDS: &[&str] = &[
     "set_model_language",
     "list_history",
     "delete_history",
+    "update_history_text",
     "get_history_prefs",
     "set_history_prefs",
     "set_history_favorite",

@@ -1510,6 +1510,87 @@ pub fn apply_assistant_result(
     apply_assistant_text(&app, &id, &text, &action)
 }
 
+fn merge_dictionary_rules(app: &tauri::AppHandle, rules: &[String]) -> Result<Vec<String>, String> {
+    let mut added = Vec::new();
+    if rules.is_empty() {
+        return Ok(added);
+    }
+    crate::settings::update(app, |settings| {
+        let mut words = settings.custom_words.clone().unwrap_or_default();
+        for rule in rules {
+            let Some((source, target)) = crate::dictionary::parse_rule_entry(rule) else {
+                continue;
+            };
+            if source == target {
+                continue;
+            }
+            let source_lower = source.to_lowercase();
+            words.retain(|existing| {
+                crate::dictionary::parse_rule_entry(existing)
+                    .map(|(existing_source, _)| existing_source.to_lowercase() != source_lower)
+                    .unwrap_or(true)
+            });
+            if !words.iter().any(|existing| existing == rule) {
+                words.push(rule.clone());
+                added.push(rule.clone());
+            }
+        }
+        settings.custom_words = Some(words);
+    })?;
+    Ok(added)
+}
+
+/// Save a manual History edit. With `remember_rules` the token diff between
+/// the old and new text becomes `from => to` dictionary rules in settings.
+#[tauri::command(rename_all = "snake_case")]
+pub fn update_history_text(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+    text: String,
+    remember_rules: bool,
+) -> Result<Vec<String>, String> {
+    crate::require_studio(&window)?;
+    let corrected = text.trim().to_string();
+    if corrected.is_empty() || corrected.chars().count() > 200_000 {
+        return Err("text must be 1..200000 characters".into());
+    }
+    let entry = get_entry(&app, &id).ok_or("history entry not found")?;
+    if corrected == entry.text {
+        return Ok(Vec::new());
+    }
+    let derived = if remember_rules {
+        crate::dictionary::derive_correction_rules(&entry.text, &corrected)
+    } else {
+        Vec::new()
+    };
+    let guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let path = index_path(&app)?;
+    let mut entries = read_entries(&path);
+    let mut found = false;
+    for item in entries.iter_mut() {
+        if item.id == id {
+            if item.original_text.is_none() {
+                item.original_text = Some(item.text.clone());
+            }
+            item.text = corrected.clone();
+            item.assistant_action = Some("edit".to_string());
+            found = true;
+        }
+    }
+    if !found {
+        return Err("history entry not found".into());
+    }
+    write_entries(&path, &entries)?;
+    drop(guard);
+    let added = merge_dictionary_rules(&app, &derived)?;
+    let _ = app.emit("history-updated", ());
+    if !added.is_empty() {
+        let _ = app.emit("settings-changed", ());
+    }
+    Ok(added)
+}
+
 #[tauri::command]
 pub async fn restore_history_text(
     app: tauri::AppHandle,

@@ -51,6 +51,7 @@
     "allow-set-model-language",
     "allow-list-history",
     "allow-delete-history",
+    "allow-update-history-text",
     "allow-get-history-prefs",
     "allow-set-history-prefs",
     "allow-set-history-favorite",
