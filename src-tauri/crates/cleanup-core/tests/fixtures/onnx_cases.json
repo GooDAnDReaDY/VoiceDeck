@@ -1614,6 +1614,186 @@
   "clean": "Открой файл cleanup int 8 и проверь ветку cleanup runtime."
  },
  {
+  "raw": "В книге Мастер и Маргарита есть интересная глава.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "В книге «Мастер и Маргарита» есть интересная глава."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi мята семь.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «мята семь»."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi, мята 5 5 5, телефон офиса: +7 5 1 2 3 4 5 6 7.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «мята 5 5 5», телефон офиса: +7 5 1 2 3 4 5 6 7."
+ },
+ {
   "raw": "Компания Яндекс открыла новый офис в Москве.",
   "labels": [
    {

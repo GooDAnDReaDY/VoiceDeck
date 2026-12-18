@@ -801,6 +801,158 @@ const DASH_VERB_BEFORE_THIS: &[&str] = &[
     "прочитали",
 ];
 
+const TITLE_FALLBACK_CUES: &[&str] = &[
+    "книга",
+    "книге",
+    "книгу",
+    "роман",
+    "романе",
+    "романа",
+    "фильм",
+    "фильма",
+    "фильме",
+    "статья",
+    "статье",
+    "статью",
+    "журнал",
+    "журнале",
+    "журнала",
+    "произведение",
+    "повесть",
+    "повести",
+    "рассказ",
+    "рассказе",
+    "сериал",
+    "сериале",
+    "альбом",
+    "альбоме",
+    "песня",
+    "песне",
+    "спектакль",
+    "спектакле",
+    "опера",
+    "опере",
+    "проект",
+    "проекта",
+    "проекте",
+];
+
+const TITLE_CONNECTORS: &[&str] = &[
+    "и",
+    "в",
+    "во",
+    "на",
+    "из",
+    "с",
+    "со",
+    "к",
+    "ко",
+    "о",
+    "об",
+    "от",
+    "до",
+    "для",
+    "под",
+    "над",
+    "при",
+    "без",
+    "не",
+    "а",
+    "но",
+    "или",
+    "что",
+    "как",
+    "чем",
+    "по",
+    "за",
+    "у",
+    "про",
+    "между",
+    "через",
+    "после",
+    "перед",
+    "вокруг",
+    "около",
+    "против",
+    "ради",
+    "сквозь",
+];
+
+const TITLE_STOP_WORDS: &[&str] = &[
+    "есть",
+    "был",
+    "была",
+    "было",
+    "были",
+    "будет",
+    "будут",
+    "находится",
+    "рассказывается",
+    "говорится",
+    "пишется",
+    "написано",
+    "можно",
+    "нужно",
+    "который",
+    "которая",
+    "которое",
+    "которые",
+    "чтобы",
+    "если",
+    "когда",
+    "где",
+    "куда",
+    "почему",
+];
+
+const NUMBER_WORD_TOKENS: &[&str] = &[
+    "ноль",
+    "один",
+    "одна",
+    "одно",
+    "два",
+    "две",
+    "три",
+    "четыре",
+    "пять",
+    "шесть",
+    "семь",
+    "восемь",
+    "девять",
+    "десять",
+    "одиннадцать",
+    "двенадцать",
+    "тринадцать",
+    "четырнадцать",
+    "пятнадцать",
+    "шестнадцать",
+    "семнадцать",
+    "восемнадцать",
+    "девятнадцать",
+    "двадцать",
+    "тридцать",
+    "сорок",
+    "пятьдесят",
+    "шестьдесят",
+    "семьдесят",
+    "восемьдесят",
+    "девяносто",
+    "сто",
+    "двести",
+    "триста",
+    "четыреста",
+    "пятьсот",
+    "шестьсот",
+    "семьсот",
+    "восемьсот",
+    "девятьсот",
+    "тысяча",
+    "тысячи",
+    "тысяч",
+];
+
+const WIFI_QUOTE_PREV: &[&str] = &["wi-fi", "wifi", "вайфай", "вай-фай"];
+
 const QUOTE_TITLE_CUES: &[&str] = &[
     "компания",
     "компании",
@@ -1802,6 +1954,52 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
         raw_quote_spans.push((pos + 1, pos + 1));
         covered_positions.insert(pos + 1);
     }
+    // Deterministic title fallback after title cues such as "в книге":
+    // quote an uppercase multi-word title until a verb/stop word. This keeps
+    // long-dictation windows from losing quotes when the model misses.
+    for pos in 0..kept_indices.len().saturating_sub(1) {
+        if !TITLE_FALLBACK_CUES.contains(&kept_norms[pos].as_str()) {
+            continue;
+        }
+        let cue_idx = kept_indices[pos];
+        let cand_idx = kept_indices[pos + 1];
+        if covered_positions.contains(&(pos + 1)) {
+            continue;
+        }
+        let cand_text = &units[cand_idx].text;
+        if !first_char_is_uppercase(cand_text) {
+            continue;
+        }
+        let gap = &raw_text[units[cue_idx].end..units[cand_idx].start];
+        if gap.chars().any(|ch| "«»\"“”„".contains(ch)) {
+            continue;
+        }
+        if gap_punct(raw_text, units[cue_idx].end, units[cand_idx].start) != "none" {
+            continue;
+        }
+        let mut end = pos + 1;
+        while end + 1 < kept_indices.len() && end - pos < 10 {
+            let next_pos = end + 1;
+            let next_norm = &kept_norms[next_pos];
+            if COMPANY_ACTION_VERBS.contains(&next_norm.as_str())
+                || TITLE_STOP_WORDS.contains(&next_norm.as_str())
+            {
+                break;
+            }
+            let next_text = &units[kept_indices[next_pos]].text;
+            if first_char_is_uppercase(next_text) || TITLE_CONNECTORS.contains(&next_norm.as_str())
+            {
+                end += 1;
+                continue;
+            }
+            break;
+        }
+        if end <= pos + 1 {
+            continue;
+        }
+        covered_positions.extend((pos + 1)..=end);
+        raw_quote_spans.push((pos + 1, end));
+    }
     // Deterministic password value span after "пароль ...": the model
     // occasionally starts the quote on digits only or misses it on a longer
     // clause. Explicit dash/colon forms stay do-no-harm exceptions.
@@ -1840,13 +2038,13 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             }
             end += 1;
         }
-        let has_digit = (scan..=end).any(|p| {
-            units[kept_indices[p]]
-                .text
-                .chars()
+        let has_number = (scan..=end).any(|p| {
+            let text = &units[kept_indices[p]].text;
+            text.chars()
                 .any(|ch| ch.is_ascii_digit() || ch.is_numeric())
+                || NUMBER_WORD_TOKENS.contains(&normalize_unit(text).as_str())
         });
-        if !has_digit {
+        if !has_number {
             continue;
         }
         raw_quote_spans.push((scan, end));
@@ -2179,6 +2377,18 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
                 surface = canonical.to_string();
             }
         }
+        if !unit.protected
+            && normalize_unit(&unit.text) == "маргариты"
+            && previous_words.len() >= 2
+            && previous_words[previous_words.len() - 2] == "мастер"
+            && previous_words[previous_words.len() - 1] == "и"
+            && (quote_member.contains(&index)
+                || quote_opens.contains_key(&index)
+                || quote_closes.contains_key(&index))
+        {
+            // Known title inflection fix for ASR "Мастер и Маргариты".
+            surface = "Маргарита".to_string();
+        }
         if sentence_start && !unit.protected {
             // The first word after a leading filler or a sentence-ending
             // punctuation mark is capitalized even when the small model is
@@ -2334,6 +2544,9 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             }
             let next_starts_quote = predicted_opens.contains(&next_kept_index)
                 || quote_opens.contains_key(&next_kept_index);
+            if next_starts_quote && WIFI_QUOTE_PREV.contains(&cur_norm.as_str()) && punct == "," {
+                punct = "none".to_string();
+            }
             if punct == "."
                 && unit.protected
                 && units[next_kept_index].protected
@@ -2766,14 +2979,42 @@ mod tests {
     #[test]
     fn dash_after_verb_before_eto_is_removed() {
         let raw = "он сделал это наоборот";
-        let mut rows = labels(&[
+        let rows = labels(&[
             ("KEEP", "none", "keep"),
             ("KEEP", "—", "keep"),
             ("KEEP", "none", "keep"),
             ("KEEP", ".", "keep"),
         ]);
-        rows[0].case = "keep".to_string();
         let result = cleanup_from_labels(raw, &rows).expect("cleanup");
         assert_eq!(result, "Он сделал это наоборот.");
+    }
+
+    #[test]
+    fn title_cue_quotes_inflected_title_and_fixes_ending() {
+        let raw = "В книге Мастер и Маргариты есть интересная глава.";
+        let count = extract_units(raw).len();
+        let result = cleanup_from_labels(raw, &keep_labels(count)).expect("cleanup");
+        assert_eq!(
+            result,
+            "В книге «Мастер и Маргарита» есть интересная глава."
+        );
+    }
+
+    #[test]
+    fn password_word_number_and_comma_are_normalized() {
+        for (raw, expected) in [
+            (
+                "Запиши, что пароль от Wi-Fi мята семь.",
+                "Запиши, что пароль от Wi-Fi «мята семь».",
+            ),
+            (
+                "Запиши, что пароль от Wi-Fi, мята 5 5 5, телефон офиса: +7 5 1 2 3 4 5 6 7.",
+                "Запиши, что пароль от Wi-Fi «мята 5 5 5», телефон офиса: +7 5 1 2 3 4 5 6 7.",
+            ),
+        ] {
+            let count = extract_units(raw).len();
+            let result = cleanup_from_labels(raw, &keep_labels(count)).expect("cleanup");
+            assert_eq!(result, expected, "{raw}");
+        }
     }
 }

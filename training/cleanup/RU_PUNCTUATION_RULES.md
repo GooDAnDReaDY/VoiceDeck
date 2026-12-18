@@ -128,11 +128,11 @@ Legend:
 - Decoder constraints are mirrored in `align_labels.py` (reference) and
   `cleanup-core/src/decoder.rs` (runtime), and covered by Python unit tests,
   371 legacy `tests/fixtures/decoder_cases.json` parity cases, 221 quote
-  prediction cases (`quote_decoder_cases.json`) and 125 live-style prediction
+  prediction cases (`quote_decoder_cases.json`) and 128 live-style prediction
   cases (`live_decoder_cases.json`).
 - The v19 model has four heads: delete, punctuation, case and quote BIO
-  (`O`/`B-QUOTE`/`I-QUOTE`). `tests/fixtures/onnx_cases.json` pins 150 raw
-  model outputs (25 legacy + 125 live-style) against int8 ONNX and decoder
+  (`O`/`B-QUOTE`/`I-QUOTE`). `tests/fixtures/onnx_cases.json` pins 153 raw
+  model outputs (25 legacy + 128 live-style) against int8 ONNX and decoder
   results.
 - A single-word predicted quote without a title/intro cue or a colon is
   dropped by the decoder (guards against lone false-positive spans such as
@@ -144,10 +144,10 @@ Legend:
 - Runtime model is **v19 c16**; v18 c11 (121/121 synthetic quotes) and v17
   (no quote head) remain historical predecessors.
 - Validation suites:
-  - 125 live-style acceptance cases covering punctuated ASR output, unseen
-    single-word companies/projects, partial pre-quoted spans, passwords in
-    continuation clauses, straight-quoted direct speech, and technical-token
-    negatives;
+  - 128 live-style acceptance cases covering punctuated ASR output, unseen
+    single-word companies/projects, partial pre-quoted spans, titles,
+    passwords in continuation clauses and word-number passwords, straight-
+    quoted direct speech, and technical-token negatives;
   - 121-case quote benchmark (direct speech, companies/projects,
     books/articles/films, files/words/passwords, messages, citations,
     multiple quotes, do-no-harm);
@@ -157,7 +157,7 @@ Legend:
   with partial pre-quoted spans + 25k replay + Stage 1/YouTube rows, quote
   loss weight 5.0, core distillation 1.5 non-quote only) plus deterministic
   decoder rules:
-  - live-style benchmark: **100% (125/125)**;
+  - live-style benchmark: **100% (128/128)**;
   - 121-case quote benchmark: **100% (121/121)**;
   - fresh held-out 1000 quote examples: **100% (1000/1000)**;
   - core `benchmark_v1` RU: **100% (500/500)**;
@@ -174,9 +174,14 @@ Legend:
   removed; colon/semicolon inside quoted phrases vetoed unless licensed;
   uncued quote spans rejected (`с системы`, bare proverbs); no nested quotes
   inside raw quote wrappers; a single capitalized name after `компания`/`фирма`
-  followed by an action verb is quoted even without a model span; password
-  values after `пароль` are quoted as a whole (including word+digits) unless
-  an explicit dash/colon is present; no dash after finite verbs before `это`.
+  followed by an action verb is quoted even without a model span; multi-word
+  titles after `книга`/`фильм`/`статья`/`журнал`/`проект` (and similar cues)
+  are quoted when the model misses in long dictation, with sentence-boundary
+  protection and known-title inflection fix `Мастер и Маргариты` → `Мастер и
+  Маргарита`; password values after `пароль` are quoted as a whole including
+  word numbers (`мята семь`), with a stray comma after Wi-Fi removed before
+  the opening quote, unless an explicit dash/colon is present; no dash after
+  finite verbs before `это`.
 - **Integration:** c16 exported to int8 ONNX (29,293,992 bytes, 4 heads,
   argmax parity 1.0, SHA-256 `201f0ba8…75998d33`) and published under
   `https://files.voicedeck.dev/cleanup/ru-v19/` with R2 fallback

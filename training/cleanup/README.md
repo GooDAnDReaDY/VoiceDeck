@@ -316,7 +316,7 @@ heads.
 
 | Metric (c16 + deterministic decoder) | Result |
 | --- | ---: |
-| 125-case live-style acceptance benchmark | **100% (125/125)** |
+| 128-case live-style acceptance benchmark | **100% (128/128)** |
 | 121-case quote benchmark | **100% (121/121)** |
 | Fresh held-out 1000 quote examples (seed 9999, not trained) | **100% (1000/1000)** |
 | Core `benchmark_v1` RU | **100% (500/500)** |
@@ -328,14 +328,17 @@ with fallback `https://pub-cac24b31d927499bad8a45acde12fbca.r2.dev/cleanup/ru-v1
 `src-tauri/resources/cleanup/ru-v19/manifest.json` pins sizes and SHA-256 for
 the model, tokenizer and Windows/Linux ONNX Runtime libraries; the runtime
 downloads into `%LOCALAPPDATA%/VoiceDeck/runtime/cleanup/ru-v19`. Rust decoder
-parity (371 legacy + 221 quote + 125 live prediction cases) and 150-case int8
+parity (371 legacy + 221 quote + 128 live prediction cases) and 153-case int8
 ONNX parity pass in `cleanup-core`.
 
 Deterministic decoder rules added for v19: single-word company-name fallback
-after an uppercase name plus action verb (`Компания Яндекс открыла…`), full
-password-value quote span when the model tags only digits, rejection of
-uncued quote spans (e.g. false `с системы`), no nested quotes inside raw
-quote wrappers, proper-name non-lowering (`Маргарита`), proverb comma rule for
+after an uppercase name plus action verb (`Компания Яндекс открыла…`), multi-word
+title fallback after `книга/фильм/статья/журнал/проект` (`В книге «Мастер и
+Маргарита»…`), known-title inflection fix `Мастер и Маргариты` → `Мастер и
+Маргарита`, full password-value quote span including word numbers (`мята семь`)
+and removal of a stray comma after Wi-Fi before the quote, rejection of uncued
+quote spans (e.g. false `с системы`), no nested quotes inside raw quote
+wrappers, proper-name non-lowering (`Маргарита`), proverb comma rule for
 `лучше один раз увидеть, чем сто раз услышать`, and no dash after a finite
 verb before `это` (`сделал это`).
 

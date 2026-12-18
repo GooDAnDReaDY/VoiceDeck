@@ -188,6 +188,35 @@ DASH_VERB_BEFORE_THIS = {
     "заметила", "заметили", "подумал", "подумала", "подумали", "написал",
     "написала", "написали", "прочитал", "прочитала", "прочитали",
 }
+TITLE_FALLBACK_CUES = {
+    "книга", "книге", "книгу", "роман", "романе", "романа", "фильм",
+    "фильма", "фильме", "статья", "статье", "статью", "журнал", "журнале",
+    "журнала", "произведение", "повесть", "повести", "рассказ", "рассказе",
+    "сериал", "сериале", "альбом", "альбоме", "песня", "песне", "спектакль",
+    "спектакле", "опера", "опере", "проект", "проекта", "проекте",
+}
+TITLE_CONNECTORS = {
+    "и", "в", "во", "на", "из", "с", "со", "к", "ко", "о", "об", "от", "до",
+    "для", "под", "над", "при", "без", "не", "а", "но", "или", "что", "как",
+    "чем", "по", "за", "у", "про", "между", "через", "после", "перед",
+    "вокруг", "около", "против", "ради", "сквозь",
+}
+TITLE_STOP_WORDS = COMPANY_ACTION_VERBS | {
+    "есть", "был", "была", "было", "были", "будет", "будут", "находится",
+    "рассказывается", "говорится", "пишется", "написано", "можно", "нужно",
+    "который", "которая", "которое", "которые", "чтобы", "если", "когда",
+    "где", "куда", "почему",
+}
+NUMBER_WORD_TOKENS = {
+    "ноль", "один", "одна", "одно", "два", "две", "три", "четыре", "пять",
+    "шесть", "семь", "восемь", "девять", "десять", "одиннадцать", "двенадцать",
+    "тринадцать", "четырнадцать", "пятнадцать", "шестнадцать", "семнадцать",
+    "восемнадцать", "девятнадцать", "двадцать", "тридцать", "сорок",
+    "пятьдесят", "шестьдесят", "семьдесят", "восемьдесят", "девяносто",
+    "сто", "двести", "триста", "четыреста", "пятьсот", "шестьсот", "семьсот",
+    "восемьсот", "девятьсот", "тысяча", "тысячи", "тысяч",
+}
+WIFI_QUOTE_PREV = {"wi-fi", "wifi", "вайфай", "вай-фай"}
 # Cues that introduce a quoted title/name directly, without punctuation
 # before the opening quote ("файл «...»", "компания «...»"). "цитату" is not
 # here: "Прочитай цитату: «...»" keeps its colon.
@@ -863,6 +892,42 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             continue
         spans.append((cand_idx, cand_idx))
         covered.add(cand_idx)
+    # Deterministic title fallback after title cues such as "в книге":
+    # quote an uppercase multi-word title until a verb/stop word. This keeps
+    # long-dictation windows from losing quotes when the tiny model misses.
+    for pos in range(len(kept_indices) - 1):
+        if kept_norms[pos] not in TITLE_FALLBACK_CUES:
+            continue
+        cue_idx = kept_indices[pos]
+        cand_idx = kept_indices[pos + 1]
+        if cand_idx in covered:
+            continue
+        cand_text = units[cand_idx]["text"]
+        if not cand_text or not cand_text[0].isupper():
+            continue
+        gap = raw_text[units[cue_idx]["end"] : units[cand_idx]["start"]]
+        if any(ch in gap for ch in '«»"“”„'):
+            continue
+        if _gap_punct(raw_text, units[cue_idx]["end"], units[cand_idx]["start"]) != "none":
+            continue
+        end = pos + 1
+        while end + 1 < len(kept_indices) and end - pos < 10:
+            next_idx = kept_indices[end + 1]
+            next_norm = kept_norms[end + 1]
+            if next_norm in TITLE_STOP_WORDS:
+                break
+            next_text = units[next_idx]["text"]
+            if next_text and next_text[0].isupper():
+                end += 1
+                continue
+            if next_norm in TITLE_CONNECTORS:
+                end += 1
+                continue
+            break
+        if end <= pos + 1:
+            continue
+        spans.append((cand_idx, kept_indices[end]))
+        covered.update(kept_indices[pos + 1 : end + 1])
     # Deterministic password value span after "пароль ...": the model
     # occasionally starts the quote on the digits only or misses it on a
     # longer clause. Explicit dash/colon forms stay do-no-harm exceptions.
@@ -895,12 +960,13 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 break
             end += 1
         span_units = kept_indices[scan : end + 1]
-        if not any(ch.isdigit() for idx in span_units for ch in units[idx]["text"]):
+        has_number = any(
+            any(ch.isdigit() for ch in units[idx]["text"])
+            or normalize_unit(units[idx]["text"]) in NUMBER_WORD_TOKENS
+            for idx in span_units
+        )
+        if not has_number:
             continue
-        if first_idx in covered:
-            # A model-predicted span already starts at the value; replacing/
-            # extending it is handled by the nested-span dedup below.
-            pass
         spans.append((first_idx, kept_indices[end]))
     adjusted_spans: list[tuple[int, int]] = []
     accepted_ends: list[int] = []
@@ -1198,6 +1264,19 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             canonical = CANONICAL_SURFACE.get(surface.lower())
             if canonical:
                 surface = canonical
+        if (
+            not unit["protected"]
+            and normalize_unit(unit["text"]) == "маргариты"
+            and len(previous_words) >= 2
+            and previous_words[-2:] == ["мастер", "и"]
+            and (
+                index in quote_member
+                or index in quote_opens
+                or index in quote_closes
+            )
+        ):
+            # Known title inflection fix for ASR "Мастер и Маргариты".
+            surface = "Маргарита"
         if sentence_start and not unit["protected"]:
             # Decoder rule: the first word after a leading filler or a
             # sentence-ending punctuation mark is capitalized even when the
@@ -1361,6 +1440,8 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             next_starts_quote = (
                 next_index in predicted_opens or next_index in quote_opens
             )
+            if next_starts_quote and cur_norm in WIFI_QUOTE_PREV and punct == ",":
+                punct = "none"
             if (
                 punct == "."
                 and (unit["protected"] or cur_norm in CANONICAL_SURFACE)

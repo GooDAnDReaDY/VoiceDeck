@@ -104,7 +104,7 @@ fn decoder_matches_python_on_live_style_predictions() {
         serde_json::from_str(include_str!("fixtures/live_decoder_cases.json"))
             .expect("live fixture is valid JSON");
     let cases = fixture.as_array().expect("fixture is an array");
-    assert_eq!(cases.len(), 125);
+    assert_eq!(cases.len(), 128);
     let mut failures: Vec<String> = Vec::new();
     for case in cases {
         let id = case["id"].as_str().unwrap_or("<missing id>");

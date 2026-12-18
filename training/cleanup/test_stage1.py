@@ -497,7 +497,7 @@ class AsrProfileTests(unittest.TestCase):
             for line in path.read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
-        self.assertGreaterEqual(len(rows), 125)
+        self.assertGreaterEqual(len(rows), 128)
         self.assertEqual(len({row["id"] for row in rows}), len(rows))
         for row in rows:
             labels = align.align_pair(row["raw_text"], row["target_text"])
@@ -528,6 +528,40 @@ class AsrProfileTests(unittest.TestCase):
         labels[6]["quote"] = "B-QUOTE"
         labels[7]["quote"] = "I-QUOTE"
         self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
+
+    def test_title_and_password_fallbacks(self):
+        import align_labels as align
+
+        def empty_labels(raw):
+            return [
+                {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"}
+                for _ in align.extract_units(raw)
+            ]
+
+        cases = [
+            (
+                "В книге Мастер и Маргариты есть интересная глава.",
+                "В книге «Мастер и Маргарита» есть интересная глава.",
+            ),
+            (
+                "В книге Мастер и Маргарита есть интересная глава.",
+                "В книге «Мастер и Маргарита» есть интересная глава.",
+            ),
+            (
+                "Запиши, что пароль от Wi-Fi мята семь.",
+                "Запиши, что пароль от Wi-Fi «мята семь».",
+            ),
+            (
+                "Запиши, что пароль от Wi-Fi, мята 5 5 5, телефон офиса: +7 5 1 2 3 4 5 6 7.",
+                "Запиши, что пароль от Wi-Fi «мята 5 5 5», телефон офиса: +7 5 1 2 3 4 5 6 7.",
+            ),
+        ]
+        for raw, target in cases:
+            self.assertEqual(
+                align.cleanup_from_labels(raw, empty_labels(raw)),
+                target,
+                raw,
+            )
 
     def test_dash_after_verb_before_eto_is_removed(self):
         import align_labels as align

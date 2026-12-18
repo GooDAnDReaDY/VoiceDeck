@@ -100,6 +100,21 @@ add(
     "Открой файл cleanup int 8 и проверь ветку cleanup runtime.",
     "live_core",
 )
+add(
+    "В книге Мастер и Маргарита есть интересная глава.",
+    "В книге «Мастер и Маргарита» есть интересная глава.",
+    "title_unseen",
+)
+add(
+    "Запиши, что пароль от Wi-Fi мята семь.",
+    "Запиши, что пароль от Wi-Fi «мята семь».",
+    "password_word_number",
+)
+add(
+    "Запиши, что пароль от Wi-Fi, мята 5 5 5, телефон офиса: +7 5 1 2 3 4 5 6 7.",
+    "Запиши, что пароль от Wi-Fi «мята 5 5 5», телефон офиса: +7 5 1 2 3 4 5 6 7.",
+    "password_comma",
+)
 
 # Unseen single-word company names in punctuated clean-ASR raw text.
 for i, company in enumerate(COMPANIES):
