@@ -43,6 +43,7 @@ pub struct Label {
     pub delete: String,
     pub punct_after: String,
     pub case: String,
+    pub quote: String,
 }
 
 impl Label {
@@ -52,6 +53,16 @@ impl Label {
             delete: delete.to_string(),
             punct_after: punct_after.to_string(),
             case: case.to_string(),
+            quote: "O".to_string(),
+        }
+    }
+
+    pub fn with_quote(delete: &str, punct_after: &str, case: &str, quote: &str) -> Self {
+        Self {
+            delete: delete.to_string(),
+            punct_after: punct_after.to_string(),
+            case: case.to_string(),
+            quote: quote.to_string(),
         }
     }
 }
@@ -616,6 +627,214 @@ const SUBORDINATE_COMMA_NEXT: &[&str] = &[
     "причём",
 ];
 
+const SPEECH_VERBS: &[&str] = &[
+    "сказал",
+    "сказала",
+    "сказали",
+    "спросил",
+    "спросила",
+    "ответил",
+    "ответила",
+    "произнёс",
+    "произнес",
+    "добавил",
+    "добавила",
+    "воскликнул",
+    "воскликнула",
+    "заметил",
+    "заметила",
+    "подумал",
+    "подумала",
+    "говорит",
+    "говорят",
+    "гласит",
+    "сказано",
+    "передай",
+    "скажи",
+    "напиши",
+    "прочитай",
+    "спроси",
+    "ответь",
+    "повтори",
+    "крикни",
+    "прошепчи",
+];
+
+const QUOTE_TITLE_CUES: &[&str] = &[
+    "компания",
+    "компании",
+    "компанию",
+    "проект",
+    "файл",
+    "файла",
+    "файлу",
+    "книга",
+    "книге",
+    "книгу",
+    "фильм",
+    "фильма",
+    "фильме",
+    "статья",
+    "статье",
+    "статью",
+    "журнал",
+    "журнале",
+    "журнала",
+    "текст",
+    "текста",
+    "текстом",
+    "названием",
+    "документ",
+    "документа",
+    "документом",
+    "проекта",
+];
+
+const QUOTE_SINGLE_WORD_CUES: &[&str] = &[
+    "компания",
+    "компании",
+    "компанию",
+    "проект",
+    "файл",
+    "файла",
+    "файлу",
+    "книга",
+    "книге",
+    "книгу",
+    "фильм",
+    "фильма",
+    "фильме",
+    "статья",
+    "статье",
+    "статью",
+    "журнал",
+    "журнале",
+    "журнала",
+    "текст",
+    "текста",
+    "текстом",
+    "названием",
+    "документ",
+    "документа",
+    "документом",
+    "проекта",
+    "слово",
+    "слова",
+    "словом",
+    "входа",
+    "пароль",
+];
+
+const NON_DIRECT_OBJECTS: &[&str] = &["правду", "спасибо", "несколько"];
+
+const DATIVE_NAMES: &[&str] = &[
+    "анне",
+    "ивану",
+    "марии",
+    "алексею",
+    "ольге",
+    "сергею",
+    "екатерине",
+    "павлу",
+    "дмитрию",
+    "наталье",
+    "елене",
+    "виктору",
+    "ирине",
+];
+
+const TRIM_TITLE_TAIL_VERBS: &[&str] = &[
+    "арендовала",
+    "арендовал",
+    "открыла",
+    "открыл",
+    "запустила",
+    "запустил",
+    "представила",
+    "представил",
+    "подписала",
+    "подписал",
+    "переехала",
+    "переехал",
+    "купила",
+    "купил",
+    "создала",
+    "создал",
+    "основала",
+    "основал",
+    "выпустила",
+    "выпустил",
+    "начала",
+    "начал",
+    "стала",
+    "стал",
+    "была",
+    "был",
+    "есть",
+];
+
+const TRIM_QUOTE_TAIL_CONJUNCTIONS: &[&str] = &["и", "а", "но"];
+
+const TRIM_QUOTE_CONTINUATION_VERBS: &[&str] = &[
+    "улыбнулся",
+    "улыбнулась",
+    "вышла",
+    "вышел",
+    "повесил",
+    "кивнул",
+    "пожал",
+    "добавил",
+    "заметил",
+    "ответил",
+    "сказал",
+];
+
+const COMMA_PHRASE_RULES: &[(&[&str], i32)] = &[
+    (&["тише", "едешь", "дальше", "будешь"], 1),
+    (&["семь", "раз", "отмерь", "один", "раз", "отрежь"], 2),
+    (&["все", "хорошо", "что", "хорошо", "кончается"], 1),
+    (&["доверяй", "но", "проверяй"], 0),
+    (&["делу", "время", "потехе", "час"], 1),
+    (&["кончил", "дело", "гуляй", "смело"], 1),
+    (&["сделал", "дело", "гуляй", "смело"], 1),
+    (&["не", "спеши", "языком", "торопись", "делом"], 2),
+    (&["слово", "не", "воробей", "вылетит", "не", "поймаешь"], 2),
+    (&["любишь", "кататься", "люби", "и", "саночки", "возить"], 1),
+    (&["что", "посеешь", "то", "и", "пожнешь"], 1),
+    (&["как", "аукнется", "так", "и", "откликнется"], 1),
+    (
+        &["не", "имей", "сто", "рублей", "а", "имей", "сто", "друзей"],
+        3,
+    ),
+    (&["в", "гостях", "хорошо", "а", "дома", "лучше"], 2),
+    (&["не", "все", "то", "золото", "что", "блестит"], 3),
+    (&["утро", "вечера", "мудренее"], -1),
+    (&["повторение", "мать", "учения"], -1),
+];
+
+fn is_trim_trailing_quote_word(word: &str) -> bool {
+    COLON_BAD_NEXT.contains(&word)
+        || matches!(
+            word,
+            "вчера"
+                | "сегодня"
+                | "завтра"
+                | "утром"
+                | "вечером"
+                | "днём"
+                | "днем"
+                | "ночью"
+                | "сейчас"
+        )
+}
+
+fn is_title_tail_phrase(left: &str, right: &str) -> bool {
+    matches!(
+        (left, right),
+        ("в", "каталоге") | ("в", "библиотеке") | ("в", "списке")
+    )
+}
+
 const COMPOUND_NUMBER_WORDS: &[&str] = &[
     "восемнадцати",
     "восемнадцать",
@@ -810,6 +1029,87 @@ fn canonical_surface(word: &str) -> Option<&'static str> {
     CANONICAL_SURFACE
         .iter()
         .find_map(|&(key, value)| (key == word).then_some(value))
+        .or_else(|| {
+            Some(match word {
+                "москва" => "Москва",
+                "москве" => "Москве",
+                "казань" => "Казань",
+                "казани" => "Казани",
+                "новосибирск" => "Новосибирск",
+                "новосибирске" => "Новосибирске",
+                "сочи" => "Сочи",
+                "екатеринбург" => "Екатеринбург",
+                "екатеринбурге" => "Екатеринбурге",
+                "самара" => "Самара",
+                "самаре" => "Самаре",
+                "тула" => "Тула",
+                "туле" => "Туле",
+                "омск" => "Омск",
+                "омске" => "Омске",
+                "пермь" => "Пермь",
+                "перми" => "Перми",
+                "уфа" => "Уфа",
+                "уфе" => "Уфе",
+                "тверь" => "Тверь",
+                "твери" => "Твери",
+                "курск" => "Курск",
+                "курске" => "Курске",
+                "анна" => "Анна",
+                "анне" => "Анне",
+                "анну" => "Анну",
+                "анной" => "Анной",
+                "анны" => "Анны",
+                "иван" => "Иван",
+                "ивану" => "Ивану",
+                "ивана" => "Ивана",
+                "иваном" => "Иваном",
+                "мария" => "Мария",
+                "марии" => "Марии",
+                "марию" => "Марию",
+                "марией" => "Марией",
+                "алексей" => "Алексей",
+                "алексею" => "Алексею",
+                "алексея" => "Алексея",
+                "алексеем" => "Алексеем",
+                "ольга" => "Ольга",
+                "ольге" => "Ольге",
+                "ольгу" => "Ольгу",
+                "ольгой" => "Ольгой",
+                "сергей" => "Сергей",
+                "сергею" => "Сергею",
+                "сергея" => "Сергея",
+                "сергеем" => "Сергеем",
+                "екатерина" => "Екатерина",
+                "екатерине" => "Екатерине",
+                "екатерину" => "Екатерину",
+                "екатериной" => "Екатериной",
+                "павел" => "Павел",
+                "павлу" => "Павлу",
+                "павла" => "Павла",
+                "павлом" => "Павлом",
+                "дмитрий" => "Дмитрий",
+                "дмитрию" => "Дмитрию",
+                "дмитрия" => "Дмитрия",
+                "дмитрием" => "Дмитрием",
+                "наталья" => "Наталья",
+                "наталье" => "Наталье",
+                "наталью" => "Наталью",
+                "натальей" => "Натальей",
+                "елена" => "Елена",
+                "елене" => "Елене",
+                "елену" => "Елену",
+                "еленой" => "Еленой",
+                "виктор" => "Виктор",
+                "виктору" => "Виктору",
+                "виктора" => "Виктора",
+                "виктором" => "Виктором",
+                "ирина" => "Ирина",
+                "ирине" => "Ирине",
+                "ирину" => "Ирину",
+                "ириной" => "Ириной",
+                _ => return None,
+            })
+        })
 }
 
 fn position_in_spans(position: usize, spans: &[(usize, usize)]) -> bool {
@@ -1279,6 +1579,253 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
     }
 
     let (quote_opens, quote_closes) = quote_wrappers(raw_text, &raw_spans, &units, &kept);
+
+    // Predicted quote spans (v18 BIO head), post-processed with the same
+    // deterministic cue/proverb/message rules as the Python reference.
+    let kept_indices: Vec<usize> = (0..units.len()).filter(|&i| kept[i]).collect();
+    let kept_norms: Vec<String> = kept_indices
+        .iter()
+        .map(|&idx| normalize_unit(&units[idx].text))
+        .collect();
+    let mut previous_kept_index: Vec<Option<usize>> = vec![None; units.len()];
+    let mut previous_unit: Option<usize> = None;
+    for &idx in &kept_indices {
+        previous_kept_index[idx] = previous_unit;
+        previous_unit = Some(idx);
+    }
+    let mut raw_quote_spans: Vec<(usize, usize)> = Vec::new();
+    let mut span_open_pos: Option<usize> = None;
+    let mut last_kept_pos: Option<usize> = None;
+    for (pos, &idx) in kept_indices.iter().enumerate() {
+        let tag = labels[idx].quote.as_str();
+        if tag == "B-QUOTE" {
+            if let (Some(start), Some(last)) = (span_open_pos, last_kept_pos) {
+                raw_quote_spans.push((start, last));
+            }
+            span_open_pos = Some(pos);
+        } else if tag == "I-QUOTE" {
+            if span_open_pos.is_none() {
+                span_open_pos = Some(pos);
+            }
+        } else if let (Some(start), Some(last)) = (span_open_pos, last_kept_pos) {
+            raw_quote_spans.push((start, last));
+            span_open_pos = None;
+        }
+        last_kept_pos = Some(pos);
+    }
+    if let (Some(start), Some(last)) = (span_open_pos, last_kept_pos) {
+        raw_quote_spans.push((start, last));
+    }
+    let mut adjusted_spans: Vec<(usize, usize)> = Vec::new();
+    for &(orig_start, orig_last) in &raw_quote_spans {
+        let mut start_pos = orig_start;
+        let mut last_pos = orig_last;
+        let prev_norm = if start_pos > 0 {
+            kept_norms[start_pos - 1].clone()
+        } else {
+            String::new()
+        };
+        let prev_gap = if start_pos > 0 {
+            gap_punct(
+                raw_text,
+                units[kept_indices[start_pos - 1]].end,
+                units[kept_indices[start_pos]].start,
+            )
+        } else {
+            "none".to_string()
+        };
+        let direct_speech_context = SPEECH_VERBS.contains(&prev_norm.as_str()) || prev_gap == ":";
+        let mut message_cue_pos: Option<usize> = None;
+        if start_pos > 0 {
+            let lower = start_pos.saturating_sub(4);
+            for scan in (lower..start_pos).rev() {
+                if matches!(kept_norms[scan].as_str(), "текстом" | "текст" | "текста")
+                {
+                    message_cue_pos = Some(scan);
+                    break;
+                }
+            }
+        }
+        if let Some(cue_pos) = message_cue_pos {
+            start_pos = cue_pos + 1;
+            last_pos = (start_pos + 15).min(kept_indices.len() - 1);
+            for scan in (start_pos + 1)..kept_indices.len() {
+                if DATIVE_NAMES.contains(&kept_norms[scan].as_str()) {
+                    last_pos = scan - 1;
+                    break;
+                }
+            }
+            if start_pos <= last_pos {
+                adjusted_spans.push((start_pos, last_pos));
+            }
+            continue;
+        }
+        if !direct_speech_context {
+            while start_pos < last_pos && QUOTE_INTRO_CUES.contains(&kept_norms[start_pos].as_str())
+            {
+                start_pos += 1;
+            }
+        }
+        let prev_after = if start_pos > 0 {
+            kept_norms[start_pos - 1].clone()
+        } else {
+            String::new()
+        };
+        if QUOTE_INTRO_CUES.contains(&prev_after.as_str()) {
+            while start_pos < last_pos && is_trim_trailing_quote_word(&kept_norms[last_pos]) {
+                last_pos -= 1;
+            }
+            while start_pos < last_pos
+                && is_title_tail_phrase(&kept_norms[last_pos - 1], &kept_norms[last_pos])
+            {
+                last_pos -= 2;
+            }
+            while start_pos < last_pos
+                && TRIM_TITLE_TAIL_VERBS.contains(&kept_norms[last_pos].as_str())
+            {
+                last_pos -= 1;
+            }
+        }
+        while start_pos < last_pos
+            && TRIM_QUOTE_TAIL_CONJUNCTIONS.contains(&kept_norms[last_pos].as_str())
+        {
+            last_pos -= 1;
+        }
+        if start_pos + 1 < last_pos
+            && TRIM_QUOTE_TAIL_CONJUNCTIONS.contains(&kept_norms[last_pos - 1].as_str())
+            && TRIM_QUOTE_CONTINUATION_VERBS.contains(&kept_norms[last_pos].as_str())
+        {
+            last_pos -= 2;
+        }
+        if start_pos < last_pos && DATIVE_NAMES.contains(&kept_norms[last_pos].as_str()) {
+            let from = start_pos.saturating_sub(8);
+            if kept_norms[from..start_pos]
+                .iter()
+                .any(|word| matches!(word.as_str(), "текстом" | "текст" | "текста"))
+            {
+                last_pos -= 1;
+            }
+        }
+        if start_pos <= last_pos {
+            adjusted_spans.push((start_pos, last_pos));
+        }
+    }
+    let mut expanded_spans: Vec<(usize, usize)> = Vec::new();
+    for &(mut start_pos, mut last_pos) in &adjusted_spans {
+        for &(words, _comma_after) in COMMA_PHRASE_RULES {
+            let width = words.len();
+            if kept_norms.len() < width {
+                continue;
+            }
+            for pos in 0..=kept_norms.len() - width {
+                let matched = kept_norms[pos..pos + width]
+                    .iter()
+                    .zip(words.iter())
+                    .all(|(left, right)| left == right);
+                if matched && pos <= last_pos && pos + width - 1 >= start_pos {
+                    start_pos = start_pos.min(pos);
+                    last_pos = last_pos.max(pos + width - 1);
+                }
+            }
+        }
+        expanded_spans.push((start_pos, last_pos));
+    }
+    expanded_spans.sort_by_key(|&(start, last)| std::cmp::Reverse(last.saturating_sub(start)));
+    let mut unique_spans: Vec<(usize, usize)> = Vec::new();
+    for candidate in expanded_spans {
+        if unique_spans
+            .iter()
+            .any(|&(start, last)| start <= candidate.0 && candidate.1 <= last)
+        {
+            continue;
+        }
+        unique_spans.push(candidate);
+    }
+    unique_spans.sort_by_key(|&(start, _)| start);
+
+    let mut predicted_opens: HashSet<usize> = HashSet::new();
+    let mut predicted_closes: HashSet<usize> = HashSet::new();
+    let mut quote_member: HashSet<usize> = HashSet::new();
+    let mut accepted_ends: Vec<usize> = Vec::new();
+    for (start_pos, last_pos) in unique_spans {
+        let unit_start = kept_indices[start_pos];
+        let unit_last = kept_indices[last_pos];
+        let mut keep_span = true;
+        let prev_idx = previous_kept_index[unit_start];
+        let mut after_colon = false;
+        if let Some(prev_unit_idx) = prev_idx {
+            let prev_unit = &units[prev_unit_idx];
+            let raw_gap = gap_punct(raw_text, prev_unit.end, units[unit_start].start);
+            after_colon = labels[prev_unit_idx].punct_after == ":" || raw_gap == ":";
+            if SPEECH_VERBS.contains(&normalize_unit(&prev_unit.text).as_str())
+                && raw_gap == "none"
+                && NON_DIRECT_OBJECTS.contains(&kept_norms[start_pos].as_str())
+            {
+                keep_span = false;
+            }
+        }
+        if keep_span
+            && last_pos + 2 < kept_norms.len()
+            && kept_norms[last_pos + 1] == "с"
+            && kept_norms[last_pos + 2] == "текстом"
+        {
+            if let Some(prev_unit_idx) = prev_idx {
+                if SPEECH_VERBS.contains(&normalize_unit(&units[prev_unit_idx].text).as_str()) {
+                    keep_span = false;
+                }
+            }
+        }
+        if keep_span && start_pos == last_pos {
+            let lower = start_pos.saturating_sub(4);
+            let mut valid_cue = false;
+            for cue_pos in (lower..start_pos).rev() {
+                if !QUOTE_SINGLE_WORD_CUES.contains(&kept_norms[cue_pos].as_str()) {
+                    continue;
+                }
+                let cue_unit = kept_indices[cue_pos];
+                if !accepted_ends.iter().any(|&end| end > cue_unit) {
+                    valid_cue = true;
+                    break;
+                }
+            }
+            if !after_colon && !valid_cue {
+                keep_span = false;
+            }
+        }
+        if keep_span {
+            predicted_opens.insert(unit_start);
+            predicted_closes.insert(unit_last);
+            accepted_ends.push(unit_last);
+            for pos in start_pos..=last_pos {
+                quote_member.insert(kept_indices[pos]);
+            }
+        }
+    }
+    let mut proverb_punct: HashMap<usize, String> = HashMap::new();
+    for &(words, comma_after) in COMMA_PHRASE_RULES {
+        let width = words.len();
+        if kept_norms.len() < width {
+            continue;
+        }
+        for pos in 0..=kept_norms.len() - width {
+            let matched = kept_norms[pos..pos + width]
+                .iter()
+                .zip(words.iter())
+                .all(|(left, right)| left == right);
+            if !matched {
+                continue;
+            }
+            for (offset, &unit_idx) in kept_indices[pos..pos + width].iter().enumerate() {
+                let value = if offset as i32 == comma_after {
+                    ","
+                } else {
+                    "none"
+                };
+                proverb_punct.insert(unit_idx, value.to_string());
+            }
+        }
+    }
+
     let mut next_kept: Vec<Option<usize>> = vec![None; units.len()];
     let mut upcoming: Option<usize> = None;
     for index in (0..units.len()).rev() {
@@ -1291,6 +1838,7 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
     let mut parts: Vec<String> = Vec::new();
     let mut sentence_start = true;
     let mut previous_kept: Option<String> = None;
+    let mut previous_words: Vec<String> = Vec::new();
     let mut last_output_punct: Option<String> = None;
 
     for (index, (unit, label)) in units.iter().zip(labels.iter()).enumerate() {
@@ -1304,6 +1852,8 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             if case == "capitalize"
                 && !sentence_start
                 && LOWERCASE_FUNCTION_WORDS.contains(&normalized_surface.as_str())
+                && !predicted_opens.contains(&index)
+                && !quote_opens.contains_key(&index)
             {
                 case = "keep";
             }
@@ -1316,6 +1866,17 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             {
                 // On punctuated ASR output, trust its casing mid-sentence
                 // unless the word is a known proper noun or brand.
+                case = "keep";
+            }
+            if case == "capitalize"
+                && !sentence_start
+                && last_output_punct.as_deref() == Some(",")
+                && !predicted_opens.contains(&index)
+                && !quote_opens.contains_key(&index)
+                && canonical_surface(&normalized_surface).is_none()
+                && !PROPER_CASE_WORDS.contains(&normalized_surface.as_str())
+            {
+                // Common nouns after a comma are lowercase mid-sentence.
                 case = "keep";
             }
             let lower_after_punct = (last_output_punct.as_deref() == Some(":")
@@ -1333,6 +1894,7 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
                 && !sentence_start
                 && lower_after_punct
                 && !quote_opens.contains_key(&index)
+                && !predicted_opens.contains(&index)
                 && first_char_is_uppercase(&surface)
                 && canonical_surface(&surface.to_lowercase()).is_none()
                 && !PROPER_CASE_WORDS.contains(&surface.to_lowercase().as_str())
@@ -1498,13 +2060,48 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
         if let Some(next_kept_index) = next_kept[index] {
             let next_norm = normalize_unit(&units[next_kept_index].text);
             let cur_norm = normalize_unit(&unit.text);
-            let next_starts_quote = quote_opens.contains_key(&next_kept_index);
+            let next_starts_quote = predicted_opens.contains(&next_kept_index)
+                || quote_opens.contains_key(&next_kept_index);
+            if punct == "."
+                && unit.protected
+                && units[next_kept_index].protected
+                && is_numeric_like(&unit.text)
+                && is_numeric_like(&units[next_kept_index].text)
+            {
+                punct = "none".to_string();
+            }
+            if punct == "—"
+                && (predicted_closes.contains(&index) || quote_closes.contains_key(&index))
+                && matches!(
+                    next_norm.as_str(),
+                    "говорится"
+                        | "рассказывается"
+                        | "описывается"
+                        | "упоминается"
+                        | "повествуется"
+                )
+            {
+                punct = "none".to_string();
+            }
             if punct == "."
                 && (unit.protected || canonical_surface(&cur_norm).is_some())
                 && matches!(next_norm.as_str(), "перед" | "после")
             {
                 // "Обнови Redis перед релизом." — a protected token or brand
                 // followed by a lowercase preposition is one phrase.
+                punct = "none".to_string();
+            }
+            if predicted_opens.contains(&next_kept_index)
+                && SPEECH_VERBS.contains(&cur_norm.as_str())
+                && matches!(punct.as_str(), "none" | "," | "—")
+            {
+                punct = ":".to_string();
+            }
+            if punct == ":"
+                && SPEECH_VERBS.contains(&cur_norm.as_str())
+                && NON_DIRECT_OBJECTS.contains(&next_norm.as_str())
+                && !next_starts_quote
+            {
                 punct = "none".to_string();
             }
             if punct == ":"
@@ -1526,6 +2123,25 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             {
                 punct = "none".to_string();
             }
+            if next_starts_quote
+                && matches!(cur_norm.as_str(), "сообщение" | "сообщения" | "сообщением")
+                && punct == ","
+            {
+                punct = ":".to_string();
+            }
+            if quote_member.contains(&index)
+                && matches!(punct.as_str(), ":" | ";")
+                && !COLON_CUE_WORDS.contains(&cur_norm.as_str())
+                && !(punct == ";" && next_norm == "потом")
+            {
+                punct = "none".to_string();
+            }
+            if punct == "."
+                && (predicted_closes.contains(&index) || quote_closes.contains_key(&index))
+                && DATIVE_NAMES.contains(&next_norm.as_str())
+            {
+                punct = "none".to_string();
+            }
             if punct == "," && cur_norm == "конечно" && next_norm == "же" {
                 punct = "none".to_string();
             }
@@ -1535,19 +2151,44 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             if punct == "," && cur_norm == "потому" && next_norm == "что" {
                 punct = "none".to_string();
             }
+            if let Some(value) = proverb_punct.get(&index) {
+                punct = value.clone();
+            }
         }
 
+        let mut open_mark = quote_opens.get(&index).cloned().unwrap_or_default();
+        if open_mark.is_empty() && predicted_opens.contains(&index) {
+            open_mark = "«".to_string();
+        }
+        let mut close_mark = quote_closes.get(&index).cloned().unwrap_or_default();
+        if close_mark.is_empty() && predicted_closes.contains(&index) {
+            close_mark = "»".to_string();
+        }
+        let quote_title_context = predicted_opens.contains(&index)
+            && last_output_punct.as_deref() != Some(":")
+            && previous_words
+                .iter()
+                .rev()
+                .take(4)
+                .any(|word| QUOTE_TITLE_CUES.contains(&word.as_str()));
+        if !open_mark.is_empty()
+            && (last_output_punct.as_deref() == Some(":") || quote_title_context)
+            && !unit.protected
+        {
+            surface = uppercase_first_alpha(&surface);
+        }
         let mut rendered = String::new();
-        if let Some(opens) = quote_opens.get(&index) {
-            rendered.push_str(opens);
-        }
+        rendered.push_str(&open_mark);
         rendered.push_str(&surface);
-        if let Some(closes) = quote_closes.get(&index) {
-            rendered.push_str(closes);
-        }
+        rendered.push_str(&close_mark);
         rendered.push_str(&render_punctuation(&punct));
         parts.push(rendered);
-        previous_kept = Some(normalize_unit(&unit.text));
+        let normalized_word = normalize_unit(&unit.text);
+        previous_kept = Some(normalized_word.clone());
+        previous_words.push(normalized_word);
+        if previous_words.len() > 8 {
+            previous_words.remove(0);
+        }
         last_output_punct = Some(punct.clone());
         if matches!(punct.as_str(), "." | "!" | "?" | "\n") {
             sentence_start = true;

@@ -45,6 +45,11 @@ fn onnx_runtime_matches_pytorch_reference_fixture() {
                 expected["case"].as_str().unwrap(),
                 "raw={raw} unit={i}"
             );
+            assert_eq!(
+                actual.quote,
+                expected["quote"].as_str().unwrap_or("O"),
+                "raw={raw} unit={i}"
+            );
         }
         let clean = runtime.cleanup(raw).expect("cleanup");
         assert_eq!(clean, expected_clean, "raw={raw}");

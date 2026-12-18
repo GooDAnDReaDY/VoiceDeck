@@ -210,6 +210,12 @@ TRIM_QUOTE_CONTINUATION_VERBS = {
     "улыбнулся", "улыбнулась", "вышла", "вышел", "повесил", "кивнул",
     "пожал", "добавил", "заметил", "ответил", "сказал",
 }
+TRIM_TITLE_TAIL_VERBS = {
+    "арендовала", "арендовал", "открыла", "открыл", "запустила", "запустил",
+    "представила", "представил", "подписала", "подписал", "переехала", "переехал",
+    "купила", "купил", "создала", "создал", "основала", "основал", "выпустила",
+    "выпустил", "начала", "начал", "стала", "стал", "была", "был", "есть",
+}
 TRIM_TITLE_TAIL_PHRASES = {
     ("в", "каталоге"), ("в", "библиотеке"), ("в", "списке"),
 }
@@ -869,6 +875,11 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                     last_pos -= 2
                     continue
                 break
+            while (
+                start_pos < last_pos
+                and kept_norms[last_pos] in TRIM_TITLE_TAIL_VERBS
+            ):
+                last_pos -= 1
         # A direct-speech quote can overrun into "и улыбнулся"/"и вышла".
         while start_pos < last_pos and kept_norms[last_pos] in TRIM_QUOTE_TAIL_CONJUNCTIONS:
             last_pos -= 1
@@ -967,23 +978,6 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             filtered_opens.add(span_start)
             filtered_closes.add(span_last)
             accepted_ends.append(span_last)
-        else:
-            for dropped_index in kept_indices[
-                kept_position[span_start] : kept_position[span_last] + 1
-            ]:
-                labels[dropped_index]["quote"] = "O"
-    # Keep the model labels consistent with the post-processed spans so
-    # downstream case/quote guards see the same boundaries.
-    for idx in range(len(labels)):
-        labels[idx]["quote"] = "O"
-    for span_start, span_last in spans:
-        if span_start not in filtered_opens:
-            continue
-        units_in_span = kept_indices[
-            kept_position[span_start] : kept_position[span_last] + 1
-        ]
-        for offset, idx in enumerate(units_in_span):
-            labels[idx]["quote"] = "B-QUOTE" if offset == 0 else "I-QUOTE"
     predicted_opens = filtered_opens
     predicted_closes = filtered_closes
     quote_member: set[int] = set()
@@ -999,7 +993,6 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
         if kept[index]:
             upcoming = index
     proverb_punct: dict[int, str] = {}
-    kept_norms = [normalize_unit(units[idx]["text"]) for idx in kept_indices]
     for proverb_words, comma_after in COMMA_PHRASE_RULES:
         width = len(proverb_words)
         for pos in range(len(kept_indices) - width + 1):
@@ -1227,7 +1220,10 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 punct = "none"
             if punct == "—" and (quote_closes.get(index) or index in predicted_closes):
                 next_norm = normalize_unit(next_unit["text"])
-                if next_norm not in SPEECH_VERBS:
+                if next_norm in {
+                    "говорится", "рассказывается", "описывается",
+                    "упоминается", "повествуется",
+                }:
                     punct = "none"
             next_norm = normalize_unit(next_unit["text"])
             cur_norm = normalize_unit(unit["text"])

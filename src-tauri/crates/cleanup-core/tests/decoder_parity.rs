@@ -25,6 +25,11 @@ fn parse_labels(case: &serde_json::Value) -> Vec<Label> {
                 .expect("punct_after")
                 .to_string(),
             case: row["case"].as_str().expect("case").to_string(),
+            quote: row
+                .get("quote")
+                .and_then(|value| value.as_str())
+                .unwrap_or("O")
+                .to_string(),
         })
         .collect()
 }
@@ -57,6 +62,36 @@ fn decoder_matches_python_reference_on_all_cases() {
     assert!(
         failures.is_empty(),
         "{} of {} parity cases failed:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn decoder_matches_python_on_quote_head_predictions() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/quote_decoder_cases.json"))
+            .expect("quote fixture is valid JSON");
+    let cases = fixture.as_array().expect("fixture is an array");
+    assert_eq!(cases.len(), 221);
+    let mut failures: Vec<String> = Vec::new();
+    for case in cases {
+        let id = case["id"].as_str().unwrap_or("<missing id>");
+        let raw = case["raw"].as_str().expect("raw text");
+        let labels = parse_labels(case);
+        let expected = case["expected"].as_str().expect("expected text");
+        match cleanup_from_labels(raw, &labels) {
+            Ok(actual) if actual == expected => {}
+            Ok(actual) => failures.push(format!(
+                "{id}\n  raw:      {raw:?}\n  expected: {expected:?}\n  actual:   {actual:?}"
+            )),
+            Err(error) => failures.push(format!("{id}\n  decoder error: {error}")),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} quote parity cases failed:\n{}",
         failures.len(),
         cases.len(),
         failures.join("\n")

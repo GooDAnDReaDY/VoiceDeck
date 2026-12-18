@@ -17,6 +17,7 @@ const DELETE_LABELS: [&str; 6] = [
 ];
 const PUNCT_LABELS: [&str; 9] = ["none", ",", ".", "?", "!", ":", ";", "—", "\n"];
 const CASE_LABELS: [&str; 4] = ["keep", "capitalize", "lower", "upper"];
+const QUOTE_LABELS: [&str; 3] = ["O", "B-QUOTE", "I-QUOTE"];
 
 static ENVIRONMENT: OnceLock<Result<Environment, String>> = OnceLock::new();
 
@@ -89,6 +90,7 @@ impl CleanupRuntime {
         let mut del_acc = vec![[0f32; 6]; size];
         let mut punct_acc = vec![[0f32; 9]; size];
         let mut case_acc = vec![[0f32; 4]; size];
+        let mut quote_acc = vec![[0f32; 3]; size];
         let mut counts = vec![0f32; size];
         let window = 96usize;
         let overlap = 16usize;
@@ -109,6 +111,7 @@ impl CleanupRuntime {
                 &mut del_acc,
                 &mut punct_acc,
                 &mut case_acc,
+                &mut quote_acc,
                 &mut counts,
             )?;
             if end >= size {
@@ -122,10 +125,12 @@ impl CleanupRuntime {
             let del_id = argmax_scaled(&del_acc[index], denom);
             let punct_id = argmax_scaled(&punct_acc[index], denom);
             let case_id = argmax_scaled(&case_acc[index], denom);
+            let quote_id = argmax_scaled(&quote_acc[index], denom);
             let mut label = Label {
                 delete: DELETE_LABELS[del_id].to_string(),
                 punct_after: PUNCT_LABELS[punct_id].to_string(),
                 case: CASE_LABELS[case_id].to_string(),
+                quote: QUOTE_LABELS[quote_id].to_string(),
             };
             if units[index].protected {
                 label.delete = "KEEP".to_string();
@@ -146,6 +151,7 @@ impl CleanupRuntime {
         del_acc: &mut [[f32; 6]],
         punct_acc: &mut [[f32; 9]],
         case_acc: &mut [[f32; 4]],
+        quote_acc: &mut [[f32; 3]],
         counts: &mut [f32],
     ) -> Result<(), String> {
         let seq = encoded.input_ids.len();
@@ -173,6 +179,9 @@ impl CleanupRuntime {
         let (_, case_logits) = outputs["case_logits"]
             .try_extract_tensor::<f32>()
             .map_err(|e| format!("extract case logits: {e}"))?;
+        let (_, quote_logits) = outputs["quote_logits"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("extract quote logits: {e}"))?;
         let mut seen = vec![false; window_len];
         for (position, word_id) in encoded.word_ids.iter().enumerate() {
             let Some(word_id) = *word_id else {
@@ -191,6 +200,7 @@ impl CleanupRuntime {
             let del = log_softmax_slice(&del_logits[position * 6..position * 6 + 6]);
             let punct = log_softmax_slice(&punct_logits[position * 9..position * 9 + 9]);
             let case = log_softmax_slice(&case_logits[position * 4..position * 4 + 4]);
+            let quote = log_softmax_slice(&quote_logits[position * 3..position * 3 + 3]);
             for i in 0..6 {
                 del_acc[index][i] += del[i] * weight;
             }
@@ -199,6 +209,9 @@ impl CleanupRuntime {
             }
             for i in 0..4 {
                 case_acc[index][i] += case[i] * weight;
+            }
+            for i in 0..3 {
+                quote_acc[index][i] += quote[i] * weight;
             }
             counts[index] += weight;
         }

@@ -1,682 +1,1274 @@
 [
-  {
-    "raw": "Типа мне не нужен зарядку, но нужен батарейки.",
-    "labels": [
-      {
-        "delete": "FILLER_DISCOURSE",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "capitalize"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Мне не нужен зарядку, но нужен батарейки."
-  },
-  {
-    "raw": "Типа, во-первых, проверь презентацию, а во-вторых отправь отчёт Алексею.",
-    "labels": [
-      {
-        "delete": "FILLER_DISCOURSE",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "capitalize"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Во-первых, проверь презентацию, а во-вторых, отправь отчёт Алексею."
-  },
-  {
-    "raw": "Напомни, нет точнее напомни, пожалуйста Екатерине позвонить Ивану до полудня.",
-    "labels": [
-      {
-        "delete": "B-REPAIR",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "I-REPAIR",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "I-REPAIR",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "capitalize"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Напомни, пожалуйста, Екатерине позвонить Ивану до полудня."
-  },
-  {
-    "raw": "Во-первых, нет точнее, во-первых, проверь список задач, а во-вторых, отправь договор Алексею.",
-    "labels": [
-      {
-        "delete": "B-REPAIR",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "I-REPAIR",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "I-REPAIR",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "capitalize"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Во-первых, проверь список задач, а во-вторых, отправь договор Алексею."
-  },
-  {
-    "raw": "Короче, подготовь план встречи к встрече с Марией на пятницу.",
-    "labels": [
-      {
-        "delete": "FILLER_DISCOURSE",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "capitalize"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Подготовь план встречи к встрече с Марией на пятницу."
-  },
-  {
-    "raw": "Короче, отправь, пожалуйста, план встречи Марии.",
-    "labels": [
-      {
-        "delete": "FILLER_DISCOURSE",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "capitalize"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Отправь, пожалуйста, план встречи Марии."
-  },
-  {
-    "raw": "Типа проверь, пожалуйста, список задач и напиши Дмитрию.",
-    "labels": [
-      {
-        "delete": "FILLER_DISCOURSE",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "capitalize"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Проверь, пожалуйста, список задач и напиши Дмитрию."
-  },
-  {
-    "raw": "Типа удали только черновик, остальные файлы не трогай.",
-    "labels": [
-      {
-        "delete": "FILLER_DISCOURSE",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "capitalize"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Удали только черновик, остальные файлы не трогай."
-  },
-  {
-    "raw": "Вот важно кот опять спрятал типа ключи.",
-    "labels": [
-      {
-        "delete": "FILLER_DISCOURSE",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ":",
-        "case": "capitalize"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "FILLER_DISCOURSE",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Важно: кот опять спрятал ключи."
-  },
-  {
-    "raw": "Короче, проверь список задач, потом отправь таблицу Павлу.",
-    "labels": [
-      {
-        "delete": "FILLER_DISCOURSE",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "capitalize"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ";",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Проверь список задач; потом отправь таблицу Павлу."
-  },
-  {
-    "raw": "Вот проверь список задач. Потом отправь письмо Сергею.",
-    "labels": [
-      {
-        "delete": "FILLER_DISCOURSE",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "capitalize"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ";",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "lower"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Проверь список задач; потом отправь письмо Сергею."
-  },
-  {
-    "raw": "Проверь письмо.",
-    "labels": [
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Проверь письмо."
-  },
-  {
-    "raw": "Ну, проверь, пожалуйста, список задач и отправь отчёт Алексею.",
-    "labels": [
-      {
-        "delete": "FILLER_DISCOURSE",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "capitalize"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ",",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Проверь, пожалуйста, список задач и отправь отчёт Алексею."
-  },
-  {
-    "raw": "Он открыл \"Пуск\", потом закрыл.",
-    "labels": [
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "Он открыл \"Пуск\", потом закрыл."
-  },
-  {
-    "raw": "В двух тысячах двадцать шестом году мы переехали.",
-    "labels": [
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": "none",
-        "case": "keep"
-      },
-      {
-        "delete": "KEEP",
-        "punct_after": ".",
-        "case": "keep"
-      }
-    ],
-    "clean": "В двух тысячах двадцать шестом году мы переехали."
-  }
+ {
+  "raw": "Типа мне не нужен зарядку, но нужен батарейки.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мне не нужен зарядку, но нужен батарейки."
+ },
+ {
+  "raw": "Типа, во-первых, проверь презентацию, а во-вторых отправь отчёт Алексею.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Во-первых, проверь презентацию, а во-вторых, отправь отчёт Алексею."
+ },
+ {
+  "raw": "Напомни, нет точнее напомни, пожалуйста Екатерине позвонить Ивану до полудня.",
+  "labels": [
+   {
+    "delete": "B-REPAIR",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "I-REPAIR",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "I-REPAIR",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Напомни, пожалуйста, Екатерине позвонить Ивану до полудня."
+ },
+ {
+  "raw": "Во-первых, нет точнее, во-первых, проверь список задач, а во-вторых, отправь договор Алексею.",
+  "labels": [
+   {
+    "delete": "B-REPAIR",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "I-REPAIR",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "I-REPAIR",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Во-первых, проверь список задач, а во-вторых, отправь договор Алексею."
+ },
+ {
+  "raw": "Короче, подготовь план встречи к встрече с Марией на пятницу.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Подготовь план встречи к встрече с Марией на пятницу."
+ },
+ {
+  "raw": "Короче, отправь, пожалуйста, план встречи Марии.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Отправь, пожалуйста, план встречи Марии."
+ },
+ {
+  "raw": "Типа проверь, пожалуйста, список задач и напиши Дмитрию.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь, пожалуйста, список задач и напиши Дмитрию."
+ },
+ {
+  "raw": "Типа удали только черновик, остальные файлы не трогай.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Удали только черновик, остальные файлы не трогай."
+ },
+ {
+  "raw": "Вот важно кот опять спрятал типа ключи.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Важно: кот опять спрятал ключи."
+ },
+ {
+  "raw": "Короче, проверь список задач, потом отправь таблицу Павлу.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ";",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь список задач; потом отправь таблицу Павлу."
+ },
+ {
+  "raw": "Вот проверь список задач. Потом отправь письмо Сергею.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ";",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "lower",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь список задач; потом отправь письмо Сергею."
+ },
+ {
+  "raw": "Проверь письмо.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь письмо."
+ },
+ {
+  "raw": "Ну, проверь, пожалуйста, список задач и отправь отчёт Алексею.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь, пожалуйста, список задач и отправь отчёт Алексею."
+ },
+ {
+  "raw": "Он открыл \"Пуск\", потом закрыл.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ";",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он открыл \"Пуск\", потом закрыл."
+ },
+ {
+  "raw": "В двух тысячах двадцать шестом году мы переехали.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "В двух тысячах двадцать шестом году мы переехали."
+ },
+ {
+  "raw": "запиши что пароль от Wi-Fi роза 7 7",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi — «роза 7 7»."
+ },
+ {
+  "raw": "название проекта северный ветер",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Название проекта — «Северный ветер»."
+ },
+ {
+  "raw": "компания ромашка открыла новый офис в казани",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "capitalize",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Ромашка» открыла новый офис в Казани."
+ },
+ {
+  "raw": "в книге мастер и маргарита есть интересная глава",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "В книге «Мастер и Маргарита» есть интересная глава."
+ },
+ {
+  "raw": "мы посмотрели фильм один дома вчера вечером",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мы посмотрели фильм «Один дома» вчера вечером."
+ },
+ {
+  "raw": "он сказал я вернусь завтра",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Он сказал: «Я вернусь завтра»."
+ },
+ {
+  "raw": "она сказала всё готово к встрече и вышла из комнаты",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Она сказала: «Всё готово к встрече» и вышла из комнаты."
+ },
+ {
+  "raw": "слово интернет пишется с двумя буквами",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Слово «интернет» пишется с двумя буквами."
+ },
+ {
+  "raw": "в статье тихий дон говорится о традициях",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "capitalize",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "В статье «Тихий Дон» говорится о традициях."
+ },
+ {
+  "raw": "найди книгу война и мир в библиотеке",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Найди книгу «Война и мир» в библиотеке."
+ }
 ]

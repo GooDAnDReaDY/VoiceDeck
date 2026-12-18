@@ -120,17 +120,18 @@ Legend:
   compound numerals, quotes/direct speech, dash/colon/semicolon and do-no-harm
   rows. Every row must round-trip through `align_pair` +
   `cleanup_from_labels`.
-- `generate_texts.py` — future v18 synthetic training adds a `rule_punct`
-  slice built from the same rule matrix (intro words, `пожалуйста`,
-  `потому что`, `то есть`, clauses, homogeneous members), expanded quote
-  templates (direct speech, citation, comma-containing proverbs), hard
-  negatives (`quote_negative`) and ambiguous-word negatives (`rule_negative`).
+- `generate_texts.py` — v18 synthetic training adds a `rule_punct` slice built
+  from the same rule matrix (intro words, `пожалуйста`, `потому что`,
+  `то есть`, clauses, homogeneous members), expanded quote templates (direct
+  speech, citation, comma-containing proverbs), hard negatives
+  (`quote_negative`) and ambiguous-word negatives (`rule_negative`).
 - Decoder constraints are mirrored in `align_labels.py` (reference) and
-  `cleanup-core/src/decoder.rs` (runtime), and covered by Python unit tests and
-  `tests/fixtures/decoder_cases.json` parity cases.
-- The quote-head model (BIO `QUOTE_LABELS`) is trained separately and is not
-  part of the current v17 runtime; quote rows validate the target behavior for
-  v18, while raw existing quotes and decoder guards are already active.
+  `cleanup-core/src/decoder.rs` (runtime), and covered by Python unit tests,
+  371 legacy `tests/fixtures/decoder_cases.json` parity cases and 221 v18
+  quote-prediction cases in `tests/fixtures/quote_decoder_cases.json`.
+- The v18 model has four heads: delete, punctuation, case and quote BIO
+  (`O`/`B-QUOTE`/`I-QUOTE`). `tests/fixtures/onnx_cases.json` pins 25 raw
+  model outputs against int8 ONNX and decoder results.
 - A single-word predicted quote without a title/intro cue or a colon is
   dropped by the decoder (guards against lone false-positive spans such as
   `«7»` or `«готово»`); legitimate cues (`слово`, `компания`, `фильм`,
@@ -138,8 +139,8 @@ Legend:
 
 ## Current quote-model status (2026-12-18)
 
-- v17 remains the runtime model until v18 integration is done (no quote head;
-  synthetic core 99.4%).
+- Runtime model is **v18 c11**; v17 (no quote head, synthetic core 99.4%)
+  remains the historical live-adapted predecessor.
 - Quote benchmark expanded from 24 to **121 cases** with categories: direct
   speech, companies/projects, books/articles/films, files/words/passwords,
   messages, citations with commas, multiple quotes, existing-quote do-no-harm
@@ -154,13 +155,19 @@ Legend:
   - core `benchmark_v1` RU: **99.8%** without quote head, **99.6%** with
     quote head active (v17: 99.4%);
   - punctuation benchmark: **98.1%**.
-- Decoder post-processing added for v18: message quotes after `с текстом`
-  align from the cue to the dative recipient; leading cue words and trailing
-  prepositions/adverbs/conjunctions are trimmed; direct speech after a speech
-  verb gets `:`; known comma-proverbs get fixed comma placement; quote titles
-  get first-word capitalization; a small set of cities/names is canonical;
-  nested/duplicate spans are removed; colon/semicolon inside a quoted phrase
-  is vetoed unless licensed by a cue.
-- v18 is **not yet integrated into the Rust runtime/installer**; v17 still
-  ships in 0.2.8 until ONNX export (4 heads), Rust quote decoding/parity and
-  test-build acceptance are completed.
+- Decoder post-processing for v18: message quotes after `с текстом` align
+  from the cue to the dative recipient; leading cue words and trailing
+  prepositions/adverbs/conjunctions/title-tail verbs are trimmed; direct
+  speech after a speech verb gets `:`; known comma-proverbs get fixed comma
+  placement; quote titles get first-word capitalization; a small set of
+  cities/names is canonical; nested/duplicate spans are removed; colon and
+  semicolon inside a quoted phrase are vetoed unless licensed by a cue; a
+  dash after a closing quote is removed only before reporting verbs.
+- **Integration:** c11 exported to int8 ONNX (29,293,992 bytes, 4 heads,
+  argmax parity 1.0) and published under
+  `https://files.voicedeck.dev/cleanup/ru-v18/` with R2 fallback
+  `https://pub-cac24b31d927499bad8a45acde12fbca.r2.dev/cleanup/ru-v18/`.
+  `src-tauri/resources/cleanup/ru-v18/manifest.json` pins SHA-256/size for
+  model, tokenizer and Windows/Linux ONNX Runtime libraries. Rust decoder and
+  ONNX parity tests pass; the 0.2.8 test installer has been rebuilt and live
+  acceptance is pending.

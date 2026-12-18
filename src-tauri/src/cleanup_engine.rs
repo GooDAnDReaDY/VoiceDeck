@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use ureq::ResponseExt;
 
-const MANIFEST_JSON: &str = include_str!("../resources/cleanup/ru-v17/manifest.json");
+const MANIFEST_JSON: &str = include_str!("../resources/cleanup/ru-v18/manifest.json");
 
 static RUNTIME: OnceLock<Mutex<Option<CleanupRuntime>>> = OnceLock::new();
 static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -57,15 +57,15 @@ pub(crate) fn model_dir() -> Option<PathBuf> {
         }
     }
     if let Some(resource_dir) = RESOURCE_DIR.get() {
-        candidates.push(resource_dir.join("cleanup").join("ru-v17"));
+        candidates.push(resource_dir.join("cleanup").join("ru-v18"));
     }
     if let Some(dir) = crate::paths::runtime_dir() {
-        candidates.push(dir.join("cleanup").join("ru-v17"));
+        candidates.push(dir.join("cleanup").join("ru-v18"));
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
-            candidates.push(parent.join("resources").join("cleanup").join("ru-v17"));
-            candidates.push(parent.join("cleanup").join("ru-v17"));
+            candidates.push(parent.join("resources").join("cleanup").join("ru-v18"));
+            candidates.push(parent.join("cleanup").join("ru-v18"));
         }
     }
     candidates.into_iter().find(|dir| has_model_files(dir))
@@ -106,7 +106,7 @@ fn download_file(url: &str, dest: &Path) -> Result<(), String> {
 fn install_model() -> Result<PathBuf, String> {
     let runtime_dir = crate::paths::runtime_dir()
         .ok_or_else(|| "application runtime directory is unavailable".to_string())?;
-    let target = runtime_dir.join("cleanup").join("ru-v17");
+    let target = runtime_dir.join("cleanup").join("ru-v18");
     if has_model_files(&target) {
         return Ok(target);
     }
@@ -135,7 +135,7 @@ fn install_model() -> Result<PathBuf, String> {
         .parent()
         .ok_or_else(|| "cleanup runtime directory has no parent".to_string())?;
     fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
-    let staging = parent.join(format!("ru-v17-staging-{}", std::process::id()));
+    let staging = parent.join(format!("ru-v18-staging-{}", std::process::id()));
     if staging.exists() {
         fs::remove_dir_all(&staging)
             .map_err(|error| format!("reset {}: {error}", staging.display()))?;
@@ -311,7 +311,7 @@ mod tests {
         let cleaned = super::cleanup_text(raw).expect("downloaded cleanup model");
         assert_eq!(cleaned, expected);
         assert!(root
-            .join("VoiceDeck/runtime/cleanup/ru-v17/cleanup_int8.onnx")
+            .join("VoiceDeck/runtime/cleanup/ru-v18/cleanup_int8.onnx")
             .is_file());
         let _ = std::fs::remove_dir_all(&root);
     }

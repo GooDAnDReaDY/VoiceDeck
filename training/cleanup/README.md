@@ -300,7 +300,33 @@ ONNX int8 27.93 MB (fp32 111.11 MB, argmax parity 1.0); CPU p95 @64 tokens
 1/2/4 threads 1.120/1.011/0.752 ms (CUDA ORT slower -> CPU default). Report:
 `reports/ruppunct-small-ru-v17.json`.
 
-## Punctuation rules v18 (CPU-only preparation)
+## Runtime model v18 (c11 ONNX)
+
+c11 is the runtime cleanup model: same RUPunct_small backbone with a fourth
+quote BIO head (`O`/`B-QUOTE`/`I-QUOTE`), rank-32 LoRA (alpha 64) trained on
+fresh synthetic data excluding all benchmarks plus Stage 1 real rows with
+distilled non-quote loss. Export produces `cleanup_int8.onnx` with four
+outputs (`delete_logits`, `punct_logits`, `case_logits`, `quote_logits`),
+29,293,992 bytes, argmax parity 1.0 across all heads.
+
+| Metric (c11 + deterministic decoder) | Result |
+| --- | ---: |
+| 121-case quote benchmark | **100% (121/121)** |
+| Fresh held-out 1000 quote examples (seed 9999, not trained) | **100% (1000/1000)** |
+| Core `benchmark_v1` RU (without / with quote head) | **99.8% / 99.6%** |
+| 52-case punctuation benchmark | **98.1%** |
+| int8 ONNX + decoder quote benchmark / heldout | **121/121 / 1000/1000** |
+
+ONNX int8 is hosted privately on R2 under `https://files.voicedeck.dev/cleanup/ru-v18/`
+with fallback `https://pub-cac24b31d927499bad8a45acde12fbca.r2.dev/cleanup/ru-v18/`.
+`src-tauri/resources/cleanup/ru-v18/manifest.json` pins sizes and SHA-256 for
+the model, tokenizer and Windows/Linux ONNX Runtime libraries; the runtime
+downloads into `%LOCALAPPDATA%/VoiceDeck/runtime/cleanup/ru-v18`. Rust match
+with int8 ONNX labels, decoder parity (371 legacy + 221 quote prediction cases)
+and tokenizer parity pass in `cleanup-core`. The test 0.2.8 installer includes
+this manifest; live acceptance is pending.
+
+## Deterministic punctuation rules (v18)
 
 `RU_PUNCTUATION_RULES.md` records the rule matrix for Direction 1: which
 Russian punctuation rules are safe to enforce deterministically, which ones the
@@ -320,11 +346,10 @@ Ambiguous words (`наконец`, `значит`, `наоборот`) are inten
 the model. `data/benchmark_punctuation_ru_v18.jsonl` contains 52 validation
 cases covering these rules and hard negatives; every row round-trips through
 `align_pair` + `cleanup_from_labels`. `generate_texts.py` adds a `rule_punct`
-slice to future synthetic training data. Deterministic ITN in
-`cleanup-core/src/itn.rs` formats dictated Russian phone numbers and explicit
-technical symbols between ASCII tokens (`нижнее подчёркивание` → `_`,
-`дефис` → `-`, `точка` → `.`). Quote-head training remains paused until the
-owner's PC is free; v17 remains the production model.
+slice to synthetic training data. Deterministic ITN in `cleanup-core/src/itn.rs`
+formats dictated Russian phone numbers and explicit technical symbols between
+ASCII tokens (`нижнее подчёркивание` → `_`, `дефис` → `-`, `точка` → `.`).
+v17 remains documented below as the live-adapted predecessor.
 
 ## Stage 1 — Silero→ASR (run for RU stream A)
 
