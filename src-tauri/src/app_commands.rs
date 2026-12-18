@@ -709,7 +709,7 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
         custom_words: s.custom_words.unwrap_or_default(),
         profile_first_name: s.profile_first_name.unwrap_or_default(),
         profile_email: s.profile_email.unwrap_or_default(),
-        remove_fillers: s.remove_fillers.unwrap_or(false),
+        remove_fillers: s.remove_fillers.unwrap_or(true),
         stop_word: s.stop_word.clone().unwrap_or_default(),
         custom_filler_words: s.custom_filler_words.unwrap_or_default(),
         word_correction_threshold: s

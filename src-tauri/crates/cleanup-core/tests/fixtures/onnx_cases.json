@@ -1,0 +1,7334 @@
+[
+ {
+  "raw": "Типа мне не нужен зарядку, но нужен батарейки.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мне не нужен зарядку, но нужен батарейки."
+ },
+ {
+  "raw": "Типа, во-первых, проверь презентацию, а во-вторых отправь отчёт Алексею.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Во-первых, проверь презентацию, а во-вторых, отправь отчёт Алексею."
+ },
+ {
+  "raw": "Напомни, нет точнее напомни, пожалуйста Екатерине позвонить Ивану до полудня.",
+  "labels": [
+   {
+    "delete": "B-REPAIR",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "I-REPAIR",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "I-REPAIR",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Напомни, пожалуйста, Екатерине позвонить Ивану до полудня."
+ },
+ {
+  "raw": "Во-первых, нет точнее, во-первых, проверь список задач, а во-вторых, отправь договор Алексею.",
+  "labels": [
+   {
+    "delete": "B-REPAIR",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "I-REPAIR",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "I-REPAIR",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Во-первых, проверь список задач, а во-вторых, отправь договор Алексею."
+ },
+ {
+  "raw": "Короче, подготовь план встречи к встрече с Марией на пятницу.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Подготовь план встречи к встрече с Марией на пятницу."
+ },
+ {
+  "raw": "Короче, отправь, пожалуйста, план встречи Марии.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Отправь, пожалуйста, план встречи Марии."
+ },
+ {
+  "raw": "Типа проверь, пожалуйста, список задач и напиши Дмитрию.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь, пожалуйста, список задач и напиши Дмитрию."
+ },
+ {
+  "raw": "Типа удали только черновик, остальные файлы не трогай.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Удали только черновик, остальные файлы не трогай."
+ },
+ {
+  "raw": "Вот важно кот опять спрятал типа ключи.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Важно: кот опять спрятал ключи."
+ },
+ {
+  "raw": "Короче, проверь список задач, потом отправь таблицу Павлу.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ";",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь список задач; потом отправь таблицу Павлу."
+ },
+ {
+  "raw": "Вот проверь список задач. Потом отправь письмо Сергею.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ";",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь список задач; потом отправь письмо Сергею."
+ },
+ {
+  "raw": "Проверь письмо.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь письмо."
+ },
+ {
+  "raw": "Ну, проверь, пожалуйста, список задач и отправь отчёт Алексею.",
+  "labels": [
+   {
+    "delete": "FILLER_DISCOURSE",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь, пожалуйста, список задач и отправь отчёт Алексею."
+ },
+ {
+  "raw": "Он открыл \"Пуск\", потом закрыл.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он открыл \"Пуск\", потом закрыл."
+ },
+ {
+  "raw": "В двух тысячах двадцать шестом году мы переехали.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "В двух тысячах двадцать шестом году мы переехали."
+ },
+ {
+  "raw": "запиши что пароль от Wi-Fi роза 7 7",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi — «роза 7 7»."
+ },
+ {
+  "raw": "название проекта северный ветер",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Название проекта — «Северный ветер»."
+ },
+ {
+  "raw": "компания ромашка открыла новый офис в казани",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "capitalize",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Ромашка» открыла новый офис в Казани."
+ },
+ {
+  "raw": "в книге мастер и маргарита есть интересная глава",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "В книге «Мастер и Маргарита» есть интересная глава."
+ },
+ {
+  "raw": "мы посмотрели фильм один дома вчера вечером",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мы посмотрели фильм «Один дома» вчера вечером."
+ },
+ {
+  "raw": "он сказал я вернусь завтра",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Он сказал: «Я вернусь завтра»."
+ },
+ {
+  "raw": "она сказала всё готово к встрече и вышла из комнаты",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Она сказала: «Всё готово к встрече» и вышла из комнаты."
+ },
+ {
+  "raw": "слово интернет пишется с двумя буквами",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Слово «интернет» пишется с двумя буквами."
+ },
+ {
+  "raw": "в статье тихий дон говорится о традициях",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "В статье «Тихий Дон» говорится о традициях."
+ },
+ {
+  "raw": "найди книгу война и мир в библиотеке",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Найди книгу «Война и мир» в библиотеке."
+ },
+ {
+  "raw": "Слушай, завтра в 10:30 встреча перенесена на 15 марта.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "capitalize",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Слушай, завтра в 10:30 встреча перенесена на 15 марта."
+ },
+ {
+  "raw": "Я написал, что отчёт готов, но не отправил.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Я написал, что отчёт готов, но не отправил."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi Роза 7 7, телефон офиса: +7 512 34567.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «Роза 7 7», телефон офиса: +7 512 34567."
+ },
+ {
+  "raw": "Он сказал: \"Я приеду завтра\", - и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: \"Я приеду завтра\", и улыбнулся."
+ },
+ {
+  "raw": "Компания Яндекс представила проект \"Северный поток\".",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Компания «Яндекс» представила проект \"Северный поток\"."
+ },
+ {
+  "raw": "Открой файл cleanup int 8 и проверь ветку cleanup runtime.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Открой файл cleanup int 8 и проверь ветку cleanup runtime."
+ },
+ {
+  "raw": "В книге Мастер и Маргарита есть интересная глава.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "В книге «Мастер и Маргарита» есть интересная глава."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi мята семь.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «мята семь»."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi, мята 5 5 5, телефон офиса: +7 5 1 2 3 4 5 6 7.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «мята 5 5 5», телефон офиса: +7 5 1 2 3 4 5 6 7."
+ },
+ {
+  "raw": "Компания Яндекс открыла новый офис в Москве.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Яндекс» открыла новый офис в Москве."
+ },
+ {
+  "raw": "Компания Аэрофлот открыла новый офис в Казани.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Аэрофлот» открыла новый офис в Казани."
+ },
+ {
+  "raw": "Компания Тинькофф открыла новый офис в Самаре.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Тинькофф» открыла новый офис в Самаре."
+ },
+ {
+  "raw": "Компания Озон открыла новый офис в Перми.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Озон» открыла новый офис в Перми."
+ },
+ {
+  "raw": "Компания VK открыла новый офис в Туле.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «VK» открыла новый офис в Туле."
+ },
+ {
+  "raw": "Компания МТС открыла новый офис в Сочи.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «МТС» открыла новый офис в Сочи."
+ },
+ {
+  "raw": "Компания Билайн открыла новый офис в Омске.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Билайн» открыла новый офис в Омске."
+ },
+ {
+  "raw": "Компания Газпром открыла новый офис в Уфе.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Газпром» открыла новый офис в Уфе."
+ },
+ {
+  "raw": "Компания Лукойл открыла новый офис в Москве.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Лукойл» открыла новый офис в Москве."
+ },
+ {
+  "raw": "Компания Росатом открыла новый офис в Казани.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Росатом» открыла новый офис в Казани."
+ },
+ {
+  "raw": "Компания Сбер открыла новый офис в Самаре.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Сбер» открыла новый офис в Самаре."
+ },
+ {
+  "raw": "Компания Авито открыла новый офис в Перми.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Авито» открыла новый офис в Перми."
+ },
+ {
+  "raw": "Компания Мегафон открыла новый офис в Туле.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Мегафон» открыла новый офис в Туле."
+ },
+ {
+  "raw": "Компания Wildberries открыла новый офис в Сочи.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Wildberries» открыла новый офис в Сочи."
+ },
+ {
+  "raw": "Компания Ростелеком открыла новый офис в Омске.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Ростелеком» открыла новый офис в Омске."
+ },
+ {
+  "raw": "Компания Норникель открыла новый офис в Уфе.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Норникель» открыла новый офис в Уфе."
+ },
+ {
+  "raw": "Компания Роснефть открыла новый офис в Москве.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Роснефть» открыла новый офис в Москве."
+ },
+ {
+  "raw": "Компания Северсталь открыла новый офис в Казани.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Северсталь» открыла новый офис в Казани."
+ },
+ {
+  "raw": "Компания Сибур открыла новый офис в Самаре.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Сибур» открыла новый офис в Самаре."
+ },
+ {
+  "raw": "Компания Полюс открыла новый офис в Перми.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Полюс» открыла новый офис в Перми."
+ },
+ {
+  "raw": "Компания Яндекс представила новый продукт.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Яндекс» представила новый продукт."
+ },
+ {
+  "raw": "Компания Аэрофлот представила новый продукт.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Аэрофлот» представила новый продукт."
+ },
+ {
+  "raw": "Компания Тинькофф представила новый продукт.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Тинькофф» представила новый продукт."
+ },
+ {
+  "raw": "Компания Озон представила новый продукт.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Озон» представила новый продукт."
+ },
+ {
+  "raw": "Компания VK представила новый продукт.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «VK» представила новый продукт."
+ },
+ {
+  "raw": "Компания МТС представила новый продукт.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «МТС» представила новый продукт."
+ },
+ {
+  "raw": "Компания Билайн представила новый продукт.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Билайн» представила новый продукт."
+ },
+ {
+  "raw": "Компания Газпром представила новый продукт.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Газпром» представила новый продукт."
+ },
+ {
+  "raw": "Компания Лукойл представила новый продукт.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Лукойл» представила новый продукт."
+ },
+ {
+  "raw": "Компания Росатом представила новый продукт.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Компания «Росатом» представила новый продукт."
+ },
+ {
+  "raw": "Компания Сбер представила проект Северный поток.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Компания «Сбер» представила проект «Северный поток»."
+ },
+ {
+  "raw": "Компания Авито представила проект Золотая осень.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Компания «Авито» представила проект «Золотая осень»."
+ },
+ {
+  "raw": "Компания Мегафон представила проект Тихий океан.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Компания «Мегафон» представила проект «Тихий океан»."
+ },
+ {
+  "raw": "Компания Wildberries представила проект Новая эра.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Компания «Wildberries» представила проект «Новая эра»."
+ },
+ {
+  "raw": "Компания Ростелеком представила проект Белый ветер.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Компания «Ростелеком» представила проект «Белый ветер»."
+ },
+ {
+  "raw": "Компания Норникель представила проект Серебряный бор.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Компания «Норникель» представила проект «Серебряный бор»."
+ },
+ {
+  "raw": "Компания Роснефть представила проект Лунная дорога.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Компания «Роснефть» представила проект «Лунная дорога»."
+ },
+ {
+  "raw": "Компания Северсталь представила проект Зелёная долина.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Компания «Северсталь» представила проект «Зелёная долина»."
+ },
+ {
+  "raw": "Компания Сибур представила проект Голубой экран.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Компания «Сибур» представила проект «Голубой экран»."
+ },
+ {
+  "raw": "Компания Полюс представила проект Огненный цветок.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Компания «Полюс» представила проект «Огненный цветок»."
+ },
+ {
+  "raw": "Компания МТС представила проект \"Атлантида\".",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   }
+  ],
+  "clean": "Компания «МТС» представила проект \"Атлантида\"."
+ },
+ {
+  "raw": "Компания Билайн представила проект \"Меркурий\".",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   }
+  ],
+  "clean": "Компания «Билайн» представила проект \"Меркурий\"."
+ },
+ {
+  "raw": "Компания Газпром представила проект \"Феникс\".",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   }
+  ],
+  "clean": "Компания «Газпром» представила проект \"Феникс\"."
+ },
+ {
+  "raw": "Компания Лукойл представила проект \"Орион\".",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   }
+  ],
+  "clean": "Компания «Лукойл» представила проект \"Орион\"."
+ },
+ {
+  "raw": "Компания Росатом представила проект \"Альбатрос\".",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   }
+  ],
+  "clean": "Компания «Росатом» представила проект \"Альбатрос\"."
+ },
+ {
+  "raw": "Компания Сбер представила проект \"Кристалл\".",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   }
+  ],
+  "clean": "Компания «Сбер» представила проект \"Кристалл\"."
+ },
+ {
+  "raw": "Компания Авито представила проект \"Галактика\".",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   }
+  ],
+  "clean": "Компания «Авито» представила проект \"Галактика\"."
+ },
+ {
+  "raw": "Компания Мегафон представила проект \"Эверест\".",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   }
+  ],
+  "clean": "Компания «Мегафон» представила проект \"Эверест\"."
+ },
+ {
+  "raw": "Компания Wildberries представила проект \"Атлас\".",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   }
+  ],
+  "clean": "Компания «Wildberries» представила проект \"Атлас\"."
+ },
+ {
+  "raw": "Компания Ростелеком представила проект \"Компас\".",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   }
+  ],
+  "clean": "Компания «Ростелеком» представила проект \"Компас\"."
+ },
+ {
+  "raw": "Название проекта — Северный поток.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Название проекта — «Северный поток»."
+ },
+ {
+  "raw": "Название проекта — Золотая осень.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Название проекта — «Золотая осень»."
+ },
+ {
+  "raw": "Название проекта — Тихий океан.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Название проекта — «Тихий океан»."
+ },
+ {
+  "raw": "Название проекта — Новая эра.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Название проекта — «Новая эра»."
+ },
+ {
+  "raw": "Название проекта — Белый ветер.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Название проекта — «Белый ветер»."
+ },
+ {
+  "raw": "Название проекта — Серебряный бор.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Название проекта — «Серебряный бор»."
+ },
+ {
+  "raw": "Название проекта — Лунная дорога.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Название проекта — «Лунная дорога»."
+ },
+ {
+  "raw": "Название проекта — Зелёная долина.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Название проекта — «Зелёная долина»."
+ },
+ {
+  "raw": "Название проекта — Голубой экран.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Название проекта — «Голубой экран»."
+ },
+ {
+  "raw": "Название проекта — Огненный цветок.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   }
+  ],
+  "clean": "Название проекта — «Огненный цветок»."
+ },
+ {
+  "raw": "Мы обсудили проект Атлантида на встрече.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мы обсудили проект «Атлантида» на встрече."
+ },
+ {
+  "raw": "Мы обсудили проект Меркурий на встрече.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мы обсудили проект «Меркурий» на встрече."
+ },
+ {
+  "raw": "Мы обсудили проект Феникс на встрече.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мы обсудили проект «Феникс» на встрече."
+ },
+ {
+  "raw": "Мы обсудили проект Орион на встрече.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мы обсудили проект «Орион» на встрече."
+ },
+ {
+  "raw": "Мы обсудили проект Альбатрос на встрече.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мы обсудили проект «Альбатрос» на встрече."
+ },
+ {
+  "raw": "Мы обсудили проект Кристалл на встрече.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мы обсудили проект «Кристалл» на встрече."
+ },
+ {
+  "raw": "Мы обсудили проект Галактика на встрече.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мы обсудили проект «Галактика» на встрече."
+ },
+ {
+  "raw": "Мы обсудили проект Эверест на встрече.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мы обсудили проект «Эверест» на встрече."
+ },
+ {
+  "raw": "Мы обсудили проект Атлас на встрече.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мы обсудили проект «Атлас» на встрече."
+ },
+ {
+  "raw": "Мы обсудили проект Компас на встрече.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Мы обсудили проект «Компас» на встрече."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi Роза 7 7, телефон офиса: +7 495 120-45-10.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «Роза 7 7», телефон офиса: +7 495 120-45-10."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi Лаванда 9 4, телефон офиса: +7 495 121-45-11.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «Лаванда 9 4», телефон офиса: +7 495 121-45-11."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi Фиалка 3 8, телефон офиса: +7 495 122-45-12.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «Фиалка 3 8», телефон офиса: +7 495 122-45-12."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi Жасмин 12, телефон офиса: +7 495 123-45-13.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «Жасмин 12», телефон офиса: +7 495 123-45-13."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi Мята 55, телефон офиса: +7 495 124-45-14.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «Мята 55», телефон офиса: +7 495 124-45-14."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi Кедр 19, телефон офиса: +7 495 125-45-15.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «Кедр 19», телефон офиса: +7 495 125-45-15."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi Липа 2027, телефон офиса: +7 495 126-45-16.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «Липа 2027», телефон офиса: +7 495 126-45-16."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi Берёза 44, телефон офиса: +7 495 127-45-17.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «Берёза 44», телефон офиса: +7 495 127-45-17."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi Ромашка 21, телефон офиса: +7 495 128-45-18.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «Ромашка 21», телефон офиса: +7 495 128-45-18."
+ },
+ {
+  "raw": "Запиши, что пароль от Wi-Fi Подснежник 8, телефон офиса: +7 495 129-45-19.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запиши, что пароль от Wi-Fi «Подснежник 8», телефон офиса: +7 495 129-45-19."
+ },
+ {
+  "raw": "Пароль от Wi-Fi Роза 7 7, телефон офиса: +7 495 123-45-67.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "—",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Пароль от Wi-Fi «Роза 7 7», телефон офиса: +7 495 123-45-67."
+ },
+ {
+  "raw": "Пароль от Wi-Fi Лаванда 9 4, телефон офиса: +7 495 123-45-67.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Пароль от Wi-Fi «Лаванда 9 4», телефон офиса: +7 495 123-45-67."
+ },
+ {
+  "raw": "Пароль от Wi-Fi Фиалка 3 8, телефон офиса: +7 495 123-45-67.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Пароль от Wi-Fi «Фиалка 3 8», телефон офиса: +7 495 123-45-67."
+ },
+ {
+  "raw": "Пароль от Wi-Fi Жасмин 12, телефон офиса: +7 495 123-45-67.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Пароль от Wi-Fi «Жасмин 12», телефон офиса: +7 495 123-45-67."
+ },
+ {
+  "raw": "Пароль от Wi-Fi Мята 55, телефон офиса: +7 495 123-45-67.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ",",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Пароль от Wi-Fi «Мята 55», телефон офиса: +7 495 123-45-67."
+ },
+ {
+  "raw": "Он сказал: Я приеду завтра, и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: «Я приеду завтра», и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: Мы всё обсудим завтра, и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: «Мы всё обсудим завтра», и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: Он перезвонит после обеда, и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: «Он перезвонит после обеда», и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: Встреча перенесена на пятницу, и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: «Встреча перенесена на пятницу», и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: Отчёт уже готов, и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: «Отчёт уже готов», и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: Я всё проверю вечером, и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: «Я всё проверю вечером», и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: Проект готов к запуску, и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: «Проект готов к запуску», и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: Задача выполнена, и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: «Задача выполнена», и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: Я вернусь через час, и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: «Я вернусь через час», и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: Мы начинаем в девять, и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: «Мы начинаем в девять», и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: \"Я приеду завтра\", - и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: \"Я приеду завтра\", и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: \"Мы всё обсудим завтра\", - и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: \"Мы всё обсудим завтра\", и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: \"Он перезвонит после обеда\", - и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: \"Он перезвонит после обеда\", и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: \"Встреча перенесена на пятницу\", - и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: \"Встреча перенесена на пятницу\", и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: \"Отчёт уже готов\", - и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: \"Отчёт уже готов\", и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: \"Я всё проверю вечером\", - и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: \"Я всё проверю вечером\", и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: \"Проект готов к запуску\", - и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: \"Проект готов к запуску\", и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: \"Задача выполнена\", - и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: \"Задача выполнена\", и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: \"Я вернусь через час\", - и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: \"Я вернусь через час\", и улыбнулся."
+ },
+ {
+  "raw": "Он сказал: \"Мы начинаем в девять\", - и улыбнулся.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Он сказал: \"Мы начинаем в девять\", и улыбнулся."
+ },
+ {
+  "raw": "Она ответила: Я приеду завтра и вышла из комнаты.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Она ответила: «Я приеду завтра» и вышла из комнаты."
+ },
+ {
+  "raw": "Она ответила: Мы всё обсудим завтра и вышла из комнаты.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Она ответила: «Мы всё обсудим завтра» и вышла из комнаты."
+ },
+ {
+  "raw": "Она ответила: Он перезвонит после обеда и вышла из комнаты.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Она ответила: «Он перезвонит после обеда» и вышла из комнаты."
+ },
+ {
+  "raw": "Она ответила: Встреча перенесена на пятницу и вышла из комнаты.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Она ответила: «Встреча перенесена на пятницу» и вышла из комнаты."
+ },
+ {
+  "raw": "Она ответила: Отчёт уже готов и вышла из комнаты.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ":",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "B-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Она ответила: «Отчёт уже готов» и вышла из комнаты."
+ },
+ {
+  "raw": "Открой файл module int 4 и проверь ветку release candidate.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Открой файл module int 4 и проверь ветку release candidate."
+ },
+ {
+  "raw": "Проверь файл config.yaml и отправь отчёт.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь файл config.yaml и отправь отчёт."
+ },
+ {
+  "raw": "Проверь файл build log 2 и запусти финальную сборку.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь файл build log 2 и запусти финальную сборку."
+ },
+ {
+  "raw": "Обнови файл Docker Compose и проверь логи.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "REPEAT",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Обнови файл Docker Compose и проверь логи."
+ },
+ {
+  "raw": "Проверь сборку React после обновления.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь сборку React после обновления."
+ },
+ {
+  "raw": "Запусти FastAPI и проверь логи.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Запусти FastAPI и проверь логи."
+ },
+ {
+  "raw": "Обнови Redis перед релизом.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Обнови Redis перед релизом."
+ },
+ {
+  "raw": "Открой агент Claude Code и проверь настройки.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Открой агент Claude Code и проверь настройки."
+ },
+ {
+  "raw": "Проверь ветку cleanup-runtime после обновления.",
+  "labels": [
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "O"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": ".",
+    "case": "keep",
+    "quote": "O"
+   }
+  ],
+  "clean": "Проверь ветку cleanup-runtime после обновления."
+ }
+]

@@ -262,7 +262,7 @@
     "end_words_invalid": "Corrigez les lignes invalides : {{lines}}",
     "llm_fallback": "Repli en ligne",
     "llm_fallback_hint": "Si la LLM principale est indisponible, réessayer avec ce fournisseur. Le texte quitte la machine ; désactivé par défaut.",
-    "hint_remove_fillers": "Supprime les mots parasites comme « euh », « bah » ou « en fait » du texte final.",
+    "hint_remove_fillers": "Nettoyage intégré du texte : supprime mots parasites et répétitions, rétablit ponctuation, majuscules et guillemets, et normalise nombres et numéros de téléphone.",
     "hint_custom_fillers": "Vos propres mots ou phrases (jusqu’à 4 mots) à supprimer aussi.",
     "hint_word_threshold": "Écart maximal entre un mot et votre vocabulaire. 0,05 strict ; 0,5 souple.",
     "hint_long_form": "Les fichiers longs sont découpés aux pauses pour limiter la mémoire utilisée.",

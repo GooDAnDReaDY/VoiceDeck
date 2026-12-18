@@ -39,8 +39,10 @@ class ExportWrapper(nn.Module):
     def forward(self, input_ids, attention_mask, token_type_ids):
         if not self.accepts_token_type_ids:
             token_type_ids = None
-        delete, punct, case = self.model(input_ids, attention_mask, token_type_ids)
-        return delete, punct, case
+        delete, punct, case, quote = self.model(
+            input_ids, attention_mask, token_type_ids
+        )
+        return delete, punct, case, quote
 
 
 def main() -> int:
@@ -85,7 +87,12 @@ def main() -> int:
             (feed["input_ids"], feed["attention_mask"], feed["token_type_ids"]),
             str(fp32_path),
             input_names=["input_ids", "attention_mask", "token_type_ids"],
-            output_names=["delete_logits", "punct_logits", "case_logits"],
+            output_names=[
+                "delete_logits",
+                "punct_logits",
+                "case_logits",
+                "quote_logits",
+            ],
             dynamic_axes={
                 "input_ids": {0: "batch", 1: "sequence"},
                 "attention_mask": {0: "batch", 1: "sequence"},
@@ -93,6 +100,7 @@ def main() -> int:
                 "delete_logits": {0: "batch", 1: "sequence"},
                 "punct_logits": {0: "batch", 1: "sequence"},
                 "case_logits": {0: "batch", 1: "sequence"},
+                "quote_logits": {0: "batch", 1: "sequence"},
             },
             opset_version=args.opset,
             dynamo=False,
@@ -134,6 +142,7 @@ def main() -> int:
             "delete": round(agreement[0], 4),
             "punct_after": round(agreement[1], 4),
             "case": round(agreement[2], 4),
+            "quote": round(agreement[3], 4),
         },
     }
     (out_dir / "export.json").write_text(

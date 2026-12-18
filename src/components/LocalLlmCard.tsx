@@ -4,11 +4,12 @@ import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { Download, Play, Square, Trash2 } from "lucide-react";
 import type { LocalLlmStatus, MachineInfo } from "../types";
+import { localizeModelDescription } from "../i18n/modelDescriptions";
 
 const ratingChip = (lang: string, score: number) => lang.toUpperCase() + " " + score;
 
 export function LocalLlmCard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [machine, setMachine] = useState<MachineInfo | null>(null);
   const [status, setStatus] = useState<LocalLlmStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -183,7 +184,7 @@ export function LocalLlmCard() {
                     {t("local_llm.ram_line", { gb: (model.ram_bytes / 1073741824).toFixed(1) })}
                   </div>
                   <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
-                    {model.description}
+                    {localizeModelDescription("llm", model.id, model.description, i18n.language)}
                   </div>
                 </div>
                 <div className="flex gap-1.5 shrink-0">

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "VoiceDeck",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "identifier": "com.goodandready.voicedeck",
   "build": {
     "frontendDist": "../dist",
@@ -85,6 +85,9 @@
     "longDescription": "VoiceDeck transcribes speech locally and inserts the text at the cursor in any application. It supports global hotkeys, microphone and system-audio capture, local ASR models with quality ratings, live streaming for supported models, optional local or remote translation, and a searchable history.",
     "targets": [
       "nsis"
+    ],
+    "resources": [
+      "resources/cleanup/ru-v19"
     ],
     "icon": [
       "icons/32x32.png",

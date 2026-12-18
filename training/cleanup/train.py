@@ -29,9 +29,11 @@ import schema
 DELETE_LABELS = schema.DELETE_LABELS
 PUNCT_LABELS = schema.PUNCT_LABELS
 CASE_LABELS = schema.CASE_LABELS
+QUOTE_LABELS = schema.QUOTE_LABELS
 DELETE_TO_ID = {name: i for i, name in enumerate(DELETE_LABELS)}
 PUNCT_TO_ID = {name: i for i, name in enumerate(PUNCT_LABELS)}
 CASE_TO_ID = {name: i for i, name in enumerate(CASE_LABELS)}
+QUOTE_TO_ID = {name: i for i, name in enumerate(QUOTE_LABELS)}
 
 
 def checked_path(raw: str, must_exist: bool) -> Path:
@@ -55,6 +57,36 @@ class CleanupDataset(Dataset):
         return self.rows[index]
 
 
+class LoRALinear(nn.Module):
+    def __init__(self, base: nn.Linear, rank: int, alpha: float):
+        super().__init__()
+        self.base = base
+        for param in self.base.parameters():
+            param.requires_grad = False
+        self.lora_a = nn.Linear(base.in_features, rank, bias=False)
+        self.lora_b = nn.Linear(rank, base.out_features, bias=False)
+        nn.init.kaiming_uniform_(self.lora_a.weight, a=math.sqrt(5))
+        nn.init.zeros_(self.lora_b.weight)
+        self.scaling = alpha / max(1, rank)
+        self.dropout = nn.Dropout(0.05)
+
+    def forward(self, x):
+        return self.base(x) + self.lora_b(self.lora_a(self.dropout(x))) * self.scaling
+
+
+def inject_lora(model, rank: int, alpha: float) -> int:
+    for param in model.encoder.parameters():
+        param.requires_grad = False
+    count = 0
+    for layer in model.encoder.encoder.layer:
+        attention = layer.attention
+        attention.self.query = LoRALinear(attention.self.query, rank, alpha)
+        attention.self.value = LoRALinear(attention.self.value, rank, alpha)
+        attention.output.dense = LoRALinear(attention.output.dense, rank, alpha)
+        count += 3
+    return count
+
+
 class CleanupModel(nn.Module):
     def __init__(self, base_name: str):
         super().__init__()
@@ -64,6 +96,7 @@ class CleanupModel(nn.Module):
         self.delete_head = nn.Linear(hidden, len(DELETE_LABELS))
         self.punct_head = nn.Linear(hidden, len(PUNCT_LABELS))
         self.case_head = nn.Linear(hidden, len(CASE_LABELS))
+        self.quote_head = nn.Linear(hidden, len(QUOTE_LABELS))
         self.accepts_token_type_ids = "token_type_ids" in getattr(
             self.encoder.forward, "__code__", None
         ).co_varnames if hasattr(getattr(self.encoder.forward, "__code__", None), "co_varnames") else True
@@ -85,6 +118,7 @@ class CleanupModel(nn.Module):
             self.delete_head(hidden),
             self.punct_head(hidden),
             self.case_head(hidden),
+            self.quote_head(hidden),
         )
 
 
@@ -145,12 +179,14 @@ def build_rows(
     return rows, total, skipped_mismatch
 
 
-def class_weight_tensor(counts, labels, device):
+def class_weight_tensor(counts, labels, device, max_weight=20.0):
     total = sum(counts.get(name, 0) for name in labels)
     weights = []
     for name in labels:
         count = counts.get(name, 0)
-        weights.append(min(20.0, total / max(1, len(labels) * count)) if count else 1.0)
+        weights.append(
+            min(max_weight, total / max(1, len(labels) * count)) if count else 1.0
+        )
     return torch.tensor(weights, dtype=torch.float32, device=device)
 
 
@@ -168,6 +204,7 @@ def collate_factory(tokenizer, max_length):
         delete_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
         punct_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
         case_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
+        quote_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
         for b, row in enumerate(batch):
             seen_words = set()
             for position, word_id in enumerate(encoded.word_ids(b)):
@@ -183,22 +220,24 @@ def collate_factory(tokenizer, max_length):
                 if not row.get("mask_punct"):
                     punct_ids[b, position] = PUNCT_TO_ID[label["punct_after"]]
                 case_ids[b, position] = CASE_TO_ID[label["case"]]
+                quote_ids[b, position] = QUOTE_TO_ID[label.get("quote", "O")]
         encoded["delete_ids"] = delete_ids
         encoded["punct_ids"] = punct_ids
         encoded["case_ids"] = case_ids
+        encoded["quote_ids"] = quote_ids
         return encoded
 
     return collate
 
 
-def evaluate(model, loader, weights, device):
+def evaluate(model, loader, weights, device, quote_loss_weight=1.0):
     model.eval()
     totals = Counter()
     losses = []
     with torch.no_grad():
         for batch in loader:
             batch = {key: value.to(device) for key, value in batch.items()}
-            del_logits, punct_logits, case_logits = model(
+            del_logits, punct_logits, case_logits, quote_logits = model(
                 batch["input_ids"], batch["attention_mask"], batch.get("token_type_ids")
             )
             loss_del = focal_cross_entropy(
@@ -208,7 +247,10 @@ def evaluate(model, loader, weights, device):
                 punct_logits, batch["punct_ids"], weights["punct"], gamma=0.5
             )
             loss_case = focal_cross_entropy(case_logits, batch["case_ids"], gamma=0.0)
-            loss = loss_del + loss_punct + (0.3 * loss_case)
+            loss_quote = focal_cross_entropy(
+                quote_logits, batch["quote_ids"], weights["quote"], gamma=0.0
+            )
+            loss = loss_del + loss_punct + (0.3 * loss_case) + quote_loss_weight * loss_quote
             losses.append(loss.item())
             totals["n"] += 1
             totals["del_ok"] += (
@@ -221,10 +263,16 @@ def evaluate(model, loader, weights, device):
                 == batch["punct_ids"][batch["punct_ids"].ne(-100)]
             ).sum().item()
             totals["punct_n"] += int(batch["punct_ids"].ne(-100).sum().item())
+            totals["quote_ok"] += (
+                quote_logits.argmax(-1)[batch["quote_ids"].ne(-100)]
+                == batch["quote_ids"][batch["quote_ids"].ne(-100)]
+            ).sum().item()
+            totals["quote_n"] += int(batch["quote_ids"].ne(-100).sum().item())
     return {
         "loss": sum(losses) / max(1, len(losses)),
         "delete_acc": totals["del_ok"] / max(1, totals["del_n"]),
         "punct_acc": totals["punct_ok"] / max(1, totals["punct_n"]),
+        "quote_acc": totals["quote_ok"] / max(1, totals["quote_n"]),
     }
 
 
@@ -255,6 +303,40 @@ def main() -> int:
         help="comma-separated pair sources whose punctuation loss is masked",
     )
     parser.add_argument("--log-every", type=int, default=50)
+    parser.add_argument(
+        "--freeze-encoder",
+        action="store_true",
+        help="train only output heads; keep the encoder weights frozen",
+    )
+    parser.add_argument(
+        "--freeze-core-heads",
+        action="store_true",
+        help="keep delete/punct/case heads frozen and train only quote heads",
+    )
+    parser.add_argument(
+        "--quote-loss-weight",
+        type=float,
+        default=1.0,
+        help="multiplier for the quote BIO-head loss",
+    )
+    parser.add_argument(
+        "--lora-rank",
+        type=int,
+        default=0,
+        help="inject rank-r LoRA adapters into encoder attention (0 = disabled)",
+    )
+    parser.add_argument("--lora-alpha", type=float, default=16.0)
+    parser.add_argument(
+        "--distill-core-weight",
+        type=float,
+        default=0.0,
+        help="KL weight keeping core heads close to the initial checkpoint",
+    )
+    parser.add_argument(
+        "--distill-nonquote-only",
+        action="store_true",
+        help="apply core KL distillation only to rows without quote targets",
+    )
     args = parser.parse_args()
     pairs_path = checked_path(args.pairs, must_exist=True)
     out_dir = checked_path(args.out, must_exist=False)
@@ -298,6 +380,7 @@ def main() -> int:
 
     tokenizer = AutoTokenizer.from_pretrained(args.base)
     model = CleanupModel(args.base).to(device)
+    init_state = None
     if args.init:
         init_candidate = Path(args.init).expanduser()
         if ".." in init_candidate.parts:
@@ -307,9 +390,41 @@ def main() -> int:
         if not init_weights.is_file():
             raise SystemExit(f"init checkpoint not found: {init_weights}")
         init_state = load_file(str(init_weights), device=str(device))
-        model.load_state_dict(init_state)
-        print(f"initialized model weights from {init_dir}", flush=True)
-    print(f"device={device} ({torch.cuda.get_device_name(0) if device.type == 'cuda' else 'CPU'}) base={args.base}", flush=True)
+        missing, unexpected = model.load_state_dict(init_state, strict=False)
+        print(
+            f"initialized model weights from {init_dir} "
+            f"missing={len(missing)} unexpected={len(unexpected)}",
+            flush=True,
+        )
+    teacher = None
+    if args.distill_core_weight > 0.0:
+        if init_state is None:
+            raise SystemExit("--distill-core-weight requires --init")
+        teacher = CleanupModel(args.base).to(device)
+        teacher.load_state_dict(init_state, strict=False)
+        for param in teacher.parameters():
+            param.requires_grad = False
+        teacher.eval()
+    if args.lora_rank > 0:
+        if args.freeze_encoder:
+            raise SystemExit("--lora-rank cannot be combined with --freeze-encoder")
+        injected = inject_lora(model, args.lora_rank, args.lora_alpha)
+        model.to(device)
+        print(f"injected LoRA r={args.lora_rank} alpha={args.lora_alpha} into {injected} layers", flush=True)
+    if args.freeze_encoder:
+        for param in model.encoder.parameters():
+            param.requires_grad = False
+    if args.freeze_core_heads:
+        for module in (model.delete_head, model.punct_head, model.case_head):
+            for param in module.parameters():
+                param.requires_grad = False
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    total_params = sum(p.numel() for p in model.parameters())
+    print(
+        f"device={device} ({torch.cuda.get_device_name(0) if device.type == 'cuda' else 'CPU'}) "
+        f"base={args.base} trainable={trainable}/{total_params}",
+        flush=True,
+    )
     collate = collate_factory(tokenizer, args.max_length)
     train_loader = DataLoader(
         CleanupDataset(train_rows),
@@ -330,20 +445,30 @@ def main() -> int:
 
     delete_counts = Counter()
     punct_counts = Counter()
+    quote_counts = Counter()
     for row in train_rows:
         for label in row["labels"]:
             delete_counts[label["delete"]] += 1
             punct_counts[label["punct_after"]] += 1
+            quote_counts[label.get("quote", "O")] += 1
     weights = {
         "delete": class_weight_tensor(delete_counts, DELETE_LABELS, device),
         "punct": class_weight_tensor(punct_counts, PUNCT_LABELS, device),
+        "quote": class_weight_tensor(
+            quote_counts, QUOTE_LABELS, device, max_weight=100.0
+        ),
     }
     print(
-        f"delete_counts={dict(delete_counts)} punct_counts={dict(punct_counts)}",
+        f"delete_counts={dict(delete_counts)} punct_counts={dict(punct_counts)} "
+        f"quote_counts={dict(quote_counts)}",
         flush=True,
     )
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
+    optimizer = torch.optim.AdamW(
+        [param for param in model.parameters() if param.requires_grad],
+        lr=args.lr,
+        weight_decay=0.01,
+    )
     total_steps = max(1, args.epochs * len(train_loader))
     warmup_steps = max(1, int(total_steps * 0.1))
 
@@ -365,7 +490,7 @@ def main() -> int:
             step += 1
             batch = {key: value.to(device) for key, value in batch.items()}
             optimizer.zero_grad(set_to_none=True)
-            del_logits, punct_logits, case_logits = model(
+            del_logits, punct_logits, case_logits, quote_logits = model(
                 batch["input_ids"], batch["attention_mask"], batch.get("token_type_ids")
             )
             loss_del = focal_cross_entropy(
@@ -375,7 +500,46 @@ def main() -> int:
                 punct_logits, batch["punct_ids"], weights["punct"], gamma=0.5
             )
             loss_case = focal_cross_entropy(case_logits, batch["case_ids"], gamma=0.0)
-            loss = loss_del + loss_punct + (0.3 * loss_case)
+            loss_quote = focal_cross_entropy(
+                quote_logits, batch["quote_ids"], weights["quote"], gamma=0.0
+            )
+            loss = (
+                loss_del
+                + loss_punct
+                + (0.3 * loss_case)
+                + args.quote_loss_weight * loss_quote
+            )
+            if teacher is not None:
+                with torch.no_grad():
+                    t_del, t_punct, t_case, _ = teacher(
+                        batch["input_ids"],
+                        batch["attention_mask"],
+                        batch.get("token_type_ids"),
+                    )
+                mask = batch["attention_mask"].bool()
+                if args.distill_nonquote_only:
+                    has_quote = (batch["quote_ids"] > 0).any(dim=1)
+                    mask = mask & (~has_quote).unsqueeze(1)
+                if mask.any():
+                    temp = 2.0
+                    distill = (
+                        F.kl_div(
+                            F.log_softmax(del_logits[mask] / temp, dim=-1),
+                            F.softmax(t_del[mask] / temp, dim=-1),
+                            reduction="batchmean",
+                        )
+                        + F.kl_div(
+                            F.log_softmax(punct_logits[mask] / temp, dim=-1),
+                            F.softmax(t_punct[mask] / temp, dim=-1),
+                            reduction="batchmean",
+                        )
+                        + F.kl_div(
+                            F.log_softmax(case_logits[mask] / temp, dim=-1),
+                            F.softmax(t_case[mask] / temp, dim=-1),
+                            reduction="batchmean",
+                        )
+                    ) * (temp * temp) / 3.0
+                    loss = loss + args.distill_core_weight * distill
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
@@ -388,7 +552,7 @@ def main() -> int:
                     f"elapsed={time.time() - started:.1f}s",
                     flush=True,
                 )
-        metrics = evaluate(model, val_loader, weights, device)
+        metrics = evaluate(model, val_loader, weights, device, args.quote_loss_weight)
         print(f"epoch {epoch} val={metrics} elapsed={time.time() - started:.1f}s", flush=True)
         history.append({"epoch": epoch, "train_loss": sum(running) / max(1, len(running)), **metrics})
         if metrics["loss"] < best_val:
@@ -406,6 +570,7 @@ def main() -> int:
                     "delete": DELETE_LABELS,
                     "punct_after": PUNCT_LABELS,
                     "case": CASE_LABELS,
+                    "quote": QUOTE_LABELS,
                 },
                 "args": vars(args),
                 "epoch": epoch,
@@ -416,6 +581,7 @@ def main() -> int:
                     "val_rows": len(val_rows),
                     "delete_counts": dict(delete_counts),
                     "punct_counts": dict(punct_counts),
+                    "quote_counts": dict(quote_counts),
                 },
                 "history": history,
             }

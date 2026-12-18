@@ -236,5 +236,348 @@ class AsrProfileTests(unittest.TestCase):
         self.assertTrue(raw.endswith("v0.2.8"))
 
 
+    def test_align_and_decode_inserts_context_quotes(self):
+        import align_labels as align
+
+        cases = [
+            (
+                "запиши что пароль от Wi-Fi розы семь семь",
+                "Запиши, что пароль от Wi-Fi — «розы семь семь».",
+            ),
+            (
+                "он сказал я вернусь завтра",
+                "Он сказал: «Я вернусь завтра».",
+            ),
+            (
+                "в статье новый год говорится о традициях",
+                "В статье «Новый год» говорится о традициях.",
+            ),
+            (
+                "компания ромашка открыла новый офис в казани",
+                "Компания «Ромашка» открыла новый офис в Казани.",
+            ),
+        ]
+        for raw, target in cases:
+            labels = align.align_pair(raw, target)
+            self.assertEqual(align.cleanup_from_labels(raw, labels), target, raw)
+
+    def test_align_does_not_duplicate_existing_raw_quotes(self):
+        import align_labels as align
+
+        raw = 'Он открыл "Пуск", потом закрыл.'
+        labels = align.align_pair(raw, raw)
+        self.assertTrue(all(label["quote"] == "O" for label in labels))
+        self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
+
+
+    def test_decoder_blocks_period_between_adjacent_numbers_in_quote(self):
+        import align_labels as align
+
+        raw = "запиши что пароль от Wi-Fi роза 7 7"
+        target = "Запиши, что пароль от Wi-Fi — «роза 7 7»."
+        labels = align.align_pair(raw, target)
+        units = align.extract_units(raw)
+        first_seven = next(i for i, unit in enumerate(units) if unit["text"] == "7")
+        labels[first_seven]["punct_after"] = "."
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
+    def test_decoder_capitalizes_direct_speech_after_colon_quote(self):
+        import align_labels as align
+
+        raw = "он сказал я вернусь завтра"
+        target = "Он сказал: «Я вернусь завтра»."
+        labels = align.align_pair(raw, target)
+        units = align.extract_units(raw)
+        ya = next(i for i, unit in enumerate(units) if unit["text"] == "я")
+        labels[ya]["case"] = "keep"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
+    def test_decoder_drops_stray_dash_after_closed_quote_before_non_speech_verb(self):
+        import align_labels as align
+
+        raw = "в статье тихий дон говорится о традициях"
+        target = "В статье «Тихий Дон» говорится о традициях."
+        labels = align.align_pair(raw, target)
+        units = align.extract_units(raw)
+        last_title = next(i for i, unit in enumerate(units) if unit["text"] == "дон")
+        labels[last_title]["punct_after"] = "—"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
+    def test_decoder_adds_intro_word_commas(self):
+        import align_labels as align
+
+        cases = [
+            ("во-первых проверь отчёт", "Во-первых, проверь отчёт."),
+            ("например завтра будет дождь", "Например, завтра будет дождь."),
+            ("конечно же всё готово", "Конечно же, всё готово."),
+            ("кстати говоря отчёт готов", "Кстати говоря, отчёт готов."),
+            ("к сожалению отчёт не готов", "К сожалению, отчёт не готов."),
+            ("следовательно заказ уже доставлен", "Следовательно, заказ уже доставлен."),
+        ]
+        for raw, target in cases:
+            labels = align.align_pair(raw, target)
+            self.assertEqual(align.cleanup_from_labels(raw, labels), target, raw)
+
+    def test_decoder_adds_commas_for_compound_conjunctions_and_please(self):
+        import align_labels as align
+
+        cases = [
+            ("я не пришёл потому что заболел", "Я не пришёл, потому что заболел."),
+            ("проверь отчёт то есть таблицу", "Проверь отчёт, то есть таблицу."),
+            ("пожалуйста проверь отчёт", "Пожалуйста, проверь отчёт."),
+            ("проверь пожалуйста отчёт", "Проверь, пожалуйста, отчёт."),
+            ("отправь письмо пожалуйста", "Отправь письмо, пожалуйста."),
+        ]
+        for raw, target in cases:
+            labels = align.align_pair(raw, target)
+            self.assertEqual(align.cleanup_from_labels(raw, labels), target, raw)
+
+    def test_decoder_does_not_force_commas_around_ambiguous_words(self):
+        import align_labels as align
+
+        for raw, target in [
+            ("он пришёл наконец", "Он пришёл наконец."),
+            ("он сделал это наоборот", "Он сделал это наоборот."),
+        ]:
+            labels = align.align_pair(raw, target)
+            self.assertEqual(align.cleanup_from_labels(raw, labels), target, raw)
+
+    def test_decoder_guards_quote_intro_and_clause_punctuation(self):
+        import align_labels as align
+
+        cases = [
+            (
+                "отправь сообщение с текстом план утверждён анне",
+                "Отправь сообщение с текстом «План утверждён» Анне.",
+            ),
+            (
+                "сохрани документ под названием новый горизонт",
+                "Сохрани документ под названием «Новый горизонт».",
+            ),
+            (
+                "он сказал чтобы мы проверили отчёт",
+                "Он сказал, чтобы мы проверили отчёт.",
+            ),
+            (
+                "это значит что встреча перенесена",
+                "Это значит, что встреча перенесена.",
+            ),
+            (
+                "слово интернет пишется: с двумя буквами",
+                "Слово интернет пишется с двумя буквами.",
+            ),
+        ]
+        for raw, target in cases:
+            labels = align.align_pair(raw, target)
+            self.assertEqual(align.cleanup_from_labels(raw, labels), target, raw)
+
+    def test_decoder_does_not_override_raw_comma_after_quote_with_semicolon(self):
+        import align_labels as align
+
+        raw = 'Он открыл "Пуск", потом закрыл.'
+        labels = align.align_pair(raw, raw)
+        units = align.extract_units(raw)
+        push_index = next(i for i, unit in enumerate(units) if unit["text"] == "Пуск")
+        labels[push_index]["punct_after"] = ";"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
+
+    def test_decoder_filters_unjustified_single_word_quotes(self):
+        import align_labels as align
+
+        # A lone numeric token after a password is not a quoted span.
+        raw = "пароль от Wi-Fi — роза 7 7"
+        target = "Пароль от Wi-Fi — роза 7 7."
+        labels = align.align_pair(raw, target)
+        units = align.extract_units(raw)
+        last_seven = len(units) - 1
+        labels[last_seven]["quote"] = "B-QUOTE"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
+        # A cue word keeps a legitimate single-word quote.
+        raw_word = "слово интернет пишется с двумя буквами"
+        target_word = "Слово «интернет» пишется с двумя буквами."
+        labels = align.align_pair(raw_word, target_word)
+        self.assertEqual(align.cleanup_from_labels(raw_word, labels), target_word)
+
+        # Direct speech after a colon keeps its single-word quote.
+        raw_speech = "он сказал да"
+        target_speech = "Он сказал: «Да»."
+        labels = align.align_pair(raw_speech, target_speech)
+        self.assertEqual(align.cleanup_from_labels(raw_speech, labels), target_speech)
+
+    def test_decoder_adds_colon_before_direct_speech_after_speech_verb(self):
+        import align_labels as align
+
+        raw = "он добавил решение уже принято"
+        target = "Он добавил: «Решение уже принято»."
+        labels = align.align_pair(raw, target)
+        self.assertEqual(align.cleanup_from_labels(raw, labels), target)
+
+    def test_decoder_vetoes_mid_sentence_time_adverb_capitalization(self):
+        import align_labels as align
+
+        raw = "мы посмотрели фильм вчера вечером"
+        labels = align.align_pair(raw, raw)
+        units = align.extract_units(raw)
+        index = next(i for i, unit in enumerate(units) if unit["text"] == "вчера")
+        labels[index]["case"] = "capitalize"
+        self.assertEqual(
+            align.cleanup_from_labels(raw, labels),
+            "Мы посмотрели фильм вчера вечером.",
+        )
+
+    def test_decoder_aligns_message_quotes_and_proverb_commas(self):
+        import align_labels as align
+
+        cases = [
+            (
+                "передай анне сообщение с текстом я приду через час",
+                "Передай Анне сообщение с текстом «Я приду через час».",
+            ),
+            (
+                "отправь сообщение с текстом задача выполнена сергею",
+                "Отправь сообщение с текстом «Задача выполнена» Сергею.",
+            ),
+            (
+                "он сказал тише едешь дальше будешь",
+                "Он сказал: «Тише едешь, дальше будешь».",
+            ),
+            (
+                "прочитай цитату тише едешь дальше будешь",
+                "Прочитай цитату: «Тише едешь, дальше будешь».",
+            ),
+            (
+                "компания ранний ветер арендовала помещение в екатеринбурге",
+                "Компания «Ранний ветер» арендовала помещение в Екатеринбурге.",
+            ),
+        ]
+        for raw, target in cases:
+            labels = align.align_pair(raw, target)
+            self.assertEqual(align.cleanup_from_labels(raw, labels), target, raw)
+
+    def test_quote_benchmark_roundtrips(self):
+        import align_labels as align
+
+        path = HERE / "data" / "benchmark_quotes_v18.jsonl"
+        rows = [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertGreaterEqual(len(rows), 120)
+        self.assertEqual(len({row["id"] for row in rows}), len(rows))
+        for row in rows:
+            labels = align.align_pair(row["raw_text"], row["target_text"])
+            cleaned = align.cleanup_from_labels(row["raw_text"], labels)
+            self.assertEqual(cleaned, row["target_text"], row["id"])
+
+    def test_punctuation_rule_benchmark_roundtrips(self):
+        import align_labels as align
+
+        path = HERE / "data" / "benchmark_punctuation_ru_v18.jsonl"
+        rows = [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertGreaterEqual(len(rows), 50)
+        self.assertEqual(len({row["id"] for row in rows}), len(rows))
+        for row in rows:
+            labels = align.align_pair(row["raw_text"], row["target_text"])
+            cleaned = align.cleanup_from_labels(row["raw_text"], labels)
+            self.assertEqual(cleaned, row["target_text"], row["id"])
+
+
+    def test_live_quote_benchmark_roundtrips(self):
+        import align_labels as align
+
+        path = HERE / "data" / "benchmark_live_v19.jsonl"
+        rows = [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertGreaterEqual(len(rows), 128)
+        self.assertEqual(len({row["id"] for row in rows}), len(rows))
+        for row in rows:
+            labels = align.align_pair(row["raw_text"], row["target_text"])
+            cleaned = align.cleanup_from_labels(row["raw_text"], labels)
+            self.assertEqual(cleaned, row["target_text"], row["id"])
+
+    def test_deterministic_quote_rules_without_quote_head(self):
+        import align_labels as align
+
+        def empty_labels(raw):
+            return [
+                {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"}
+                for _ in align.extract_units(raw)
+            ]
+
+        raw = "Компания Яндекс открыла новый офис в Москве."
+        self.assertEqual(
+            align.cleanup_from_labels(raw, empty_labels(raw)),
+            "Компания «Яндекс» открыла новый офис в Москве.",
+        )
+        raw = "Запиши, что пароль от Wi-Fi Кедр 19, телефон офиса: +7 495 125-45-15."
+        self.assertEqual(
+            align.cleanup_from_labels(raw, empty_labels(raw)),
+            "Запиши, что пароль от Wi-Fi «Кедр 19», телефон офиса: +7 495 125-45-15.",
+        )
+        raw = "Включи запись с микрофона, а не с системы."
+        labels = empty_labels(raw)
+        labels[6]["quote"] = "B-QUOTE"
+        labels[7]["quote"] = "I-QUOTE"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
+
+    def test_title_and_password_fallbacks(self):
+        import align_labels as align
+
+        def empty_labels(raw):
+            return [
+                {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"}
+                for _ in align.extract_units(raw)
+            ]
+
+        cases = [
+            (
+                "В книге Мастер и Маргариты есть интересная глава.",
+                "В книге «Мастер и Маргарита» есть интересная глава.",
+            ),
+            (
+                "В книге Мастер и Маргарита есть интересная глава.",
+                "В книге «Мастер и Маргарита» есть интересная глава.",
+            ),
+            (
+                "Запиши, что пароль от Wi-Fi мята семь.",
+                "Запиши, что пароль от Wi-Fi «мята семь».",
+            ),
+            (
+                "Запиши, что пароль от Wi-Fi, мята 5 5 5, телефон офиса: +7 5 1 2 3 4 5 6 7.",
+                "Запиши, что пароль от Wi-Fi «мята 5 5 5», телефон офиса: +7 5 1 2 3 4 5 6 7.",
+            ),
+        ]
+        for raw, target in cases:
+            self.assertEqual(
+                align.cleanup_from_labels(raw, empty_labels(raw)),
+                target,
+                raw,
+            )
+
+    def test_dash_after_verb_before_eto_is_removed(self):
+        import align_labels as align
+
+        raw = "он сделал это наоборот"
+        labels = [
+            {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": "—", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": ".", "case": "keep", "quote": "O"},
+        ]
+        self.assertEqual(
+            align.cleanup_from_labels(raw, labels),
+            "Он сделал это наоборот.",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

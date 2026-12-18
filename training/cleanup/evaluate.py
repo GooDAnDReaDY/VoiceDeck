@@ -25,6 +25,7 @@ import train
 DELETE_LABELS = schema.DELETE_LABELS
 PUNCT_LABELS = schema.PUNCT_LABELS
 CASE_LABELS = schema.CASE_LABELS
+QUOTE_LABELS = schema.QUOTE_LABELS
 
 
 def checked_path(raw: str, must_exist: bool) -> Path:
@@ -85,7 +86,10 @@ class Runner:
             raise SystemExit("CUDA requested but unavailable")
         self.model = train.CleanupModel(self.checkpoint["base_name"]).to(self.device)
         state = load_file(str(weights_path), device=str(self.device))
-        self.model.load_state_dict(state)
+        self.model.load_state_dict(state, strict=False)
+        self.has_quote_head = "quote" in self.checkpoint.get("labels", {}) and any(
+            key.startswith("quote_head.") for key in state
+        )
         self.model.eval()
         self.max_length = max_length or int(self.checkpoint["max_length"])
         self.window = window
@@ -102,7 +106,7 @@ class Runner:
         word_ids = encoded.word_ids(0)
         encoded = {key: value.to(self.device) for key, value in encoded.items()}
         with torch.no_grad():
-            del_logits, punct_logits, case_logits = self.model(
+            del_logits, punct_logits, case_logits, quote_logits = self.model(
                 encoded["input_ids"],
                 encoded["attention_mask"],
                 encoded.get("token_type_ids"),
@@ -124,6 +128,10 @@ class Runner:
             accum[0][index] += F.log_softmax(del_logits[0, position], dim=-1).float().cpu() * weight
             accum[1][index] += F.log_softmax(punct_logits[0, position], dim=-1).float().cpu() * weight
             accum[2][index] += F.log_softmax(case_logits[0, position], dim=-1).float().cpu() * weight
+            if self.has_quote_head:
+                accum[3][index] += (
+                    F.log_softmax(quote_logits[0, position], dim=-1).float().cpu() * weight
+                )
             counts[index] += weight
 
     def predict_labels(self, raw_text: str) -> tuple[list[dict], list[dict]]:
@@ -134,13 +142,24 @@ class Runner:
         delete_acc = torch.zeros(size, len(DELETE_LABELS))
         punct_acc = torch.zeros(size, len(PUNCT_LABELS))
         case_acc = torch.zeros(size, len(CASE_LABELS))
+        quote_acc = torch.zeros(size, len(QUOTE_LABELS))
         counts = torch.zeros(size)
         step = max(1, self.window - self.overlap)
         start = 0
         while start < size:
             end = min(size, start + self.window)
             texts = [unit["text"] for unit in units[start:end]]
-            self._run_units(texts, start, (delete_acc, punct_acc, case_acc), counts)
+            self._run_units(
+                texts,
+                start,
+                (
+                    delete_acc,
+                    punct_acc,
+                    case_acc,
+                    quote_acc,
+                ),
+                counts,
+            )
             if end >= size:
                 break
             start += step
@@ -152,6 +171,7 @@ class Runner:
                     "delete": DELETE_LABELS[int((delete_acc[index] / denom).argmax())],
                     "punct_after": PUNCT_LABELS[int((punct_acc[index] / denom).argmax())],
                     "case": CASE_LABELS[int((case_acc[index] / denom).argmax())],
+                    "quote": QUOTE_LABELS[int((quote_acc[index] / denom).argmax())],
                 }
             )
             if unit["protected"]:
@@ -184,6 +204,31 @@ def prf(tp: int, fp: int, fn: int, beta: float = 1.0) -> dict:
     }
 
 
+def quote_spans(labels: list[dict]) -> set[tuple[int, int]]:
+    """Extract balanced quote spans from BIO labels over kept units."""
+    spans: list[tuple[int, int]] = []
+    start: int | None = None
+    last: int | None = None
+    for index, label in enumerate(labels):
+        if label.get("delete") != "KEEP":
+            continue
+        tag = label.get("quote", "O")
+        if tag == "B-QUOTE":
+            if start is not None and last is not None:
+                spans.append((start, last))
+            start = last = index
+        elif tag == "I-QUOTE":
+            if start is None:
+                start = index
+            last = index
+        elif start is not None and last is not None:
+            spans.append((start, last))
+            start = last = None
+    if start is not None and last is not None:
+        spans.append((start, last))
+    return set(spans)
+
+
 def evaluate_rows(runner: Runner, rows: list[dict], with_idempotency: bool = True) -> dict:
     totals = Counter()
     delete_tp = delete_fp = delete_fn = 0
@@ -193,6 +238,7 @@ def evaluate_rows(runner: Runner, rows: list[dict], with_idempotency: bool = Tru
     }
     punct_tp = punct_fp = punct_fn = 0
     protected_total = protected_preserved = 0
+    quote_tp = quote_fp = quote_fn = 0
     slice_stats: dict[str, Counter] = {}
     itn_stats = Counter()
     clean_stats = Counter()
@@ -203,6 +249,11 @@ def evaluate_rows(runner: Runner, rows: list[dict], with_idempotency: bool = Tru
         gold_labels = align.align_pair(raw, target)
         pred_labels, units = runner.predict_labels(raw)
         hypothesis = align.cleanup_from_labels(raw, pred_labels) if units else raw.strip()
+        gold_quotes = quote_spans(gold_labels)
+        pred_quotes = quote_spans(pred_labels)
+        quote_tp += len(gold_quotes & pred_quotes)
+        quote_fp += len(pred_quotes - gold_quotes)
+        quote_fn += len(gold_quotes - pred_quotes)
         ref_words = normalize_words(target)
         hyp_words = normalize_words(hypothesis)
         ref_chars = list("".join(ref_words))
@@ -292,6 +343,7 @@ def evaluate_rows(runner: Runner, rows: list[dict], with_idempotency: bool = Tru
             for name, stat in tier_counts.items()
         },
         "punct_f1": prf(punct_tp, punct_fp, punct_fn, 1.0),
+        "quote_f1": prf(quote_tp, quote_fp, quote_fn, 1.0),
         "protected_spans": {
             "rows": protected_total,
             "preserved": protected_preserved,
@@ -332,6 +384,11 @@ def main() -> int:
     parser.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"])
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--no-idempotency", action="store_true")
+    parser.add_argument(
+        "--ignore-quotes",
+        action="store_true",
+        help="disable quote-head predictions (core-only parity check)",
+    )
     parser.add_argument("--predictions", help="optional JSONL of per-row predictions")
     parser.add_argument("--window", type=int, default=96, help="sliding-window units")
     parser.add_argument("--overlap", type=int, default=16, help="sliding-window overlap units")
@@ -349,9 +406,11 @@ def main() -> int:
     if not rows:
         raise SystemExit("no benchmark rows selected")
     runner = Runner(ckpt_dir, args.device, window=args.window, overlap=args.overlap)
+    if args.ignore_quotes:
+        runner.has_quote_head = False
     print(
         f"eval device={runner.device} rows={len(rows)} language={args.language} "
-        f"base={runner.checkpoint['base_name']}",
+        f"base={runner.checkpoint['base_name']} quote_head={runner.has_quote_head}",
         flush=True,
     )
     report = evaluate_rows(runner, rows, with_idempotency=not args.no_idempotency)
@@ -360,6 +419,7 @@ def main() -> int:
         "benchmark": str(benchmark_path),
         "language": args.language,
         "limit": args.limit,
+        "quote_head": runner.has_quote_head,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

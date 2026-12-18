@@ -51,6 +51,9 @@ LOWERCASE_FUNCTION_WORDS = {
     "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать",
     "двадцать", "тридцать", "сорок", "пятьдесят", "шестьдесят",
     "семьдесят", "восемьдесят", "девяносто", "сто", "тысяча",
+    "значит", "наоборот", "наконец", "кстати", "например", "конечно",
+    "следовательно", "впрочем", "вчера", "сегодня", "завтра", "утром",
+    "вечером", "днём", "днем", "ночью", "сейчас", "спасибо", "правду",
     "напиши", "отправь", "проверь", "найди", "позвони", "перезвони",
     "скажи", "купи", "запиши", "напомни", "подготовь", "оплати",
     "забронируй", "удали", "открой", "запусти", "обнови", "сохрани",
@@ -81,6 +84,29 @@ CANONICAL_SURFACE = {
     "llm": "LLM", "mcp": "MCP", "ui": "UI", "ai": "AI", "pr": "PR",
     "ci": "CI", "cd": "CD", "ооо": "ООО", "ип": "ИП", "ндс": "НДС",
 }
+CANONICAL_SURFACE.update({
+    "москва": "Москва", "москве": "Москве", "казань": "Казань", "казани": "Казани",
+    "новосибирск": "Новосибирск", "новосибирске": "Новосибирске", "сочи": "Сочи",
+    "екатеринбург": "Екатеринбург", "екатеринбурге": "Екатеринбурге",
+    "самара": "Самара", "самаре": "Самаре", "тула": "Тула", "туле": "Туле",
+    "омск": "Омск", "омске": "Омске", "пермь": "Пермь", "перми": "Перми",
+    "уфа": "Уфа", "уфе": "Уфе", "тверь": "Тверь", "твери": "Твери",
+    "курск": "Курск", "курске": "Курске",
+    "анна": "Анна", "анне": "Анне", "анну": "Анну", "анной": "Анной", "анны": "Анны",
+    "иван": "Иван", "ивану": "Ивану", "ивана": "Ивана", "иваном": "Иваном",
+    "мария": "Мария", "марии": "Марии", "марию": "Марию", "марией": "Марией",
+    "алексей": "Алексей", "алексею": "Алексею", "алексея": "Алексея", "алексеем": "Алексеем",
+    "ольга": "Ольга", "ольге": "Ольге", "ольгу": "Ольгу", "ольгой": "Ольгой",
+    "маргарита": "Маргарита",
+    "сергей": "Сергей", "сергею": "Сергею", "сергея": "Сергея", "сергеем": "Сергеем",
+    "екатерина": "Екатерина", "екатерине": "Екатерине", "екатерину": "Екатерину", "екатериной": "Екатериной",
+    "павел": "Павел", "павлу": "Павлу", "павла": "Павла", "павлом": "Павлом",
+    "дмитрий": "Дмитрий", "дмитрию": "Дмитрию", "дмитрия": "Дмитрия", "дмитрием": "Дмитрием",
+    "наталья": "Наталья", "наталье": "Наталье", "наталью": "Наталью", "натальей": "Натальей",
+    "елена": "Елена", "елене": "Елене", "елену": "Елену", "еленой": "Еленой",
+    "виктор": "Виктор", "виктору": "Виктору", "виктора": "Виктора", "виктором": "Виктором",
+    "ирина": "Ирина", "ирине": "Ирине", "ирину": "Ирину", "ириной": "Ириной",
+})
 # Russian name forms used as capitalized proper nouns; keep their case when
 # raw ASR capitalization follows a colon/dash.
 PROPER_CASE_WORDS = {
@@ -93,7 +119,7 @@ PROPER_CASE_WORDS = {
     "екатерина", "екатерине", "екатерину", "екатериной",
     "павел", "павлу", "павла", "павлом",
     "алексей", "алексею", "алексея", "алексеем",
-    "наталья", "наталье", "наталью", "натальей", "дон",
+    "наталья", "наталье", "наталью", "натальей", "дон", "маргарита",
     "иван сергеевич", "иван петрович", "павел андреевич",
     "сергей владимирович", "алексей николаевич", "дмитрий александрович",
     "анна сергеевна", "мария ивановна", "ольга николаевна",
@@ -113,9 +139,16 @@ CLAUSE_COMMA_NEXT = {
     "где", "куда", "причём", "причем",
 }
 INTRO_COMMA_WORDS = {
-    "во-первых", "во-вторых", "в-третьих", "в-четвёртых", "в-пятых",
+    "во-первых", "во-вторых", "в-третьих", "в-четвёртых", "в-четвертых", "в-пятых",
     "наконец", "например", "конечно", "кстати", "впрочем", "значит",
     "следовательно", "наоборот", "пожалуйста", "сожалению",
+}
+# Intro words that are unambiguously followed by a comma on unpunctuated
+# dictation. Ambiguous words ("наконец", "значит", "наоборот") are left to
+# the model: they can be sentence members without a comma.
+INTRO_ALWAYS_COMMA_WORDS = {
+    "во-первых", "во-вторых", "в-третьих", "в-четвёртых", "в-четвертых", "в-пятых",
+    "например", "конечно", "кстати", "впрочем", "следовательно",
 }
 SENTENCE_PERIOD_NEXT = {
     "купи", "проверь", "отправь", "напиши", "найди", "позвони", "скажи",
@@ -129,6 +162,139 @@ SENTENCE_PERIOD_NEXT = {
 COLON_CUE_WORDS = {"дел", "важно", "помни", "цитату"}
 SEMICOLON_NEXT_WORDS = {"потом"}
 DASH_CUE_WORDS = {"дон", "каренина", "товарища", "мир", "маргарита", "ночь"}
+SPEECH_VERBS = {"сказал", "сказала", "сказали", "спросил", "спросила", "ответил", "ответила", "произнёс", "произнес", "добавил", "добавила", "воскликнул", "воскликнула", "заметил", "заметила", "подумал", "подумала", "говорит", "говорят", "гласит", "сказано", "передай", "скажи", "напиши", "прочитай", "спроси", "ответь", "повтори", "крикни", "прошепчи"}
+COMPANY_CUE_WORDS = {"компания", "компании", "компанию", "компанией", "фирма", "фирмы", "фирму", "фирмой"}
+COMPANY_ACTION_VERBS = {
+    "открыла", "открыл", "открыли", "представила", "представил", "представили",
+    "запустила", "запустил", "запустили", "подписала", "подписал", "подписали",
+    "арендовала", "арендовал", "арендовали", "купила", "купил", "купили",
+    "создала", "создал", "создали", "основала", "основал", "основали",
+    "выпустила", "выпустил", "выпустили", "переехала", "переехал", "переехали",
+    "получила", "получил", "получили", "объявила", "объявил", "объявили",
+    "сообщила", "сообщил", "сообщили", "начала", "начал", "начали",
+    "стала", "стал", "стали", "вышла", "вышел", "вышли", "заключила", "заключил",
+    "выиграла", "выиграл", "показала", "показал", "заняла", "занял", "вошла", "вошел",
+    "вернулась", "вернулся", "разработала", "разработал", "внедрила", "внедрил",
+    "строит", "строят", "планирует", "планируют", "заявила", "заявил",
+}
+PASSWORD_CUES = {"пароль", "пароля"}
+PASSWORD_CONNECTORS = {"от", "для", "wi-fi", "вай-фай", "вайфай", "входа", "кодовое", "слово", "код", "доступа"}
+PASSWORD_STOP_WORDS = {"телефон", "потом", "пожалуйста", "если", "а", "но", "и"}
+DASH_VERB_BEFORE_THIS = {
+    "сделал", "сделала", "сделали", "сказал", "сказала", "сказали",
+    "спросил", "спросила", "спросили", "ответил", "ответила", "ответили",
+    "увидел", "увидела", "увидели", "услышал", "услышала", "услышали",
+    "понял", "поняла", "поняли", "решил", "решила", "решили", "заметил",
+    "заметила", "заметили", "подумал", "подумала", "подумали", "написал",
+    "написала", "написали", "прочитал", "прочитала", "прочитали",
+}
+TITLE_FALLBACK_CUES = {
+    "книга", "книге", "книгу", "роман", "романе", "романа", "фильм",
+    "фильма", "фильме", "статья", "статье", "статью", "журнал", "журнале",
+    "журнала", "произведение", "повесть", "повести", "рассказ", "рассказе",
+    "сериал", "сериале", "альбом", "альбоме", "песня", "песне", "спектакль",
+    "спектакле", "опера", "опере", "проект", "проекта", "проекте",
+}
+TITLE_CONNECTORS = {
+    "и", "в", "во", "на", "из", "с", "со", "к", "ко", "о", "об", "от", "до",
+    "для", "под", "над", "при", "без", "не", "а", "но", "или", "что", "как",
+    "чем", "по", "за", "у", "про", "между", "через", "после", "перед",
+    "вокруг", "около", "против", "ради", "сквозь",
+}
+TITLE_STOP_WORDS = COMPANY_ACTION_VERBS | {
+    "есть", "был", "была", "было", "были", "будет", "будут", "находится",
+    "рассказывается", "говорится", "пишется", "написано", "можно", "нужно",
+    "который", "которая", "которое", "которые", "чтобы", "если", "когда",
+    "где", "куда", "почему",
+}
+NUMBER_WORD_TOKENS = {
+    "ноль", "один", "одна", "одно", "два", "две", "три", "четыре", "пять",
+    "шесть", "семь", "восемь", "девять", "десять", "одиннадцать", "двенадцать",
+    "тринадцать", "четырнадцать", "пятнадцать", "шестнадцать", "семнадцать",
+    "восемнадцать", "девятнадцать", "двадцать", "тридцать", "сорок",
+    "пятьдесят", "шестьдесят", "семьдесят", "восемьдесят", "девяносто",
+    "сто", "двести", "триста", "четыреста", "пятьсот", "шестьсот", "семьсот",
+    "восемьсот", "девятьсот", "тысяча", "тысячи", "тысяч",
+}
+WIFI_QUOTE_PREV = {"wi-fi", "wifi", "вайфай", "вай-фай"}
+# Cues that introduce a quoted title/name directly, without punctuation
+# before the opening quote ("файл «...»", "компания «...»"). "цитату" is not
+# here: "Прочитай цитату: «...»" keeps its colon.
+QUOTE_INTRO_CUES = {
+    "компания", "компании", "компанию", "проект", "файл", "файла", "файлу",
+    "книга", "книге", "книгу", "фильм", "фильма", "фильме", "статья", "статье",
+    "статью", "журнал", "журнале", "журнала", "слово", "слова", "словом",
+    "текст", "текста", "текстом", "названием", "документ",
+    "документа", "документом",
+}
+# Cues after which the first word inside a quoted title/name is capitalized.
+# "слово «интернет»" stays lowercase; it is only a quote-intro cue.
+QUOTE_TITLE_CUES = (QUOTE_INTRO_CUES - {"слово", "слова", "словом"}) | {
+    "проекта",
+}
+# Cues that make a single-word quote legitimate ("слово «интернет»",
+# "компания «Ромашка»", "пароль ... «роза»"). Single-word quotes without a
+# cue or a colon are almost always quote-head false positives.
+QUOTE_SINGLE_WORD_CUES = QUOTE_TITLE_CUES | {
+    "слово", "слова", "словом", "входа", "пароль",
+}
+# Prepositions/conjunctions that cannot directly follow a colon unless the
+# colon is licensed by an explicit cue word.
+COLON_BAD_NEXT = {
+    "с", "со", "на", "в", "во", "к", "ко", "по", "из", "от", "до", "за", "у",
+    "о", "об", "для", "при", "про", "через", "после", "перед", "под", "над",
+    "между", "и", "а", "но", "или",
+}
+SUBORDINATE_COMMA_NEXT = {
+    "что", "чтобы", "как", "если", "когда", "где", "куда", "почему", "зачем",
+    "который", "которая", "которое", "которые", "хотя", "потому", "поэтому",
+    "причем", "причём",
+}
+# Objects that turn "сказал ..." into ordinary speech rather than direct speech.
+NON_DIRECT_OBJECTS = {"правду", "спасибо", "несколько"}
+# Trailing words that usually belong outside a quoted title/name span.
+TRIM_TRAILING_QUOTE_WORDS = COLON_BAD_NEXT | {
+    "вчера", "сегодня", "завтра", "утром", "вечером", "днём", "днем", "ночью", "сейчас",
+}
+DATIVE_NAMES = {
+    "анне", "ивану", "марии", "алексею", "ольге", "сергею", "екатерине",
+    "павлу", "дмитрию", "наталье", "елене", "виктору", "ирине",
+}
+TRIM_QUOTE_TAIL_CONJUNCTIONS = {"и", "а", "но"}
+TRIM_QUOTE_CONTINUATION_VERBS = {
+    "улыбнулся", "улыбнулась", "вышла", "вышел", "повесил", "кивнул",
+    "пожал", "добавил", "заметил", "ответил", "сказал",
+}
+TRIM_TITLE_TAIL_VERBS = {
+    "арендовала", "арендовал", "открыла", "открыл", "запустила", "запустил",
+    "представила", "представил", "подписала", "подписал", "переехала", "переехал",
+    "купила", "купил", "создала", "создал", "основала", "основал", "выпустила",
+    "выпустил", "начала", "начал", "стала", "стал", "была", "был", "есть",
+}
+TRIM_TITLE_TAIL_PHRASES = {
+    ("в", "каталоге"), ("в", "библиотеке"), ("в", "списке"),
+}
+# Fixed comma placement inside well-known Russian proverbs/phrases.
+COMMA_PHRASE_RULES: list[tuple[tuple[str, ...], int]] = [
+    (("тише", "едешь", "дальше", "будешь"), 1),
+    (("лучше", "один", "раз", "увидеть", "чем", "сто", "раз", "услышать"), 3),
+    (("семь", "раз", "отмерь", "один", "раз", "отрежь"), 2),
+    (("все", "хорошо", "что", "хорошо", "кончается"), 1),
+    (("доверяй", "но", "проверяй"), 0),
+    (("делу", "время", "потехе", "час"), 1),
+    (("кончил", "дело", "гуляй", "смело"), 1),
+    (("сделал", "дело", "гуляй", "смело"), 1),
+    (("не", "спеши", "языком", "торопись", "делом"), 2),
+    (("слово", "не", "воробей", "вылетит", "не", "поймаешь"), 2),
+    (("любишь", "кататься", "люби", "и", "саночки", "возить"), 1),
+    (("что", "посеешь", "то", "и", "пожнешь"), 1),
+    (("как", "аукнется", "так", "и", "откликнется"), 1),
+    (("не", "имей", "сто", "рублей", "а", "имей", "сто", "друзей"), 3),
+    (("в", "гостях", "хорошо", "а", "дома", "лучше"), 2),
+    (("не", "все", "то", "золото", "что", "блестит"), 3),
+    (("утро", "вечера", "мудренее"), -1),
+    (("повторение", "мать", "учения"), -1),
+]
 COMPOUND_NUMBER_WORDS = {
     "один", "одна", "одно", "одной", "одном", "одного",
     "два", "две", "двух", "двум", "двумя",
@@ -279,14 +445,101 @@ def _delete_fallback(raw_units: list[dict], index: int, run_start: int) -> str:
     return "B-REPAIR" if index == run_start else "I-REPAIR"
 
 
+def _paired_quotes(text: str) -> list[tuple[int, int, str, str]]:
+    """Return paired quote character positions outside protected spans."""
+    spans = schema.protected_spans(text)
+
+    def protected(position: int) -> bool:
+        return any(start <= position < end for start, end in spans)
+
+    pairs: list[tuple[int, int, str, str]] = []
+    stack: list[tuple[int, str]] = []
+    for position, char in enumerate(text):
+        if protected(position):
+            continue
+        if char == '"':
+            if stack and stack[-1][1] == '"':
+                open_pos, open_char = stack.pop()
+                pairs.append((open_pos, position, open_char, char))
+            else:
+                stack.append((position, char))
+        elif char in ("«", "„", "“"):
+            stack.append((position, char))
+        elif char in ("»", "”"):
+            expected = "«" if char == "»" else "“"
+            for depth in range(len(stack) - 1, -1, -1):
+                if stack[depth][1] == expected or (
+                    char == "”" and stack[depth][1] == "„"
+                ):
+                    open_pos, open_char = stack.pop(depth)
+                    pairs.append((open_pos, position, open_char, char))
+                    break
+    return pairs
+
+
+def _units_inside(units: list[dict], open_pos: int, close_pos: int) -> list[int]:
+    return [
+        index
+        for index, unit in enumerate(units)
+        if open_pos < unit["start"] and unit["end"] <= close_pos
+    ]
+
+
+def _apply_quote_labels(
+    raw_text: str,
+    target_text: str,
+    raw_units: list[dict],
+    target_units: list[dict],
+    target_to_raw: dict[int, int],
+    labels: list[dict],
+) -> None:
+    """Attach quote-open/quote-close labels for quotes absent from raw text.
+
+    Raw wrappers that already exist are preserved by the decoder, so we skip
+    target quotes whose mapped span is already wrapped in raw text.
+    """
+    raw_pairs = _paired_quotes(raw_text)
+    raw_ranges = []
+    for open_pos, close_pos, _open_char, _close_char in raw_pairs:
+        inside = _units_inside(raw_units, open_pos, close_pos)
+        if inside:
+            raw_ranges.append((inside[0], inside[-1]))
+    for open_pos, close_pos, _open_char, _close_char in _paired_quotes(target_text):
+        inside = _units_inside(target_units, open_pos, close_pos)
+        if not inside:
+            continue
+        target_span = range(inside[0], inside[-1] + 1)
+        mapped = [target_to_raw.get(index) for index in target_span]
+        if any(index is None for index in mapped):
+            continue
+        raw_first, raw_last = mapped[0], mapped[-1]
+        if any(
+            first <= raw_first and raw_last <= last for first, last in raw_ranges
+        ):
+            continue
+        started = False
+        for raw_index in mapped:
+            if raw_index is None or labels[raw_index].get("delete") != "KEEP":
+                continue
+            labels[raw_index]["quote"] = "B-QUOTE" if not started else "I-QUOTE"
+            started = True
+
+
 def align_pair(raw_text: str, target_text: str) -> list[dict]:
     """Return one label row per raw unit (delete, punct_after, case)."""
     raw_units = extract_units(raw_text)
     target_units = extract_units(target_text)
     target_punct = target_punctuation(target_text, target_units)
     labels = [
-        {"delete": "KEEP", "punct_after": "none", "case": "keep"} for _ in raw_units
+        {
+            "delete": "KEEP",
+            "punct_after": "none",
+            "case": "keep",
+            "quote": "O",
+        }
+        for _ in raw_units
     ]
+    target_to_raw: dict[int, int] = {}
     filler_map = _filler_class_map(raw_units)
 
     raw_norm = [
@@ -305,6 +558,7 @@ def align_pair(raw_text: str, target_text: str) -> list[dict]:
                 tj = j1 + offset
                 raw_unit = raw_units[ri]
                 target_unit = target_units[tj]
+                target_to_raw[tj] = ri
                 labels[ri] = {
                     "delete": "KEEP",
                     "punct_after": target_punct[tj],
@@ -313,6 +567,7 @@ def align_pair(raw_text: str, target_text: str) -> list[dict]:
                         if raw_unit["protected"] or target_unit["protected"]
                         else case_label(raw_unit["text"], target_unit["text"])
                     ),
+                    "quote": "O",
                 }
         elif tag == "delete":
             for ri in range(i1, i2):
@@ -373,7 +628,13 @@ def align_pair(raw_text: str, target_text: str) -> list[dict]:
                 "delete": "REPEAT",
                 "punct_after": "none",
                 "case": "keep",
+                "quote": "O",
             }
+    for label in labels:
+        label.setdefault("quote", "O")
+    _apply_quote_labels(
+        raw_text, target_text, raw_units, target_units, target_to_raw, labels
+    )
     return labels
 
 
@@ -554,15 +815,375 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
         kept[index] = True
         previous_kept = normalize_unit(unit["text"])
     quote_opens, quote_closes = _quote_wrappers(raw_text, raw_spans, units, kept)
+    predicted_opens: set[int] = set()
+    predicted_closes: set[int] = set()
+    in_quote = False
+    last_kept_index: int | None = None
+    for scan_index, scan_kept in enumerate(kept):
+        if not scan_kept:
+            continue
+        tag = labels[scan_index].get("quote", "O")
+        if tag == "B-QUOTE":
+            if in_quote and last_kept_index is not None:
+                predicted_closes.add(last_kept_index)
+            predicted_opens.add(scan_index)
+            in_quote = True
+        elif tag == "I-QUOTE":
+            if not in_quote:
+                predicted_opens.add(scan_index)
+                in_quote = True
+        elif in_quote and last_kept_index is not None:
+            predicted_closes.add(last_kept_index)
+            in_quote = False
+        last_kept_index = scan_index
+    if in_quote and last_kept_index is not None:
+        predicted_closes.add(last_kept_index)
+    kept_indices = [i for i, value in enumerate(kept) if value]
+    kept_position = {idx: pos for pos, idx in enumerate(kept_indices)}
+    kept_norms = [normalize_unit(units[idx]["text"]) for idx in kept_indices]
+    previous_kept_index: dict[int, int | None] = {}
+    previous_idx: int | None = None
+    for idx in kept_indices:
+        previous_kept_index[idx] = previous_idx
+        previous_idx = idx
+    spans: list[tuple[int, int]] = []
+    span_start: int | None = None
+    span_last: int | None = None
+    for idx in kept_indices:
+        if idx in predicted_opens:
+            if span_start is not None and span_last is not None:
+                spans.append((span_start, span_last))
+            span_start = idx
+            span_last = idx
+        elif span_start is not None:
+            span_last = idx
+        if idx in predicted_closes and span_start is not None and span_last is not None:
+            spans.append((span_start, span_last))
+            span_start = None
+            span_last = None
+    if span_start is not None and span_last is not None:
+        spans.append((span_start, span_last))
+    # Deterministic single-word quote fallback after "Компания X <verb>":
+    # the tiny quote head overfits to training names, so a capitalized
+    # single-word name followed by an action verb is quoted regardless of
+    # whether the word appeared in training.
+    covered = set()
+    for covered_start, covered_last in spans:
+        covered.update(
+            kept_indices[
+                kept_position[covered_start] : kept_position[covered_last] + 1
+            ]
+        )
+    for pos in range(len(kept_indices) - 2):
+        cue_idx = kept_indices[pos]
+        cand_idx = kept_indices[pos + 1]
+        next_idx = kept_indices[pos + 2]
+        if kept_norms[pos] not in COMPANY_CUE_WORDS:
+            continue
+        cand_text = units[cand_idx]["text"]
+        if not cand_text or not cand_text[0].isupper():
+            continue
+        if kept_norms[pos + 2] not in COMPANY_ACTION_VERBS:
+            continue
+        if cand_idx in covered:
+            continue
+        gap = raw_text[units[cue_idx]["end"] : units[cand_idx]["start"]]
+        if any(ch in gap for ch in '«»"“”„'):
+            continue
+        spans.append((cand_idx, cand_idx))
+        covered.add(cand_idx)
+    # Deterministic title fallback after title cues such as "в книге":
+    # quote an uppercase multi-word title until a verb/stop word. This keeps
+    # long-dictation windows from losing quotes when the tiny model misses.
+    for pos in range(len(kept_indices) - 1):
+        if kept_norms[pos] not in TITLE_FALLBACK_CUES:
+            continue
+        cue_idx = kept_indices[pos]
+        cand_idx = kept_indices[pos + 1]
+        if cand_idx in covered:
+            continue
+        cand_text = units[cand_idx]["text"]
+        if not cand_text or not cand_text[0].isupper():
+            continue
+        gap = raw_text[units[cue_idx]["end"] : units[cand_idx]["start"]]
+        if any(ch in gap for ch in '«»"“”„'):
+            continue
+        if _gap_punct(raw_text, units[cue_idx]["end"], units[cand_idx]["start"]) != "none":
+            continue
+        end = pos + 1
+        while end + 1 < len(kept_indices) and end - pos < 10:
+            next_idx = kept_indices[end + 1]
+            next_norm = kept_norms[end + 1]
+            if next_norm in TITLE_STOP_WORDS:
+                break
+            next_text = units[next_idx]["text"]
+            if next_text and next_text[0].isupper():
+                end += 1
+                continue
+            if next_norm in TITLE_CONNECTORS:
+                end += 1
+                continue
+            break
+        if end <= pos + 1:
+            continue
+        spans.append((cand_idx, kept_indices[end]))
+        covered.update(kept_indices[pos + 1 : end + 1])
+    # Deterministic password value span after "пароль ...": the model
+    # occasionally starts the quote on the digits only or misses it on a
+    # longer clause. Explicit dash/colon forms stay do-no-harm exceptions.
+    for pos in range(len(kept_indices)):
+        if kept_norms[pos] not in PASSWORD_CUES:
+            continue
+        scan = pos + 1
+        while (
+            scan < len(kept_indices)
+            and kept_norms[scan] in PASSWORD_CONNECTORS
+            and scan - pos <= 5
+        ):
+            scan += 1
+        if scan >= len(kept_indices):
+            continue
+        first_idx = kept_indices[scan]
+        gap = raw_text[units[kept_indices[pos]]["end"] : units[first_idx]["start"]]
+        if any(ch in gap for ch in '—–:«»"“”„'):
+            continue
+        end = scan
+        while end + 1 < len(kept_indices):
+            cur_idx = kept_indices[end]
+            next_idx = kept_indices[end + 1]
+            between = raw_text[units[cur_idx]["end"] : units[next_idx]["start"]]
+            if any(ch in between for ch in ",.;:!?—–\n"):
+                break
+            if kept_norms[end + 1] in PASSWORD_STOP_WORDS:
+                break
+            if end - scan + 1 >= 6:
+                break
+            end += 1
+        span_units = kept_indices[scan : end + 1]
+        has_number = any(
+            any(ch.isdigit() for ch in units[idx]["text"])
+            or normalize_unit(units[idx]["text"]) in NUMBER_WORD_TOKENS
+            for idx in span_units
+        )
+        if not has_number:
+            continue
+        spans.append((first_idx, kept_indices[end]))
+    adjusted_spans: list[tuple[int, int]] = []
+    accepted_ends: list[int] = []
+    message_ranges: list[tuple[int, int]] = []
+    for span_start, span_last in spans:
+        start_pos = kept_position[span_start]
+        last_pos = kept_position[span_last]
+        prev_norm = (
+            normalize_unit(units[kept_indices[start_pos - 1]]["text"])
+            if start_pos > 0
+            else ""
+        )
+        prev_gap = "none"
+        if start_pos > 0:
+            prev_gap = _gap_punct(
+                raw_text,
+                units[kept_indices[start_pos - 1]]["end"],
+                units[kept_indices[start_pos]]["start"],
+            )
+        direct_speech_context = prev_norm in SPEECH_VERBS or prev_gap == ":"
+        # Message content after "с текстом ..." starts right after the cue and
+        # runs until the dative recipient name (or sentence end).
+        message_cue_pos: int | None = None
+        for scan_pos in range(start_pos - 1, max(-1, start_pos - 5), -1):
+            if kept_norms[scan_pos] in {"текстом", "текст", "текста"}:
+                message_cue_pos = scan_pos
+                break
+        if message_cue_pos is not None and not any(
+            end > kept_indices[message_cue_pos] for end in accepted_ends
+        ):
+            start_pos = message_cue_pos + 1
+            last_pos = min(len(kept_indices) - 1, start_pos + 15)
+            for scan_pos in range(start_pos + 1, len(kept_indices)):
+                if kept_norms[scan_pos] in DATIVE_NAMES:
+                    last_pos = scan_pos - 1
+                    break
+            if start_pos <= last_pos:
+                message_ranges.append((start_pos, last_pos))
+                adjusted_spans.append((kept_indices[start_pos], kept_indices[last_pos]))
+            continue
+        # A quote model sometimes starts a span at the cue word itself:
+        # "«компании. Орбита»" -> "компании «Орбита»". Do not trim the first
+        # word of direct speech after a colon ("«Проект готов к запуску»").
+        while (
+            not direct_speech_context
+            and start_pos < last_pos
+            and normalize_unit(units[kept_indices[start_pos]]["text"]) in QUOTE_INTRO_CUES
+        ):
+            start_pos += 1
+        prev_norm = (
+            normalize_unit(units[kept_indices[start_pos - 1]]["text"])
+            if start_pos > 0
+            else ""
+        )
+        # Trailing prepositions/adverbs are outside a title/name:
+        # "«Преступление и наказание в»", "«Девчата вчера»".
+        if prev_norm in QUOTE_INTRO_CUES:
+            while (
+                start_pos < last_pos
+                and normalize_unit(units[kept_indices[last_pos]]["text"])
+                in TRIM_TRAILING_QUOTE_WORDS
+            ):
+                last_pos -= 1
+            while start_pos < last_pos:
+                tail = (kept_norms[last_pos - 1], kept_norms[last_pos])
+                if tail in TRIM_TITLE_TAIL_PHRASES:
+                    last_pos -= 2
+                    continue
+                break
+            while (
+                start_pos < last_pos
+                and kept_norms[last_pos] in TRIM_TITLE_TAIL_VERBS
+            ):
+                last_pos -= 1
+        # A direct-speech quote can overrun into "и улыбнулся"/"и вышла".
+        while start_pos < last_pos and kept_norms[last_pos] in TRIM_QUOTE_TAIL_CONJUNCTIONS:
+            last_pos -= 1
+        if (
+            start_pos + 1 < last_pos
+            and kept_norms[last_pos - 1] in TRIM_QUOTE_TAIL_CONJUNCTIONS
+            and kept_norms[last_pos] in TRIM_QUOTE_CONTINUATION_VERBS
+        ):
+            last_pos -= 2
+        # Safety net for a message quote that still ends with the recipient.
+        if (
+            start_pos < last_pos
+            and kept_norms[last_pos] in DATIVE_NAMES
+            and any(
+                word in {"текстом", "текст", "текста"}
+                for word in kept_norms[max(0, start_pos - 8) : start_pos]
+            )
+        ):
+            last_pos -= 1
+        if start_pos <= last_pos:
+            adjusted_spans.append((kept_indices[start_pos], kept_indices[last_pos]))
+    # Extend spans that cover only part of a known proverb phrase.
+    expanded_spans: list[tuple[int, int]] = []
+    for span_start, span_last in adjusted_spans:
+        start_pos = kept_position[span_start]
+        last_pos = kept_position[span_last]
+        for proverb_words, _ in COMMA_PHRASE_RULES:
+            width = len(proverb_words)
+            for pos in range(len(kept_indices) - width + 1):
+                if tuple(kept_norms[pos : pos + width]) != proverb_words:
+                    continue
+                if pos <= last_pos and pos + width - 1 >= start_pos:
+                    start_pos = min(start_pos, pos)
+                    last_pos = max(last_pos, pos + width - 1)
+        expanded_spans.append((kept_indices[start_pos], kept_indices[last_pos]))
+    # Drop duplicate/nested spans (a quote model can predict an inner span
+    # inside a message quote).
+    unique_spans: list[tuple[int, int]] = []
+    for candidate in sorted(
+        set(expanded_spans),
+        key=lambda pair: -(kept_position[pair[1]] - kept_position[pair[0]]),
+    ):
+        c_start = kept_position[candidate[0]]
+        c_last = kept_position[candidate[1]]
+        if any(
+            kept_position[existing[0]] <= c_start
+            and c_last <= kept_position[existing[1]]
+            for existing in unique_spans
+        ):
+            continue
+        unique_spans.append(candidate)
+    unique_spans.sort(key=lambda pair: kept_position[pair[0]])
+    spans = unique_spans
+    filtered_opens: set[int] = set()
+    filtered_closes: set[int] = set()
+    accepted_ends = []
+    for span_start, span_last in spans:
+        keep_span = True
+        prev_idx = previous_kept_index.get(span_start)
+        after_colon = False
+        raw_gap = "none"
+        if prev_idx is not None:
+            prev_unit = units[prev_idx]
+            raw_gap = _gap_punct(raw_text, prev_unit["end"], units[span_start]["start"])
+            after_colon = labels[prev_idx].get("punct_after") == ":" or raw_gap == ":"
+            if (
+                normalize_unit(prev_unit["text"]) in SPEECH_VERBS
+                and raw_gap == "none"
+                and normalize_unit(units[span_start]["text"]) in NON_DIRECT_OBJECTS
+            ):
+                keep_span = False
+        # A false span before "с текстом ..." is not the message quote.
+        if keep_span:
+            last_position = kept_position[span_last]
+            if (
+                last_position + 2 < len(kept_indices)
+                and kept_norms[last_position + 1] == "с"
+                and kept_norms[last_position + 2] == "текстом"
+                and prev_idx is not None
+                and normalize_unit(units[prev_idx]["text"]) in SPEECH_VERBS
+            ):
+                keep_span = False
+        if keep_span and (
+            span_start in quote_opens
+            or span_start in quote_closes
+            or span_last in quote_opens
+            or span_last in quote_closes
+        ):
+            # The raw text already carries paired quote marks around this
+            # span; never add a nested quote pair for the same content.
+            keep_span = False
+        if keep_span and not after_colon:
+            position = kept_position[span_start]
+            lookback = kept_norms[max(0, position - 6) : position]
+            if not any(
+                word in QUOTE_SINGLE_WORD_CUES or word in SPEECH_VERBS
+                for word in lookback
+            ):
+                # Reject uncued quote-head false positives such as
+                # "а не «с системы»" and bare proverbs.
+                keep_span = False
+        if span_start == span_last and keep_span:
+            position = kept_position[span_start]
+            window = kept_indices[max(0, position - 4) : position]
+            valid_cue = False
+            for cue_idx in reversed(window):
+                if normalize_unit(units[cue_idx]["text"]) not in QUOTE_SINGLE_WORD_CUES:
+                    continue
+                if not any(end > cue_idx for end in accepted_ends):
+                    valid_cue = True
+                    break
+            if not after_colon and not valid_cue:
+                keep_span = False
+        if keep_span:
+            filtered_opens.add(span_start)
+            filtered_closes.add(span_last)
+            accepted_ends.append(span_last)
+    predicted_opens = filtered_opens
+    predicted_closes = filtered_closes
+    quote_member: set[int] = set()
+    for span_start, span_last in spans:
+        if span_start in filtered_opens:
+            quote_member.update(
+                kept_indices[kept_position[span_start] : kept_position[span_last] + 1]
+            )
     next_kept: list[int | None] = [None] * len(units)
     upcoming: int | None = None
     for index in range(len(units) - 1, -1, -1):
         next_kept[index] = upcoming
         if kept[index]:
             upcoming = index
+    proverb_punct: dict[int, str] = {}
+    for proverb_words, comma_after in COMMA_PHRASE_RULES:
+        width = len(proverb_words)
+        for pos in range(len(kept_indices) - width + 1):
+            if tuple(kept_norms[pos : pos + width]) != proverb_words:
+                continue
+            for offset, unit_index in enumerate(kept_indices[pos : pos + width]):
+                proverb_punct[unit_index] = "," if offset == comma_after else "none"
     parts: list[str] = []
     sentence_start = True
     previous_kept = None
+    previous_words: list[str] = []
     last_output_punct: str | None = None
     for index, (unit, label) in enumerate(zip(units, labels)):
         if not kept[index]:
@@ -575,6 +1196,8 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 case == "capitalize"
                 and not sentence_start
                 and normalized_surface in LOWERCASE_FUNCTION_WORDS
+                and index not in predicted_opens
+                and index not in quote_opens
             ):
                 case = "keep"
             if (
@@ -599,16 +1222,38 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 in {"любимый", "любимая", "любимое", "любимые"}
             )
             if (
+                case == "capitalize"
+                and not sentence_start
+                and last_output_punct == ","
+                and index not in predicted_opens
+                and index not in quote_opens
+                and normalized_surface not in CANONICAL_SURFACE
+                and normalized_surface not in PROPER_CASE_WORDS
+            ):
+                # Common nouns after a comma are lowercase mid-sentence.
+                case = "keep"
+            if (
                 case != "lower"
                 and not sentence_start
                 and lower_after_punct
-                and not quote_opens.get(index)
+                and index not in predicted_opens
+                and index not in quote_opens
                 and surface[:1].isupper()
                 and surface.lower() not in CANONICAL_SURFACE
                 and surface.lower() not in PROPER_CASE_WORDS
             ):
                 surface = surface[:1].lower() + surface[1:]
                 case = "keep"
+        if (
+            not unit["protected"]
+            and case == "lower"
+            and (
+                normalize_unit(surface) in PROPER_CASE_WORDS
+                or normalize_unit(surface) in CANONICAL_SURFACE
+            )
+        ):
+            # Proper names must not be lowercased by a model slip.
+            case = "capitalize"
         if case == "lower":
             surface = surface.lower()
         elif case == "capitalize":
@@ -619,6 +1264,19 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             canonical = CANONICAL_SURFACE.get(surface.lower())
             if canonical:
                 surface = canonical
+        if (
+            not unit["protected"]
+            and normalize_unit(unit["text"]) == "маргариты"
+            and len(previous_words) >= 2
+            and previous_words[-2:] == ["мастер", "и"]
+            and (
+                index in quote_member
+                or index in quote_opens
+                or index in quote_closes
+            )
+        ):
+            # Known title inflection fix for ASR "Мастер и Маргариты".
+            surface = "Маргарита"
         if sentence_start and not unit["protected"]:
             # Decoder rule: the first word after a leading filler or a
             # sentence-ending punctuation mark is capitalized even when the
@@ -659,7 +1317,10 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 if model_punct == ":" and cur_norm in COLON_CUE_WORDS:
                     punct = ":"
                 elif (
-                    model_punct == ";" and next_norm in SEMICOLON_NEXT_WORDS
+                    model_punct == ";"
+                    and next_norm in SEMICOLON_NEXT_WORDS
+                    and not quote_closes.get(index)
+                    and index not in predicted_closes
                 ):
                     punct = ";"
                 elif model_punct == "—" and cur_norm in DASH_CUE_WORDS:
@@ -684,13 +1345,59 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                     and punct in (".", ",", ";", ":", "—", "?")
                 ):
                     punct = "none"
-                if next_norm == "пожалуйста" and punct == "none":
+                at_quote_end = bool(quote_closes.get(index)) or index in predicted_closes
+                if (
+                    next_norm == "пожалуйста"
+                    and punct == "none"
+                    and not at_quote_end
+                ):
                     punct = ","
                 if (
                     normalize_unit(unit["text"]) == "пожалуйста"
                     and punct in ("none", ",")
+                    and not at_quote_end
                 ):
                     punct = ","
+                # Introductory words always take a following comma on
+                # unpunctuated dictation, including at sentence start:
+                # "Во-первых, проверь..." / "К сожалению, отчёт не готов."
+                # "Конечно же" and "кстати говоря" keep the comma after the
+                # second word, not between the two. A word that closes a quote
+                # does not force a comma outside the quote: the model decides
+                # the outer punctuation.
+                if punct == "none" and not at_quote_end:
+                    if cur_norm in INTRO_ALWAYS_COMMA_WORDS and not (
+                        cur_norm == "конечно" and next_norm == "же"
+                    ) and not (cur_norm == "кстати" and next_norm == "говоря"):
+                        punct = ","
+                    elif (
+                        cur_norm == "же"
+                        and previous_kept == "конечно"
+                        and next_norm not in (".", ",", "!", "?", ";", ":", "—")
+                    ):
+                        punct = ","
+                    elif (
+                        cur_norm == "говоря"
+                        and previous_kept == "кстати"
+                        and next_norm not in (".", ",", "!", "?", ";", ":", "—")
+                    ):
+                        punct = ","
+                    elif cur_norm == "сожалению" and previous_kept == "к":
+                        punct = ","
+                    elif next_norm == "потому":
+                        next_next = next_kept[next_index]
+                        if (
+                            next_next is not None
+                            and normalize_unit(units[next_next]["text"]) == "что"
+                        ):
+                            punct = ","
+                    elif next_norm == "то":
+                        next_next = next_kept[next_index]
+                        if (
+                            next_next is not None
+                            and normalize_unit(units[next_next]["text"]) == "есть"
+                        ):
+                            punct = ","
                 if (
                     normalize_unit(unit["text"]) == "забудь"
                     and previous_kept == "не"
@@ -704,14 +1411,128 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                         punct = "none"
                     if punct == "," and not _is_numeric_like(next_unit["text"]):
                         punct = "none"
-        surface = (
-            quote_opens.get(index, "")
-            + surface
-            + quote_closes.get(index, "")
-            + render_punctuation(punct)
+        if next_index is not None:
+            next_unit = units[next_index]
+            if (
+                punct == "."
+                and unit["protected"]
+                and next_unit["protected"]
+                and _is_numeric_like(unit["text"])
+                and _is_numeric_like(next_unit["text"])
+            ):
+                punct = "none"
+            if punct == "—" and (quote_closes.get(index) or index in predicted_closes):
+                next_norm = normalize_unit(next_unit["text"])
+                if next_norm in {
+                    "говорится", "рассказывается", "описывается",
+                    "упоминается", "повествуется",
+                }:
+                    punct = "none"
+            next_norm = normalize_unit(next_unit["text"])
+            cur_norm = normalize_unit(unit["text"])
+            if (
+                punct == "—"
+                and next_norm == "это"
+                and cur_norm in DASH_VERB_BEFORE_THIS
+            ):
+                # "Он сделал это наоборот." — no dash after a finite verb.
+                punct = "none"
+            next_starts_quote = (
+                next_index in predicted_opens or next_index in quote_opens
+            )
+            if next_starts_quote and cur_norm in WIFI_QUOTE_PREV and punct == ",":
+                punct = "none"
+            if (
+                punct == "."
+                and (unit["protected"] or cur_norm in CANONICAL_SURFACE)
+                and next_norm in {"перед", "после"}
+            ):
+                # "Обнови Redis перед релизом." — a protected token or brand
+                # followed by a lowercase preposition is one phrase.
+                punct = "none"
+            if (
+                next_index in predicted_opens
+                and cur_norm in SPEECH_VERBS
+                and punct in ("none", ",", "—")
+            ):
+                # Direct speech after a speech verb takes a colon.
+                punct = ":"
+            if (
+                punct == ":"
+                and cur_norm in SPEECH_VERBS
+                and next_norm in NON_DIRECT_OBJECTS
+                and not next_starts_quote
+            ):
+                punct = "none"
+            if punct == ":" and next_norm in SUBORDINATE_COMMA_NEXT and not next_starts_quote:
+                punct = ","
+            if (
+                punct == ":"
+                and next_norm in COLON_BAD_NEXT
+                and cur_norm not in COLON_CUE_WORDS
+                and not next_starts_quote
+            ):
+                punct = "none"
+            if (
+                next_starts_quote
+                and cur_norm in QUOTE_INTRO_CUES
+                and punct in (":", "—", ",", ".")
+            ):
+                punct = "none"
+            if (
+                next_starts_quote
+                and cur_norm in {"сообщение", "сообщения", "сообщением"}
+                and punct == ","
+            ):
+                punct = ":"
+            if (
+                index in quote_member
+                and punct in (":", ";")
+                and cur_norm not in COLON_CUE_WORDS
+                and not (punct == ";" and next_norm == "потом")
+            ):
+                # A colon/semicolon inside a quoted phrase is almost always a
+                # model artifact; keep it only for explicit cue words.
+                punct = "none"
+            if (
+                punct == "."
+                and (index in predicted_closes or quote_closes.get(index))
+                and next_norm in DATIVE_NAMES
+            ):
+                # "... «Она перезвонит после обеда» Павлу."
+                punct = "none"
+            if punct == "," and cur_norm == "конечно" and next_norm == "же":
+                punct = "none"
+            if punct == "," and cur_norm == "кстати" and next_norm == "говоря":
+                punct = "none"
+            if punct == "," and cur_norm == "потому" and next_norm == "что":
+                punct = "none"
+            if index in proverb_punct:
+                punct = proverb_punct[index]
+        open_mark = quote_opens.get(index, "") or ("«" if index in predicted_opens else "")
+        close_mark = quote_closes.get(index, "") or ("»" if index in predicted_closes else "")
+        quote_title_context = (
+            index in predicted_opens
+            and last_output_punct != ":"
+            and any(word in QUOTE_TITLE_CUES for word in previous_words[-4:])
         )
+        if (
+            open_mark
+            and (last_output_punct == ":" or quote_title_context)
+            and not unit["protected"]
+        ):
+            for position, ch in enumerate(surface):
+                if ch.isalpha():
+                    surface = surface[:position] + ch.upper() + surface[position + 1 :]
+                    break
+                if ch.isdigit():
+                    break
+        surface = open_mark + surface + close_mark + render_punctuation(punct)
         parts.append(surface)
         previous_kept = normalize_unit(unit["text"])
+        previous_words.append(previous_kept)
+        if len(previous_words) > 8:
+            previous_words.pop(0)
         last_output_punct = punct
         if punct in (".", "!", "?", "\n"):
             sentence_start = True

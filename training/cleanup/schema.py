@@ -41,6 +41,10 @@ PUNCT_LABELS = ("none", ",", ".", "?", "!", ":", ";", "—", "\n")
 # Case head. "keep" preserves the exact original mixed-case surface bytes.
 CASE_LABELS = ("keep", "capitalize", "lower", "upper")
 
+# BIO span labels for inserted Russian quotation marks. Raw quote wrappers
+# already present are preserved separately by the decoder.
+QUOTE_LABELS = ("O", "B-QUOTE", "I-QUOTE")
+
 # Protected spans are never edited by the decoder (except an explicit repeat
 # such as "Docker Docker"). Order matters: fenced/inline code first, then URLs,
 # e-mail, paths/flags/versions and numeric tokens.

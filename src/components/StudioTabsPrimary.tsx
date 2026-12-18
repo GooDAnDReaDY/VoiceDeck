@@ -20,6 +20,7 @@ import { Segmented, Switch, WaveMeter } from "./UiControls";
 import { BilingualText } from "./BilingualText";
 import type { HistoryEntry, HistoryStats, MachineInfo, RecoveryItem, StudioTab } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
+import { localizeModelDescription } from "../i18n/modelDescriptions";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
@@ -112,7 +113,7 @@ export function OverviewTab({
       } | null>("get_setup_status")
         .then((status) => {
           if (status && Array.isArray(status.checks)) {
-            setSetup({ ...status, onboarded: false });
+            setSetup(status);
           }
         })
         .catch(() => {});
@@ -1362,7 +1363,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
 }
 
 export function ModelsTab({ deck }: { deck: DeckState }) {
-  const { t, models, refreshModels, output } = deck;
+  const { t, i18n, models, refreshModels, output } = deck;
   const translateWanted = !!output?.translate_to_english;
   const streamingWanted = !!output?.streaming_dictation;
   const activeModel = models.find((m) => m.active);
@@ -1794,7 +1795,9 @@ export function ModelsTab({ deck }: { deck: DeckState }) {
                 </div>
 
                 <p className="text-[11.5px] m-0 leading-relaxed min-h-[3.4rem] line-clamp-3" style={{ color: "var(--vd-muted)" }}>
-                  {m.custom ? t("models.customDescription") : m.description}
+                  {m.custom
+                    ? t("models.customDescription")
+                    : localizeModelDescription("asr", m.id, m.description, i18n.language)}
                 </p>
 
                 {(m.capabilities.translate ||

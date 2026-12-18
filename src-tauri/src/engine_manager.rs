@@ -1341,71 +1341,6 @@ pub(crate) fn transcribe_samples(
                     }
                 }
             }
-            // Optional LLM polish before the local cleanup rules. Short
-            // transcripts on models that already punctuate/case skip the
-            // round trip with a recorded reason (#323).
-            let mut cleanup_skipped = false;
-            let mut cleanup_skip_reason: Option<String> = None;
-            let mut cleanup_skip_warning: Option<String> = None;
-            if !assistant_applied && settings.ai_polish_enabled() {
-                let skip_allowed =
-                    !translated_stage && !force_postprocess && cleanup_style_is_default(&settings);
-                let skip = if skip_allowed {
-                    let caps = if used_multi {
-                        None
-                    } else {
-                        crate::models::text_capabilities_for_path(app, &path)
-                    };
-                    crate::cleanup_policy::skip_reason(
-                        &final_text,
-                        caps,
-                        settings.cleanup_skip_enabled(),
-                        settings.cleanup_skip_max_chars(),
-                    )
-                } else {
-                    None
-                };
-                if let Some(reason) = skip {
-                    cleanup_skipped = true;
-                    cleanup_skip_reason = Some(reason.to_string());
-                    log::info!(
-                        "cleanup: LLM polish skipped ({reason}) for {}-char transcript",
-                        final_text.trim().chars().count()
-                    );
-                } else {
-                    let started = std::time::Instant::now();
-                    let outcome = crate::postprocess::run_outcome(&final_text, &settings);
-                    let elapsed_ms = started.elapsed().as_millis() as u64;
-                    let applied = outcome.text.is_some();
-                    if let Some(polished) = outcome.text {
-                        final_text = polished;
-                    }
-                    if outcome.timed_out {
-                        let budget_ms = crate::budgets::OpKind::Dictation.timeout_ms(&settings);
-                        log::warn!(
-                            "cleanup: dictation budget {budget_ms}ms exceeded after {elapsed_ms}ms; keeping {}",
-                            if applied { "partial result" } else { "raw transcript" }
-                        );
-                        crate::notices::publish(
-                            app,
-                            "cleanup.timeout",
-                            "warn",
-                            if applied {
-                                "AI cleanup timed out; the partial result was inserted."
-                            } else {
-                                "AI cleanup timed out; the raw transcript was inserted."
-                            },
-                            serde_json::json!({
-                                "operation": "dictation",
-                                "budget_ms": budget_ms,
-                                "elapsed_ms": elapsed_ms,
-                                "degraded": !applied,
-                            }),
-                            15_000,
-                        );
-                    }
-                }
-            }
             let model_name = if used_multi && used_active {
                 "GigaAM + Whisper".to_string()
             } else if used_multi {
@@ -1433,7 +1368,7 @@ pub(crate) fn transcribe_samples(
                 .or_else(|| language_hint.clone())
                 .or_else(|| settings.model_language.clone());
             let punct_rules = crate::punct_rules::load_for_language(app, punct_language.as_deref());
-            let (out_text, dictionary_edits) = if assistant_applied {
+            let (mut out_text, dictionary_edits) = if assistant_applied {
                 let mut t = final_text.trim().to_string();
                 if settings.trailing_space.unwrap_or(false) && !t.is_empty() && !t.ends_with(' ') {
                     t.push(' ');
@@ -1476,6 +1411,71 @@ pub(crate) fn transcribe_samples(
                     },
                 )
             };
+            // Optional LLM polish after the built-in local cleanup model.
+            // Short transcripts on models that already punctuate/case skip
+            // the round trip with a recorded reason (#323).
+            let mut cleanup_skipped = false;
+            let mut cleanup_skip_reason: Option<String> = None;
+            let mut cleanup_skip_warning: Option<String> = None;
+            if !assistant_applied && settings.ai_polish_enabled() {
+                let skip_allowed =
+                    !translated_stage && !force_postprocess && cleanup_style_is_default(&settings);
+                let skip = if skip_allowed {
+                    let caps = if used_multi {
+                        None
+                    } else {
+                        crate::models::text_capabilities_for_path(app, &path)
+                    };
+                    crate::cleanup_policy::skip_reason(
+                        &out_text,
+                        caps,
+                        settings.cleanup_skip_enabled(),
+                        settings.cleanup_skip_max_chars(),
+                    )
+                } else {
+                    None
+                };
+                if let Some(reason) = skip {
+                    cleanup_skipped = true;
+                    cleanup_skip_reason = Some(reason.to_string());
+                    log::info!(
+                        "cleanup: LLM polish skipped ({reason}) for {}-char transcript",
+                        out_text.trim().chars().count()
+                    );
+                } else {
+                    let started = std::time::Instant::now();
+                    let outcome = crate::postprocess::run_outcome(&out_text, &settings);
+                    let elapsed_ms = started.elapsed().as_millis() as u64;
+                    let applied = outcome.text.is_some();
+                    if let Some(polished) = outcome.text {
+                        out_text = polished;
+                    }
+                    if outcome.timed_out {
+                        let budget_ms = crate::budgets::OpKind::Dictation.timeout_ms(&settings);
+                        log::warn!(
+                            "cleanup: dictation budget {budget_ms}ms exceeded after {elapsed_ms}ms; keeping {}",
+                            if applied { "partial result" } else { "raw transcript" }
+                        );
+                        crate::notices::publish(
+                            app,
+                            "cleanup.timeout",
+                            "warn",
+                            if applied {
+                                "AI cleanup timed out; the partial result was inserted."
+                            } else {
+                                "AI cleanup timed out; the raw transcript was inserted."
+                            },
+                            serde_json::json!({
+                                "operation": "dictation",
+                                "budget_ms": budget_ms,
+                                "elapsed_ms": elapsed_ms,
+                                "degraded": !applied,
+                            }),
+                            15_000,
+                        );
+                    }
+                }
+            }
             let out_text = strip_stop_word(&out_text, settings.stop_word.as_deref());
             // External hook (#88): stdin JSON, stdout replacement. It runs on
             // the final text, before history and paste, so redaction/formatting
@@ -2583,11 +2583,14 @@ pub(crate) fn postprocess_with_edits(
     } else {
         snipped
     };
-    let deduped = strip_repetitions(&commanded);
     let cleaned = if opts.remove_fillers {
-        strip_fillers(&deduped, opts.custom_filler_words)
+        let base = match crate::cleanup_engine::cleanup_text(&commanded) {
+            Some(model_text) => strip_fillers(model_text.trim(), opts.custom_filler_words),
+            None => strip_fillers(&strip_repetitions(&commanded), opts.custom_filler_words),
+        };
+        cleanup_core::itn::normalize(&base)
     } else {
-        deduped.trim().to_string()
+        strip_repetitions(&commanded).trim().to_string()
     };
     // Apply the dictionary after fillers/commands/snippets: the recorded edit
     // offsets must point into the final history text, not an intermediate one.
@@ -3586,6 +3589,50 @@ mod cleanup_tests {
     fn builtin_and_custom_fillers_are_removed() {
         let out = cleanup("э, привет как бы мир uh", &[], &["как бы"], 0.18);
         assert_eq!(out, "привет мир");
+    }
+
+    #[test]
+    fn deterministic_phone_itn_formats_phone_when_cleanup_is_on() {
+        let out = cleanup("позвони +7 4 9 5 1 2 3 4 5 6 7 сегодня", &[], &[], 0.18);
+        assert_eq!(out, "позвони +7 495 123-45-67 сегодня");
+        let words: Vec<String> = Vec::new();
+        let off = postprocess(
+            "позвони +7 4 9 5 1 2 3 4 5 6 7 сегодня",
+            &CleanupOptions {
+                custom_words: &words,
+                custom_filler_words: &[],
+                word_correction_threshold: 0.18,
+                remove_fillers: false,
+                trailing_space: false,
+                voice_commands: false,
+                snippets: &[],
+                snippet_vars: &crate::snippets::Variables::default(),
+                punct_rules: &[],
+            },
+        );
+        assert_eq!(off, "позвони +7 4 9 5 1 2 3 4 5 6 7 сегодня");
+    }
+
+    #[test]
+    fn deterministic_technical_symbol_itn_runs_when_cleanup_is_on() {
+        let input = "cleanup нижнее подчёркивание int 8 точка onnx";
+        assert_eq!(cleanup(input, &[], &[], 0.18), "cleanup_int8.onnx");
+        let words: Vec<String> = Vec::new();
+        let off = postprocess(
+            input,
+            &CleanupOptions {
+                custom_words: &words,
+                custom_filler_words: &[],
+                word_correction_threshold: 0.18,
+                remove_fillers: false,
+                trailing_space: false,
+                voice_commands: false,
+                snippets: &[],
+                snippet_vars: &crate::snippets::Variables::default(),
+                punct_rules: &[],
+            },
+        );
+        assert_eq!(off, input);
     }
 
     #[test]

@@ -33,10 +33,12 @@ below.
 | `benchmark_common.py` | implemented | ONNX Runtime input construction, percentiles, RSS/model-size helpers |
 | `benchmark_cpu.py` | implemented | CPU ONNX latency/memory benchmark: p50/p95 per thread count and sequence length |
 | `benchmark_gpu.py` | implemented | GPU benchmark (CUDA / DirectML) with cold/warm, VRAM and optional CPU comparison |
-| `generate_texts.py` | implemented (v0) | Deterministic synthetic RU/EN scenarios: fillers, long docs, protected spans, extra `: ; —` punctuation; benchmark targets excluded |
-| `align_labels.py` | implemented | Align raw units to clean target, emit atom labels, rebuild text via allowed edits; sentence-start capitalization rule |
+| `generate_texts.py` | implemented (v0) | Deterministic synthetic RU/EN scenarios: fillers, long docs, protected spans, extra `: ; —` punctuation; rule-driven `rule_punct` slice (intro words, `пожалуйста`, `потому что`, `то есть`); benchmark targets excluded |
+| `RU_PUNCTUATION_RULES.md` | implemented | Russian punctuation rule matrix: deterministic decoder rules (D), model rules (M), ITN rules and ambiguous cases (X) |
+| `data/benchmark_punctuation_ru_v18.jsonl` | dev validation | 52 rule-driven Russian cases (intro words, politeness commas, clauses, numerals, quotes, dash/colon, do-no-harm); round-trip checked |
+| `align_labels.py` | implemented | Align raw units to clean target, emit atom labels, rebuild text via allowed edits; sentence-start capitalization rule; deterministic intro/`пожалуйста`/`потому что`/`то есть` comma rules; quote BIO labels and guards |
 | `train.py` | implemented | Three-head token classifier, class-weighted focal CE, early stopping, safetensors checkpoints, CPU/CUDA |
-| `evaluate.py` | implemented | Exact/WER/CER, deletion F0.5 by tier, punct F1, protected spans, do-no-harm, idempotency, ITN/safety slices |
+| `evaluate.py` | implemented | Exact/WER/CER, deletion F0.5 by tier, punct F1, protected spans, do-no-harm, idempotency, ITN/safety slices; detects whether the checkpoint actually has a quote head and supports `--ignore-quotes` for core-only parity |
 | `export_onnx.py` | implemented | ONNX export + dynamic int8, parity check, size report |
 | `synthesize_silero.py` | implemented (run: 4000 phrases + 5000 10s segments) | Silero V5 CIS Base (MIT) synthesis to 16 kHz mono WAV, stress marks, manifest + provenance; audio kept private |
 | `prepare_silero_scenarios.py` | implemented (run) | Filter generated RU pairs into Cyrillic-only filler/clean/raw/restart scenarios JSONL outside repo |
@@ -297,6 +299,74 @@ Remaining 4 holdout errors of v17: 3 preserved ASR quotes around book titles
 ONNX int8 27.93 MB (fp32 111.11 MB, argmax parity 1.0); CPU p95 @64 tokens
 1/2/4 threads 1.120/1.011/0.752 ms (CUDA ORT slower -> CPU default). Report:
 `reports/ruppunct-small-ru-v17.json`.
+
+## Runtime model v19 (c16 ONNX)
+
+c16 is the runtime cleanup model: RUPunct_small backbone with delete,
+punctuation, case and quote BIO heads (`O`/`B-QUOTE`/`I-QUOTE`), rank-32 LoRA
+(alpha 64) trained for 5 epochs (lr 3e-4, quote loss weight 5.0, core
+distillation 1.5 on non-quote rows) from c11 on 55k fresh synthetic rows plus
+25k replay synthetic rows and 24,653 Stage 1/YouTube rows. Fresh synthetic data
+adds ASR-punctuated profiles, partial pre-quoted spans, password continuation
+clauses, expanded company/project/name pools, multi-quote combinations and
+technical-token negatives. Export produces `cleanup_int8.onnx` with four
+outputs (`delete_logits`, `punct_logits`, `case_logits`, `quote_logits`),
+29,293,992 bytes (SHA-256 `201f0ba8…75998d33`), argmax parity 1.0 across all
+heads.
+
+| Metric (c16 + deterministic decoder) | Result |
+| --- | ---: |
+| 128-case live-style acceptance benchmark | **100% (128/128)** |
+| 121-case quote benchmark | **100% (121/121)** |
+| Fresh held-out 1000 quote examples (seed 9999, not trained) | **100% (1000/1000)** |
+| Core `benchmark_v1` RU | **100% (500/500)** |
+| 52-case punctuation benchmark | **100% (52/52)** |
+| int8 ONNX + decoder on all four suites | **100% on all** |
+
+ONNX int8 is hosted privately on R2 under `https://files.voicedeck.dev/cleanup/ru-v19/`
+with fallback `https://pub-cac24b31d927499bad8a45acde12fbca.r2.dev/cleanup/ru-v19/`.
+`src-tauri/resources/cleanup/ru-v19/manifest.json` pins sizes and SHA-256 for
+the model, tokenizer and Windows/Linux ONNX Runtime libraries; the runtime
+downloads into `%LOCALAPPDATA%/VoiceDeck/runtime/cleanup/ru-v19`. Rust decoder
+parity (371 legacy + 221 quote + 128 live prediction cases) and 153-case int8
+ONNX parity pass in `cleanup-core`.
+
+Deterministic decoder rules added for v19: single-word company-name fallback
+after an uppercase name plus action verb (`Компания Яндекс открыла…`), multi-word
+title fallback after `книга/фильм/статья/журнал/проект` (`В книге «Мастер и
+Маргарита»…`), known-title inflection fix `Мастер и Маргариты` → `Мастер и
+Маргарита`, full password-value quote span including word numbers (`мята семь`)
+and removal of a stray comma after Wi-Fi before the quote, rejection of uncued
+quote spans (e.g. false `с системы`), no nested quotes inside raw quote
+wrappers, proper-name non-lowering (`Маргарита`), proverb comma rule for
+`лучше один раз увидеть, чем сто раз услышать`, and no dash after a finite
+verb before `это` (`сделал это`).
+
+## Deterministic punctuation rules (v19)
+
+`RU_PUNCTUATION_RULES.md` records the rule matrix for Direction 1: which
+Russian punctuation rules are safe to enforce deterministically, which ones the
+model must learn from rule-driven examples, and which are ambiguous. The
+deterministic comma rules implemented in both `align_labels.py` and
+`cleanup-core/src/decoder.rs` cover:
+
+- intro words `во-первых`/`во-вторых`/`в-третьих`/`в-четвёртых`/`в-пятых`,
+  `например`, `конечно`, `кстати`, `впрочем`, `следовательно`, plus
+  `конечно же` and `кстати говоря` (comma after the second word);
+- `к сожалению` (comma after `сожалению`);
+- `пожалуйста` at the start/middle/end of a sentence;
+- comma before `потому что` and explanatory `то есть`;
+- existing compound-numeral, protected-span, quote-wrapper and safety guards.
+
+Ambiguous words (`наконец`, `значит`, `наоборот`) are intentionally left to
+the model. `data/benchmark_punctuation_ru_v18.jsonl` contains 52 validation
+cases covering these rules and hard negatives; every row round-trips through
+`align_pair` + `cleanup_from_labels`. `generate_texts.py` adds a `rule_punct`
+slice to synthetic training data. Deterministic ITN in `cleanup-core/src/itn.rs`
+formats dictated Russian phone numbers, explicit technical symbols between
+ASCII tokens (`нижнее подчёркивание` → `_`, `дефис` → `-`, `точка` → `.`) and
+canonicalizes ASR Wi-Fi spellings (`вайфай`/`вай-фай`/`вай фай`/`wi fi`/`wifi`
+→ `Wi-Fi`). v17 remains documented below as the live-adapted predecessor.
 
 ## Stage 1 — Silero→ASR (run for RU stream A)
 

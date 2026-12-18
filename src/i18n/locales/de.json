@@ -262,7 +262,7 @@
     "end_words_invalid": "Ungültige Zeilen korrigieren: {{lines}}",
     "llm_fallback": "Online-Fallback",
     "llm_fallback_hint": "Wenn die primäre LLM nicht erreichbar ist, Anfrage über diesen Anbieter wiederholen. Der Text verlässt den Rechner; standardmäßig aus.",
-    "hint_remove_fillers": "Entfernt Füllwörter wie „äh“, „also“ und „quasi“ aus dem fertigen Text.",
+    "hint_remove_fillers": "Integrierte Textbereinigung: entfernt Füllwörter und Wiederholungen, setzt Satzzeichen, Großschreibung und Anführungszeichen und normalisiert Zahlen.",
     "hint_custom_fillers": "Eigene Wörter oder Phrasen (bis 4 Wörter), die zusätzlich entfernt werden.",
     "hint_word_threshold": "Wie stark ein Wort von Ihrem Wörterbuch abweichen darf. 0,05 streng, 0,5 locker.",
     "hint_long_form": "Lange Dateien werden an Pausen in Abschnitte geteilt, damit der Speicher begrenzt bleibt.",

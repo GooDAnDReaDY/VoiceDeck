@@ -262,7 +262,7 @@
     "end_words_invalid": "请修正无效行：{{lines}}",
     "llm_fallback": "在线回退",
     "llm_fallback_hint": "主 LLM 不可用时，改用此提供商重试。文本会离开本机；默认关闭。",
-    "hint_remove_fillers": "从最终文本中删除「嗯」「就是」等口头禅。",
+    "hint_remove_fillers": "内置文本清理：移除口头禅和重复、补全标点与大小写、引号，并规范数字和电话号码。",
     "hint_custom_fillers": "额外删除的自定义词或短语（最多 4 个词）。",
     "hint_word_threshold": "单词与词表的允许差异。0.05 严格，0.5 宽松。",
     "hint_long_form": "长文件会按停顿分段，避免占用过多内存。",
