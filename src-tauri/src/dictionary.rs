@@ -278,8 +278,9 @@ pub fn derive_correction_rules(old: &str, new: &str) -> Vec<String> {
         {
             return;
         }
+        // Must fit sync's custom_words entry cap (SYNC_MAX_WORD_LEN = 64).
         let rule = format!("{from} => {to}");
-        if rule.chars().count() > 80 {
+        if rule.chars().count() > 64 {
             return;
         }
         if !rules.iter().any(|existing| {
