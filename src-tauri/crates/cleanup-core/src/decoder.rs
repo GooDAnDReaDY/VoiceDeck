@@ -405,6 +405,7 @@ const PROPER_CASE_WORDS: &[&str] = &[
     "марию",
     "мария",
     "мария ивановна",
+    "маргарита",
     "наталье",
     "натальей",
     "наталью",
@@ -660,6 +661,146 @@ const SPEECH_VERBS: &[&str] = &[
     "прошепчи",
 ];
 
+const COMPANY_CUE_WORDS: &[&str] = &[
+    "компания",
+    "компании",
+    "компанию",
+    "компанией",
+    "фирма",
+    "фирмы",
+    "фирму",
+    "фирмой",
+];
+
+const COMPANY_ACTION_VERBS: &[&str] = &[
+    "открыла",
+    "открыл",
+    "открыли",
+    "представила",
+    "представил",
+    "представили",
+    "запустила",
+    "запустил",
+    "запустили",
+    "подписала",
+    "подписал",
+    "подписали",
+    "арендовала",
+    "арендовал",
+    "арендовали",
+    "купила",
+    "купил",
+    "купили",
+    "создала",
+    "создал",
+    "создали",
+    "основала",
+    "основал",
+    "основали",
+    "выпустила",
+    "выпустил",
+    "выпустили",
+    "переехала",
+    "переехал",
+    "переехали",
+    "получила",
+    "получил",
+    "получили",
+    "объявила",
+    "объявил",
+    "объявили",
+    "сообщила",
+    "сообщил",
+    "сообщили",
+    "начала",
+    "начал",
+    "начали",
+    "стала",
+    "стал",
+    "стали",
+    "вышла",
+    "вышел",
+    "вышли",
+    "заключила",
+    "заключил",
+    "выиграла",
+    "выиграл",
+    "показала",
+    "показал",
+    "заняла",
+    "занял",
+    "вошла",
+    "вошел",
+    "вернулась",
+    "вернулся",
+    "разработала",
+    "разработал",
+    "внедрила",
+    "внедрил",
+    "строит",
+    "строят",
+    "планирует",
+    "планируют",
+    "заявила",
+    "заявил",
+];
+
+const PASSWORD_CUES: &[&str] = &["пароль", "пароля"];
+
+const PASSWORD_CONNECTORS: &[&str] = &[
+    "от",
+    "для",
+    "wi-fi",
+    "вай-фай",
+    "вайфай",
+    "входа",
+    "кодовое",
+    "слово",
+    "код",
+    "доступа",
+];
+
+const PASSWORD_STOP_WORDS: &[&str] = &["телефон", "потом", "пожалуйста", "если", "а", "но", "и"];
+
+const DASH_VERB_BEFORE_THIS: &[&str] = &[
+    "сделал",
+    "сделала",
+    "сделали",
+    "сказал",
+    "сказала",
+    "сказали",
+    "спросил",
+    "спросила",
+    "спросили",
+    "ответил",
+    "ответила",
+    "ответили",
+    "увидел",
+    "увидела",
+    "увидели",
+    "услышал",
+    "услышала",
+    "услышали",
+    "понял",
+    "поняла",
+    "поняли",
+    "решил",
+    "решила",
+    "решили",
+    "заметил",
+    "заметила",
+    "заметили",
+    "подумал",
+    "подумала",
+    "подумали",
+    "написал",
+    "написала",
+    "написали",
+    "прочитал",
+    "прочитала",
+    "прочитали",
+];
+
 const QUOTE_TITLE_CUES: &[&str] = &[
     "компания",
     "компании",
@@ -791,6 +932,19 @@ const TRIM_QUOTE_CONTINUATION_VERBS: &[&str] = &[
 
 const COMMA_PHRASE_RULES: &[(&[&str], i32)] = &[
     (&["тише", "едешь", "дальше", "будешь"], 1),
+    (
+        &[
+            "лучше",
+            "один",
+            "раз",
+            "увидеть",
+            "чем",
+            "сто",
+            "раз",
+            "услышать",
+        ],
+        3,
+    ),
     (&["семь", "раз", "отмерь", "один", "раз", "отрежь"], 2),
     (&["все", "хорошо", "что", "хорошо", "кончается"], 1),
     (&["доверяй", "но", "проверяй"], 0),
@@ -1075,6 +1229,7 @@ fn canonical_surface(word: &str) -> Option<&'static str> {
                 "ольге" => "Ольге",
                 "ольгу" => "Ольгу",
                 "ольгой" => "Ольгой",
+                "маргарита" => "Маргарита",
                 "сергей" => "Сергей",
                 "сергею" => "Сергею",
                 "сергея" => "Сергея",
@@ -1616,6 +1771,86 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
     if let (Some(start), Some(last)) = (span_open_pos, last_kept_pos) {
         raw_quote_spans.push((start, last));
     }
+    // Deterministic single-word quote fallback after "Компания X <verb>":
+    // the tiny quote head overfits training names, so a capitalized
+    // single-word name followed by an action verb is quoted regardless of
+    // whether the word appeared in training.
+    let mut covered_positions: HashSet<usize> = HashSet::new();
+    for &(start, last) in &raw_quote_spans {
+        covered_positions.extend(start..=last);
+    }
+    for pos in 0..kept_indices.len().saturating_sub(2) {
+        if !COMPANY_CUE_WORDS.contains(&kept_norms[pos].as_str()) {
+            continue;
+        }
+        let cue_idx = kept_indices[pos];
+        let cand_idx = kept_indices[pos + 1];
+        let cand_text = &units[cand_idx].text;
+        if !first_char_is_uppercase(cand_text) {
+            continue;
+        }
+        if !COMPANY_ACTION_VERBS.contains(&kept_norms[pos + 2].as_str()) {
+            continue;
+        }
+        if covered_positions.contains(&(pos + 1)) {
+            continue;
+        }
+        let gap = &raw_text[units[cue_idx].end..units[cand_idx].start];
+        if gap.chars().any(|ch| "«»\"“”„".contains(ch)) {
+            continue;
+        }
+        raw_quote_spans.push((pos + 1, pos + 1));
+        covered_positions.insert(pos + 1);
+    }
+    // Deterministic password value span after "пароль ...": the model
+    // occasionally starts the quote on digits only or misses it on a longer
+    // clause. Explicit dash/colon forms stay do-no-harm exceptions.
+    for pos in 0..kept_indices.len() {
+        if !PASSWORD_CUES.contains(&kept_norms[pos].as_str()) {
+            continue;
+        }
+        let mut scan = pos + 1;
+        while scan < kept_indices.len()
+            && PASSWORD_CONNECTORS.contains(&kept_norms[scan].as_str())
+            && scan - pos <= 5
+        {
+            scan += 1;
+        }
+        if scan >= kept_indices.len() {
+            continue;
+        }
+        let first_idx = kept_indices[scan];
+        let gap = &raw_text[units[kept_indices[pos]].end..units[first_idx].start];
+        if gap.chars().any(|ch| "—–:«»\"“”„".contains(ch)) {
+            continue;
+        }
+        let mut end = scan;
+        while end + 1 < kept_indices.len() {
+            let cur_idx = kept_indices[end];
+            let next_idx = kept_indices[end + 1];
+            let between = &raw_text[units[cur_idx].end..units[next_idx].start];
+            if between.chars().any(|ch| ",.;:!?—–\n".contains(ch)) {
+                break;
+            }
+            if PASSWORD_STOP_WORDS.contains(&kept_norms[end + 1].as_str()) {
+                break;
+            }
+            if end - scan + 1 >= 6 {
+                break;
+            }
+            end += 1;
+        }
+        let has_digit = (scan..=end).any(|p| {
+            units[kept_indices[p]]
+                .text
+                .chars()
+                .any(|ch| ch.is_ascii_digit() || ch.is_numeric())
+        });
+        if !has_digit {
+            continue;
+        }
+        raw_quote_spans.push((scan, end));
+    }
     let mut adjusted_spans: Vec<(usize, usize)> = Vec::new();
     for &(orig_start, orig_last) in &raw_quote_spans {
         let mut start_pos = orig_start;
@@ -1775,6 +2010,27 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
                 }
             }
         }
+        if keep_span
+            && (quote_opens.contains_key(&unit_start)
+                || quote_closes.contains_key(&unit_start)
+                || quote_opens.contains_key(&unit_last)
+                || quote_closes.contains_key(&unit_last))
+        {
+            // The raw text already carries paired quote marks around this
+            // span; never add a nested quote pair for the same content.
+            keep_span = false;
+        }
+        if keep_span && !after_colon {
+            let lower = start_pos.saturating_sub(6);
+            if !kept_norms[lower..start_pos].iter().any(|word| {
+                QUOTE_SINGLE_WORD_CUES.contains(&word.as_str())
+                    || SPEECH_VERBS.contains(&word.as_str())
+            }) {
+                // Reject uncued quote-head false positives such as
+                // "а не «с системы»" and bare proverbs.
+                keep_span = false;
+            }
+        }
         if keep_span && start_pos == last_pos {
             let lower = start_pos.saturating_sub(4);
             let mut valid_cue = false;
@@ -1901,6 +2157,15 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             {
                 surface = lowercase_first_char(&surface);
                 case = "keep";
+            }
+        }
+        if !unit.protected && case == "lower" {
+            let normalized = normalize_unit(&surface);
+            if PROPER_CASE_WORDS.contains(&normalized.as_str())
+                || canonical_surface(&normalized).is_some()
+            {
+                // Proper names must not be lowercased by a model slip.
+                case = "capitalize";
             }
         }
         match case {
@@ -2060,6 +2325,13 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
         if let Some(next_kept_index) = next_kept[index] {
             let next_norm = normalize_unit(&units[next_kept_index].text);
             let cur_norm = normalize_unit(&unit.text);
+            if punct == "—"
+                && next_norm == "это"
+                && DASH_VERB_BEFORE_THIS.contains(&cur_norm.as_str())
+            {
+                // "Он сделал это наоборот." — no dash after a finite verb.
+                punct = "none".to_string();
+            }
             let next_starts_quote = predicted_opens.contains(&next_kept_index)
                 || quote_opens.contains_key(&next_kept_index);
             if punct == "."
@@ -2458,5 +2730,50 @@ mod tests {
         let err = cleanup_from_labels("привет мир", &labels(&[("KEEP", "none", "keep")]))
             .expect_err("mismatch must fail");
         assert!(err.contains("mismatch"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn company_cue_quotes_unknown_name_without_model_span() {
+        let raw = "Компания Яндекс открыла новый офис в Москве.";
+        let count = extract_units(raw).len();
+        let result = cleanup_from_labels(raw, &keep_labels(count)).expect("cleanup");
+        assert_eq!(result, "Компания «Яндекс» открыла новый офис в Москве.");
+    }
+
+    #[test]
+    fn password_cue_quotes_full_value_not_only_digits() {
+        let raw = "Запиши, что пароль от Wi-Fi Кедр 19, телефон офиса: +7 495 125-45-15.";
+        let count = extract_units(raw).len();
+        let result = cleanup_from_labels(raw, &keep_labels(count)).expect("cleanup");
+        assert_eq!(
+            result,
+            "Запиши, что пароль от Wi-Fi «Кедр 19», телефон офиса: +7 495 125-45-15."
+        );
+    }
+
+    #[test]
+    fn uncued_quote_span_is_rejected() {
+        let raw = "Включи запись с микрофона, а не с системы.";
+        let count = extract_units(raw).len();
+        let mut rows = keep_labels(count);
+        // Units: Включи запись с микрофона а не с системы
+        rows[6].quote = "B-QUOTE".to_string();
+        rows[7].quote = "I-QUOTE".to_string();
+        let result = cleanup_from_labels(raw, &rows).expect("cleanup");
+        assert_eq!(result, raw);
+    }
+
+    #[test]
+    fn dash_after_verb_before_eto_is_removed() {
+        let raw = "он сделал это наоборот";
+        let mut rows = labels(&[
+            ("KEEP", "none", "keep"),
+            ("KEEP", "—", "keep"),
+            ("KEEP", "none", "keep"),
+            ("KEEP", ".", "keep"),
+        ]);
+        rows[0].case = "keep".to_string();
+        let result = cleanup_from_labels(raw, &rows).expect("cleanup");
+        assert_eq!(result, "Он сделал это наоборот.");
     }
 }

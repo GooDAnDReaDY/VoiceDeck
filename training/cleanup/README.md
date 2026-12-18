@@ -300,31 +300,44 @@ ONNX int8 27.93 MB (fp32 111.11 MB, argmax parity 1.0); CPU p95 @64 tokens
 1/2/4 threads 1.120/1.011/0.752 ms (CUDA ORT slower -> CPU default). Report:
 `reports/ruppunct-small-ru-v17.json`.
 
-## Runtime model v18 (c11 ONNX)
+## Runtime model v19 (c16 ONNX)
 
-c11 is the runtime cleanup model: same RUPunct_small backbone with a fourth
-quote BIO head (`O`/`B-QUOTE`/`I-QUOTE`), rank-32 LoRA (alpha 64) trained on
-fresh synthetic data excluding all benchmarks plus Stage 1 real rows with
-distilled non-quote loss. Export produces `cleanup_int8.onnx` with four
+c16 is the runtime cleanup model: RUPunct_small backbone with delete,
+punctuation, case and quote BIO heads (`O`/`B-QUOTE`/`I-QUOTE`), rank-32 LoRA
+(alpha 64) trained for 5 epochs (lr 3e-4, quote loss weight 5.0, core
+distillation 1.5 on non-quote rows) from c11 on 55k fresh synthetic rows plus
+25k replay synthetic rows and 24,653 Stage 1/YouTube rows. Fresh synthetic data
+adds ASR-punctuated profiles, partial pre-quoted spans, password continuation
+clauses, expanded company/project/name pools, multi-quote combinations and
+technical-token negatives. Export produces `cleanup_int8.onnx` with four
 outputs (`delete_logits`, `punct_logits`, `case_logits`, `quote_logits`),
-29,293,992 bytes, argmax parity 1.0 across all heads.
+29,293,992 bytes (SHA-256 `201f0ba8…75998d33`), argmax parity 1.0 across all
+heads.
 
-| Metric (c11 + deterministic decoder) | Result |
+| Metric (c16 + deterministic decoder) | Result |
 | --- | ---: |
+| 125-case live-style acceptance benchmark | **100% (125/125)** |
 | 121-case quote benchmark | **100% (121/121)** |
 | Fresh held-out 1000 quote examples (seed 9999, not trained) | **100% (1000/1000)** |
-| Core `benchmark_v1` RU (without / with quote head) | **99.8% / 99.6%** |
-| 52-case punctuation benchmark | **98.1%** |
-| int8 ONNX + decoder quote benchmark / heldout | **121/121 / 1000/1000** |
+| Core `benchmark_v1` RU | **100% (500/500)** |
+| 52-case punctuation benchmark | **100% (52/52)** |
+| int8 ONNX + decoder on all four suites | **100% on all** |
 
-ONNX int8 is hosted privately on R2 under `https://files.voicedeck.dev/cleanup/ru-v18/`
-with fallback `https://pub-cac24b31d927499bad8a45acde12fbca.r2.dev/cleanup/ru-v18/`.
-`src-tauri/resources/cleanup/ru-v18/manifest.json` pins sizes and SHA-256 for
+ONNX int8 is hosted privately on R2 under `https://files.voicedeck.dev/cleanup/ru-v19/`
+with fallback `https://pub-cac24b31d927499bad8a45acde12fbca.r2.dev/cleanup/ru-v19/`.
+`src-tauri/resources/cleanup/ru-v19/manifest.json` pins sizes and SHA-256 for
 the model, tokenizer and Windows/Linux ONNX Runtime libraries; the runtime
-downloads into `%LOCALAPPDATA%/VoiceDeck/runtime/cleanup/ru-v18`. Rust match
-with int8 ONNX labels, decoder parity (371 legacy + 221 quote prediction cases)
-and tokenizer parity pass in `cleanup-core`. The test 0.2.8 installer includes
-this manifest; live acceptance is pending.
+downloads into `%LOCALAPPDATA%/VoiceDeck/runtime/cleanup/ru-v19`. Rust decoder
+parity (371 legacy + 221 quote + 125 live prediction cases) and 150-case int8
+ONNX parity pass in `cleanup-core`.
+
+Deterministic decoder rules added for v19: single-word company-name fallback
+after an uppercase name plus action verb (`Компания Яндекс открыла…`), full
+password-value quote span when the model tags only digits, rejection of
+uncued quote spans (e.g. false `с системы`), no nested quotes inside raw
+quote wrappers, proper-name non-lowering (`Маргарита`), proverb comma rule for
+`лучше один раз увидеть, чем сто раз услышать`, and no dash after a finite
+verb before `это` (`сделал это`).
 
 ## Deterministic punctuation rules (v18)
 

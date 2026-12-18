@@ -488,5 +488,62 @@ class AsrProfileTests(unittest.TestCase):
             self.assertEqual(cleaned, row["target_text"], row["id"])
 
 
+    def test_live_quote_benchmark_roundtrips(self):
+        import align_labels as align
+
+        path = HERE / "data" / "benchmark_live_v19.jsonl"
+        rows = [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertGreaterEqual(len(rows), 125)
+        self.assertEqual(len({row["id"] for row in rows}), len(rows))
+        for row in rows:
+            labels = align.align_pair(row["raw_text"], row["target_text"])
+            cleaned = align.cleanup_from_labels(row["raw_text"], labels)
+            self.assertEqual(cleaned, row["target_text"], row["id"])
+
+    def test_deterministic_quote_rules_without_quote_head(self):
+        import align_labels as align
+
+        def empty_labels(raw):
+            return [
+                {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"}
+                for _ in align.extract_units(raw)
+            ]
+
+        raw = "Компания Яндекс открыла новый офис в Москве."
+        self.assertEqual(
+            align.cleanup_from_labels(raw, empty_labels(raw)),
+            "Компания «Яндекс» открыла новый офис в Москве.",
+        )
+        raw = "Запиши, что пароль от Wi-Fi Кедр 19, телефон офиса: +7 495 125-45-15."
+        self.assertEqual(
+            align.cleanup_from_labels(raw, empty_labels(raw)),
+            "Запиши, что пароль от Wi-Fi «Кедр 19», телефон офиса: +7 495 125-45-15.",
+        )
+        raw = "Включи запись с микрофона, а не с системы."
+        labels = empty_labels(raw)
+        labels[6]["quote"] = "B-QUOTE"
+        labels[7]["quote"] = "I-QUOTE"
+        self.assertEqual(align.cleanup_from_labels(raw, labels), raw)
+
+    def test_dash_after_verb_before_eto_is_removed(self):
+        import align_labels as align
+
+        raw = "он сделал это наоборот"
+        labels = [
+            {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": "—", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": ".", "case": "keep", "quote": "O"},
+        ]
+        self.assertEqual(
+            align.cleanup_from_labels(raw, labels),
+            "Он сделал это наоборот.",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

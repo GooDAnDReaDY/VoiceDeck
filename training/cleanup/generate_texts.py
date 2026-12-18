@@ -237,6 +237,14 @@ EXTRA_SLOTS = {
         "patronymic": ["Иван Петрович", "Павел Андреевич", "Сергей Владимирович", "Алексей Николаевич", "Дмитрий Александрович", "Анна Сергеевна", "Мария Ивановна", "Ольга Николаевна", "Екатерина Павловна"],
         "noun_acc": ["черновик", "документ", "архив", "файл", "конспект", "отчёт"],
         "tail": ["11", "23", "45", "67", "78", "89", "90"],
+        "tech_file": [
+            "cleanup int 8", "module int 4", "build log 2", "release candidate",
+            "config local 7", "app config 7", "sync worker 3", "audio test 9",
+        ],
+        "branch_name": [
+            "cleanup runtime", "release branch", "feature test", "main branch",
+            "sync branch", "audio branch", "desktop branch", "core branch",
+        ],
     }
 }
 QUOTE_TEMPLATES = {
@@ -303,6 +311,15 @@ QUOTE_TEMPLATES = {
         "В письме написано: «{comma_phrase}».",
         "На экране появилось сообщение: «{comma_phrase}».",
         "Отправь сообщение с текстом «{comma_phrase}» {name_d}.",
+        "Запиши, что пароль от Wi-Fi «{password}», телефон офиса: {phone}.",
+        "Напомни, что пароль от Wi-Fi «{password}», телефон офиса: {phone}.",
+        "Пароль от Wi-Fi «{password}», телефон офиса: {phone}.",
+        "Компания «{company}» представила проект «{project}».",
+        "Компания «{company}» запустила проект «{project}».",
+        "Компания «{company}» подписала договор с компанией «{company2}».",
+        "В отчёте упоминаются компания «{company}» и проект «{project}».",
+        "Открой файл «{project}» и папку «{project2}».",
+        "Мы обсудили фильм «{film}» и книгу «{title}».",
     ],
     "en": [
         "Write down that the Wi-Fi password is «{password}».",
@@ -353,7 +370,53 @@ _RU_NUMBERS = ["7 7", "42", "88", "2026", "314", "5", "19", "108", "73", "2025",
 _RU_ADJS = ["Северный", "Новый", "Тихий", "Умный", "Быстрый", "Ясный", "Добрый", "Ранний", "Летний", "Зимний", "Вольный", "Свежий"]
 _RU_NOUNS = ["ветер", "горизонт", "сад", "дом", "путь", "свет", "берег", "город", "мост", "лес", "луг", "остров"]
 _RU_COMPANIES = ["Ромашка", "Горизонт", "Вектор", "Импульс", "Альфа", "Восход", "Радуга", "Спутник", "Магнит", "Кварц", "Орбита", "Факел"]
+_RU_EXTRA_COMPANIES = [
+    "Заря", "Искра", "Пульс", "Эфир", "Комета", "Маяк", "Ритм", "Луч",
+    "Зенит", "Мираж", "Волна", "Сфера", "Гранит", "Метеор", "Азимут",
+    "Кедр", "Тайфун", "Торнадо", "Циклон", "Антей", "Альянс", "Прогресс",
+    "Рубин", "Сапфир", "Топаз", "Агат", "Янтарь", "Нева", "Волга",
+    "Днепр", "Ока", "Лена", "Енисей", "Байкал", "Кавказ", "Урал", "Сибирь",
+    "Амур", "Туман", "Рассвет", "Закат", "Полдень", "Звезда", "Полярник",
+    "Бриз", "Штиль", "Прибой", "Восход", "Салют", "Олимп", "Атлант",
+    "Титан", "Кобальт", "Никель", "Медь", "Сталь", "Сплав", "Энергия",
+    "Лазурь", "Изумруд", "Рубин", "Сатурн", "Нептун", "Плутон", "Юпитер",
+    "Марс", "Венера", "Земля", "Луна", "Солнце", "Радуга", "Радужность",
+    "Zoom", "Slack", "Figma", "Notion", "Trello", "Canva", "Dropbox",
+    "GitLab", "GitHub", "Docker", "Jira", "Miro", "Asana", "Linear",
+]
+_RU_COMPANY_ROOTS = [
+    "Вектор", "Орбита", "Импульс", "Горизонт", "Спутник", "Радуга",
+    "Магнит", "Кварц", "Факел", "Ромашка", "Восход", "Альфа", "Заря",
+    "Искра", "Пульс", "Комета", "Маяк", "Волна", "Сфера", "Гранит",
+]
+_RU_COMPANY_SUFFIXES = [
+    "Тех", "Софт", "Пром", "Сервис", "Лаб", "Групп", "Трейд", "Логистик",
+    "Медиа", "Финанс", "Телеком", "Энерго", "Строй", "Агро", "Моторс",
+    "Диджитал", "Системс", "Технологии", "Решения", "Партнёр",
+]
+_RU_EXTRA_PROJECTS = [
+    "Империя", "Легенда", "Престиж", "Ренессанс", "Панорама", "Перспектива",
+    "Вершина", "Стрела", "Созвездие", "Равнина", "Мельница", "Лабиринт",
+    "Каскад", "Пилигрим", "Форпост", "Цитадель", "Обитель", "Хранитель",
+    "Эстафета", "Мозаика", "Палитра", "Симфония", "Мелодия", "Гармония",
+    "Восхождение", "Путешествие", "Открытие", "Вдохновение", "Согласие",
+    "Единство", "Наследие", "Достояние", "Причал", "Якорь", "Штурвал",
+    "Парус", "Буревестник", "Горизонт", "Меридиан", "Экватор", "Полярис",
+    "Альфа", "Бета", "Гамма", "Дельта", "Сигма", "Омега",
+]
+_RU_EXTRA_PROJECTS = list(dict.fromkeys(_RU_EXTRA_PROJECTS))
+_RU_COMPANIES = list(dict.fromkeys(
+    _RU_COMPANIES
+    + _RU_EXTRA_COMPANIES
+    + [f"{root} {suffix}" for root in _RU_COMPANY_ROOTS for suffix in _RU_COMPANY_SUFFIXES]
+))
 _RU_CITIES = ["Москве", "Казани", "Новосибирске", "Сочи", "Екатеринбурге", "Самаре", "Туле", "Омске", "Перми", "Уфе", "Твери", "Курске"]
+_RU_PHONES = [
+    "+7 495 123-45-67", "+7 812 456-78-90", "+7 495 765-43-21",
+    "+7 499 111-22-33", "+7 903 555-44-55", "+7 916 777-88-99",
+    "+7 495 222-33-44", "+7 812 987-65-43", "+7 495 314-15-92",
+    "+7 926 123-45-67",
+]
 _RU_TITLES = ["Мастер и Маргарита", "Тихий Дон", "Война и мир", "Анна Каренина", "Двадцать тысяч лье", "Белое солнце пустыни", "Унесённые ветром", "Отцы и дети", "Герой нашего времени", "Преступление и наказание", "Вишнёвый сад", "Мёртвые души"]
 _RU_FILMS = ["Белое солнце пустыни", "Ирония судьбы", "Служебный роман", "Один дома", "Москва слезам не верит", "В бой идут одни старики", "Карнавал", "Любовь и голуби", "Покровские ворота", "Жестокий романс", "Весна на Заречной улице", "Девчата"]
 _RU_PHRASES = ["я вернусь завтра", "всё готово к встрече", "нужно проверить отчёт", "мы начинаем в девять", "да я согласен", "отчёт лежит на столе", "план уже утверждён", "перезвони после обеда", "встреча перенесена на пятницу", "данные сохранены", "задача выполнена", "проект готов к запуску", "я всё проверю вечером", "нужно купить билеты", "мы всё обсудим завтра", "решение уже принято", "тише едешь, дальше будешь", "семь раз отмерь, один раз отрежь", "всё хорошо, что хорошо кончается", "доверяй, но проверяй", "не спеши языком, торопись делом", "слово не воробей, вылетит не поймаешь", "любишь кататься, люби и саночки возить", "что посеешь, то и пожнёшь", "как аукнется, так и откликнется", "делу время, потехе час", "кончил дело, гуляй смело", "не имей сто рублей, а имей сто друзей", "в гостях хорошо, а дома лучше", "не всё то золото, что блестит", "сделал дело, гуляй смело", "утро вечера мудренее"]
@@ -403,8 +466,10 @@ _RU_TOPICS = [
 ]
 _RU_NAMES = ["Анне", "Ивану", "Марии", "Алексею", "Ольге", "Сергею", "Елене", "Павлу", "Дмитрию", "Наталье", "Виктору", "Ирине"]
 QUOTE_SLOTS["ru"]["password"] = [f"{color} {number}" for color in _RU_COLORS for number in _RU_NUMBERS]
-QUOTE_SLOTS["ru"]["project"] = [f"{adj} {noun}" for adj in _RU_ADJS for noun in _RU_NOUNS]
+QUOTE_SLOTS["ru"]["project"] = [f"{adj} {noun}" for adj in _RU_ADJS for noun in _RU_NOUNS] + list(_RU_EXTRA_PROJECTS)
 QUOTE_SLOTS["ru"]["company"] = list(_RU_COMPANIES) + [f"{adj} {noun}" for adj in _RU_ADJS for noun in _RU_NOUNS]
+QUOTE_SLOTS["ru"]["company2"] = list(_RU_COMPANIES)
+QUOTE_SLOTS["ru"]["phone"] = list(_RU_PHONES)
 QUOTE_SLOTS["ru"]["city"] = list(_RU_CITIES)
 QUOTE_SLOTS["ru"]["title"] = list(_RU_TITLES)
 QUOTE_SLOTS["ru"]["film"] = list(_RU_FILMS)
@@ -412,7 +477,7 @@ QUOTE_SLOTS["ru"]["phrase"] = list(_RU_PHRASES)
 QUOTE_SLOTS["ru"]["word"] = list(_RU_WORDS)
 QUOTE_SLOTS["ru"]["topic"] = list(_RU_TOPICS)
 QUOTE_SLOTS["ru"]["name_d"] = list(_RU_NAMES)
-QUOTE_SLOTS["ru"]["project2"] = [f"{adj} {noun}" for adj in _RU_ADJS for noun in _RU_NOUNS]
+QUOTE_SLOTS["ru"]["project2"] = [f"{adj} {noun}" for adj in _RU_ADJS for noun in _RU_NOUNS] + list(_RU_EXTRA_PROJECTS)
 _RU_COMMA_PHRASES = [
     "тише едешь, дальше будешь",
     "семь раз отмерь, один раз отрежь",
@@ -566,6 +631,11 @@ QUOTE_NEGATIVE_TEMPLATES = {
         "Мы посмотрели фильм вчера вечером.",
         "Название проекта обсудим завтра.",
         "В книге есть интересная глава.",
+        "Открой файл {tech_file} и проверь ветку {branch_name}.",
+        "Обнови файл {tech_file} и проверь ветку {branch_name}.",
+        "Проверь файл {tech_file} и отправь отчёт.",
+        "Открой файл {tech_file} после обновления.",
+        "Проверь ветку {branch_name} перед релизом.",
         "Скажи {name_d}, что {patronymic} перезвонит после {time_until}.",
         "Он сказал правду и ушёл.",
         "Она сказала спасибо и вышла из комнаты.",
@@ -624,12 +694,28 @@ def capitalize_after_colon_quote(text: str) -> str:
     return re.sub(r"(с текстом\s+«)([а-яёa-z])", lambda m: m.group(1) + m.group(2).upper(), text)
 
 
+def prequote_one_span(text: str, rng: random.Random) -> tuple[str, bool]:
+    """Keep one quoted span as already straight-quoted ASR text.
+
+    With two or more spans, this leaves the remaining spans unquoted in raw so
+    the quote head learns to add only the missing quotation marks. With one
+    span, it teaches do-no-harm on already quoted text.
+    """
+    matches = list(re.finditer(r"«[^«»]+»", text))
+    if not matches:
+        return text, False
+    match = rng.choice(matches)
+    replacement = '"' + match.group(0)[1:-1] + '"'
+    return text[: match.start()] + replacement + text[match.end() :], True
+
+
 def make_quote_target(
     language: str,
     rng: random.Random,
     seen: set[str],
     benchmark_keys: set[str],
-) -> str:
+    partial_quote_rate: float = 0.0,
+) -> tuple[str, bool]:
     slots = QUOTE_SLOTS[language]
     fallback = None
     for _ in range(256):
@@ -639,14 +725,17 @@ def make_quote_target(
             values[key] = rng.choice(slots[key])
         text = template.format(**values)
         text = capitalize_after_colon_quote(text)
+        prequoted = False
+        if partial_quote_rate > 0.0 and rng.random() < partial_quote_rate:
+            text, prequoted = prequote_one_span(text, rng)
         key = schema.normalize_key(text)
         if key in benchmark_keys:
             continue
         if key not in seen:
             seen.add(key)
-            return text
+            return text, prequoted
         if fallback is None:
-            fallback = text
+            fallback = (text, prequoted)
     if fallback is not None:
         # Templates with small slot pools are intentionally oversampled;
         # benchmark targets are still excluded above.
@@ -880,6 +969,7 @@ def generate_pairs(
     quote_negative_rate: float = 0.06,
     rule_rate: float = 0.06,
     rule_negative_rate: float = 0.02,
+    partial_quote_rate: float = 0.25,
 ) -> list[dict]:
     benchmark_keys = {
         schema.normalize_key(row["target_text"])
@@ -905,12 +995,17 @@ def generate_pairs(
             and rng.random() < rule_negative_rate
         )
         is_safety = rng.random() < 0.12
+        prequoted = False
         if quote_case:
             profile = weighted_choice(
                 rng,
-                (("raw_unpunctuated", 0.40), ("e2e_punctuated", 0.60)),
+                (("raw_unpunctuated", 0.30), ("e2e_punctuated", 0.70)),
             )
-            target = make_quote_target(language, rng, seen, benchmark_keys)
+            target, prequoted = make_quote_target(
+                language, rng, seen, benchmark_keys, partial_quote_rate
+            )
+            if prequoted:
+                profile = "e2e_punctuated"
             bucket = schema.length_bucket(target)
             is_safety = False
         elif rule_case:
@@ -970,6 +1065,8 @@ def generate_pairs(
             if profile != "e2e_clean":
                 raw = strip_quote_marks(raw)
             slices.append("quotes")
+            if prequoted:
+                slices.append("quote_prequoted")
         if rule_case:
             slices.append("rule_punct")
         if quote_negative_case:
@@ -1005,6 +1102,7 @@ def main() -> int:
     parser.add_argument("--quote-negative-rate", type=float, default=0.06)
     parser.add_argument("--rule-rate", type=float, default=0.06)
     parser.add_argument("--rule-negative-rate", type=float, default=0.02)
+    parser.add_argument("--partial-quote-rate", type=float, default=0.25)
     parser.add_argument(
         "--benchmark",
         default=repo_root / "training/cleanup/data/benchmark_v1.jsonl",
@@ -1022,6 +1120,7 @@ def main() -> int:
         quote_negative_rate=args.quote_negative_rate,
         rule_rate=args.rule_rate,
         rule_negative_rate=args.rule_negative_rate,
+        partial_quote_rate=args.partial_quote_rate,
     )
     schema.write_jsonl(out_path, rows)
     print(f"wrote {len(rows)} {args.language} pairs to {out_path}")

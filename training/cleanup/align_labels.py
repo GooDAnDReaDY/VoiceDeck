@@ -97,6 +97,7 @@ CANONICAL_SURFACE.update({
     "мария": "Мария", "марии": "Марии", "марию": "Марию", "марией": "Марией",
     "алексей": "Алексей", "алексею": "Алексею", "алексея": "Алексея", "алексеем": "Алексеем",
     "ольга": "Ольга", "ольге": "Ольге", "ольгу": "Ольгу", "ольгой": "Ольгой",
+    "маргарита": "Маргарита",
     "сергей": "Сергей", "сергею": "Сергею", "сергея": "Сергея", "сергеем": "Сергеем",
     "екатерина": "Екатерина", "екатерине": "Екатерине", "екатерину": "Екатерину", "екатериной": "Екатериной",
     "павел": "Павел", "павлу": "Павлу", "павла": "Павла", "павлом": "Павлом",
@@ -118,7 +119,7 @@ PROPER_CASE_WORDS = {
     "екатерина", "екатерине", "екатерину", "екатериной",
     "павел", "павлу", "павла", "павлом",
     "алексей", "алексею", "алексея", "алексеем",
-    "наталья", "наталье", "наталью", "натальей", "дон",
+    "наталья", "наталье", "наталью", "натальей", "дон", "маргарита",
     "иван сергеевич", "иван петрович", "павел андреевич",
     "сергей владимирович", "алексей николаевич", "дмитрий александрович",
     "анна сергеевна", "мария ивановна", "ольга николаевна",
@@ -162,6 +163,31 @@ COLON_CUE_WORDS = {"дел", "важно", "помни", "цитату"}
 SEMICOLON_NEXT_WORDS = {"потом"}
 DASH_CUE_WORDS = {"дон", "каренина", "товарища", "мир", "маргарита", "ночь"}
 SPEECH_VERBS = {"сказал", "сказала", "сказали", "спросил", "спросила", "ответил", "ответила", "произнёс", "произнес", "добавил", "добавила", "воскликнул", "воскликнула", "заметил", "заметила", "подумал", "подумала", "говорит", "говорят", "гласит", "сказано", "передай", "скажи", "напиши", "прочитай", "спроси", "ответь", "повтори", "крикни", "прошепчи"}
+COMPANY_CUE_WORDS = {"компания", "компании", "компанию", "компанией", "фирма", "фирмы", "фирму", "фирмой"}
+COMPANY_ACTION_VERBS = {
+    "открыла", "открыл", "открыли", "представила", "представил", "представили",
+    "запустила", "запустил", "запустили", "подписала", "подписал", "подписали",
+    "арендовала", "арендовал", "арендовали", "купила", "купил", "купили",
+    "создала", "создал", "создали", "основала", "основал", "основали",
+    "выпустила", "выпустил", "выпустили", "переехала", "переехал", "переехали",
+    "получила", "получил", "получили", "объявила", "объявил", "объявили",
+    "сообщила", "сообщил", "сообщили", "начала", "начал", "начали",
+    "стала", "стал", "стали", "вышла", "вышел", "вышли", "заключила", "заключил",
+    "выиграла", "выиграл", "показала", "показал", "заняла", "занял", "вошла", "вошел",
+    "вернулась", "вернулся", "разработала", "разработал", "внедрила", "внедрил",
+    "строит", "строят", "планирует", "планируют", "заявила", "заявил",
+}
+PASSWORD_CUES = {"пароль", "пароля"}
+PASSWORD_CONNECTORS = {"от", "для", "wi-fi", "вай-фай", "вайфай", "входа", "кодовое", "слово", "код", "доступа"}
+PASSWORD_STOP_WORDS = {"телефон", "потом", "пожалуйста", "если", "а", "но", "и"}
+DASH_VERB_BEFORE_THIS = {
+    "сделал", "сделала", "сделали", "сказал", "сказала", "сказали",
+    "спросил", "спросила", "спросили", "ответил", "ответила", "ответили",
+    "увидел", "увидела", "увидели", "услышал", "услышала", "услышали",
+    "понял", "поняла", "поняли", "решил", "решила", "решили", "заметил",
+    "заметила", "заметили", "подумал", "подумала", "подумали", "написал",
+    "написала", "написали", "прочитал", "прочитала", "прочитали",
+}
 # Cues that introduce a quoted title/name directly, without punctuation
 # before the opening quote ("файл «...»", "компания «...»"). "цитату" is not
 # here: "Прочитай цитату: «...»" keeps its colon.
@@ -222,6 +248,7 @@ TRIM_TITLE_TAIL_PHRASES = {
 # Fixed comma placement inside well-known Russian proverbs/phrases.
 COMMA_PHRASE_RULES: list[tuple[tuple[str, ...], int]] = [
     (("тише", "едешь", "дальше", "будешь"), 1),
+    (("лучше", "один", "раз", "увидеть", "чем", "сто", "раз", "услышать"), 3),
     (("семь", "раз", "отмерь", "один", "раз", "отрежь"), 2),
     (("все", "хорошо", "что", "хорошо", "кончается"), 1),
     (("доверяй", "но", "проверяй"), 0),
@@ -807,6 +834,74 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             span_last = None
     if span_start is not None and span_last is not None:
         spans.append((span_start, span_last))
+    # Deterministic single-word quote fallback after "Компания X <verb>":
+    # the tiny quote head overfits to training names, so a capitalized
+    # single-word name followed by an action verb is quoted regardless of
+    # whether the word appeared in training.
+    covered = set()
+    for covered_start, covered_last in spans:
+        covered.update(
+            kept_indices[
+                kept_position[covered_start] : kept_position[covered_last] + 1
+            ]
+        )
+    for pos in range(len(kept_indices) - 2):
+        cue_idx = kept_indices[pos]
+        cand_idx = kept_indices[pos + 1]
+        next_idx = kept_indices[pos + 2]
+        if kept_norms[pos] not in COMPANY_CUE_WORDS:
+            continue
+        cand_text = units[cand_idx]["text"]
+        if not cand_text or not cand_text[0].isupper():
+            continue
+        if kept_norms[pos + 2] not in COMPANY_ACTION_VERBS:
+            continue
+        if cand_idx in covered:
+            continue
+        gap = raw_text[units[cue_idx]["end"] : units[cand_idx]["start"]]
+        if any(ch in gap for ch in '«»"“”„'):
+            continue
+        spans.append((cand_idx, cand_idx))
+        covered.add(cand_idx)
+    # Deterministic password value span after "пароль ...": the model
+    # occasionally starts the quote on the digits only or misses it on a
+    # longer clause. Explicit dash/colon forms stay do-no-harm exceptions.
+    for pos in range(len(kept_indices)):
+        if kept_norms[pos] not in PASSWORD_CUES:
+            continue
+        scan = pos + 1
+        while (
+            scan < len(kept_indices)
+            and kept_norms[scan] in PASSWORD_CONNECTORS
+            and scan - pos <= 5
+        ):
+            scan += 1
+        if scan >= len(kept_indices):
+            continue
+        first_idx = kept_indices[scan]
+        gap = raw_text[units[kept_indices[pos]]["end"] : units[first_idx]["start"]]
+        if any(ch in gap for ch in '—–:«»"“”„'):
+            continue
+        end = scan
+        while end + 1 < len(kept_indices):
+            cur_idx = kept_indices[end]
+            next_idx = kept_indices[end + 1]
+            between = raw_text[units[cur_idx]["end"] : units[next_idx]["start"]]
+            if any(ch in between for ch in ",.;:!?—–\n"):
+                break
+            if kept_norms[end + 1] in PASSWORD_STOP_WORDS:
+                break
+            if end - scan + 1 >= 6:
+                break
+            end += 1
+        span_units = kept_indices[scan : end + 1]
+        if not any(ch.isdigit() for idx in span_units for ch in units[idx]["text"]):
+            continue
+        if first_idx in covered:
+            # A model-predicted span already starts at the value; replacing/
+            # extending it is handled by the nested-span dedup below.
+            pass
+        spans.append((first_idx, kept_indices[end]))
     adjusted_spans: list[tuple[int, int]] = []
     accepted_ends: list[int] = []
     message_ranges: list[tuple[int, int]] = []
@@ -962,6 +1057,25 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 and normalize_unit(units[prev_idx]["text"]) in SPEECH_VERBS
             ):
                 keep_span = False
+        if keep_span and (
+            span_start in quote_opens
+            or span_start in quote_closes
+            or span_last in quote_opens
+            or span_last in quote_closes
+        ):
+            # The raw text already carries paired quote marks around this
+            # span; never add a nested quote pair for the same content.
+            keep_span = False
+        if keep_span and not after_colon:
+            position = kept_position[span_start]
+            lookback = kept_norms[max(0, position - 6) : position]
+            if not any(
+                word in QUOTE_SINGLE_WORD_CUES or word in SPEECH_VERBS
+                for word in lookback
+            ):
+                # Reject uncued quote-head false positives such as
+                # "а не «с системы»" and bare proverbs.
+                keep_span = False
         if span_start == span_last and keep_span:
             position = kept_position[span_start]
             window = kept_indices[max(0, position - 4) : position]
@@ -1064,6 +1178,16 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             ):
                 surface = surface[:1].lower() + surface[1:]
                 case = "keep"
+        if (
+            not unit["protected"]
+            and case == "lower"
+            and (
+                normalize_unit(surface) in PROPER_CASE_WORDS
+                or normalize_unit(surface) in CANONICAL_SURFACE
+            )
+        ):
+            # Proper names must not be lowercased by a model slip.
+            case = "capitalize"
         if case == "lower":
             surface = surface.lower()
         elif case == "capitalize":
@@ -1227,6 +1351,13 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                     punct = "none"
             next_norm = normalize_unit(next_unit["text"])
             cur_norm = normalize_unit(unit["text"])
+            if (
+                punct == "—"
+                and next_norm == "это"
+                and cur_norm in DASH_VERB_BEFORE_THIS
+            ):
+                # "Он сделал это наоборот." — no dash after a finite verb.
+                punct = "none"
             next_starts_quote = (
                 next_index in predicted_opens or next_index in quote_opens
             )

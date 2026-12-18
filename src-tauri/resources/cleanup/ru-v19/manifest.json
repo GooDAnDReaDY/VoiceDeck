@@ -1,16 +1,16 @@
 {
   "schema": 1,
-  "id": "cleanup-ru-v18",
+  "id": "cleanup-ru-v19",
   "version": "1.0.0",
-  "base_url": "https://files.voicedeck.dev/cleanup/ru-v18",
-  "fallback_base_url": "https://pub-cac24b31d927499bad8a45acde12fbca.r2.dev/cleanup/ru-v18",
+  "base_url": "https://files.voicedeck.dev/cleanup/ru-v19",
+  "fallback_base_url": "https://pub-cac24b31d927499bad8a45acde12fbca.r2.dev/cleanup/ru-v19",
   "files": [
     {
       "kind": "model",
       "remote_name": "cleanup_int8.onnx",
       "local_name": "cleanup_int8.onnx",
       "size": 29293992,
-      "sha256": "d5539c4b249a57f00a799e677e6535a5cf1ae09f890b3a4b9acca768ab863c37"
+      "sha256": "201f0ba88f89c4cf5cc50f01e996256491d30f73a933e20cbe27c56775998d33"
     },
     {
       "kind": "tokenizer",

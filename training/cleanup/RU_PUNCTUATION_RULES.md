@@ -127,11 +127,13 @@ Legend:
   (`quote_negative`) and ambiguous-word negatives (`rule_negative`).
 - Decoder constraints are mirrored in `align_labels.py` (reference) and
   `cleanup-core/src/decoder.rs` (runtime), and covered by Python unit tests,
-  371 legacy `tests/fixtures/decoder_cases.json` parity cases and 221 v18
-  quote-prediction cases in `tests/fixtures/quote_decoder_cases.json`.
-- The v18 model has four heads: delete, punctuation, case and quote BIO
-  (`O`/`B-QUOTE`/`I-QUOTE`). `tests/fixtures/onnx_cases.json` pins 25 raw
-  model outputs against int8 ONNX and decoder results.
+  371 legacy `tests/fixtures/decoder_cases.json` parity cases, 221 quote
+  prediction cases (`quote_decoder_cases.json`) and 125 live-style prediction
+  cases (`live_decoder_cases.json`).
+- The v19 model has four heads: delete, punctuation, case and quote BIO
+  (`O`/`B-QUOTE`/`I-QUOTE`). `tests/fixtures/onnx_cases.json` pins 150 raw
+  model outputs (25 legacy + 125 live-style) against int8 ONNX and decoder
+  results.
 - A single-word predicted quote without a title/intro cue or a colon is
   dropped by the decoder (guards against lone false-positive spans such as
   `«7»` or `«готово»`); legitimate cues (`слово`, `компания`, `фильм`,
@@ -139,35 +141,46 @@ Legend:
 
 ## Current quote-model status (2026-12-18)
 
-- Runtime model is **v18 c11**; v17 (no quote head, synthetic core 99.4%)
-  remains the historical live-adapted predecessor.
-- Quote benchmark expanded from 24 to **121 cases** with categories: direct
-  speech, companies/projects, books/articles/films, files/words/passwords,
-  messages, citations with commas, multiple quotes, existing-quote do-no-harm
-  and hard negatives. All rows round-trip through the current decoder.
-- **Selected candidate c11** (rank 32 LoRA, 4 epochs, fresh synthetic
-  excluding all benchmarks, distill 1.5 on non-quote rows, checkpoint
-  `Temp\vd-train\models\ruppunct-small-ru-v18-lora-c11-merged`) plus
-  deterministic decoder post-processing:
-  - 121-case quote benchmark: **100% (121/121)**, do-no-harm 100%;
-  - fresh held-out 1000 quote examples (seed 9999, not trained):
-    **100% (1000/1000)**;
-  - core `benchmark_v1` RU: **99.8%** without quote head, **99.6%** with
-    quote head active (v17: 99.4%);
-  - punctuation benchmark: **98.1%**.
-- Decoder post-processing for v18: message quotes after `с текстом` align
-  from the cue to the dative recipient; leading cue words and trailing
-  prepositions/adverbs/conjunctions/title-tail verbs are trimmed; direct
-  speech after a speech verb gets `:`; known comma-proverbs get fixed comma
-  placement; quote titles get first-word capitalization; a small set of
-  cities/names is canonical; nested/duplicate spans are removed; colon and
-  semicolon inside a quoted phrase are vetoed unless licensed by a cue; a
-  dash after a closing quote is removed only before reporting verbs.
-- **Integration:** c11 exported to int8 ONNX (29,293,992 bytes, 4 heads,
-  argmax parity 1.0) and published under
-  `https://files.voicedeck.dev/cleanup/ru-v18/` with R2 fallback
-  `https://pub-cac24b31d927499bad8a45acde12fbca.r2.dev/cleanup/ru-v18/`.
-  `src-tauri/resources/cleanup/ru-v18/manifest.json` pins SHA-256/size for
+- Runtime model is **v19 c16**; v18 c11 (121/121 synthetic quotes) and v17
+  (no quote head) remain historical predecessors.
+- Validation suites:
+  - 125 live-style acceptance cases covering punctuated ASR output, unseen
+    single-word companies/projects, partial pre-quoted spans, passwords in
+    continuation clauses, straight-quoted direct speech, and technical-token
+    negatives;
+  - 121-case quote benchmark (direct speech, companies/projects,
+    books/articles/films, files/words/passwords, messages, citations,
+    multiple quotes, do-no-harm);
+  - fresh held-out 1000 quote examples (seed 9999, not trained);
+  - core `benchmark_v1` RU and 52-case punctuation benchmark.
+- **Selected candidate c16** (rank-32 LoRA, 5 epochs, fresh synthetic seed 905
+  with partial pre-quoted spans + 25k replay + Stage 1/YouTube rows, quote
+  loss weight 5.0, core distillation 1.5 non-quote only) plus deterministic
+  decoder rules:
+  - live-style benchmark: **100% (125/125)**;
+  - 121-case quote benchmark: **100% (121/121)**;
+  - fresh held-out 1000 quote examples: **100% (1000/1000)**;
+  - core `benchmark_v1` RU: **100% (500/500)**;
+  - 52-case punctuation benchmark: **100% (52/52)**.
+  c12/c13/c14/c15 were intermediate candidates: c12/c13 improved quote recall
+  but regressed frozen punctuation/core; c14 added replay (121/121 quotes,
+  live 74.4%); c15 froze encoder+core heads and could not generalize unseen
+  names (live 59.2%). c16 combines partial replay with targeted data.
+- Decoder rules added for v19: message quotes after `с текстом` align from the
+  cue to the dative recipient; cue/trailing word trimming; direct speech after
+  a speech verb gets `:`; proverb comma rules including `лучше один раз
+  увидеть, чем сто раз услышать`; quote titles get first-word capitalization
+  and known proper names (`Маргарита`) keep uppercase; nested/duplicate spans
+  removed; colon/semicolon inside quoted phrases vetoed unless licensed;
+  uncued quote spans rejected (`с системы`, bare proverbs); no nested quotes
+  inside raw quote wrappers; a single capitalized name after `компания`/`фирма`
+  followed by an action verb is quoted even without a model span; password
+  values after `пароль` are quoted as a whole (including word+digits) unless
+  an explicit dash/colon is present; no dash after finite verbs before `это`.
+- **Integration:** c16 exported to int8 ONNX (29,293,992 bytes, 4 heads,
+  argmax parity 1.0, SHA-256 `201f0ba8…75998d33`) and published under
+  `https://files.voicedeck.dev/cleanup/ru-v19/` with R2 fallback
+  `https://pub-cac24b31d927499bad8a45acde12fbca.r2.dev/cleanup/ru-v19/`.
+  `src-tauri/resources/cleanup/ru-v19/manifest.json` pins SHA-256/size for
   model, tokenizer and Windows/Linux ONNX Runtime libraries. Rust decoder and
-  ONNX parity tests pass; the 0.2.8 test installer has been rebuilt and live
-  acceptance is pending.
+  ONNX parity tests pass; 0.2.8 test build rebuild/install is next.

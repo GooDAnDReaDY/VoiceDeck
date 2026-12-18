@@ -99,6 +99,36 @@ fn decoder_matches_python_on_quote_head_predictions() {
 }
 
 #[test]
+fn decoder_matches_python_on_live_style_predictions() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/live_decoder_cases.json"))
+            .expect("live fixture is valid JSON");
+    let cases = fixture.as_array().expect("fixture is an array");
+    assert_eq!(cases.len(), 125);
+    let mut failures: Vec<String> = Vec::new();
+    for case in cases {
+        let id = case["id"].as_str().unwrap_or("<missing id>");
+        let raw = case["raw"].as_str().expect("raw text");
+        let labels = parse_labels(case);
+        let expected = case["expected"].as_str().expect("expected text");
+        match cleanup_from_labels(raw, &labels) {
+            Ok(actual) if actual == expected => {}
+            Ok(actual) => failures.push(format!(
+                "{id}\n  raw:      {raw:?}\n  expected: {expected:?}\n  actual:   {actual:?}"
+            )),
+            Err(error) => failures.push(format!("{id}\n  decoder error: {error}")),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} live parity cases failed:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
 fn fixture_ids_are_unique() {
     let fixture = load_fixture();
     let cases = fixture.as_array().expect("fixture is an array");

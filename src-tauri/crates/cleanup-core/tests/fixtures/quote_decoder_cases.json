@@ -92,13 +92,13 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -165,7 +165,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "capitalize",
+    "case": "keep",
     "quote": "I-QUOTE"
    },
    {
@@ -214,7 +214,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -245,7 +245,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "O"
    },
    {
@@ -294,7 +294,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -349,7 +349,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "O"
    },
    {
@@ -409,7 +409,7 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": "—",
+    "punct_after": "none",
     "case": "capitalize",
     "quote": "I-QUOTE"
    },
@@ -512,9 +512,9 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -604,9 +604,9 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -623,7 +623,7 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": "—",
+    "punct_after": "none",
     "case": "keep",
     "quote": "O"
    },
@@ -820,7 +820,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "O"
    },
    {
@@ -943,7 +943,7 @@
     "delete": "KEEP",
     "punct_after": ",",
     "case": "keep",
-    "quote": "B-QUOTE"
+    "quote": "O"
    },
    {
     "delete": "KEEP",
@@ -1204,9 +1204,9 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -1292,7 +1292,7 @@
     "delete": "KEEP",
     "punct_after": ".",
     "case": "keep",
-    "quote": "I-QUOTE"
+    "quote": "O"
    }
   ],
   "expected": "Компания «Вектор» представила новый продукт."
@@ -1314,7 +1314,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "capitalize",
     "quote": "B-QUOTE"
@@ -1390,7 +1390,7 @@
     "delete": "KEEP",
     "punct_after": ".",
     "case": "keep",
-    "quote": "I-QUOTE"
+    "quote": "O"
    }
   ],
   "expected": "Компания «Радуга» запустила новый сервис."
@@ -1426,7 +1426,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -1499,7 +1499,7 @@
    {
     "delete": "KEEP",
     "punct_after": ".",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    }
   ],
@@ -1541,15 +1541,15 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ".",
+    "punct_after": "none",
     "case": "keep",
-    "quote": "B-QUOTE"
+    "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": ".",
-    "case": "keep",
-    "quote": "I-QUOTE"
+    "case": "capitalize",
+    "quote": "B-QUOTE"
    }
   ],
   "expected": "Мы обсудили предложение компании «Орбита»."
@@ -1861,7 +1861,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -2060,7 +2060,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "capitalize",
     "quote": "B-QUOTE"
@@ -2081,7 +2081,7 @@
     "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
-    "quote": "I-QUOTE"
+    "quote": "O"
    },
    {
     "delete": "KEEP",
@@ -2220,12 +2220,12 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": "none",
+    "punct_after": ":",
     "case": "keep",
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "capitalize",
     "quote": "B-QUOTE"
@@ -2579,7 +2579,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": ".",
     "case": "keep",
     "quote": "O"
@@ -2622,7 +2622,7 @@
     "quote": "B-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "I-QUOTE"
@@ -2689,7 +2689,7 @@
     "quote": "I-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": ".",
     "case": "keep",
     "quote": "I-QUOTE"
@@ -2801,7 +2801,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -2857,7 +2857,7 @@
     "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
-    "quote": "I-QUOTE"
+    "quote": "O"
    },
    {
     "delete": "KEEP",
@@ -3228,7 +3228,7 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ":",
+    "punct_after": "none",
     "case": "capitalize",
     "quote": "O"
    },
@@ -3367,7 +3367,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "B-QUOTE"
@@ -3422,7 +3422,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "B-QUOTE"
@@ -3515,7 +3515,7 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ".",
+    "punct_after": "none",
     "case": "keep",
     "quote": "O"
    },
@@ -3535,13 +3535,13 @@
     "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
-    "quote": "O"
+    "quote": "I-QUOTE"
    },
    {
     "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
-    "quote": "O"
+    "quote": "I-QUOTE"
    },
    {
     "delete": "KEEP",
@@ -3691,7 +3691,7 @@
     "quote": "B-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "I-QUOTE"
@@ -3993,7 +3993,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -4040,7 +4040,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "B-QUOTE"
@@ -4156,7 +4156,7 @@
     "quote": "B-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "I-QUOTE"
@@ -4308,7 +4308,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "capitalize",
     "quote": "B-QUOTE"
@@ -4377,7 +4377,7 @@
    {
     "delete": "REPEAT",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -4566,24 +4566,24 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ":",
+    "punct_after": "none",
     "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "I-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "I-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": ".",
     "case": "keep",
     "quote": "I-QUOTE"
@@ -4677,7 +4677,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -4803,7 +4803,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "capitalize",
     "quote": "B-QUOTE"
@@ -4907,13 +4907,13 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": ",",
     "case": "keep",
     "quote": "I-QUOTE"
@@ -4974,7 +4974,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": ",",
     "case": "keep",
     "quote": "B-QUOTE"
@@ -5017,8 +5017,8 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
-    "punct_after": ":",
+    "delete": "KEEP",
+    "punct_after": "none",
     "case": "keep",
     "quote": "B-QUOTE"
    },
@@ -5029,8 +5029,8 @@
     "quote": "I-QUOTE"
    },
    {
-    "delete": "REPEAT",
-    "punct_after": "none",
+    "delete": "KEEP",
+    "punct_after": ".",
     "case": "keep",
     "quote": "I-QUOTE"
    },
@@ -5078,9 +5078,9 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -5249,7 +5249,7 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ":",
+    "punct_after": "none",
     "case": "keep",
     "quote": "O"
    },
@@ -5811,7 +5811,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "O"
@@ -5961,7 +5961,7 @@
     "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
-    "quote": "I-QUOTE"
+    "quote": "O"
    },
    {
     "delete": "KEEP",
@@ -6047,7 +6047,7 @@
     "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
-    "quote": "B-QUOTE"
+    "quote": "O"
    },
    {
     "delete": "KEEP",
@@ -6377,7 +6377,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "capitalize",
+    "case": "keep",
     "quote": "O"
    },
    {
@@ -6815,7 +6815,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "B-QUOTE"
@@ -6882,10 +6882,10 @@
     "quote": "I-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": ".",
     "case": "keep",
-    "quote": "I-QUOTE"
+    "quote": "O"
    }
   ],
   "expected": "Отправь сообщение с текстом «Я отправлю сегодня» Ольге."
@@ -7318,7 +7318,7 @@
    {
     "delete": "KEEP",
     "punct_after": ":",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -7335,7 +7335,7 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ":",
+    "punct_after": ",",
     "case": "keep",
     "quote": "I-QUOTE"
    },
@@ -7383,7 +7383,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "capitalize",
     "quote": "B-QUOTE"
@@ -7395,7 +7395,7 @@
     "quote": "I-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "I-QUOTE"
@@ -7518,18 +7518,12 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ":",
+    "punct_after": "none",
     "case": "keep",
     "quote": "B-QUOTE"
    },
    {
-    "delete": "REPEAT",
-    "punct_after": "none",
-    "case": "keep",
-    "quote": "I-QUOTE"
-   },
-   {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "I-QUOTE"
@@ -7538,7 +7532,13 @@
     "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
-    "quote": "O"
+    "quote": "I-QUOTE"
+   },
+   {
+    "delete": "KEEP",
+    "punct_after": "none",
+    "case": "keep",
+    "quote": "I-QUOTE"
    },
    {
     "delete": "KEEP",
@@ -7878,7 +7878,7 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ":",
+    "punct_after": "none",
     "case": "keep",
     "quote": "O"
    },
@@ -8385,7 +8385,7 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ".",
+    "punct_after": "none",
     "case": "keep",
     "quote": "O"
    },
@@ -8789,14 +8789,14 @@
    {
     "delete": "REPEAT",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
     "delete": "REPEAT",
     "punct_after": "none",
     "case": "keep",
-    "quote": "I-QUOTE"
+    "quote": "O"
    },
    {
     "delete": "KEEP",
@@ -8904,7 +8904,7 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ".",
+    "punct_after": ",",
     "case": "keep",
     "quote": "I-QUOTE"
    },
@@ -9217,7 +9217,7 @@
     "delete": "KEEP",
     "punct_after": "none",
     "case": "capitalize",
-    "quote": "O"
+    "quote": "B-QUOTE"
    },
    {
     "delete": "FILLER_DISCOURSE",
@@ -9282,7 +9282,7 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ":",
+    "punct_after": ",",
     "case": "keep",
     "quote": "I-QUOTE"
    },
@@ -9397,7 +9397,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "B-QUOTE"
@@ -9446,7 +9446,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "B-QUOTE"
@@ -9485,7 +9485,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "keep",
+    "case": "capitalize",
     "quote": "B-QUOTE"
    },
    {
@@ -9880,7 +9880,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "capitalize",
     "quote": "B-QUOTE"
@@ -10002,7 +10002,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "B-QUOTE"
@@ -10133,7 +10133,7 @@
     "delete": "KEEP",
     "punct_after": ".",
     "case": "keep",
-    "quote": "I-QUOTE"
+    "quote": "O"
    }
   ],
   "expected": "Отправь сообщение с текстом «Я закончу сегодня» Виктору."
@@ -10163,7 +10163,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "capitalize",
+    "case": "keep",
     "quote": "B-QUOTE"
    },
    {
@@ -10547,7 +10547,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "capitalize",
+    "case": "keep",
     "quote": "B-QUOTE"
    },
    {
@@ -11003,7 +11003,7 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ":",
+    "punct_after": "none",
     "case": "keep",
     "quote": "B-QUOTE"
    },
@@ -11015,12 +11015,12 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ":",
+    "punct_after": "none",
     "case": "keep",
     "quote": "I-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "I-QUOTE"
@@ -11041,7 +11041,7 @@
     "delete": "KEEP",
     "punct_after": ".",
     "case": "keep",
-    "quote": "I-QUOTE"
+    "quote": "O"
    }
   ],
   "expected": "Отправь сообщение с текстом «Слово не воробей, вылетит не поймаешь» Наталье."
@@ -11368,7 +11368,7 @@
     "quote": "I-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "O"
@@ -11667,7 +11667,7 @@
     "quote": "O"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": ".",
     "case": "keep",
     "quote": "O"
@@ -11760,12 +11760,12 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": "—",
+    "punct_after": "none",
     "case": "keep",
     "quote": "I-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": ",",
     "case": "keep",
     "quote": "I-QUOTE"
@@ -11821,12 +11821,12 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ":",
+    "punct_after": "none",
     "case": "keep",
     "quote": "B-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": ",",
     "case": "keep",
     "quote": "I-QUOTE"
@@ -11888,12 +11888,12 @@
    },
    {
     "delete": "KEEP",
-    "punct_after": ".",
+    "punct_after": "none",
     "case": "keep",
     "quote": "I-QUOTE"
    },
    {
-    "delete": "REPEAT",
+    "delete": "KEEP",
     "punct_after": "none",
     "case": "keep",
     "quote": "I-QUOTE"
@@ -12207,7 +12207,7 @@
    {
     "delete": "KEEP",
     "punct_after": "none",
-    "case": "capitalize",
+    "case": "keep",
     "quote": "B-QUOTE"
    },
    {
