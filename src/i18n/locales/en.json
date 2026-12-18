@@ -189,7 +189,7 @@
     "hint_translate_pair": "The source is detected automatically when set to Auto; every transcript is translated into the target language.",
     "vocabulary": "Speech Processing",
     "custom_words": "Custom words & names",
-    "custom_words_hint": "Add word or name…",
+    "custom_words_hint": "Word, name, or replacement: wrong => right…",
     "dict_export": "Export dictionary",
     "dict_import": "Import dictionary",
     "dict_exported": "Exported {{count}} items",
@@ -462,6 +462,13 @@
     "export_failed": "Export failed",
     "tag_add": "Add tag",
     "tag_remove": "Remove tag",
+    "edit": "Edit text",
+    "edit_hint": "Fix the text, then save. \"Save & remember\" turns the changed fragments into automatic replacement rules (wrong => right).",
+    "save": "Save",
+    "save_remember": "Save & remember",
+    "cancel": "Cancel",
+    "rules_saved": "Remembered rules ({{count}}): {{rules}}",
+    "no_rules": "Text saved; no usable replacement rules were found.",
     "limit_hint": "Entries and recordings beyond the limit are deleted automatically; favorites are kept. Estimated recordings size: {{size}}."
   },
   "backup": {

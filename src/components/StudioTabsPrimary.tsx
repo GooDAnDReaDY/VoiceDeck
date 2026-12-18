@@ -8,6 +8,7 @@ import {
   Download,
   History as HistoryIcon,
   Pause,
+  Pencil,
   Play,
   Plus,
   RotateCcw,
@@ -527,7 +528,17 @@ export function OverviewTab({
 }
 
 export function HistoryTab({ deck }: { deck: DeckState }) {
-  const { t, history, refreshHistory, historyPrefs, saveHistoryPrefs, hotkey, output, models } = deck;
+  const {
+    t,
+    history,
+    refreshHistory,
+    refreshSettings,
+    historyPrefs,
+    saveHistoryPrefs,
+    hotkey,
+    output,
+    models,
+  } = deck;
   const [historyStats, setHistoryStats] = useState<HistoryStats | null>(null);
   const [recovery, setRecovery] = useState<RecoveryItem[]>([]);
   const refreshRecovery = () =>
@@ -584,6 +595,10 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     return () => window.removeEventListener("vd-history-focus", listener);
   }, []);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
+  const [editBusy, setEditBusy] = useState(false);
+  const [editStatus, setEditStatus] = useState("");
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [retryProgress, setRetryProgress] = useState(0);
   const [recoveryError, setRecoveryError] = useState("");
@@ -661,6 +676,9 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     setAssistantAction("");
     setAssistantError("");
     setConfirmReplace(false);
+    setEditingId(null);
+    setEditBusy(false);
+    setEditStatus("");
   }, [activeEntry?.id]);
 
   useEffect(() => () => stopAudio(), []);
@@ -760,6 +778,44 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     invoke("restore_history_text", { id: activeEntry.id })
       .then(refreshHistory)
       .catch((e) => setAssistantError(String(e)));
+  };
+
+  const startEdit = (entry: HistoryEntry) => {
+    setEditingId(entry.id);
+    setEditText(entry.text);
+    setEditStatus("");
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditStatus("");
+  };
+
+  const saveEdit = (rememberRules: boolean) => {
+    if (!activeEntry || editBusy) return;
+    const text = editText.trim();
+    if (!text) return;
+    setEditBusy(true);
+    setEditStatus("");
+    invoke<string[]>("update_history_text", {
+      id: activeEntry.id,
+      text,
+      remember_rules: rememberRules,
+    })
+      .then((rules) => {
+        setEditingId(null);
+        if (rememberRules) {
+          setEditStatus(
+            rules.length > 0
+              ? t("history.rules_saved", { count: rules.length, rules: rules.join("; ") })
+              : t("history.no_rules"),
+          );
+        }
+        refreshHistory();
+        void refreshSettings?.();
+      })
+      .catch((e) => setEditStatus(String(e)))
+      .finally(() => setEditBusy(false));
   };
 
   const retryEntry = (entry: HistoryEntry) => {
@@ -1068,15 +1124,26 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                         ? ` · ${activeEntry.stop_reason}`
                         : ""}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => toggleFav(activeEntry)}
-                      className="vd-btn px-2 py-1"
-                      style={activeEntry.favorite ? { color: "var(--vd-transcribing)" } : undefined}
-                      title={t("history.favorite")}
-                    >
-                      <Star size={13} fill={activeEntry.favorite ? "currentColor" : "none"} />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => (editingId === activeEntry.id ? cancelEdit() : startEdit(activeEntry))}
+                        className="vd-btn px-2 py-1"
+                        title={t("history.edit")}
+                        aria-label={t("history.edit")}
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleFav(activeEntry)}
+                        className="vd-btn px-2 py-1"
+                        style={activeEntry.favorite ? { color: "var(--vd-transcribing)" } : undefined}
+                        title={t("history.favorite")}
+                      >
+                        <Star size={13} fill={activeEntry.favorite ? "currentColor" : "none"} />
+                      </button>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1155,7 +1222,46 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                     </div>
                   )}
 
-                  {activeEntry.translation ? (
+                  {editingId === activeEntry.id ? (
+                    <div className="space-y-2">
+                      <textarea
+                        className="vd-input w-full min-h-[140px] text-[13px] leading-relaxed"
+                        value={editText}
+                        onChange={(e) => setEditText(e.target.value)}
+                        disabled={editBusy}
+                        aria-label={t("history.edit")}
+                      />
+                      <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                        {t("history.edit_hint")}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          className="vd-btn-cta"
+                          disabled={editBusy || !editText.trim()}
+                          onClick={() => saveEdit(false)}
+                        >
+                          {t("history.save")}
+                        </button>
+                        <button
+                          type="button"
+                          className="vd-btn"
+                          disabled={editBusy || !editText.trim()}
+                          onClick={() => saveEdit(true)}
+                        >
+                          {t("history.save_remember")}
+                        </button>
+                        <button
+                          type="button"
+                          className="vd-btn"
+                          disabled={editBusy}
+                          onClick={cancelEdit}
+                        >
+                          {t("history.cancel")}
+                        </button>
+                      </div>
+                    </div>
+                  ) : activeEntry.translation ? (
                     <BilingualText
                       source={activeEntry.text || "—"}
                       translation={activeEntry.translation}
@@ -1163,6 +1269,11 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                   ) : (
                     <div className="text-[13.5px] leading-relaxed whitespace-pre-wrap">
                       {activeEntry.text || "—"}
+                    </div>
+                  )}
+                  {editStatus && editingId !== activeEntry.id && (
+                    <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                      {editStatus}
                     </div>
                   )}
 

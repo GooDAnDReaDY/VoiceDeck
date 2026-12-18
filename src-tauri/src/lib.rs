@@ -1323,6 +1323,7 @@ pub fn run() {
             history::cancel_retranscribe,
             history::search_history,
             history::set_history_tags,
+            history::update_history_text,
             history::export_history,
             history::get_history_stats,
             file_queue::enqueue_file_transcription,

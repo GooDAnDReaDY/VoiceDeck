@@ -382,7 +382,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
               <div className="flex flex-wrap gap-1.5">
                 {(writing?.custom_filler_words ?? []).map((w) => (
                   <span key={w} className="vd-subcard px-2 py-0.5 inline-flex items-center gap-1.5">
-                    <span>{w}</span>
+                    <span>{w.includes("=>") ? w.replace("=>", "→") : w}</span>
                     <button
                       type="button"
                       onClick={() => removeFiller(w)}
@@ -484,7 +484,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
             <div className="flex flex-wrap gap-1.5">
               {(writing?.custom_words ?? []).map((w) => (
                 <span key={w} className="vd-subcard px-2.5 py-1 inline-flex items-center gap-1.5 text-xs">
-                  <span>{w}</span>
+                  <span>{w.includes("=>") ? w.replace("=>", "→") : w}</span>
                   <button
                     type="button"
                     onClick={() => removeWord(w)}

@@ -246,3 +246,39 @@ test("cleanup skip controls save their state and threshold", async ({ page }) =>
     ),
   ).toBeTruthy();
 });
+
+test("history edit saves corrected text and remembers replacement rules", async ({ page }) => {
+  const entry = {
+    id: "edit-e1",
+    created_at: String(Math.floor(Date.now() / 1000)),
+    duration_ms: 1500,
+    text: "Проверь файл Config YAML и отправь отчёт.",
+    translation: null,
+    audio_file: null,
+    favorite: false,
+    tags: [],
+    model: "mock",
+    source: "mic",
+    language: "ru",
+  };
+  await installTauriMock(page, "studio", {
+    list_history: [entry],
+    update_history_text: ["Config YAML => config.yaml"],
+  });
+  await page.goto(root);
+  await page.getByRole("navigation").getByRole("button", { name: "History", exact: true }).click();
+  await expect(page.getByText(entry.text).first()).toBeVisible();
+  await page.getByRole("button", { name: "Edit text" }).click();
+  const editor = page.getByRole("textbox", { name: "Edit text" });
+  await expect(editor).toHaveValue(entry.text);
+  await editor.fill("Проверь файл config.yaml и отправь отчёт.");
+  await page.getByRole("button", { name: "Save & remember" }).click();
+  await expect(page.getByText(/Remembered rules \(1\)/)).toBeVisible();
+  const calls = await recordedCalls(page);
+  const update = calls.find((call) => call.cmd === "update_history_text");
+  expect(update?.args).toMatchObject({
+    id: "edit-e1",
+    text: "Проверь файл config.yaml и отправь отчёт.",
+    remember_rules: true,
+  });
+});

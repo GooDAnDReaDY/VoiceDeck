@@ -29,9 +29,50 @@ pub struct DictionaryApplication {
 #[derive(Clone)]
 struct Rule {
     term: String,
-    lower: Vec<char>,
+    pattern: Vec<char>,
     order: usize,
     fuzzy: bool,
+}
+
+/// Plain vocabulary terms forwarded to the ASR model.
+///
+/// `from => to` replacement rules are deterministic post-processing only and
+/// must not be sent as model vocabulary prompts.
+pub fn asr_vocabulary(words: &[String]) -> Vec<String> {
+    words
+        .iter()
+        .filter_map(|entry| {
+            if entry.contains("=>") {
+                return None;
+            }
+            let term = entry.trim();
+            if term.is_empty() {
+                None
+            } else {
+                Some(term.to_string())
+            }
+        })
+        .collect()
+}
+
+/// Parse one custom_words entry.
+///
+/// Legacy entries are plain preferred terms (`Voicedeck`). Entries containing
+/// `=>` are explicit phrase replacements (`Config YAML => config.yaml`).
+pub fn parse_rule_entry(entry: &str) -> Option<(String, String)> {
+    if let Some((source, target)) = entry.split_once("=>") {
+        let source = source.trim();
+        let target = target.trim();
+        if source.is_empty() || target.is_empty() {
+            return None;
+        }
+        return Some((source.to_string(), target.to_string()));
+    }
+    let term = entry.trim();
+    if term.is_empty() {
+        return None;
+    }
+    Some((term.to_string(), term.to_string()))
 }
 
 fn lower_char(c: char) -> char {
@@ -83,28 +124,29 @@ fn levenshtein(a: &str, b: &str) -> usize {
 fn build_rules(words: &[String]) -> Vec<Rule> {
     let mut rules: Vec<Rule> = Vec::new();
     for (order, word) in words.iter().enumerate() {
-        let term = word.trim().to_string();
-        if term.is_empty() {
+        let Some((source, term)) = parse_rule_entry(word) else {
+            continue;
+        };
+        let pair = word.contains("=>");
+        let pattern = source.chars().map(lower_char).collect::<Vec<char>>();
+        if rules.iter().any(|existing| existing.pattern == pattern) {
             continue;
         }
-        let lower = term.chars().map(lower_char).collect::<Vec<char>>();
-        if rules.iter().any(|existing| existing.lower == lower) {
-            continue;
-        }
-        let fuzzy = !term.chars().any(char::is_whitespace)
+        let fuzzy = !pair
+            && !term.chars().any(char::is_whitespace)
             && is_latin(&term.to_lowercase())
             && term.chars().count() >= 6;
         rules.push(Rule {
             term,
-            lower,
+            pattern,
             order,
             fuzzy,
         });
     }
     rules.sort_by(|a, b| {
-        b.lower
+        b.pattern
             .len()
-            .cmp(&a.lower.len())
+            .cmp(&a.pattern.len())
             .then(a.order.cmp(&b.order))
     });
     rules
@@ -117,18 +159,159 @@ fn boundary_ok(chars: &[char], start: usize, end: usize) -> bool {
 }
 
 fn matches_at(chars: &[char], start: usize, rule: &Rule) -> bool {
-    let end = start + rule.lower.len();
+    let end = start + rule.pattern.len();
     if end > chars.len() {
         return false;
     }
     if chars[start..end]
         .iter()
-        .zip(rule.lower.iter())
+        .zip(rule.pattern.iter())
         .any(|(text, expected)| lower_char(*text) != *expected)
     {
         return false;
     }
     boundary_ok(chars, start, end)
+}
+
+#[derive(Clone, Debug)]
+struct DiffToken {
+    text: String,
+    start: usize,
+    end: usize,
+}
+
+fn tokenize_for_diff(text: &str) -> Vec<DiffToken> {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut tokens = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let (start, ch) = chars[i];
+        if ch.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if ch.is_alphanumeric() || ch == '_' {
+            let mut j = i;
+            let mut end = start + ch.len_utf8();
+            while j < chars.len() {
+                let (_, current) = chars[j];
+                if current.is_alphanumeric() || current == '_' {
+                    end = chars[j].0 + current.len_utf8();
+                    j += 1;
+                    continue;
+                }
+                if matches!(current, '.' | '-' | '+' | '#' | '\'' | '’')
+                    && chars
+                        .get(j + 1)
+                        .is_some_and(|(_, next)| next.is_alphanumeric())
+                {
+                    end = chars[j].0 + current.len_utf8();
+                    j += 1;
+                    continue;
+                }
+                break;
+            }
+            tokens.push(DiffToken {
+                text: text[start..end].to_string(),
+                start,
+                end,
+            });
+            i = j;
+        } else {
+            let end = start + ch.len_utf8();
+            tokens.push(DiffToken {
+                text: text[start..end].to_string(),
+                start,
+                end,
+            });
+            i += 1;
+        }
+    }
+    tokens
+}
+
+/// Turn a manual History edit into phrase-replacement rules (`было => стало`).
+///
+/// Token-level LCS isolates each changed span, so multiple corrections in one
+/// entry produce separate rules and unchanged sentence punctuation stays out
+/// of the patterns.
+pub fn derive_correction_rules(old: &str, new: &str) -> Vec<String> {
+    const MAX_TOKENS: usize = 1200;
+    const MAX_RULES: usize = 12;
+    let old_tokens = tokenize_for_diff(old);
+    let new_tokens = tokenize_for_diff(new);
+    if old_tokens.is_empty()
+        || new_tokens.is_empty()
+        || old_tokens.len() > MAX_TOKENS
+        || new_tokens.len() > MAX_TOKENS
+    {
+        return Vec::new();
+    }
+    let n = old_tokens.len();
+    let m = new_tokens.len();
+    let width = m + 1;
+    let mut dp = vec![0u32; (n + 1) * width];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i * width + j] = if old_tokens[i].text == new_tokens[j].text {
+                dp[(i + 1) * width + j + 1] + 1
+            } else {
+                dp[(i + 1) * width + j].max(dp[i * width + j + 1])
+            };
+        }
+    }
+    let mut rules: Vec<String> = Vec::new();
+    let mut push_gap = |old_start: usize, old_end: usize, new_start: usize, new_end: usize| {
+        if old_start >= old_end || new_start >= new_end || rules.len() >= MAX_RULES {
+            return;
+        }
+        let from = old[old_tokens[old_start].start..old_tokens[old_end - 1].end].trim();
+        let to = new[new_tokens[new_start].start..new_tokens[new_end - 1].end].trim();
+        if from.is_empty()
+            || to.is_empty()
+            || from == to
+            || from.chars().count() > 120
+            || to.chars().count() > 80
+            || from.contains('\n')
+            || to.contains('\n')
+            || !from.chars().any(char::is_alphanumeric)
+        {
+            return;
+        }
+        let rule = format!("{from} => {to}");
+        if rule.chars().count() > 80 {
+            return;
+        }
+        if !rules.iter().any(|existing| {
+            parse_rule_entry(existing)
+                .is_some_and(|(source, _)| source.to_lowercase() == from.to_lowercase())
+        }) {
+            rules.push(rule);
+        }
+    };
+    let mut i = 0usize;
+    let mut j = 0usize;
+    let mut old_gap_start = 0usize;
+    let mut new_gap_start = 0usize;
+    while i < n && j < m {
+        if old_tokens[i].text == new_tokens[j].text {
+            if old_gap_start < i || new_gap_start < j {
+                push_gap(old_gap_start, i, new_gap_start, j);
+            }
+            i += 1;
+            j += 1;
+            old_gap_start = i;
+            new_gap_start = j;
+        } else if dp[(i + 1) * width + j] >= dp[i * width + j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    if old_gap_start < n || new_gap_start < m {
+        push_gap(old_gap_start, n, new_gap_start, m);
+    }
+    rules
 }
 
 /// Apply dictionary rules to finished text and return the edits that changed it.
@@ -151,7 +334,7 @@ pub fn apply(text: &str, custom_words: &[String], threshold: f32) -> DictionaryA
         let mut matched: Option<(usize, &Rule)> = None;
         for rule in &rules {
             if matches_at(&chars, i, rule) {
-                matched = Some((rule.lower.len(), rule));
+                matched = Some((rule.pattern.len(), rule));
                 break;
             }
         }
@@ -316,5 +499,74 @@ mod tests {
         let a = apply("打开语音台设置", &w, 0.18);
         assert_eq!(a.text, "打开语音台设置");
         assert!(a.edits.is_empty());
+    }
+
+    #[test]
+    fn explicit_pair_rules_replace_phrases_case_insensitively() {
+        let w = words(&[
+            "Config YAML => config.yaml",
+            "cleanup int 8 => cleanup_int8.onnx",
+            "мят 5 5 5 => Мята 55",
+        ]);
+        let a = apply(
+            "Проверь файл config yaml и открой cleanup int 8, пароль мят 5 5 5.",
+            &w,
+            0.18,
+        );
+        assert_eq!(
+            a.text,
+            "Проверь файл config.yaml и открой cleanup_int8.onnx, пароль Мята 55."
+        );
+        assert_eq!(a.edits.len(), 3);
+        let twice = apply(&a.text, &w, 0.18);
+        assert_eq!(twice.text, a.text);
+        assert!(twice.edits.is_empty());
+    }
+
+    #[test]
+    fn explicit_pair_needs_word_boundaries() {
+        let w = words(&["Config YAML => config.yaml"]);
+        assert_eq!(
+            apply("SuperConfig YAML и Config YAML.", &w, 0.18).text,
+            "SuperConfig YAML и config.yaml."
+        );
+    }
+
+    #[test]
+    fn derive_correction_rules_isolates_changes_and_punctuation() {
+        let old = "Проверь файл Config YAML и отправь отчёт.";
+        let new = "Проверь файл config.yaml и отправь отчёт.";
+        assert_eq!(
+            derive_correction_rules(old, new),
+            vec!["Config YAML => config.yaml".to_string()]
+        );
+        let old = "Открой файл Cleanup int 8 и проверь ветку Cleanup Runtime.";
+        let new = "Открой файл cleanup_int8.onnx и проверь ветку cleanup-runtime.";
+        assert_eq!(
+            derive_correction_rules(old, new),
+            vec![
+                "Cleanup int 8 => cleanup_int8.onnx".to_string(),
+                "Cleanup Runtime => cleanup-runtime".to_string(),
+            ]
+        );
+        let old = "Запиши, что пароль от Wi-Fi мят 5 5 5, телефон офиса.";
+        let new = "Запиши, что пароль от Wi-Fi Мята 55, телефон офиса.";
+        assert_eq!(
+            derive_correction_rules(old, new),
+            vec!["мят 5 5 5 => Мята 55".to_string()]
+        );
+    }
+
+    #[test]
+    fn derive_correction_rules_skips_unchanged_or_unusable_edits() {
+        assert!(derive_correction_rules("текст", "текст").is_empty());
+        assert!(derive_correction_rules("", "текст").is_empty());
+        assert!(derive_correction_rules("текст.", "текст").is_empty());
+    }
+
+    #[test]
+    fn asr_vocabulary_excludes_replacement_pairs() {
+        let all = words(&["Voicedeck", "Config YAML => config.yaml", "  ", "Node.js"]);
+        assert_eq!(asr_vocabulary(&all), words(&["Voicedeck", "Node.js"]));
     }
 }
