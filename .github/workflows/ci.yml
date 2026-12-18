@@ -35,6 +35,8 @@ jobs:
         run: python3 scripts/check-readme-model-count.py
       - name: Enabled UI locales are complete
         run: python3 scripts/check-locale-keys.py
+      - name: Release config and installer keys are consistent
+        run: python3 scripts/check-release-config.py
 
   secrets:
     runs-on: ubuntu-latest
