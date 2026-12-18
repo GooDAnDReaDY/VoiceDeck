@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Settings2, Upload, ArrowRight, Copy, Check, Download } from "lucide-react";
@@ -11,7 +11,7 @@ import type { HistoryEntry } from "../types";
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
 export function FlyoutView({ deck }: { deck: DeckState }) {
-  const { t, phase, recording, transcribing, fileBusy, fileEnqueueing, level, audio, saveAudio, postprocess, hotkey, output, saveOutput, writing, saveWriting, activeModel, history, error, pickAudioFile, transcript, availableUpdate, updateInstalling, updateError, installAvailableUpdate, refreshSettings } = deck;
+  const { t, phase, recording, transcribing, fileBusy, fileEnqueueing, level, audio, saveAudio, postprocess, hotkey, output, saveOutput, writing, saveWriting, activeModel, history, stats, error, pickAudioFile, transcript, availableUpdate, updateInstalling, updateError, installAvailableUpdate, refreshSettings } = deck;
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [assistantBusy, setAssistantBusy] = useState<string | null>(null);
   const [assistantResults, setAssistantResults] = useState<string[]>([]);
@@ -60,21 +60,12 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
     invoke("assistant_insert", { text }).catch(() => {});
   };
 
-  // Dictation volume over the last 24 hours, derived from the loaded
-  // history slice - no extra backend call.
-  const dayStats = useMemo(() => {
-    const since = Math.floor(Date.now() / 1000) - 86_400;
-    let count = 0;
-    let ms = 0;
-    for (const e of history) {
-      const ts = Number(e.created_at);
-      if (Number.isFinite(ts) && ts >= since) {
-        count += 1;
-        ms += e.duration_ms;
-      }
-    }
-    return { count, minutes: Math.round(ms / 60_000) };
-  }, [history]);
+  // Exact 24h volume comes from the backend over the full history, not just
+  // the slice loaded into the UI.
+  const dayStats = {
+    count: stats?.last_24h_count ?? 0,
+    minutes: Math.round((stats?.last_24h_duration_ms ?? 0) / 60_000),
+  };
 
   const runAssistant = (action: string, variant = 0) => {
     if (!transcript || assistantBusy) return;

@@ -29,6 +29,12 @@ maintained in English and Russian; the public history starts at 0.2.0.
   model cards with English fallback.
 - Windows/Linux parity for components, GPU selection, local translation, local
   LLM and Wayland input; FLEURS-based STT benchmark tooling.
+- Complete interface localization for ten major languages: English, Russian,
+  Simplified Chinese, Hindi, Spanish, French, Arabic, Brazilian Portuguese,
+  German and Japanese, with a CI guard that checks key and placeholder parity.
+- History pagination (load older entries beyond the first 100) and exact
+  backend-provided 24-hour volume statistics; local cleanup/editing counters
+  are exposed in History stats for future model-quality review.
 
 ### Changed
 
@@ -40,6 +46,12 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Local LLM and runtime component progress is derived from the actual file
   sizes reported by the backend; update channel changes trigger an immediate
   re-check.
+- The Russian cleanup model runs only on Russian or mixed Russian/English
+  text; pure English dictation uses the safe rule-based cleanup until a
+  dedicated English model is shipped.
+- Numeric settings fields keep a draft while typing and clamp on blur/Enter;
+  language-detector installation reports errors and times out after five
+  minutes; switches and playback controls expose accessible labels.
 
 ### Fixed
 
@@ -67,7 +79,9 @@ maintained in English and Russian; the public history starts at 0.2.0.
   scoped to signing steps only, and installer/APT validation was tightened.
 - Miscellaneous: history chat input/term caps, non-atomic export/status writes
   replaced with atomic writes, formatting worker shutdown on poisoned lock,
-  and missing translations/interpolation fixes for profile and snippet hints.
+  sync envelope replay rejection, fixed `{{gb}}` interpolation in local-LLM
+  model cards, and missing translations/interpolation fixes for profile and
+  snippet hints.
 
 **Русский**
 
@@ -92,6 +106,13 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Паритет Windows/Linux для компонентов, выбора GPU, локального перевода,
   локального LLM и ввода Wayland; набор инструментов STT-бенчмарка на базе
   FLEURS.
+- Полная локализация интерфейса на десять популярных языков: английский,
+  русский, упрощённый китайский, хинди, испанский, французский, арабский,
+  бразильский португальский, немецкий и японский; добавлена CI-проверка
+  совпадения ключей и подстановок.
+- Подгрузка старых записей истории (сверх первых 100) и точная статистика
+  объёма за 24 часа с бэкенда; в статистику истории добавлены локальные
+  счётчики работы очистки и правок для будущего анализа качества модели.
 
 ### Изменено
 
@@ -102,6 +123,13 @@ maintained in English and Russian; the public history starts at 0.2.0.
   зеркало на домене проекта — запасным.
 - Прогресс локального LLM и runtime-компонентов считается по реальным размерам
   файлов из бэкенда; смена канала обновлений сразу запускает проверку.
+- Русская модель очистки запускается только для русского или смешанного
+  русско-английского текста; чисто английская диктовка проходит через безопасные
+  правила до появления отдельной английской модели.
+- Числовые поля настроек хранят черновик при вводе и ограничивают значение по
+  потере фокуса/Enter; установка детектора языка показывает ошибку и таймаут
+  через пять минут; переключатели и управление воспроизведением получили
+  доступные подписи.
 
 ### Исправлено
 
@@ -132,7 +160,9 @@ maintained in English and Russian; the public history starts at 0.2.0.
   ужесточены.
 - Разное: ограничения ввода и числа термов в чате истории, атомарные записи
   экспорта/статуса вместо обычных, завершение worker перевода при отравленном
-  мьютексе, исправления интерполяции подсказок профиля и сниппетов.
+  мьютексе, отклонение повторно отправленных sync-конвертов, исправленная
+  подстановка `{{gb}}` в карточках локального LLM и интерполяции подсказок
+  профиля и сниппетов.
 
 ## 0.2.7 — 2026-12-15
 

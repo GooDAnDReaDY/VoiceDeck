@@ -2329,13 +2329,14 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
               <option value="auto">{t("about.language_auto")}</option>
               <option value="en">English</option>
               <option value="ru">Русский</option>
-              <option value="de">Deutsch</option>
+              <option value="zh">中文</option>
+              <option value="hi">हिन्दी</option>
               <option value="es">Español</option>
               <option value="fr">Français</option>
-              <option value="zh">中文</option>
-              <option value="ja">日本語</option>
               <option value="ar">العربية</option>
-              <option value="he">עברית</option>
+              <option value="pt">Português</option>
+              <option value="de">Deutsch</option>
+              <option value="ja">日本語</option>
             </select>
           </div>
 

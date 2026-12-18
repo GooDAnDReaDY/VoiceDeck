@@ -84,6 +84,8 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   const [postprocess, setPostprocess] = useState<PostprocessPrefs | null>(null);
   const [models, setModels] = useState<ModelStatus[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
   const [stats, setStats] = useState<HistoryStats | null>(null);
   const [historyPrefs, setHistoryPrefs] = useState<HistoryPrefs | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
@@ -139,9 +141,10 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   }, []);
 
   const refreshHistory = useCallback(() => {
-    invoke<HistoryEntry[]>("list_history", { limit: 100 })
+    invoke<HistoryEntry[]>("list_history", { limit: 100, offset: 0 })
       .then((list) => {
         setHistory(list);
+        setHistoryHasMore(list.length === 100);
         if (list.length > 0) {
           setTranscript((prev) => prev || list[0].text);
         }
@@ -149,6 +152,22 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
       .catch(() => {});
     invoke<HistoryStats>("get_history_stats").then(setStats).catch(() => {});
   }, []);
+
+  const loadMoreHistory = useCallback(() => {
+    if (historyLoadingMore || !historyHasMore) return;
+    setHistoryLoadingMore(true);
+    invoke<HistoryEntry[]>("list_history", { limit: 100, offset: history.length })
+      .then((more) => {
+        const rows = Array.isArray(more) ? more : [];
+        setHistory((prev) => {
+          const seen = new Set(prev.map((entry) => entry.id));
+          return [...prev, ...rows.filter((entry) => !seen.has(entry.id))];
+        });
+        setHistoryHasMore(rows.length === 100);
+      })
+      .catch(() => {})
+      .finally(() => setHistoryLoadingMore(false));
+  }, [history.length, historyHasMore, historyLoadingMore]);
 
   const refreshDiagnostics = useCallback(() => {
     invoke<Diagnostics>("get_diagnostics").then(setDiagnostics).catch(() => {});
@@ -747,6 +766,9 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     activeModel,
     refreshModels,
     history,
+    historyHasMore,
+    historyLoadingMore,
+    loadMoreHistory,
     stats,
     refreshHistory,
     refreshSettings,

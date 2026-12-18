@@ -833,14 +833,21 @@ pub fn set_translation(app: &tauri::AppHandle, id: &str, translation: &str) -> R
 pub async fn list_history(
     app: tauri::AppHandle,
     limit: usize,
+    offset: Option<usize>,
 ) -> Result<Vec<HistoryEntry>, String> {
     let app2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || list_history_impl(app2, limit))
-        .await
-        .map_err(|e| format!("join: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        list_history_impl(app2, limit, offset.unwrap_or(0))
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
 }
 
-fn list_history_impl(app: tauri::AppHandle, limit: usize) -> Result<Vec<HistoryEntry>, String> {
+fn list_history_impl(
+    app: tauri::AppHandle,
+    limit: usize,
+    offset: usize,
+) -> Result<Vec<HistoryEntry>, String> {
     let path = index_path(&app)?;
     let Ok(content) = std::fs::read_to_string(path) else {
         return Ok(Vec::new());
@@ -850,8 +857,11 @@ fn list_history_impl(app: tauri::AppHandle, limit: usize) -> Result<Vec<HistoryE
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
     entries.reverse();
-    entries.truncate(limit.min(200));
-    Ok(entries)
+    Ok(entries
+        .into_iter()
+        .skip(offset)
+        .take(limit.min(200))
+        .collect())
 }
 
 #[tauri::command]
@@ -1427,6 +1437,16 @@ fn history_stats_json(
         .sum();
     let duration_ms: u64 = entries.iter().map(|e| e.duration_ms).sum();
     let favorites = entries.iter().filter(|e| e.favorite).count();
+    let since = now.saturating_sub(86_400);
+    let recent: Vec<&HistoryEntry> = entries
+        .iter()
+        .filter(|e| e.created_at.parse::<u64>().unwrap_or(0) >= since)
+        .collect();
+    let last_24h_count = recent.len();
+    let last_24h_duration_ms: u64 = recent.iter().map(|e| e.duration_ms).sum();
+    let cleanup_changed = entries.iter().filter(|e| e.raw_text.is_some()).count();
+    let dictionary_applied = entries.iter().filter(|e| e.dictionary_applied).count();
+    let edited = entries.iter().filter(|e| e.original_text.is_some()).count();
     let mut daily = Vec::new();
     for back in (0..14).rev() {
         let day = now.saturating_sub(back * 86_400);
@@ -1452,6 +1472,11 @@ fn history_stats_json(
         "favorites": favorites,
         "models": models,
         "daily": daily,
+        "last_24h_count": last_24h_count,
+        "last_24h_duration_ms": last_24h_duration_ms,
+        "cleanup_changed": cleanup_changed,
+        "dictionary_applied": dictionary_applied,
+        "edited": edited,
     })
 }
 

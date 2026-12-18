@@ -531,6 +531,9 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   const {
     t,
     history,
+    historyHasMore,
+    historyLoadingMore,
+    loadMoreHistory,
     refreshHistory,
     refreshSettings,
     historyPrefs,
@@ -1128,6 +1131,18 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                 </button>
               );
             })}
+            {!search.trim() && historyHasMore && (
+              <div className="p-2">
+                <button
+                  type="button"
+                  className="vd-btn w-full text-xs"
+                  disabled={historyLoadingMore}
+                  onClick={() => loadMoreHistory()}
+                >
+                  {historyLoadingMore ? t("history.loading_more") : t("history.load_more")}
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="col-span-7 vd-card p-4 flex flex-col justify-between gap-3">
@@ -1229,12 +1244,32 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                     <div
                       role="slider"
                       tabIndex={0}
+                      aria-label={t("history.seek")}
                       aria-valuenow={Math.round(curTime)}
                       aria-valuemin={0}
                       aria-valuemax={Math.round(durTime || activeEntry.duration_ms / 1000)}
                       onClick={(e) => {
                         const r = e.currentTarget.getBoundingClientRect();
                         seekAudio((e.clientX - r.left) / r.width);
+                      }}
+                      onKeyDown={(e) => {
+                        const total = durTime || activeEntry.duration_ms / 1000;
+                        if (!total) return;
+                        const step = e.shiftKey ? 10 : 2;
+                        let next = curTime;
+                        if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+                          next = Math.max(0, curTime - step);
+                        } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+                          next = Math.min(total, curTime + step);
+                        } else if (e.key === "Home") {
+                          next = 0;
+                        } else if (e.key === "End") {
+                          next = total;
+                        } else {
+                          return;
+                        }
+                        e.preventDefault();
+                        seekAudio(next / total);
                       }}
                       className="flex-1 h-2 rounded-full overflow-hidden cursor-pointer"
                       style={{ background: "var(--vd-border-strong)" }}
