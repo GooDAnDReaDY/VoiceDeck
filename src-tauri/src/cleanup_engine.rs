@@ -343,11 +343,27 @@ fn load(dir: &Path) -> Result<CleanupRuntime, String> {
     )
 }
 
+/// The v19 cleanup model is trained on Russian and can add stray dashes,
+/// question marks or quotes to pure English dictation. Keep it for Russian
+/// and mixed Russian/English text; English continues through the safe
+/// rule-based cleanup until a dedicated English model lands.
+fn has_russian_text(text: &str) -> bool {
+    let mut cyrillic = 0usize;
+    let mut alphabetic = 0usize;
+    for ch in text.chars().filter(|ch| ch.is_alphabetic()) {
+        alphabetic += 1;
+        if ('\u{0400}'..='\u{04FF}').contains(&ch) {
+            cyrillic += 1;
+        }
+    }
+    cyrillic > 0 && cyrillic * 5 >= alphabetic
+}
+
 /// Clean text with the built-in model. Returns `None` when the model cannot be
 /// installed/loaded or inference fails; callers then keep the rule-based
 /// fallback.
 pub(crate) fn cleanup_text(text: &str) -> Option<String> {
-    if text.trim().is_empty() {
+    if text.trim().is_empty() || !has_russian_text(text) {
         return None;
     }
     let dir = ensure_model_dir()?;
@@ -374,6 +390,16 @@ pub(crate) fn cleanup_text(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cleanup_model_runs_only_for_russian_or_mixed_text() {
+        assert!(!super::has_russian_text("hello world this is English"));
+        assert!(!super::has_russian_text("12345"));
+        assert!(super::has_russian_text("привет мир"));
+        assert!(super::has_russian_text(
+            "Открой VoiceDeck Studio и проверь config.yaml"
+        ));
+    }
+
     #[test]
     #[ignore = "downloads the cleanup runtime from the public R2 endpoint"]
     fn downloads_runtime_and_cleans_text() {

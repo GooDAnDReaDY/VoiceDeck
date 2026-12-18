@@ -64,7 +64,12 @@ export function SettingRow({
   className?: string;
 }) {
   return (
-    <div className={`vd-setting-row ${className}`} data-stacked={stacked}>
+    <div
+      className={`vd-setting-row ${className}`}
+      data-stacked={stacked}
+      role="group"
+      aria-label={label}
+    >
       <div className="vd-setting-label">
         <HintLabel text={label} hint={hint} />
       </div>

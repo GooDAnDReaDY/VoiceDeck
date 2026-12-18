@@ -205,6 +205,8 @@ pub struct Settings {
     pub sync_code: Option<String>,
     /// Last successful sync timestamp (epoch seconds).
     pub sync_last_at: Option<String>,
+    /// Timestamp of the newest accepted sync envelope (anti-replay).
+    pub sync_last_envelope_ts: Option<u64>,
     /// Compute backend: "auto" | "cpu" | "vulkan" | "cuda" | "metal" (#57).
     pub compute_backend: Option<String>,
     /// Exact compute device: "<kind>|<pci-id|uuid|name>" (#139).
@@ -477,6 +479,7 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     // Login autostart registers with the OS immediately on import; that must
     // stay a deliberate Studio action, never a side effect of opening a file.
     "autostart",
+    "sync_last_envelope_ts",
 ];
 
 /// Names of the executable settings a bundle tries to set.

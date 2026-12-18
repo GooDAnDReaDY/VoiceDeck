@@ -218,6 +218,7 @@
     "detector_missing": "Language detector is not installed.",
     "detector_download": "Download detector",
     "detector_installing": "Installing…",
+    "detector_timeout": "The detector did not install within 5 minutes; try again.",
     "island_bottom": "Bottom",
     "island_top": "Top",
     "app_modes": "Per-app rules",
@@ -471,6 +472,9 @@
     "cancel": "Cancel",
     "rules_saved": "Remembered rules ({{count}}): {{rules}}",
     "no_rules": "Text saved; no usable replacement rules were found.",
+    "load_more": "Load older entries",
+    "loading_more": "Loading…",
+    "seek": "Playback position",
     "limit_hint": "Entries and recordings beyond the limit are deleted automatically; favorites are kept. Estimated recordings size: {{size}}."
   },
   "backup": {
@@ -725,7 +729,7 @@
     "title": "SLM models",
     "sub": "Small language models that polish your text locally, no Ollama or external server needed.",
     "rating_hint": "Badges show cleanup quality per language (1–10); RAM is an estimate for a 4k context.",
-    "ram_line": "about {gb} GB RAM while running",
+    "ram_line": "about {{gb}} GB RAM while running",
     "runtime_installed": "Runtime installed",
     "runtime_missing": "Runtime not installed",
     "runtime_hint": "Download the pinned llama.cpp CPU runtime (about 25 MB). Models are downloaded separately.",

@@ -30,6 +30,43 @@ function clampNumber(raw: string, min: number, max: number, fallback: number): n
   return Math.min(max, Math.max(min, value));
 }
 
+/** Edit as a local draft and clamp only on blur/Enter so typing "0.7" works. */
+function NumberInput({
+  value,
+  min,
+  max,
+  step,
+  className,
+  onCommit,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  className?: string;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      className={className}
+      value={draft ?? String(value)}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={(e) => {
+        onCommit(clampNumber(e.target.value, min, max, value));
+        setDraft(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+    />
+  );
+}
+
 export function InputOutputTab({
   deck,
   onOpenComponents,
@@ -43,6 +80,8 @@ export function InputOutputTab({
   >(null);
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
   const [detectorBusy, setDetectorBusy] = useState(false);
+  const [detectorError, setDetectorError] = useState("");
+  const detectorStartedAt = useRef(0);
   const [outputs, setOutputs] = useState<DeviceInfo[]>([]);
   const [endWordsText, setEndWordsText] = useState("");
   const [endWordsStatus, setEndWordsStatus] = useState("");
@@ -130,12 +169,18 @@ export function InputOutputTab({
       invoke<LanguagePrefs>("get_language_prefs")
         .then((v) => {
           setLanguage(v);
-          if (v.detector_installed) setDetectorBusy(false);
+          if (v.detector_installed) {
+            setDetectorError("");
+            setDetectorBusy(false);
+          } else if (Date.now() - detectorStartedAt.current > 5 * 60_000) {
+            setDetectorError(t("general.detector_timeout"));
+            setDetectorBusy(false);
+          }
         })
         .catch(() => {});
     }, 2000);
     return () => window.clearInterval(id);
-  }, [detectorBusy]);
+  }, [detectorBusy, t]);
 
   // The private-apps field edits a draft: splitting on every keystroke
   // would swallow the comma before the next entry is typed.
@@ -173,11 +218,14 @@ export function InputOutputTab({
   };
 
   const installDetector = async () => {
+    setDetectorError("");
+    detectorStartedAt.current = Date.now();
     setDetectorBusy(true);
     try {
       await invoke("download_model", { id: "lang-id-voxlingua107" });
-    } catch {
+    } catch (e) {
       setDetectorBusy(false);
+      setDetectorError(String(e));
     }
   };
 
@@ -511,14 +559,13 @@ export function InputOutputTab({
           </SettingRow>
 
           <SettingRow label={t("general.input_gain")} hint={t("general.hint_input_gain")}>
-            <input
-              type="number"
+            <NumberInput
               min={0.5}
               max={4}
               step={0.1}
               className="vd-input mono w-24 text-right"
               value={audio?.input_gain ?? 1}
-              onChange={(e) => saveAudio({ input_gain: clampNumber(e.target.value, 0.5, 4, 1) })}
+              onCommit={(input_gain) => saveAudio({ input_gain })}
             />
           </SettingRow>
 
@@ -628,14 +675,13 @@ export function InputOutputTab({
           </SettingRow>
 
           <SettingRow label={t("general.paste_delay")} hint={t("general.hint_paste_delay")}>
-            <input
-              type="number"
+            <NumberInput
               min={0}
               max={1000}
               step={50}
               className="vd-input mono w-24 text-right"
               value={output?.paste_delay_ms ?? 0}
-              onChange={(e) => saveOutput({ paste_delay_ms: clampNumber(e.target.value, 0, 1000, 0) })}
+              onCommit={(paste_delay_ms) => saveOutput({ paste_delay_ms })}
             />
           </SettingRow>
 
@@ -712,14 +758,21 @@ export function InputOutputTab({
 
           {lang.policy !== "off" && !lang.detector_installed && (
             <SettingRow label={t("general.detector_missing")} hint={t("general.hint_detector")}>
-              <button
-                type="button"
-                className="vd-btn"
-                disabled={detectorBusy}
-                onClick={() => void installDetector()}
-              >
-                {detectorBusy ? t("general.detector_installing") : t("general.detector_download")}
-              </button>
+              <div className="flex flex-col items-end gap-1">
+                <button
+                  type="button"
+                  className="vd-btn"
+                  disabled={detectorBusy}
+                  onClick={() => void installDetector()}
+                >
+                  {detectorBusy ? t("general.detector_installing") : t("general.detector_download")}
+                </button>
+                {detectorError && (
+                  <span className="text-[10px]" style={{ color: "var(--vd-danger)" }}>
+                    {detectorError}
+                  </span>
+                )}
+              </div>
             </SettingRow>
           )}
         </SettingsCard>
@@ -744,18 +797,13 @@ export function InputOutputTab({
           </SettingRow>
 
           <SettingRow label={t("general.feedback_volume")} hint={t("general.hint_feedback_volume")}>
-            <input
-              type="number"
+            <NumberInput
               min={0}
               max={100}
               step={5}
               className="vd-input mono w-24 text-right"
               value={audio?.audio_feedback_volume ?? 60}
-              onChange={(e) =>
-                saveAudio({
-                  audio_feedback_volume: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                })
-              }
+              onCommit={(audio_feedback_volume) => saveAudio({ audio_feedback_volume })}
             />
           </SettingRow>
 
@@ -787,16 +835,13 @@ export function InputOutputTab({
             label={t("general.duck_volume")}
             hint={t("general.hint_duck_volume")}
           >
-            <input
-              type="number"
+            <NumberInput
               min={0}
               max={100}
               step={5}
               className="vd-input mono w-24 text-right"
               value={audio?.duck_volume ?? 100}
-              onChange={(e) =>
-                saveAudio({ duck_volume: clampNumber(e.target.value, 0, 100, 100) })
-              }
+              onCommit={(duck_volume) => saveAudio({ duck_volume })}
             />
           </SettingRow>
 
@@ -847,16 +892,13 @@ export function InputOutputTab({
           </SettingRow>
 
           <SettingRow label={t("general.island_margin")} hint={t("general.hint_island_margin")}>
-            <input
-              type="number"
+            <NumberInput
               min={0}
               max={500}
               step={4}
               className="vd-input mono w-24 text-right"
               value={writing?.island_margin_px ?? 52}
-              onChange={(e) =>
-                saveWriting({ island_margin_px: Math.max(0, Math.min(500, Number(e.target.value) || 0)) })
-              }
+              onCommit={(island_margin_px) => saveWriting({ island_margin_px })}
             />
           </SettingRow>
         </SettingsCard>
@@ -941,16 +983,14 @@ export function InputOutputTab({
 
       <AdvancedCard icon={SlidersHorizontal} title={t("general.advanced")}>
         <SettingRow label={t("general.threshold")} hint={t("general.hint_threshold")}>
-          <input
-            type="number"
+          <NumberInput
             min={100}
             max={1000}
             step={50}
             className="vd-input mono w-24 text-right"
             value={hotkey?.hold_threshold_ms ?? 300}
-            onChange={(e) =>
-              hotkey &&
-              saveHotkey({ ...hotkey, hold_threshold_ms: clampNumber(e.target.value, 100, 1000, 300) })
+            onCommit={(hold_threshold_ms) =>
+              hotkey && saveHotkey({ ...hotkey, hold_threshold_ms })
             }
           />
         </SettingRow>
@@ -989,16 +1029,13 @@ export function InputOutputTab({
         </SettingRow>
 
         <SettingRow label={t("general.extra_buffer")} hint={t("general.hint_extra_buffer")}>
-          <input
-            type="number"
+          <NumberInput
             min={0}
             max={2000}
             step={50}
             className="vd-input mono w-24 text-right"
             value={audio?.extra_recording_buffer_ms ?? 0}
-            onChange={(e) =>
-              saveAudio({ extra_recording_buffer_ms: clampNumber(e.target.value, 0, 2000, 0) })
-            }
+            onCommit={(extra_recording_buffer_ms) => saveAudio({ extra_recording_buffer_ms })}
           />
         </SettingRow>
 
@@ -1006,42 +1043,37 @@ export function InputOutputTab({
           label={t("general.auto_stop_silence")}
           hint={t("general.hint_auto_stop_silence")}
         >
-          <input
-            type="number"
+          <NumberInput
             min={0}
             max={30}
             step={1}
             className="vd-input mono w-24 text-right"
             value={Math.round((audio?.auto_stop_silence_ms ?? 5000) / 1000)}
-            onChange={(e) =>
-              saveAudio({ auto_stop_silence_ms: clampNumber(e.target.value, 0, 30, 5) * 1000 })
-            }
+            onCommit={(seconds) => saveAudio({ auto_stop_silence_ms: seconds * 1000 })}
           />
         </SettingRow>
 
         <SettingRow label={t("general.model_unload")} hint={t("general.hint_model_unload")}>
-          <input
-            type="number"
+          <NumberInput
             min={30}
             max={3600}
             step={30}
             className="vd-input mono w-24 text-right"
             value={audio?.model_unload_timeout_secs ?? 300}
-            onChange={(e) =>
-              saveAudio({ model_unload_timeout_secs: clampNumber(e.target.value, 30, 3600, 300) })
+            onCommit={(model_unload_timeout_secs) =>
+              saveAudio({ model_unload_timeout_secs })
             }
           />
         </SettingRow>
 
         <SettingRow label={t("general.paste_delay_after")} hint={t("general.hint_paste_delay_after")}>
-          <input
-            type="number"
+          <NumberInput
             min={0}
             max={3000}
             step={50}
             className="vd-input mono w-24 text-right"
             value={output?.paste_delay_after_ms ?? 800}
-            onChange={(e) => saveOutput({ paste_delay_after_ms: clampNumber(e.target.value, 0, 3000, 800) })}
+            onCommit={(paste_delay_after_ms) => saveOutput({ paste_delay_after_ms })}
           />
         </SettingRow>
 
@@ -1055,13 +1087,12 @@ export function InputOutputTab({
         {lang.policy !== "off" && (
           <>
             <SettingRow label={t("general.detection_window")} hint={t("general.hint_detection_window")}>
-              <input
-                type="number"
+              <NumberInput
                 min={2}
                 max={30}
                 className="vd-input mono w-20"
                 value={lang.window_secs}
-                onChange={(e) => saveLanguage({ window_secs: clampNumber(e.target.value, 2, 30, 5) })}
+                onCommit={(window_secs) => saveLanguage({ window_secs })}
               />
             </SettingRow>
 
