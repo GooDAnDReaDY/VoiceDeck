@@ -680,7 +680,8 @@ fn run_stream(
     } else {
         target_exe.to_string()
     };
-    let vocabulary = settings.custom_words.clone().unwrap_or_default();
+    let vocabulary =
+        crate::dictionary::asr_vocabulary(&settings.custom_words.clone().unwrap_or_default());
     let language = settings
         .dictation_language
         .clone()

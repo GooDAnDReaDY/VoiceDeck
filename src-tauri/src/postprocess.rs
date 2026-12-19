@@ -248,15 +248,11 @@ pub fn prompt_for(style: &str, s: &Settings) -> String {
         builtin_prompt(style).to_string()
     };
     // Stable deterministic glossary (#294): the same sorted prefix on every
-    // call lets providers reuse their prompt cache.
-    let mut words: Vec<String> = s
-        .custom_words
-        .clone()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|word| word.trim().to_string())
-        .filter(|word| !word.is_empty())
-        .collect();
+    // call lets providers reuse their prompt cache. Replacement pairs
+    // (`from => to`) were already applied locally; keep their source phrases
+    // out of cloud prompts and out of the model's spelling list.
+    let mut words: Vec<String> =
+        crate::dictionary::asr_vocabulary(&s.custom_words.clone().unwrap_or_default());
     words.sort_by_key(|word| word.to_lowercase());
     words.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
     if !words.is_empty() {
@@ -524,6 +520,20 @@ mod tests {
         let beta = rest.find("- beta").unwrap();
         assert!(alpha < beta && beta < zeta);
         assert_eq!(prompt_for("clean", &s), prompt);
+    }
+
+    #[test]
+    fn prompt_glossary_excludes_replacement_pairs() {
+        let mut s = Settings::default();
+        s.custom_words = Some(vec![
+            "Voicedeck".into(),
+            "ошибка 502 => ошибка пять ноль два".into(),
+            "config yaml => config.yaml".into(),
+        ]);
+        let prompt = prompt_for("clean", &s);
+        assert!(prompt.contains("- Voicedeck"));
+        assert!(!prompt.contains("=>"));
+        assert!(!prompt.contains("config yaml"));
     }
 
     #[test]

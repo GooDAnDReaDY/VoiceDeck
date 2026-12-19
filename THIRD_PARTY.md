@@ -34,7 +34,7 @@ the upstream license before use.
 | QwenCleo-ASR 1.7B | Apache-2.0 | Egyptian Arabic / Arabic-English fine-tune of Qwen3-ASR by Mohammed Aly; GGUF by reomar15; downloaded on request. |
 | ivrit.ai Whisper large-v3-turbo | Apache-2.0 | Hebrew Whisper fine-tune by ivrit.ai; GGUF by adolan; downloaded on request. |
 | NB-Whisper Medium / KB-Whisper Medium | Apache-2.0 | Norwegian and Swedish Whisper medium fine-tunes by NbAiLab and KBLab; downloaded on request. |
-| Underdog Bark 3.0 Pro / Clean | CC-BY-4.0 | Conway Research Parakeet TDT fine-tunes; GGUF by joshthomasdev; downloaded on request. |
+| Underdog Bark 3.0 / Pro / Clean | CC-BY-4.0 | Conway Research Parakeet TDT fine-tunes; GGUF by joshthomasdev; downloaded on request. |
 | Granite Speech 5.0 470M TurboCTC Multilingual | Apache-2.0 | IBM multilingual release; GGUF by 17slever17; downloaded on request. |
 | Parakeet TDT v3 / Unified EN | CC-BY-4.0 | NVIDIA; attribution required |
 | OPUS-MT (Helsinki-NLP) | CC-BY-4.0 | attribution required |

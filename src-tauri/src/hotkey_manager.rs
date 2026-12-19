@@ -545,19 +545,22 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
         }
         HotkeyEvent::Cancel => {
             let hm = app.state::<HotkeyManager>();
-            if let Ok(mut inner) = hm.inner.lock() {
-                end(app, &mut inner, EndMode::Cancel);
-            };
+            end(app, &hm, EndMode::Cancel);
         }
         HotkeyEvent::Toggle => {
             let hm = app.state::<HotkeyManager>();
-            if let Ok(mut inner) = hm.inner.lock() {
-                if inner.recording {
-                    end(app, &mut inner, EndMode::Finish);
-                } else {
+            let ending = hm
+                .inner
+                .lock()
+                .map(|inner| inner.recording)
+                .unwrap_or(false);
+            if ending {
+                end(app, &hm, EndMode::Finish);
+            } else if let Ok(mut inner) = hm.inner.lock() {
+                if !inner.recording {
                     begin(app, &mut inner, false, false, false, false, None);
                 }
-            };
+            }
         }
         HotkeyEvent::Start => {
             let hm = app.state::<HotkeyManager>();
@@ -569,15 +572,20 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
         }
         HotkeyEvent::Stop { session, reason } => {
             let hm = app.state::<HotkeyManager>();
-            if let Ok(mut inner) = hm.inner.lock() {
-                let active = inner.recording || inner.streaming;
-                // Events are handled in order: a Stop that was queued before
-                // the session it belongs to ended is a no-op, and a Stop
-                // queued behind a not-yet-started session still ends it.
-                if stop_applies(session, inner.session, active) {
-                    end_with_reason(app, &mut inner, EndMode::Finish, reason);
-                }
-            };
+            let applies = hm
+                .inner
+                .lock()
+                .map(|inner| {
+                    let active = inner.recording || inner.streaming;
+                    // Events are handled in order: a Stop that was queued before
+                    // the session it belongs to ended is a no-op, and a Stop
+                    // queued behind a not-yet-started session still ends it.
+                    stop_applies(session, inner.session, active)
+                })
+                .unwrap_or(false);
+            if applies {
+                end_with_reason(app, &hm, EndMode::Finish, reason);
+            }
         }
     }
 }
@@ -777,41 +785,14 @@ fn handle_main_worker(
         None
     };
     let hm = app.state::<HotkeyManager>();
-    let mut inner = match hm.inner.lock() {
-        Ok(g) => g,
+    let mode = match hm.inner.lock() {
+        Ok(inner) => inner.cfg.mode,
         Err(_) => return,
     };
-    match inner.cfg.mode {
+    match mode {
         HotkeyMode::PushToTalk => {
             if pressed {
-                begin(
-                    app,
-                    &mut inner,
-                    force_postprocess,
-                    force_translate,
-                    command,
-                    edit,
-                    selection.clone(),
-                );
-            } else {
-                end(app, &mut inner, EndMode::Finish);
-            }
-        }
-        // (pressed carries the state; branches below unchanged)
-        HotkeyMode::Toggle => {
-            if pressed {
-                if inner.recording {
-                    if force_postprocess {
-                        inner.force_postprocess = true;
-                    }
-                    if force_translate {
-                        inner.force_translate = true;
-                    }
-                    if command {
-                        inner.command = true;
-                    }
-                    end(app, &mut inner, EndMode::Finish);
-                } else {
+                if let Ok(mut inner) = hm.inner.lock() {
                     begin(
                         app,
                         &mut inner,
@@ -821,47 +802,119 @@ fn handle_main_worker(
                         edit,
                         selection.clone(),
                     );
+                }
+            } else {
+                end(app, &hm, EndMode::Finish);
+            }
+        }
+        HotkeyMode::Toggle => {
+            if pressed {
+                let mut start_now = false;
+                let mut end_now = false;
+                if let Ok(mut inner) = hm.inner.lock() {
+                    if inner.recording {
+                        if force_postprocess {
+                            inner.force_postprocess = true;
+                        }
+                        if force_translate {
+                            inner.force_translate = true;
+                        }
+                        if command {
+                            inner.command = true;
+                        }
+                        end_now = true;
+                    } else {
+                        start_now = true;
+                    }
+                }
+                if end_now {
+                    end(app, &hm, EndMode::Finish);
+                } else if start_now {
+                    if let Ok(mut inner) = hm.inner.lock() {
+                        if !inner.recording {
+                            begin(
+                                app,
+                                &mut inner,
+                                force_postprocess,
+                                force_translate,
+                                command,
+                                edit,
+                                selection.clone(),
+                            );
+                        }
+                    }
                 }
             }
         }
         HotkeyMode::HoldOrToggle => {
             if pressed {
-                if inner.recording {
-                    // Second quick tap while recording: toggle off.
-                    if force_postprocess {
-                        inner.force_postprocess = true;
+                let mut start_now = false;
+                let mut end_now = false;
+                if let Ok(mut inner) = hm.inner.lock() {
+                    if inner.recording {
+                        // Second quick tap while recording: toggle off.
+                        if force_postprocess {
+                            inner.force_postprocess = true;
+                        }
+                        if force_translate {
+                            inner.force_translate = true;
+                        }
+                        if command {
+                            inner.command = true;
+                        }
+                        end_now = true;
+                    } else {
+                        inner.press_at = Some(Instant::now());
+                        start_now = true;
                     }
-                    if force_translate {
-                        inner.force_translate = true;
-                    }
-                    if command {
-                        inner.command = true;
-                    }
-                    end(app, &mut inner, EndMode::Finish);
-                    inner.press_at = None;
-                } else {
-                    inner.press_at = Some(Instant::now());
-                    begin(
-                        app,
-                        &mut inner,
-                        force_postprocess,
-                        force_translate,
-                        command,
-                        edit,
-                        selection.clone(),
-                    );
                 }
-            } else if inner.recording {
+                if end_now {
+                    end(app, &hm, EndMode::Finish);
+                    if let Ok(mut inner) = hm.inner.lock() {
+                        inner.press_at = None;
+                    }
+                } else if start_now {
+                    if let Ok(mut inner) = hm.inner.lock() {
+                        if !inner.recording {
+                            begin(
+                                app,
+                                &mut inner,
+                                force_postprocess,
+                                force_translate,
+                                command,
+                                edit,
+                                selection.clone(),
+                            );
+                        } else {
+                            inner.press_at = None;
+                        }
+                    }
+                }
+            } else {
                 // Release after a hold: that was push-to-talk, stop.
                 // Release after a quick tap: keep recording (toggle stays on).
-                let held = inner
-                    .press_at
-                    .map(|t| t.elapsed().as_millis() as u64)
-                    .unwrap_or(u64::MAX);
-                if held >= inner.cfg.hold_threshold_ms {
-                    end(app, &mut inner, EndMode::Finish);
+                let mut end_now = false;
+                if let Ok(mut inner) = hm.inner.lock() {
+                    if inner.recording {
+                        let held = inner
+                            .press_at
+                            .map(|t| t.elapsed().as_millis() as u64)
+                            .unwrap_or(u64::MAX);
+                        if held >= inner.cfg.hold_threshold_ms {
+                            end_now = true;
+                        } else {
+                            inner.press_at = None;
+                        }
+                    } else {
+                        inner.press_at = None;
+                    }
                 }
-                inner.press_at = None;
+                if end_now {
+                    end(app, &hm, EndMode::Finish);
+                    if let Ok(mut inner) = hm.inner.lock() {
+                        inner.press_at = None;
+                    }
+                }
             }
         }
     }
@@ -1171,119 +1224,150 @@ fn release_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
     }
 }
 
-fn end(app: &tauri::AppHandle, inner: &mut HotkeyInner, mode: EndMode) {
-    end_with_reason(app, inner, mode, "hotkey");
+fn end(app: &tauri::AppHandle, hm: &HotkeyManager, mode: EndMode) {
+    end_with_reason(app, hm, mode, "hotkey");
+}
+
+struct CaptureEnd {
+    held: u64,
+    cfg_mode: HotkeyMode,
+    force_postprocess: bool,
+    force_translate: bool,
+    command: bool,
+    edit_selection: Option<String>,
+    target_window: isize,
+    target_exe: String,
+}
+
+enum EndPlan {
+    Streaming { held: u64 },
+    Capture(CaptureEnd),
 }
 
 fn end_with_reason(
     app: &tauri::AppHandle,
-    inner: &mut HotkeyInner,
+    hm: &HotkeyManager,
     mode: EndMode,
     reason: &'static str,
 ) {
-    if !inner.recording {
-        release_cancel(app, inner);
-        if mode == EndMode::Cancel {
-            crate::overlay::set_state(app, "hidden", None, None);
-        }
-        return;
-    }
-    let am = app.state::<AudioManager>();
-    let held = inner
-        .press_at
-        .map(|t| t.elapsed().as_millis() as u64)
-        .unwrap_or(0);
-    if mode == EndMode::Cancel {
-        crate::local_llm::cancel_warm_start(app);
-    }
-    if inner.streaming {
-        inner.recording = false;
-        inner.streaming = false;
-        inner.force_postprocess = false;
-        log::info!("streaming session end: {:?} held={}ms", mode, held);
-        if mode == EndMode::Cancel {
-            crate::streaming::cancel(app);
-        } else {
-            crate::streaming::stop_with_reason(app, reason);
-        }
-        // The stream thread may have aborted before closing capture. Always
-        // close the audio session and dismiss a stuck island in that case.
-        let stored = if mode == EndMode::Cancel {
-            crate::audio_manager::cancel_capture(app, &am).unwrap_or(0)
-        } else {
-            crate::audio_manager::stop_capture(app, &am).unwrap_or(0)
+    // Transition the session under the lock, then release it before any slow
+    // audio stop / worker join / mute restore work. Status heartbeats and the
+    // loopback API no longer wait for a dying streaming worker.
+    let plan = {
+        let Ok(mut inner) = hm.inner.lock() else {
+            return;
         };
-        if mode == EndMode::Cancel || stored > 0 {
-            crate::overlay::set_state(app, "hidden", None, None);
+        if !inner.recording {
+            release_cancel(app, &mut inner);
+            if mode == EndMode::Cancel {
+                crate::overlay::set_state(app, "hidden", None, None);
+            }
+            return;
         }
-        crate::audio_mute::restore(app);
-        if crate::settings::load(app).audio_feedback.unwrap_or(false) {
-            crate::audio_cue::play(app, false);
+        let held = inner
+            .press_at
+            .map(|t| t.elapsed().as_millis() as u64)
+            .unwrap_or(0);
+        if mode == EndMode::Cancel {
+            crate::local_llm::cancel_warm_start(app);
         }
-        release_cancel(app, inner);
-        return;
-    }
-    let res = match mode {
-        EndMode::Finish => stop_capture(app, &am),
-        EndMode::Cancel => cancel_capture(app, &am),
+        if inner.streaming {
+            inner.recording = false;
+            inner.streaming = false;
+            inner.force_postprocess = false;
+            inner.force_translate = false;
+            inner.command = false;
+            inner.edit = false;
+            inner.edit_selection = None;
+            release_cancel(app, &mut inner);
+            EndPlan::Streaming { held }
+        } else {
+            let plan = CaptureEnd {
+                held,
+                cfg_mode: inner.cfg.mode,
+                force_postprocess: inner.force_postprocess,
+                force_translate: inner.force_translate,
+                command: inner.command,
+                edit_selection: inner.edit_selection.take(),
+                target_window: inner.target_window,
+                target_exe: inner.target_exe.clone(),
+            };
+            inner.recording = false;
+            inner.force_postprocess = false;
+            inner.force_translate = false;
+            inner.command = false;
+            inner.edit = false;
+            release_cancel(app, &mut inner);
+            EndPlan::Capture(plan)
+        }
     };
-    match &res {
-        Ok(stored) => log::info!(
-            "session end: {:?} mode={:?} held={}ms clip={} samples ({:.2}s)",
-            mode,
-            format!("{:?}", inner.cfg.mode),
-            held,
-            stored,
-            *stored as f32 / 16_000.0
-        ),
-        Err(e) => log::error!("hotkey capture stop failed: {e}"),
-    }
-    // Unmute before the stop cue so it is audible (#136).
-    crate::audio_mute::restore(app);
-    if res.is_ok() && crate::settings::load(app).audio_feedback.unwrap_or(false) {
-        crate::audio_cue::play(app, false);
-    }
-    let force_postprocess = inner.force_postprocess;
-    let force_translate = inner.force_translate;
-    let command = inner.command;
-    let edit_selection = inner.edit_selection.take();
-    let target_window = inner.target_window;
-    let target_exe = inner.target_exe.clone();
-    inner.recording = false;
-    inner.force_postprocess = false;
-    inner.force_translate = false;
-    inner.command = false;
-    inner.edit = false;
-    release_cancel(app, inner);
-    if mode != EndMode::Finish {
-        return;
-    }
-    crate::overlay::set_state(app, "transcribing", None, None);
-    let _ = app.emit("capture-state", "transcribing");
-    // Fire-and-forget: transcribe the finished clip if a model is loaded.
-    let app2 = app.clone();
-    std::thread::spawn(move || {
-        if let Err(e) = crate::engine_manager::transcribe_last_core(
-            &app2,
-            force_postprocess,
-            force_translate,
-            command,
-            target_window,
-            &target_exe,
-            edit_selection,
-        ) {
-            log::info!("auto-transcribe skipped: {e}");
-            crate::overlay::set_state(&app2, "error", None, Some(&e));
+    let am = app.state::<AudioManager>();
+    match plan {
+        EndPlan::Streaming { held } => {
+            log::info!("streaming session end: {:?} held={}ms", mode, held);
+            if mode == EndMode::Cancel {
+                crate::streaming::cancel(app);
+            } else {
+                crate::streaming::stop_with_reason(app, reason);
+            }
+            // The stream thread may have aborted before closing capture. Always
+            // close the audio session and dismiss a stuck island in that case.
+            let stored = if mode == EndMode::Cancel {
+                crate::audio_manager::cancel_capture(app, &am).unwrap_or(0)
+            } else {
+                crate::audio_manager::stop_capture(app, &am).unwrap_or(0)
+            };
+            if mode == EndMode::Cancel || stored > 0 {
+                crate::overlay::set_state(app, "hidden", None, None);
+            }
+            crate::audio_mute::restore(app);
+            if crate::settings::load(app).audio_feedback.unwrap_or(false) {
+                crate::audio_cue::play(app, false);
+            }
         }
-    });
-    if inner.cancel_active {
-        let cancel: Shortcut = inner
-            .cfg
-            .cancel
-            .parse()
-            .unwrap_or_else(|_| "escape".parse().unwrap());
-        let _ = app.global_shortcut().unregister(cancel);
-        inner.cancel_active = false;
+        EndPlan::Capture(cap) => {
+            let res = match mode {
+                EndMode::Finish => stop_capture(app, &am),
+                EndMode::Cancel => cancel_capture(app, &am),
+            };
+            match &res {
+                Ok(stored) => log::info!(
+                    "session end: {:?} mode={:?} held={}ms clip={} samples ({:.2}s)",
+                    mode,
+                    format!("{:?}", cap.cfg_mode),
+                    cap.held,
+                    stored,
+                    *stored as f32 / 16_000.0
+                ),
+                Err(e) => log::error!("hotkey capture stop failed: {e}"),
+            }
+            // Unmute before the stop cue so it is audible (#136).
+            crate::audio_mute::restore(app);
+            if res.is_ok() && crate::settings::load(app).audio_feedback.unwrap_or(false) {
+                crate::audio_cue::play(app, false);
+            }
+            if mode != EndMode::Finish {
+                return;
+            }
+            crate::overlay::set_state(app, "transcribing", None, None);
+            let _ = app.emit("capture-state", "transcribing");
+            // Fire-and-forget: transcribe the finished clip if a model is loaded.
+            let app2 = app.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = crate::engine_manager::transcribe_last_core(
+                    &app2,
+                    cap.force_postprocess,
+                    cap.force_translate,
+                    cap.command,
+                    cap.target_window,
+                    &cap.target_exe,
+                    cap.edit_selection,
+                ) {
+                    log::info!("auto-transcribe skipped: {e}");
+                    crate::overlay::set_state(&app2, "error", None, Some(&e));
+                }
+            });
+        }
     }
 }
 

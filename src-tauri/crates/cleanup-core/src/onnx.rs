@@ -31,8 +31,9 @@ impl CleanupRuntime {
     /// Load the model, tokenizer and ONNX Runtime dynamic library.
     ///
     /// `runtime_lib` points to `onnxruntime.dll` / `libonnxruntime.so`; when
-    /// omitted the standard file names next to the model or the
-    /// `VOICEDECK_ONNXRUNTIME_PATH` environment variable are probed.
+    /// omitted (debug/test builds) the standard file names next to the model
+    /// or the `VOICEDECK_ONNXRUNTIME_PATH` environment variable are probed.
+    /// Release callers must pass a verified explicit path.
     pub fn load(
         model_path: &Path,
         tokenizer_path: &Path,
@@ -182,8 +183,18 @@ impl CleanupRuntime {
         let (_, quote_logits) = outputs["quote_logits"]
             .try_extract_tensor::<f32>()
             .map_err(|e| format!("extract quote logits: {e}"))?;
+        if del_logits.len() < seq * 6
+            || punct_logits.len() < seq * 9
+            || case_logits.len() < seq * 4
+            || quote_logits.len() < seq * 3
+        {
+            return Err("cleanup model returned truncated logits".to_string());
+        }
         let mut seen = vec![false; window_len];
         for (position, word_id) in encoded.word_ids.iter().enumerate() {
+            if position >= seq {
+                break;
+            }
             let Some(word_id) = *word_id else {
                 continue;
             };
@@ -226,6 +237,7 @@ fn resolve_runtime_library(explicit: Option<&Path>, model_path: &Path) -> Option
         }
         return None;
     }
+    #[cfg(any(test, debug_assertions))]
     if let Some(env_path) = std::env::var_os("VOICEDECK_ONNXRUNTIME_PATH") {
         let path = PathBuf::from(env_path);
         if path.is_file() {

@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-LIB_DIR="$(find "$ROOT/src-tauri/target/release/build" -type d -path '*transcribe-cpp-sys*/out/lib' 2>/dev/null | head -1)"
+LIB_DIR="$(ls -dt "$ROOT"/src-tauri/target/release/build/transcribe-cpp-sys-*/out/lib 2>/dev/null | head -1 || true)"
 if [ -z "$LIB_DIR" ]; then
     echo "prepare-linux-gpu: no dynamic-backends transcribe.cpp build found" >&2
     exit 1

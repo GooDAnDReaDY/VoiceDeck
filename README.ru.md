@@ -12,7 +12,7 @@
   </p>
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GooDAnDReaDY/VoiceDeck/ci.yml?branch=main&style=for-the-badge&label=build&labelColor=27272a&color=52525b" alt="Build status" /></a>
-    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Модели-89%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="89 ASR-моделей" /></a>
+    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Модели-90%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="90 ASR-моделей" /></a>
     <a href="https://goodandready.app/"><img src="https://img.shields.io/badge/Все_проекты_автора-goodandready.app-ff4500?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e" alt="Все проекты автора" /></a>
   </p>
   <a id="readme-languages"></a>
@@ -57,7 +57,7 @@
 | Функция | Что это даёт пользователю |
 |---|---|
 | Локальное распознавание на transcribe.cpp (ggml) | Речь и текст по умолчанию остаются на компьютере без обязательных облачных аккаунтов |
-| Каталог из 89 ASR-моделей + детектор языка + свои GGUF по URL (с SHA-256) | Можно подобрать модель под нужный язык и железо или подключить собственный проверенный файл GGUF |
+| Каталог из 90 ASR-моделей + детектор языка + свои GGUF по URL (с SHA-256) | Можно подобрать модель под нужный язык и железо или подключить собственный проверенный файл GGUF |
 | Нативный live-streaming (7 моделей) + фразовая сегментация | Предварительный текст выводится во время диктовки там, где модель это поддерживает, а остальные модели отдают готовые фразы |
 | Захват микрофона и системного звука + пауза медиа и mute | Можно диктовать заметки или расшифровывать звук из окна, не перебивая музыку и видео на фоне |
 | Silero VAD и long-form чанкинг с overlap | Длинные записи и аудиофайлы режутся по паузам без потери слов на границах фрагментов |
@@ -70,13 +70,13 @@
 
 ### Одной командой
 
-Windows (PowerShell) — скачивает последний установщик, проверяет SHA-256 и запускает per-user установку без диалогов:
+Windows (PowerShell) — скачивает последний установщик, проверяет закреплённую подпись обновления и SHA-256 и запускает per-user установку без диалогов:
 
 ```powershell
 irm https://raw.githubusercontent.com/GooDAnDReaDY/VoiceDeck/main/scripts/install.ps1 | iex
 ```
 
-Linux (Debian/Ubuntu x86_64) — добавляет подписанный APT-репозиторий и устанавливает `voice-deck`; остальные x86_64-дистрибутивы получают последний AppImage с проверкой SHA-256 в `~/.local/bin/voicedeck`:
+Linux (Debian/Ubuntu x86_64) — добавляет подписанный APT-репозиторий и устанавливает `voice-deck`; остальные x86_64-дистрибутивы получают последний AppImage с проверкой закреплённой подписи обновления и SHA-256 в `~/.local/bin/voicedeck`:
 
 ```bash
 curl -fsSL https://goodandready.github.io/VoiceDeck/install.sh | sh
@@ -180,7 +180,7 @@ VoiceDeck не поставляет веса моделей в составе п
 
 | Документ | Содержимое |
 |---|---|
-| [Каталог моделей](src-tauri/src/catalog.json) | Все 89 записей каталога с оценками по языкам и бейджами Live / translate / language ID |
+| [Каталог моделей](src-tauri/src/catalog.json) | Все 90 записей каталога с оценками по языкам и бейджами Live / translate / language ID |
 | [CHANGELOG](CHANGELOG.md) | История релизов на английском и русском |
 | [THIRD_PARTY](THIRD_PARTY.md) | Сторонние компоненты и лицензии |
 | [CONTRIBUTING](CONTRIBUTING.md) | Как собрать, протестировать и внести вклад |
@@ -204,7 +204,7 @@ VoiceDeck планирует использовать бесплатное по�
 - **Коммиттеры, ревьюеры и утверждающие подписание:** [GooDAnDReaDY](https://github.com/GooDAnDReaDY) (Вадим). Pull request'ы других участников проверяются перед мержем.
 - **Конфиденциальность:** у VoiceDeck нет телеметрии. Приложение не передаёт информацию другим сетевым системам, если это не запросил пользователь или лицо, устанавливающее либо использующее приложение. Подробнее — в [политике конфиденциальности](PRIVACY.md).
 
-Linux-пакеты и манифесты обновлений по-прежнему используют существующие minisign-подписи; постквантовые подписи ML-DSA-65 для установщиков и манифестов обновлений запланированы рядом с ними.
+Linux-пакеты и релизные артефакты по-прежнему используют существующие minisign-подписи; манифесты обновлений ссылаются на эти подписанные артефакты и привязаны к подписанной версии, что и обеспечивает защиту от отката. Постквантовые подписи ML-DSA-65 для установщиков запланированы рядом с ними.
 
 ## Лицензия
 
