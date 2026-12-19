@@ -708,11 +708,42 @@ pub fn normalize(text: &str) -> String {
     )))
 }
 
+/// Preserve an utterance-final question mark when the cleanup model rewrote it
+/// to a period. ASR already punctuation-marks Russian questions; the small
+/// cleanup model occasionally flips the final mark when it also removes a
+/// leading filler in the same phrase.
+pub fn preserve_terminal_question(raw: &str, cleaned: &str) -> String {
+    let raw_trimmed = raw.trim_end();
+    let raw_ends_with_question = raw_trimmed
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| !matches!(ch, '»' | '”' | '"' | '\''))
+        .is_some_and(|(_, ch)| ch == '?');
+    if !raw_ends_with_question {
+        return cleaned.to_string();
+    }
+    let trimmed = cleaned.trim_end();
+    let trailing = &cleaned[trimmed.len()..];
+    for (index, ch) in trimmed.char_indices().rev() {
+        if matches!(ch, '»' | '”' | '"' | '\'') {
+            continue;
+        }
+        if ch == '.' {
+            let mut out = trimmed.to_string();
+            out.replace_range(index..index + 1, "?");
+            out.push_str(trailing);
+            return out;
+        }
+        break;
+    }
+    cleaned.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         normalize, normalize_dates, normalize_phones, normalize_technical_symbols, normalize_times,
-        normalize_wifi_terms,
+        normalize_wifi_terms, preserve_terminal_question,
     };
 
     #[test]
@@ -921,5 +952,28 @@ mod tests {
             let once = normalize(input);
             assert_eq!(normalize(&once), once, "not idempotent: {input}");
         }
+    }
+
+    #[test]
+    fn preserves_terminal_question_mark_rewritten_by_model() {
+        assert_eq!(
+            preserve_terminal_question(
+                "А если поехать в Китай на 1 неделю в апреле, то куда посоветуешь, чтобы не было дождей и было не жарко?",
+                "А если поехать в Китай на 1 неделю в апреле, то куда посоветуешь, чтобы не было дождей и было не жарко.",
+            ),
+            "А если поехать в Китай на 1 неделю в апреле, то куда посоветуешь, чтобы не было дождей и было не жарко?"
+        );
+        assert_eq!(
+            preserve_terminal_question("Ты где?", "Ты где? "),
+            "Ты где? "
+        );
+        assert_eq!(
+            preserve_terminal_question("Это тест.", "Ты где?"),
+            "Ты где?"
+        );
+        assert_eq!(
+            preserve_terminal_question("Он спросил: «Где?»", "Он спросил: «Где.»"),
+            "Он спросил: «Где?»"
+        );
     }
 }

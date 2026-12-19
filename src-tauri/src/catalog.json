@@ -4000,6 +4000,40 @@
       }
     },
     {
+      "id": "underdog-bark-3.0",
+      "name": "Underdog Bark 3.0 (English)",
+      "description": "English Parakeet TDT 0.6B v3 fine-tune; base Bark 3.0 checkpoint with punctuation and casing.",
+      "family": "parakeet",
+      "license": "cc-by-4.0",
+      "parameters": "627M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false,
+        "punctuation": true,
+        "capitalization": true
+      },
+      "quality_wer_pct": {
+        "en": 1.89
+      },
+      "quality_score": {
+        "en": 8
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "joshthomasdev/underdog-bark-3.0-gguf",
+        "revision": "cee1f12dfe250983ed4987f7b4a95f4577c2cb97",
+        "filename": "underdog-bark-3.0-Q8_0.gguf",
+        "size": 739508480,
+        "sha256": "4090b9da6987e5e01b5bbdb748dd7e8f075ca801e11df995979219bd90b9c4b7"
+      }
+    },
+    {
       "id": "granite-speech-5.0-470m-turboctc-multilingual",
       "name": "Granite Speech 5.0 470M TurboCTC (Multilingual)",
       "description": "Multilingual release of IBM Granite Speech 5.0 (7 languages), cased and punctuated; fast on GPU.",

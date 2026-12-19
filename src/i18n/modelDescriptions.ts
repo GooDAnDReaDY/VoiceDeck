@@ -49,6 +49,7 @@ const RU_ASR_DESCRIPTIONS: Record<string, string> = {
   "ivrit-whisper-large-v3-turbo": "Ивритский файнтюн Whisper large-v3-turbo; используйте с подсказкой языка иврит.",
   "nb-whisper-medium": "Норвежский файнтюн Whisper medium от Национальной библиотеки Норвегии для норвежской диктовки.",
   "kb-whisper-medium": "Шведский файнтюн Whisper medium от Национальной библиотеки Швеции для шведской диктовки.",
+  "underdog-bark-3.0": "Базовый английский файнтюн Parakeet TDT 0.6B v3; пунктуация и регистр.",
   "underdog-bark-3.0-pro": "Английский файнтюн Parakeet TDT 0.6B v3; высокая точность пунктуации и регистра.",
   "underdog-bark-3.0-clean": "Английский файнтюн Parakeet TDT 0.6B v3, ориентированный на чистый вывод диктовки.",
   "granite-speech-5.0-470m-turboctc-multilingual": "Многоязычная версия IBM Granite Speech 5.0 (7 языков) с пунктуацией и регистром; быстрая на видеокарте.",
