@@ -382,7 +382,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
               <div className="flex flex-wrap gap-1.5">
                 {(writing?.custom_filler_words ?? []).map((w) => (
                   <span key={w} className="vd-subcard px-2 py-0.5 inline-flex items-center gap-1.5">
-                    <span>{w}</span>
+                    <span>{w.includes("=>") ? w.replace("=>", "→") : w}</span>
                     <button
                       type="button"
                       onClick={() => removeFiller(w)}
@@ -471,8 +471,8 @@ export function RulesTab({ deck }: { deck: DeckState }) {
             <div className="flex justify-between items-center">
               <HintLabel text={t("general.auto_route")} hint={t("general.hint_auto_route")} />
               <Switch
-                checked={writing?.auto_route ?? true}
-                onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? true) })}
+                checked={writing?.auto_route ?? false}
+                onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? false) })}
               />
             </div>
           </div>
@@ -484,7 +484,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
             <div className="flex flex-wrap gap-1.5">
               {(writing?.custom_words ?? []).map((w) => (
                 <span key={w} className="vd-subcard px-2.5 py-1 inline-flex items-center gap-1.5 text-xs">
-                  <span>{w}</span>
+                  <span>{w.includes("=>") ? w.replace("=>", "→") : w}</span>
                   <button
                     type="button"
                     onClick={() => removeWord(w)}
@@ -865,7 +865,12 @@ export function RulesTab({ deck }: { deck: DeckState }) {
               />
             </div>
             <p className="text-[10px] m-0 leading-snug" style={{ color: "var(--vd-muted)" }}>
-              {t("general.snippet_variables_hint")}
+              {t("general.snippet_variables_hint", {
+                clipboard: "{{clipboard}}",
+                date: "{{date}}",
+                first_name: "{{first_name}}",
+                email: "{{email}}",
+              })}
             </p>
             {snippets.map((sn, i) => (
               <div key={i} className="vd-subcard p-3 space-y-2">
@@ -1036,14 +1041,11 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 value={postprocess?.style ?? "clean"}
                 onChange={(e) => savePostprocess({ style: e.target.value })}
               >
-                <option value="clean">{t("general.style_clean")}</option>
-                <option value="technical">{t("general.style_technical")}</option>
-                <option value="business">{t("general.style_business")}</option>
-                <option value="casual">{t("general.style_casual")}</option>
-                <option value="email">{t("general.style_email")}</option>
-                <option value="letter">{t("general.style_letter")}</option>
-                <option value="note">{t("general.style_note")}</option>
-                <option value="chat">{t("general.style_chat")}</option>
+                {BUILTIN_STYLES.map((style) => (
+                  <option key={style} value={style}>
+                    {t(`general.style_${style}`)}
+                  </option>
+                ))}
                 {prompts.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -1468,6 +1470,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     setSilentUpdate,
     installAvailableUpdate,
     updateInstalling,
+    updateError,
     appBehavior,
     saveAppBehavior,
     statusFileError,
@@ -1557,7 +1560,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
       .catch(() => {});
   }, []);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [pendingUpdate, setPendingUpdate] = useState<any>(null);
+  const [pendingUpdate, setPendingUpdate] = useState<string | null>(null);
   const [pendingAutoUpdate, setPendingAutoUpdate] = useState<string | null>(null);
   const [updateChannel, setUpdateChannel] = useState("stable");
   const [releases, setReleases] = useState<
@@ -1567,7 +1570,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
   useEffect(() => {
     invoke<string>("get_update_channel").then(setUpdateChannel).catch(() => {});
   }, []);
-  const [installing, setInstalling] = useState(false);
+  const installing = updateInstalling;
 
   useEffect(() => {
     invoke<string | null>("get_pending_update")
@@ -1584,17 +1587,14 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
   const checkUpdates = async () => {
     setUpdateStatus(t("about.checking"));
     setPendingUpdate(null);
-    // Keep the backend availability state (Overview badge and tray label) in
-    // sync with this manual check.
-    invoke("check_updates_now").catch(() => {});
     try {
-      const { check } = await import("@tauri-apps/plugin-updater");
-      const found = await check();
+      // Ask the backend, which follows the selected stable/beta channel.
+      const found = await invoke<string | null>("check_updates_now", { force: true });
       if (!found) {
         setUpdateStatus(t("about.up_to_date"));
         return;
       }
-      setUpdateStatus(t("about.available", { version: found.version }));
+      setUpdateStatus(t("about.available", { version: found }));
       setPendingUpdate(found);
     } catch (e) {
       setUpdateStatus(t("about.update_error", { error: String(e) }));
@@ -1603,29 +1603,8 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
 
   const installUpdate = async () => {
     if (!pendingUpdate) return;
-    setInstalling(true);
-    setUpdateStatus(t("about.downloading", { pct: 0 }));
-    try {
-      let total = 0;
-      let done = 0;
-      await pendingUpdate.downloadAndInstall(
-        (ev: { event: string; data?: { contentLength?: number; chunkLength?: number } }) => {
-          if (ev.event === "Started") total = ev.data?.contentLength ?? 0;
-          if (ev.event === "Progress") {
-            done += ev.data?.chunkLength ?? 0;
-            if (total > 0) {
-              setUpdateStatus(t("about.downloading", { pct: Math.round((done / total) * 100) }));
-            }
-          }
-        },
-      );
-      setUpdateStatus(t("about.installing"));
-      const { relaunch } = await import("@tauri-apps/plugin-process");
-      await relaunch();
-    } catch (e) {
-      setUpdateStatus(t("about.update_error", { error: String(e) }));
-      setInstalling(false);
-    }
+    setUpdateStatus(t("about.installing"));
+    await installAvailableUpdate();
   };
 
   const lastCheck = useRef(0);
@@ -2172,7 +2151,12 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
                 const next = e.target.value;
                 const prev = updateChannel;
                 setUpdateChannel(next);
-                invoke("set_update_channel", { channel: next }).catch(() => setUpdateChannel(prev));
+                setPendingUpdate(null);
+                setUpdateStatus("");
+                invoke("set_update_channel", { channel: next }).catch((err) => {
+                  setUpdateChannel(prev);
+                  setUpdateStatus(t("about.update_error", { error: String(err) }));
+                });
               }}
             >
               <option value="stable">{t("about.channel_stable")}</option>
@@ -2345,13 +2329,14 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
               <option value="auto">{t("about.language_auto")}</option>
               <option value="en">English</option>
               <option value="ru">Русский</option>
-              <option value="de">Deutsch</option>
+              <option value="zh">中文</option>
+              <option value="hi">हिन्दी</option>
               <option value="es">Español</option>
               <option value="fr">Français</option>
-              <option value="zh">中文</option>
-              <option value="ja">日本語</option>
               <option value="ar">العربية</option>
-              <option value="he">עברית</option>
+              <option value="pt">Português</option>
+              <option value="de">Deutsch</option>
+              <option value="ja">日本語</option>
             </select>
           </div>
 
@@ -2365,6 +2350,11 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             <div className="flex items-center gap-2">
               {updateStatus && (
                 <span className="vd-subcard px-2 py-0.5 text-[11px]">{updateStatus}</span>
+              )}
+              {updateError && (
+                <span className="vd-subcard px-2 py-0.5 text-[11px]" style={{ color: "var(--vd-danger)" }}>
+                  {t("about.update_error", { error: updateError })}
+                </span>
               )}
               {pendingUpdate ? (
                 <>

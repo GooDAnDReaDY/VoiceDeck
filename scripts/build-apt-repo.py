@@ -17,6 +17,7 @@ Usage:
 """
 
 import argparse
+import datetime
 import email.utils
 import gzip
 import hashlib
@@ -179,12 +180,14 @@ def main() -> int:
             release_files.append((rel, path, hash_file(path)))
 
     architectures = " ".join(sorted(packages_by_arch))
+    now = datetime.datetime.now(datetime.timezone.utc)
     lines = [
         f"Origin: {args.origin}",
         f"Label: {args.label}",
         f"Suite: {args.suite}",
         f"Codename: {args.codename or args.suite}",
-        f"Date: {email.utils.formatdate(usegmt=True)}",
+        f"Date: {email.utils.format_datetime(now, usegmt=True)}",
+        f"Valid-Until: {email.utils.format_datetime(now + datetime.timedelta(days=7), usegmt=True)}",
         f"Architectures: {architectures}",
         f"Components: {args.component}",
         f"Description: {args.description}",

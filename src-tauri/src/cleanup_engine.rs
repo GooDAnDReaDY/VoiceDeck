@@ -8,6 +8,7 @@
 use cleanup_core::onnx::CleanupRuntime;
 use serde_json::Value;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -50,6 +51,7 @@ fn has_model_files(dir: &Path) -> bool {
 /// accepted too.
 pub(crate) fn model_dir() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
+    #[cfg(any(test, debug_assertions))]
     if let Some(path) = std::env::var_os("VOICEDECK_CLEANUP_MODEL_DIR") {
         let path = PathBuf::from(path);
         if !path.as_os_str().is_empty() {
@@ -75,7 +77,7 @@ fn normalize_base(url: &str) -> String {
     url.trim().trim_end_matches('/').to_string()
 }
 
-fn download_file(url: &str, dest: &Path) -> Result<(), String> {
+fn download_file(url: &str, dest: &Path, max_size: u64) -> Result<(), String> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(20)))
@@ -93,11 +95,17 @@ fn download_file(url: &str, dest: &Path) -> Result<(), String> {
     if !response.get_uri().to_string().starts_with("https://") {
         return Err(format!("request {url}: non-HTTPS redirect"));
     }
-    let mut reader = response.into_body().into_reader();
+    let mut reader = response
+        .into_body()
+        .into_reader()
+        .take(max_size.saturating_add(1));
     let mut file =
         fs::File::create(dest).map_err(|error| format!("create {}: {error}", dest.display()))?;
-    std::io::copy(&mut reader, &mut file)
+    let downloaded = std::io::copy(&mut reader, &mut file)
         .map_err(|error| format!("download {}: {error}", dest.display()))?;
+    if downloaded > max_size {
+        return Err(format!("{url}: response exceeds the declared size"));
+    }
     file.sync_all()
         .map_err(|error| format!("flush {}: {error}", dest.display()))?;
     Ok(())
@@ -173,7 +181,7 @@ fn install_model() -> Result<PathBuf, String> {
             for base in &bases {
                 let url = format!("{base}/{remote_name}");
                 let attempt = (|| -> Result<(), String> {
-                    download_file(&url, &local_path)?;
+                    download_file(&url, &local_path, size)?;
                     let actual_size = fs::metadata(&local_path)
                         .map_err(|error| format!("stat {}: {error}", local_path.display()))?
                         .len();
@@ -255,20 +263,107 @@ fn ensure_model_dir() -> Option<PathBuf> {
     }
 }
 
+/// Verify the files we are about to load against the manifest embedded in the
+/// binary. A tampered or damaged cache falls back to the rule-based cleanup
+/// instead of loading an arbitrary ONNX file or dynamic library.
+fn verify_model_files(dir: &Path) -> Result<PathBuf, String> {
+    let manifest: Value =
+        serde_json::from_str(MANIFEST_JSON).map_err(|e| format!("parse cleanup manifest: {e}"))?;
+    let runtime_name = runtime_lib_name()?;
+    let files = manifest
+        .get("files")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "cleanup manifest missing files".to_string())?;
+    let mut runtime_path = None;
+    for spec in files {
+        let kind = spec.get("kind").and_then(Value::as_str).unwrap_or("");
+        let local_name = spec
+            .get("local_name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "manifest entry missing local_name".to_string())?;
+        if kind == "runtime" && local_name != runtime_name {
+            continue;
+        }
+        if !matches!(kind, "model" | "tokenizer" | "runtime") {
+            continue;
+        }
+        if local_name.is_empty()
+            || local_name.contains('/')
+            || local_name.contains('\\')
+            || local_name == "."
+            || local_name == ".."
+        {
+            return Err(format!("invalid cleanup file name: {local_name}"));
+        }
+        let size = spec
+            .get("size")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "manifest entry missing size".to_string())?;
+        let sha = spec
+            .get("sha256")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "manifest entry missing sha256".to_string())?;
+        let path = dir.join(local_name);
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|e| format!("cleanup file {} unavailable: {e}", path.display()))?;
+        if !meta.file_type().is_file() {
+            return Err(format!(
+                "cleanup file {} is not a regular file",
+                path.display()
+            ));
+        }
+        if meta.len() != size {
+            return Err(format!(
+                "cleanup file {} has size {}, expected {size}",
+                path.display(),
+                meta.len()
+            ));
+        }
+        let actual = crate::hash::sha256_file(&path)?;
+        if !actual.eq_ignore_ascii_case(sha) {
+            return Err(format!(
+                "cleanup file {} failed SHA-256 verification",
+                path.display()
+            ));
+        }
+        if kind == "runtime" {
+            runtime_path = Some(path);
+        }
+    }
+    runtime_path.ok_or_else(|| format!("cleanup manifest has no {runtime_name} runtime"))
+}
+
 fn load(dir: &Path) -> Result<CleanupRuntime, String> {
+    let runtime_lib = verify_model_files(dir)?;
     CleanupRuntime::load(
         &dir.join("cleanup_int8.onnx"),
         &dir.join("tokenizer.json"),
-        None,
+        Some(&runtime_lib),
         2,
     )
+}
+
+/// The v19 cleanup model is trained on Russian and can add stray dashes,
+/// question marks or quotes to pure English dictation. Keep it for Russian
+/// and mixed Russian/English text; English continues through the safe
+/// rule-based cleanup until a dedicated English model lands.
+fn has_russian_text(text: &str) -> bool {
+    let mut cyrillic = 0usize;
+    let mut alphabetic = 0usize;
+    for ch in text.chars().filter(|ch| ch.is_alphabetic()) {
+        alphabetic += 1;
+        if ('\u{0400}'..='\u{04FF}').contains(&ch) {
+            cyrillic += 1;
+        }
+    }
+    cyrillic > 0 && cyrillic * 5 >= alphabetic
 }
 
 /// Clean text with the built-in model. Returns `None` when the model cannot be
 /// installed/loaded or inference fails; callers then keep the rule-based
 /// fallback.
 pub(crate) fn cleanup_text(text: &str) -> Option<String> {
-    if text.trim().is_empty() {
+    if text.trim().is_empty() || !has_russian_text(text) {
         return None;
     }
     let dir = ensure_model_dir()?;
@@ -295,6 +390,16 @@ pub(crate) fn cleanup_text(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cleanup_model_runs_only_for_russian_or_mixed_text() {
+        assert!(!super::has_russian_text("hello world this is English"));
+        assert!(!super::has_russian_text("12345"));
+        assert!(super::has_russian_text("привет мир"));
+        assert!(super::has_russian_text(
+            "Открой VoiceDeck Studio и проверь config.yaml"
+        ));
+    }
+
     #[test]
     #[ignore = "downloads the cleanup runtime from the public R2 endpoint"]
     fn downloads_runtime_and_cleans_text() {

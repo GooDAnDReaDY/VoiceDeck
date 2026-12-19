@@ -201,6 +201,13 @@ fn merge(s: &mut Settings, p: SyncPayload) {
                 mode.auto_submit = None;
                 mode.auto_submit_key = None;
                 mode.post_insert = None;
+                mode.match_ = cap_text(mode.match_, 256);
+                if let Some(style) = mode.style.take() {
+                    mode.style = Some(cap_text(style, SYNC_MAX_WORD_LEN));
+                }
+                if let Some(prompt_id) = mode.prompt_id.take() {
+                    mode.prompt_id = Some(cap_text(prompt_id, SYNC_MAX_WORD_LEN));
+                }
                 mode
             })
             .collect(),
@@ -222,7 +229,11 @@ fn merge(s: &mut Settings, p: SyncPayload) {
     s.assistant_voice_commands = Some(p.assistant_voice_commands);
     s.ai_commands = Some(p.assistant_voice_commands);
     s.auto_route = Some(p.auto_route);
-    s.island_position = Some(p.island_position);
+    s.island_position = Some(if p.island_position.eq_ignore_ascii_case("top") {
+        "top".to_string()
+    } else {
+        "bottom".to_string()
+    });
     s.translate_to_english = Some(p.translate_to_english);
     s.translate_to = Some(cap_text(p.translate_to, SYNC_MAX_WORD_LEN));
     s.translate_from = Some(cap_text(p.translate_from, SYNC_MAX_WORD_LEN));
@@ -339,7 +350,7 @@ fn push(s: &Settings, code: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn pull(s: &Settings, code: &str) -> Result<SyncPayload, String> {
+fn pull(s: &Settings, code: &str) -> Result<(SyncPayload, u64), String> {
     let code = normalize_code(code).ok_or("sync: invalid pairing code")?;
     let relay = relay(s);
     if relay.is_empty() {
@@ -364,8 +375,15 @@ fn pull(s: &Settings, code: &str) -> Result<SyncPayload, String> {
     let envelope: SyncEnvelope = serde_json::from_str(&raw).map_err(|_| {
         "sync: legacy plaintext payload is not accepted; update both devices".to_string()
     })?;
+    if s.sync_last_envelope_ts
+        .is_some_and(|last| envelope.ts <= last)
+    {
+        return Err("sync: replayed or older envelope rejected".into());
+    }
     let plaintext = open(&code, &envelope)?;
-    serde_json::from_slice(&plaintext).map_err(|e| format!("некорректные данные: {e}"))
+    let payload =
+        serde_json::from_slice(&plaintext).map_err(|e| format!("некорректные данные: {e}"))?;
+    Ok((payload, envelope.ts))
 }
 
 fn now_stamp() -> String {
@@ -471,11 +489,12 @@ pub fn sync_pull(
         .ok_or("введите код")?;
     let code =
         normalize_code(&raw).ok_or("код должен состоять из 12 символов вида ABCD-EFGH-JKLM")?;
-    let payload = pull(&s, &code)?;
+    let (payload, envelope_ts) = pull(&s, &code)?;
     settings::update(&app, |st| {
         merge(st, payload);
         st.sync_code = Some(code.clone());
         st.sync_last_at = Some(now_stamp());
+        st.sync_last_envelope_ts = Some(st.sync_last_envelope_ts.unwrap_or(0).max(envelope_ts));
     })?;
     let _ = app.emit("settings-changed", ());
     Ok(())

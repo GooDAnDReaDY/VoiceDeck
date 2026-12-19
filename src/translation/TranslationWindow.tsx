@@ -32,8 +32,14 @@ export default function TranslationWindow() {
     const un = listen<TranslationPayload>("translation-display", (event) => {
       setData(event.payload);
     });
+    const unTheme = listen<string>("theme-changed", (event) => {
+      const mode = event.payload === "light" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", mode);
+      localStorage.setItem("voicedeck.theme", mode);
+    });
     return () => {
       un.then((f) => f());
+      unTheme.then((f) => f());
     };
   }, []);
 

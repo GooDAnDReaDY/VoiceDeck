@@ -18,6 +18,8 @@ permissions:
 
 jobs:
   tap:
+    # Prerelease tags are not Homebrew versions; skip cleanly instead of failing.
+    if: ${{ !github.event.release.prerelease && !contains(github.event.inputs.tag || '', '-') }}
     runs-on: ubuntu-latest
     environment:
       name: homebrew

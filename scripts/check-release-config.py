@@ -7,6 +7,7 @@ Run from the repository root:
 
 from __future__ import annotations
 
+import base64
 import json
 import pathlib
 import re
@@ -65,6 +66,41 @@ def check_configs() -> None:
         fail("public config must build unsigned; release signing is a separate step")
 
 
+def check_installer_keys() -> None:
+    base = load(BASE_CONFIG)
+    pubkey = updater(base, "tauri.conf.json").get("pubkey")
+    if not isinstance(pubkey, str):
+        fail("tauri.conf.json: updater pubkey is missing")
+    try:
+        decoded = base64.b64decode(pubkey, validate=True).decode("utf-8")
+        lines = [line.strip() for line in decoded.splitlines() if line.strip()]
+        if len(lines) != 2:
+            fail("tauri.conf.json: updater pubkey has an unexpected format")
+        key_line = lines[1]
+        raw = base64.b64decode(key_line, validate=True)
+    except SystemExit:
+        raise
+    except Exception as exc:
+        fail(f"tauri.conf.json: cannot decode updater pubkey: {exc}")
+    if len(raw) != 42 or raw[:2] != b"Ed":
+        fail("tauri.conf.json: updater pubkey is not an Ed25519 minisign key")
+    key_id = raw[2:10].hex()
+    der = base64.b64encode(
+        bytes.fromhex("302a300506032b6570032100") + raw[10:]
+    ).decode("ascii")
+
+    install_sh = (ROOT / "scripts" / "install.sh").read_text(encoding="utf-8")
+    for expected in (
+        f'UPDATER_KEY_ID="{key_id}"',
+        f'UPDATER_PUB_DER_B64="{der}"',
+    ):
+        if expected not in install_sh:
+            fail(f"scripts/install.sh does not match the updater key: {expected}")
+    install_ps1 = (ROOT / "scripts" / "install.ps1").read_text(encoding="utf-8")
+    if f'$updaterPublicKeyLine = "{key_line}"' not in install_ps1:
+        fail("scripts/install.ps1 does not match the updater public key")
+
+
 def check_workflow() -> None:
     text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     if 'tag="${{' in text:
@@ -95,6 +131,7 @@ def check_workflow() -> None:
 
 def main() -> int:
     check_configs()
+    check_installer_keys()
     check_workflow()
     print("release-config: ok")
     return 0

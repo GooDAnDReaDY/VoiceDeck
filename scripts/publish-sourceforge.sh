@@ -29,6 +29,8 @@ need gh
 need sha256sum
 need rsync
 need ssh
+need ssh-keyscan
+need ssh-keygen
 
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT INT TERM
@@ -48,6 +50,25 @@ if [ "${DRY_RUN:-0}" = "1" ]; then
   echo "dry run: skipping rsync"
   exit 0
 fi
-rsync -avP -e "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new" \
+
+# Pin SourceForge's published Ed25519 host key fingerprint before connecting
+# (https://sourceforge.net/p/forge/documentation/SSH%20Key%20Fingerprints/).
+host_key="$tmp_dir/sourceforge-host-key"
+ssh-keyscan -T 10 -t ed25519 frs.sourceforge.net 2>/dev/null |
+  grep '^frs.sourceforge.net ssh-ed25519 ' | head -n 1 > "$host_key" || true
+test -s "$host_key" || {
+  echo "error: could not fetch the SourceForge SSH host key" >&2
+  exit 1
+}
+actual_fingerprint="$(ssh-keygen -lf "$host_key" | awk '{print $2}')"
+expected_fingerprint="SHA256:209BDmH3jsRyO9UeGPPgLWPSegKmYCBIya0nR/AWWCY"
+[ "$actual_fingerprint" = "$expected_fingerprint" ] || {
+  echo "error: SourceForge SSH host key fingerprint mismatch (got $actual_fingerprint)" >&2
+  exit 1
+}
+known_hosts="$tmp_dir/known_hosts"
+cp "$host_key" "$known_hosts"
+
+rsync -avP -e "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts" \
   "$tmp_dir"/ "$target"
 echo "Published $tag to https://sourceforge.net/projects/$project/files/$folder/"
