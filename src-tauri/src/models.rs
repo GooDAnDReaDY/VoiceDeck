@@ -1050,9 +1050,11 @@ fn run_download(
         req = req.header("Range", &format!("bytes={start}-"));
     }
     let resp = req.call().map_err(|e| format!("request: {e}"))?;
-    if !resp.get_uri().to_string().starts_with("https://") {
+    let final_url = resp.get_uri().to_string();
+    if !final_url.starts_with("https://") {
         return Err("model download redirected to a non-HTTPS URL".into());
     }
+    crate::egress::check_endpoint(&final_url, crate::egress::Mode::ModelDownload)?;
     let status = resp.status().as_u16();
     if status != 200 && status != 206 {
         return Err(format!("HTTP {status}"));
@@ -1538,6 +1540,11 @@ pub(crate) fn activate_model_path(
 ) -> Result<(), String> {
     if !path.is_file() {
         return Err("model is not installed".into());
+    }
+    if !is_allowed_local_model(app, path) {
+        return Err(
+            "model path must be a model file inside the VoiceDeck or Hugging Face directory".into(),
+        );
     }
     // The lock key follows the canonical target, so activation through a
     // symlink/alias and deletion of that entry serialize on one model.

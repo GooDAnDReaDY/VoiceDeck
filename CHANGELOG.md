@@ -6,6 +6,195 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.8 — 2026-12-18
+
+**English**
+
+### Added
+
+- Built-in on-device Russian text cleanup model: removes fillers and
+  repetitions, repairs self-corrections, restores punctuation, capitalization
+  and quotes. It downloads once from the official CDN, is verified by SHA-256,
+  works offline afterwards and falls back to deterministic cleanup rules when
+  unavailable.
+- Deterministic normalization after recognition: Russian phone numbers,
+  technical identifiers (`cleanup_int8.onnx`), Wi-Fi spellings and dictionary
+  replacements. The cleanup runs before optional LLM polish.
+- Dictionary replacement pairs in the form `wrong => right`: the Studio History
+  entry editor now supports inline text editing with **Save** and
+  **Save & remember**, which derives replacement rules from the changed
+  fragments. Pair rules are excluded from ASR prompts and cloud LLM glossaries.
+- Catalog additions: GigaAM-Dev and GigaAM-Dev 10K community models, missing
+  Hex models and Underdog Bark 3.0 (90 ASR models total); Russian descriptions
+  for ASR and local LLM model cards with English fallback.
+- Windows/Linux parity for components, GPU selection, local translation, local
+  LLM and Wayland input; FLEURS-based STT benchmark tooling.
+- Complete interface localization for ten major languages: English, Russian,
+  Simplified Chinese, Hindi, Spanish, French, Arabic, Brazilian Portuguese,
+  German and Japanese, with a CI guard that checks key and placeholder parity.
+- History pagination (load older entries beyond the first 100) and exact
+  backend-provided 24-hour volume statistics; local cleanup/editing counters
+  are exposed in History stats for future model-quality review.
+
+### Changed
+
+- History entries edited manually are marked with an edit action and keep the
+  previous text; automatic replacement rules are stored as dictionary pairs.
+- Studio manual update checks now follow the selected stable/beta channel and
+  the backend update state; GitHub Releases is the primary manifest source and
+  the project domain is the fallback.
+- Local LLM and runtime component progress is derived from the actual file
+  sizes reported by the backend; update channel changes trigger an immediate
+  re-check.
+- The Russian cleanup model runs only on Russian or mixed Russian/English
+  text; pure English dictation uses the safe rule-based cleanup until a
+  dedicated English model is shipped.
+- Deterministic normalization now formats spoken dates and times
+  (`пятнадцатого марта` → `15 марта`, `в три часа тридцать минут` → `в 3:30`)
+  and typographic phone separators, and runs before the cleanup model so model
+  punctuation cannot break technical identifiers, Wi-Fi terms or phone
+  formatting (`cleanup_int8` stays intact).
+- Numeric settings fields keep a draft while typing and clamp on blur/Enter;
+  language-detector installation reports errors and times out after five
+  minutes; switches and playback controls expose accessible labels.
+
+### Fixed
+
+- Crash when a phrase started with a technical-symbol command such as
+  `нижнее подчёркивание …` (out-of-bounds index in the ITN token pass).
+- Cleanup runtime hardening: model, tokenizer and ONNX Runtime files are
+  checked against the embedded manifest on every load; downloads are size
+  capped; release builds ignore development path overrides.
+- Dynamic backend hardening: unexpected modules in the backend directory are
+  quarantined before the ggml loader scans it, `GGML_BACKEND_PATH` injection is
+  disabled, and only bundled CPU modules or manifest-verified GPU modules load.
+- History and settings safety: transient settings read errors no longer
+  overwrite the file with defaults, malformed history JSONL lines are
+  quarantined before a rewrite, and the diagnostics log tail handles non-ASCII
+  logs.
+- Studio UI races and data safety: assistant results cannot be applied to a
+  different history entry after switching selection, save errors are shown,
+  history/recovery deletion asks for confirmation, search and tag writes are
+  race-safe, and settings save failures are reported and rolled back safely.
+- Dictionary and LLM integration: replacement pairs no longer leak into the
+  polish glossary; custom vocabulary input is bounded and sanitized.
+- Updates and release safety: channel switches bypass the UI throttle,
+  prerelease tags skip winget cleanly, published releases cannot be overwritten
+  by a workflow rerun, release builds use `--locked`, SignPath tokens are
+  scoped to signing steps only, and installer/APT validation was tightened.
+  Updater signatures are produced in a separate job without build scripts or
+  npm/cargo credentials; the Windows and Linux one-line installers verify the
+  pinned minisign signature and signed version before installing; the Pages
+  APT job runs without npm and the SourceForge mirror pins the published host
+  key fingerprint; the Snap recipe pins the AppImage checksum.
+- Hotkey state lock is released before slow capture/streaming shutdown work,
+  so status, cancel and CLI controls no longer wait on a dying session.
+- Cleanup model no longer rewrites an utterance-final question mark into a
+  period, and the Linux AppImage ignores the host `xapp-gtk3-module` GTK
+  module that only produced confusing startup warnings on Linux Mint.
+- Miscellaneous: history chat input/term caps, non-atomic export/status writes
+  replaced with atomic writes, formatting worker shutdown on poisoned lock,
+  sync envelope replay rejection, fixed `{{gb}}` interpolation in local-LLM
+  model cards, and missing translations/interpolation fixes for profile and
+  snippet hints.
+
+**Русский**
+
+### Добавлено
+
+- Встроенная локальная модель очистки русского текста: убирает слова-паразиты
+  и повторы, исправляет самоисправления, восстанавливает пунктуацию, регистр и
+  кавычки. Скачивается один раз с официального CDN, проверяется по SHA-256,
+  дальше работает офлайн и при недоступности переключается на детерминированные
+  правила.
+- Детерминированная нормализация после распознавания: российские номера
+  телефонов, технические идентификаторы (`cleanup_int8.onnx`), написание Wi-Fi
+  и замены из словаря. Очистка выполняется до необязательной LLM-полировки.
+- Пары замен в словаре вида `неправильно => правильно`: в истории Studio
+  появилось встроенное редактирование текста с кнопками **Сохранить** и
+  **Сохранить и запомнить**, которая сама составляет правила замены по
+  изменённым фрагментам. Пары не попадают в промпты ASR и облачный глоссарий
+  LLM.
+- Каталог: модели GigaAM-Dev и GigaAM-Dev 10K, недостающие модели Hex и
+  Underdog Bark 3.0 (всего 90 ASR-моделей); русские описания карточек ASR- и
+  локальных LLM-моделей с английским запасным вариантом.
+- Паритет Windows/Linux для компонентов, выбора GPU, локального перевода,
+  локального LLM и ввода Wayland; набор инструментов STT-бенчмарка на базе
+  FLEURS.
+- Полная локализация интерфейса на десять популярных языков: английский,
+  русский, упрощённый китайский, хинди, испанский, французский, арабский,
+  бразильский португальский, немецкий и японский; добавлена CI-проверка
+  совпадения ключей и подстановок.
+- Подгрузка старых записей истории (сверх первых 100) и точная статистика
+  объёма за 24 часа с бэкенда; в статистику истории добавлены локальные
+  счётчики работы очистки и правок для будущего анализа качества модели.
+
+### Изменено
+
+- Отредактированные вручную записи истории получают действие «edit» и хранят
+  прежний текст; автоматические правила замены сохраняются как пары словаря.
+- Ручная проверка обновлений в Studio учитывает выбранный канал stable/beta и
+  состояние бэкенда; основным источником манифеста стал GitHub Releases,
+  зеркало на домене проекта — запасным.
+- Прогресс локального LLM и runtime-компонентов считается по реальным размерам
+  файлов из бэкенда; смена канала обновлений сразу запускает проверку.
+- Русская модель очистки запускается только для русского или смешанного
+  русско-английского текста; чисто английская диктовка проходит через безопасные
+  правила до появления отдельной английской модели.
+- Детерминированная нормализация теперь форматирует произнесённые даты и время
+  (`пятнадцатого марта` → `15 марта`, `в три часа тридцать минут` → `в 3:30`)
+  и типографские разделители телефонов, а также выполняется до модели очистки,
+  чтобы её пунктуация не ломала технические идентификаторы, Wi-Fi и телефоны
+  (`cleanup_int8` остаётся целым).
+- Числовые поля настроек хранят черновик при вводе и ограничивают значение по
+  потере фокуса/Enter; установка детектора языка показывает ошибку и таймаут
+  через пять минут; переключатели и управление воспроизведением получили
+  доступные подписи.
+
+### Исправлено
+
+- Падение при диктовке фразы, начинающейся с команды технического символа
+  вроде `нижнее подчёркивание …` (выход за границы массива в ITN).
+- Усилена защита runtime очистки: модель, токенизатор и ONNX Runtime
+  проверяются по встроенному манифесту при каждой загрузке, размер загрузки
+  ограничен, релизные сборки игнорируют отладочные переопределения путей.
+- Усилена защита динамических бэкендов: посторонние модули в каталоге
+  бэкендов помещаются в карантин до сканирования загрузчиком ggml,
+  инъекция `GGML_BACKEND_PATH` отключена, загружаются только встроенные
+  CPU-модули или проверенные по манифесту GPU-модули.
+- Безопасность истории и настроек: временная ошибка чтения больше не
+  перезаписывает настройки значениями по умолчанию, повреждённые строки
+  JSONL истории сохраняются в карантин перед перезаписью, а хвост лога в
+  диагностике корректно обрабатывает не-ASCII логи.
+- Гонки и сохранность данных в UI Studio: результат ассистента нельзя
+  применить к другой записи после переключения, ошибки сохранения видны,
+  удаление записей и восстановления требует подтверждения, поиск и теги
+  защищены от гонок, а ошибки сохранения настроек показываются и безопасно
+  откатываются.
+- Связка словаря и LLM: пары замен больше не попадают в глоссарий полировки;
+  ввод пользовательского словаря ограничен и очищен.
+- Обновления и релизная безопасность: смена канала обходит UI-троттлинг,
+  prerelease-теги корректно пропускают winget, повторный запуск workflow не
+  перезаписывает опубликованный релиз, релизные сборки используют `--locked`,
+  токен SignPath доступен только шагам подписи, проверки установщика и APT
+  ужесточены. Подписи обновлений создаются в отдельном job без сборочных
+  скриптов и без npm/cargo-доступа; однострочные установщики Windows и Linux
+  проверяют закреплённую minisign-подпись и подписанную версию перед
+  установкой; APT-job на Pages работает без npm, зеркало SourceForge
+  закрепляет отпечаток хостового SSH-ключа, а Snap-рецепт — контрольную сумму
+  AppImage.
+- Блокировка состояния хоткея отпускается до медленных операций остановки
+  захвата и потоковой расшифровки, поэтому статус, отмена и CLI-управление
+  больше не ждут завершения умирающей сессии.
+- Модель очистки больше не заменяет вопросительный знак в конце фразы на
+  точку, а Linux AppImage игнорирует хостовый GTK-модуль `xapp-gtk3-module`,
+  который давал только непонятные предупреждения при запуске в Linux Mint.
+- Разное: ограничения ввода и числа термов в чате истории, атомарные записи
+  экспорта/статуса вместо обычных, завершение worker перевода при отравленном
+  мьютексе, отклонение повторно отправленных sync-конвертов, исправленная
+  подстановка `{{gb}}` в карточках локального LLM и интерполяции подсказок
+  профиля и сниппетов.
+
 ## 0.2.7 — 2026-12-15
 
 **English**

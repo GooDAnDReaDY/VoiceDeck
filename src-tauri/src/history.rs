@@ -139,14 +139,45 @@ fn new_id() -> (String, String) {
 }
 
 fn read_entries(path: &std::path::Path) -> Vec<HistoryEntry> {
-    std::fs::read_to_string(path)
-        .map(|content| {
-            content
-                .lines()
-                .filter_map(|line| serde_json::from_str(line).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    let mut corrupt = String::new();
+    for line in content.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<HistoryEntry>(line) {
+            Ok(entry) => entries.push(entry),
+            Err(_) => {
+                corrupt.push_str(line);
+                corrupt.push('\n');
+            }
+        }
+    }
+    if !corrupt.is_empty() {
+        // Keep malformed lines before any later rewrite drops them from the
+        // index. The deterministic name avoids creating a new copy per read.
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        corrupt.hash(&mut hasher);
+        let backup = path.with_extension(format!("jsonl.corrupt-{:016x}", hasher.finish()));
+        if !backup.exists() {
+            match crate::atomic_file::write_atomic(&backup, corrupt.as_bytes()) {
+                Ok(()) => log::warn!(
+                    "history: quarantined {} malformed line(s) to {}",
+                    corrupt.lines().count(),
+                    backup.display()
+                ),
+                Err(e) => log::warn!(
+                    "history: cannot save corrupt-line backup {}: {e}",
+                    backup.display()
+                ),
+            }
+        }
+    }
+    entries
 }
 
 /// Replace the JSONL index atomically: a complete temp file is renamed over
@@ -802,14 +833,21 @@ pub fn set_translation(app: &tauri::AppHandle, id: &str, translation: &str) -> R
 pub async fn list_history(
     app: tauri::AppHandle,
     limit: usize,
+    offset: Option<usize>,
 ) -> Result<Vec<HistoryEntry>, String> {
     let app2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || list_history_impl(app2, limit))
-        .await
-        .map_err(|e| format!("join: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        list_history_impl(app2, limit, offset.unwrap_or(0))
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
 }
 
-fn list_history_impl(app: tauri::AppHandle, limit: usize) -> Result<Vec<HistoryEntry>, String> {
+fn list_history_impl(
+    app: tauri::AppHandle,
+    limit: usize,
+    offset: usize,
+) -> Result<Vec<HistoryEntry>, String> {
     let path = index_path(&app)?;
     let Ok(content) = std::fs::read_to_string(path) else {
         return Ok(Vec::new());
@@ -819,8 +857,11 @@ fn list_history_impl(app: tauri::AppHandle, limit: usize) -> Result<Vec<HistoryE
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
     entries.reverse();
-    entries.truncate(limit.min(200));
-    Ok(entries)
+    Ok(entries
+        .into_iter()
+        .skip(offset)
+        .take(limit.min(200))
+        .collect())
 }
 
 #[tauri::command]
@@ -1396,6 +1437,16 @@ fn history_stats_json(
         .sum();
     let duration_ms: u64 = entries.iter().map(|e| e.duration_ms).sum();
     let favorites = entries.iter().filter(|e| e.favorite).count();
+    let since = now.saturating_sub(86_400);
+    let recent: Vec<&HistoryEntry> = entries
+        .iter()
+        .filter(|e| e.created_at.parse::<u64>().unwrap_or(0) >= since)
+        .collect();
+    let last_24h_count = recent.len();
+    let last_24h_duration_ms: u64 = recent.iter().map(|e| e.duration_ms).sum();
+    let cleanup_changed = entries.iter().filter(|e| e.raw_text.is_some()).count();
+    let dictionary_applied = entries.iter().filter(|e| e.dictionary_applied).count();
+    let edited = entries.iter().filter(|e| e.original_text.is_some()).count();
     let mut daily = Vec::new();
     for back in (0..14).rev() {
         let day = now.saturating_sub(back * 86_400);
@@ -1421,6 +1472,11 @@ fn history_stats_json(
         "favorites": favorites,
         "models": models,
         "daily": daily,
+        "last_24h_count": last_24h_count,
+        "last_24h_duration_ms": last_24h_duration_ms,
+        "cleanup_changed": cleanup_changed,
+        "dictionary_applied": dictionary_applied,
+        "edited": edited,
     })
 }
 
@@ -1508,6 +1564,87 @@ pub fn apply_assistant_result(
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
     apply_assistant_text(&app, &id, &text, &action)
+}
+
+fn merge_dictionary_rules(app: &tauri::AppHandle, rules: &[String]) -> Result<Vec<String>, String> {
+    let mut added = Vec::new();
+    if rules.is_empty() {
+        return Ok(added);
+    }
+    crate::settings::update(app, |settings| {
+        let mut words = settings.custom_words.clone().unwrap_or_default();
+        for rule in rules {
+            let Some((source, target)) = crate::dictionary::parse_rule_entry(rule) else {
+                continue;
+            };
+            if source == target {
+                continue;
+            }
+            let source_lower = source.to_lowercase();
+            words.retain(|existing| {
+                crate::dictionary::parse_rule_entry(existing)
+                    .map(|(existing_source, _)| existing_source.to_lowercase() != source_lower)
+                    .unwrap_or(true)
+            });
+            if !words.iter().any(|existing| existing == rule) {
+                words.push(rule.clone());
+                added.push(rule.clone());
+            }
+        }
+        settings.custom_words = Some(words);
+    })?;
+    Ok(added)
+}
+
+/// Save a manual History edit. With `remember_rules` the token diff between
+/// the old and new text becomes `from => to` dictionary rules in settings.
+#[tauri::command(rename_all = "snake_case")]
+pub fn update_history_text(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+    text: String,
+    remember_rules: bool,
+) -> Result<Vec<String>, String> {
+    crate::require_studio(&window)?;
+    let corrected = text.trim().to_string();
+    if corrected.is_empty() || corrected.chars().count() > 200_000 {
+        return Err("text must be 1..200000 characters".into());
+    }
+    let entry = get_entry(&app, &id).ok_or("history entry not found")?;
+    if corrected == entry.text {
+        return Ok(Vec::new());
+    }
+    let derived = if remember_rules {
+        crate::dictionary::derive_correction_rules(&entry.text, &corrected)
+    } else {
+        Vec::new()
+    };
+    let guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let path = index_path(&app)?;
+    let mut entries = read_entries(&path);
+    let mut found = false;
+    for item in entries.iter_mut() {
+        if item.id == id {
+            if item.original_text.is_none() {
+                item.original_text = Some(item.text.clone());
+            }
+            item.text = corrected.clone();
+            item.assistant_action = Some("edit".to_string());
+            found = true;
+        }
+    }
+    if !found {
+        return Err("history entry not found".into());
+    }
+    write_entries(&path, &entries)?;
+    drop(guard);
+    let added = merge_dictionary_rules(&app, &derived)?;
+    let _ = app.emit("history-updated", ());
+    if !added.is_empty() {
+        let _ = app.emit("settings-changed", ());
+    }
+    Ok(added)
 }
 
 #[tauri::command]

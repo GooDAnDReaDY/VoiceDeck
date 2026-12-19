@@ -56,7 +56,6 @@ jobs:
           install -d -m 700 "$HOME/.ssh"
           printf '%s\n' "$SOURCEFORGE_SSH_KEY" > "$HOME/.ssh/id_ed25519"
           chmod 600 "$HOME/.ssh/id_ed25519"
-          ssh-keyscan frs.sourceforge.net >> "$HOME/.ssh/known_hosts"
       - name: Publish release files to SourceForge
         if: steps.config.outputs.enabled == 'true'
         run: bash scripts/publish-sourceforge.sh "$TAG"

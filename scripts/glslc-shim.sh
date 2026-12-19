@@ -46,7 +46,8 @@ case "$stage" in
     tessellation_evaluation) stage=tese ;;
 esac
 dir=$(dirname "$input")
-tmp="${TMPDIR:-/tmp}/vd-glslc-$$.comp"
+tmp="$(mktemp "${TMPDIR:-/tmp}/vd-glslc-XXXXXX.comp")" || exit 1
+trap 'rm -f "$tmp"' EXIT INT TERM
 {
     head -n 1 "$input"
     echo "#extension GL_GOOGLE_include_directive : enable"
@@ -54,6 +55,4 @@ tmp="${TMPDIR:-/tmp}/vd-glslc-$$.comp"
 } > "$tmp"
 # shellcheck disable=SC2086
 glslangValidator -V --target-env "$target" -S "$stage" -I"$dir" $defines -o "$output" "$tmp"
-rc=$?
-rm -f "$tmp"
-exit $rc
+exit $?

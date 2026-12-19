@@ -34,6 +34,12 @@ impl Worker {
     }
 }
 
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
 /// Run `work` under a hard deadline. If it does not finish, kill the worker so
 /// a blocked stdin write or a hung translate call cannot leave the process
 /// alive behind the global mutex.
