@@ -24,6 +24,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -47,12 +49,14 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Build release profile
-        run: npx tauri build --no-bundle --config src-tauri/tauri.public.conf.json --features "custom-protocol dynamic-backends"
+        run: npx tauri build --no-bundle --config src-tauri/tauri.public.conf.json --features "custom-protocol dynamic-backends" -- --locked
 
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -70,4 +74,4 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Build release profile
-        run: npx tauri build --no-bundle --config src-tauri/tauri.public.conf.json --features "custom-protocol dynamic-backends"
+        run: npx tauri build --no-bundle --config src-tauri/tauri.public.conf.json --features "custom-protocol dynamic-backends" -- --locked

@@ -337,6 +337,11 @@ export interface HistoryStats {
   favorites: number;
   models: Record<string, number>;
   daily: { date: string; count: number }[];
+  last_24h_count?: number;
+  last_24h_duration_ms?: number;
+  cleanup_changed?: number;
+  dictionary_applied?: number;
+  edited?: number;
 }
 
 export interface SyncState {

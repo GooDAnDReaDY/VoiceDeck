@@ -19,6 +19,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -58,6 +59,17 @@ def upload_file(path: str, key: str, delay: int):
         if code != 200 or not payload:
             return code, None
         url = payload["data"]
+        parsed = urllib.parse.urlparse(url)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or not (
+                parsed.hostname == "virustotal.com"
+                or parsed.hostname.endswith(".virustotal.com")
+            )
+        ):
+            print(f"unexpected VirusTotal upload URL: {url}", file=sys.stderr)
+            return 0, None
     boundary = uuid.uuid4().hex
     head = (
         f"--{boundary}\r\n"

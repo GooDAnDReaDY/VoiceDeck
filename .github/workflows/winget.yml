@@ -19,6 +19,8 @@ permissions:
 
 jobs:
   winget:
+    # Prerelease tags are not Windows Package Manager versions; skip cleanly.
+    if: ${{ !github.event.release.prerelease && !contains(github.event.inputs.tag || '', '-') }}
     runs-on: ubuntu-latest
     environment:
       name: winget

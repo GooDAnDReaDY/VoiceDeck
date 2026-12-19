@@ -86,8 +86,12 @@ jobs:
           if [[ "$VERSION" == *-* ]]; then
             extra+=(--prerelease)
           fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "release $TAG already exists"
+          if existing="$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
+            if [ "$existing" != "true" ]; then
+              echo "release $TAG is already published; refusing to overwrite it" >&2
+              exit 1
+            fi
+            echo "draft release $TAG already exists"
           else
             gh release create "$TAG" --draft "${extra[@]}" --title "VoiceDeck $VERSION" --generate-notes
           fi
@@ -103,7 +107,9 @@ jobs:
       # vars.SIGNPATH_POLICY plus SIGNPATH_ORGANIZATION_ID / SIGNPATH_PROJECT
       # and the secrets.SIGNPATH_API_TOKEN secret; without them the release is
       # built unsigned. Every signing request waits for manual approval.
-      SIGNPATH_API_TOKEN: ${{ vars.SIGNPATH_POLICY != '' && secrets.SIGNPATH_API_TOKEN || '' }}
+      # Keep the API token itself out of the job environment: only the two
+      # signing action steps receive the secret.
+      SIGNPATH_ENABLED: ${{ vars.SIGNPATH_POLICY != '' && secrets.SIGNPATH_API_TOKEN != '' }}
       SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
       SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT || 'voicedeck' }}
       SIGNPATH_POLICY: ${{ vars.SIGNPATH_POLICY }}
@@ -129,26 +135,26 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Build application with the public configuration
-        run: npx tauri build --no-bundle --config src-tauri/tauri.public.conf.json --features "custom-protocol dynamic-backends"
+        run: npx tauri build --no-bundle --config src-tauri/tauri.public.conf.json --features "custom-protocol dynamic-backends" -- --locked
       - name: Stage application for SignPath
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_ENABLED == 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path unsigned-binaries | Out-Null
           Copy-Item "src-tauri\target\release\voicedeck.exe" "unsigned-binaries\voicedeck.exe" -Force
       - name: Upload application for SignPath
         id: unsigned-binaries
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_ENABLED == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-binaries
           path: unsigned-binaries
           retention-days: 1
       - name: Sign application with SignPath
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_ENABLED == 'true'
         uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
-          api-token: ${{ env.SIGNPATH_API_TOKEN }}
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ env.SIGNPATH_PROJECT }}
           signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
@@ -160,13 +166,15 @@ jobs:
           wait-for-completion-timeout-in-seconds: 21600
           output-artifact-directory: signed-binaries
       - name: Use signed application
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_ENABLED == 'true'
         shell: pwsh
         run: |
           $signed = "signed-binaries\voicedeck.exe"
           if (-not (Test-Path $signed)) { throw "SignPath did not return voicedeck.exe" }
           $status = Get-AuthenticodeSignature $signed
-          if (-not $status.SignerCertificate) { throw "signed voicedeck.exe has no signer: $($status.Status)" }
+          if ($status.Status -ne 'Valid' -or -not $status.SignerCertificate) {
+            throw "signed voicedeck.exe is not valid: $($status.Status)"
+          }
           Copy-Item $signed "src-tauri\target\release\voicedeck.exe" -Force
       - name: Stage backend DLLs and VC runtime
         shell: pwsh
@@ -221,24 +229,24 @@ jobs:
           }
           if (-not (Test-Path $installer)) { throw "installer was not produced" }
       - name: Stage installer for SignPath
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_ENABLED == 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path unsigned-installers | Out-Null
           Copy-Item "src-tauri\installer\VoiceDeck_${env:VERSION}_x64-setup.exe" "unsigned-installers\VoiceDeck-setup.exe" -Force
       - name: Upload installer for SignPath
         id: unsigned-installers
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_ENABLED == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-installers
           path: unsigned-installers
           retention-days: 1
       - name: Sign installer with SignPath
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_ENABLED == 'true'
         uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
-          api-token: ${{ env.SIGNPATH_API_TOKEN }}
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ env.SIGNPATH_PROJECT }}
           signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
@@ -250,60 +258,21 @@ jobs:
           wait-for-completion-timeout-in-seconds: 21600
           output-artifact-directory: signed-installers
       - name: Use signed installer
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_ENABLED == 'true'
         shell: pwsh
         run: |
           $signed = "signed-installers\VoiceDeck-setup.exe"
           if (-not (Test-Path $signed)) { throw "SignPath did not return VoiceDeck-setup.exe" }
           $status = Get-AuthenticodeSignature $signed
-          if (-not $status.SignerCertificate) { throw "signed installer has no signer: $($status.Status)" }
+          if ($status.Status -ne 'Valid' -or -not $status.SignerCertificate) {
+            throw "signed installer is not valid: $($status.Status)"
+          }
           Move-Item $signed "src-tauri\installer\VoiceDeck_${env:VERSION}_x64-setup.exe" -Force
-      - name: Sign updater artifact
-        shell: pwsh
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
-            throw "TAURI_SIGNING_PRIVATE_KEY secret is required for release builds"
-          }
-          $installer = "src-tauri\installer\VoiceDeck_${env:VERSION}_x64-setup.exe"
-          $key = $env:TAURI_SIGNING_PRIVATE_KEY
-          if ($key.Length -lt 4096 -and (Test-Path -LiteralPath $key -ErrorAction SilentlyContinue)) {
-            $keyPath = (Resolve-Path -LiteralPath $key).Path
-          } else {
-            $keyPath = Join-Path $env:RUNNER_TEMP "updater.key"
-            [IO.File]::WriteAllText($keyPath, $key)
-          }
-          Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
-          try {
-            npx tauri signer sign --private-key-path $keyPath --app-version $env:VERSION $installer
-          } finally {
-            if ($keyPath -like "$env:RUNNER_TEMP*") {
-              Remove-Item -LiteralPath $keyPath -Force -ErrorAction SilentlyContinue
-            }
-          }
-          $sig = (Get-Content "$installer.sig" -Raw).Trim()
-          $decoded = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($sig))
-          if ($decoded -notmatch "version:$([regex]::Escape($env:VERSION))") {
-            throw "updater signature does not contain version:$env:VERSION"
-          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows
+          name: windows-unsigned
           if-no-files-found: error
-          path: |
-            src-tauri/installer/VoiceDeck_*_x64-setup.exe
-            src-tauri/installer/VoiceDeck_*_x64-setup.exe.sig
-      - name: Upload Windows assets
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload $env:TAG `
-            "src-tauri/installer/VoiceDeck_${env:VERSION}_x64-setup.exe" `
-            "src-tauri/installer/VoiceDeck_${env:VERSION}_x64-setup.exe.sig" `
-            --clobber
+          path: src-tauri/installer/VoiceDeck_*_x64-setup.exe
 
   linux:
     needs: prepare
@@ -348,7 +317,7 @@ jobs:
       - name: Build dynamic-backends release binary
         run: |
           npx tauri build --features "custom-protocol dynamic-backends" --no-bundle \
-            --config src-tauri/tauri.public.conf.json
+            --config src-tauri/tauri.public.conf.json -- --locked
       - name: Stage Linux runtime libraries
         run: bash scripts/prepare-linux-gpu.sh
       - name: Build packages with the public configuration
@@ -404,45 +373,94 @@ jobs:
           test -n "$(find release-assets -name '*.AppImage' -print -quit)"
           test -n "$(find release-assets -name '*.deb' -print -quit)"
           ls -lh release-assets
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-unsigned
+          if-no-files-found: error
+          path: release-assets/*
+
+  # Updater signatures are produced in a clean job with no npm/cargo build
+  # scripts in its workspace and a pinned, isolated Tauri CLI. The build jobs
+  # never receive the minisign private key.
+  sign:
+    needs: [prepare, windows, linux]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-unsigned
+          path: release-assets
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-unsigned
+          path: release-assets
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Install isolated Tauri signer
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/signer"
+          npm install --prefix "$RUNNER_TEMP/signer" --ignore-scripts --no-audit --no-fund \
+            @tauri-apps/cli@2.13.0
+          "$RUNNER_TEMP/signer/node_modules/.bin/tauri" --version
       - name: Sign updater artifacts
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          test -n "${TAURI_SIGNING_PRIVATE_KEY:-}"
-          if [ -f "${TAURI_SIGNING_PRIVATE_KEY}" ]; then
-            key_path="${TAURI_SIGNING_PRIVATE_KEY}"
-          else
-            key_path="${RUNNER_TEMP:-/tmp}/updater.key"
-            umask 077
-            printf '%s' "${TAURI_SIGNING_PRIVATE_KEY}" > "$key_path"
-          fi
+          test -n "${TAURI_SIGNING_PRIVATE_KEY:-}" || {
+            echo "TAURI_SIGNING_PRIVATE_KEY secret is required for release builds" >&2
+            exit 1
+          }
+          key_path="$RUNNER_TEMP/updater.key"
+          key_created=0
           cleanup() {
-            if [ "$key_path" = "${RUNNER_TEMP:-/tmp}/updater.key" ]; then
-              rm -f "$key_path"
-            fi
+            if [ "$key_created" = "1" ]; then rm -f "$key_path"; fi
           }
           trap cleanup EXIT
-          # The CLI rejects --private-key-path while the private key env is
-          # still set (same conflict the Windows step avoids).
+          if [ -f "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            key_path="$TAURI_SIGNING_PRIVATE_KEY"
+          else
+            umask 077
+            printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" > "$key_path"
+            key_created=1
+          fi
+          # The CLI rejects --private-key-path while the private key env is set.
           unset TAURI_SIGNING_PRIVATE_KEY
-          for file in release-assets/*.AppImage release-assets/*.deb; do
-            test -f "$file" || continue
-            npx tauri signer sign --private-key-path "$key_path" --app-version "$VERSION" "$file"
+          signer="$RUNNER_TEMP/signer/node_modules/.bin/tauri"
+          shopt -s nullglob
+          windows=(release-assets/VoiceDeck_*_x64-setup.exe)
+          appimages=(release-assets/*.AppImage)
+          debs=(release-assets/*.deb)
+          test "${#windows[@]}" -eq 1
+          test "${#appimages[@]}" -eq 1
+          test "${#debs[@]}" -eq 1
+          for file in "${windows[@]}" "${appimages[@]}" "${debs[@]}"; do
+            "$signer" signer sign --private-key-path "$key_path" \
+              --app-version "$VERSION" "$file"
             test -s "$file.sig"
+            decoded="$(base64 -d "$file.sig")"
+            case "$decoded" in
+              *"version:$VERSION"*) ;;
+              *) echo "updater signature for $file lacks version:$VERSION" >&2; exit 1 ;;
+            esac
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux
+          name: signed
           if-no-files-found: error
           path: release-assets/*
-      - name: Upload Linux assets
+      - name: Upload signed Windows and Linux assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          gh release upload "$TAG" release-assets/* --clobber
+        run: gh release upload "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
 
   # macOS is gated until the public macOS smoke pass (#84). Set the
   # repository variable VD_ENABLE_MACOS=true to include this job. The DMG is
@@ -480,7 +498,7 @@ jobs:
       - name: Build app and DMG
         run: |
           npx tauri build --bundles dmg \
-            --config src-tauri/tauri.public.conf.json
+            --config src-tauri/tauri.public.conf.json -- --locked
       - name: Collect bundles
         run: |
           set -euo pipefail
@@ -503,11 +521,12 @@ jobs:
           gh release upload "$TAG" release-assets/* --clobber
 
   finalize:
-    needs: [prepare, windows, linux, macos]
+    needs: [prepare, windows, linux, sign, macos]
     if: >
       always() &&
       needs.windows.result == 'success' &&
       needs.linux.result == 'success' &&
+      needs.sign.result == 'success' &&
       (needs.macos.result == 'success' || needs.macos.result == 'skipped')
     runs-on: ubuntu-latest
     environment:
@@ -521,15 +540,10 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.tag }}
           persist-credentials: false
-      - name: Download Windows release artifacts
+      - name: Download signed release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows
-          path: artifacts
-      - name: Download Linux release artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: linux
+          name: signed
           path: artifacts
       - name: Download macOS release artifacts
         if: vars.VD_ENABLE_MACOS == 'true'
@@ -583,11 +597,14 @@ jobs:
           mv artifacts/* latest.json voicedeck.spdx.json publish/
           # The winget manifests carry the hash of this very installer: they
           # are generated from it here and published with the release.
-          windows_asset="$(find publish -name 'VoiceDeck_*_x64-setup.exe' | head -1)"
-          python3 scripts/winget-manifest.py generate --version "$VERSION" \
-            --installer "$windows_asset" --out publish/winget
-          (cd publish/winget && zip -q ../winget-manifests.zip GoodAndReady.VoiceDeck*.yaml)
-          rm -rf publish/winget
+          # Prerelease builds are not valid Windows Package Manager versions.
+          if [[ "$VERSION" != *-* ]]; then
+            windows_asset="$(find publish -name 'VoiceDeck_*_x64-setup.exe' | head -1)"
+            python3 scripts/winget-manifest.py generate --version "$VERSION" \
+              --installer "$windows_asset" --out publish/winget
+            (cd publish/winget && zip -q ../winget-manifests.zip GoodAndReady.VoiceDeck*.yaml)
+            rm -rf publish/winget
+          fi
           (cd publish && sha256sum -- * > SHA256SUMS)
           cat publish/SHA256SUMS
       - name: Attach manifest, checksums and SBOM
@@ -595,18 +612,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh release upload "$TAG" publish/latest.json publish/SHA256SUMS \
-            publish/voicedeck.spdx.json publish/winget-manifests.zip --clobber
-      - name: Publish beta channel manifest
-        if: contains(env.VERSION, '-')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          if ! gh release view beta >/dev/null 2>&1; then
-            gh release create beta --prerelease --title "VoiceDeck beta channel" --notes "Rolling update manifest for the beta channel. Stable clients never see this release."
+          files=(publish/latest.json publish/SHA256SUMS publish/voicedeck.spdx.json)
+          if [ -f publish/winget-manifests.zip ]; then
+            files+=(publish/winget-manifests.zip)
           fi
-          gh release upload beta publish/latest.json#beta.json --clobber
+          gh release upload "$TAG" "${files[@]}" --clobber
       - name: Verify the published files against the checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -628,11 +638,24 @@ jobs:
           # release must be listed and match.
           grep -vx SHA256SUMS published.txt | diff - listed.txt
           # The winget manifests published with the release must carry the
-          # hash of the installer that is really on the release.
-          windows_asset="$(find verify -name 'VoiceDeck_*_x64-setup.exe' | head -1)"
-          (cd verify && unzip -q winget-manifests.zip -d winget)
-          python3 scripts/winget-manifest.py check --manifests verify/winget \
-            --installer "$windows_asset" --require-published
+          # hash of the installer that is really on the release. Prereleases
+          # do not publish a winget manifest at all.
+          if [[ "$VERSION" != *-* ]]; then
+            windows_asset="$(find verify -name 'VoiceDeck_*_x64-setup.exe' | head -1)"
+            (cd verify && unzip -q winget-manifests.zip -d winget)
+            python3 scripts/winget-manifest.py check --manifests verify/winget \
+              --installer "$windows_asset" --require-published
+          fi
+      - name: Publish beta channel manifest
+        if: contains(env.VERSION, '-')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view beta >/dev/null 2>&1; then
+            gh release create beta --prerelease --title "VoiceDeck beta channel" --notes "Rolling update manifest for the beta channel. Stable clients never see this release."
+          fi
+          gh release upload beta publish/latest.json#beta.json --clobber
       - name: Summary
         run: |
           {

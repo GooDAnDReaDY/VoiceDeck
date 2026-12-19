@@ -780,7 +780,8 @@ pub fn export_dict_bundle(
         "postprocess_prompts": prompts,
     });
     let body = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())?;
-    std::fs::write(&path, body).map_err(|e| e.to_string())?;
+    crate::atomic_file::write_atomic(std::path::Path::new(&path), body.as_bytes())
+        .map_err(|e| e.to_string())?;
     Ok(total)
 }
 
@@ -808,7 +809,7 @@ pub fn import_dict_bundle(
                     continue;
                 }
                 let lower = word.to_lowercase();
-                if !list.iter().any(|x| x.to_lowercase() == lower) {
+                if list.len() < 2000 && !list.iter().any(|x| x.to_lowercase() == lower) {
                     list.push(word.to_string());
                     added += 1;
                 }
@@ -869,7 +870,24 @@ pub fn set_writing_prefs(
 ) -> Result<(), String> {
     let allow_hook = window.label() == "studio";
     crate::settings::update(&app, |s| {
-        s.custom_words = Some(custom_words);
+        let mut words: Vec<String> = Vec::new();
+        for item in custom_words {
+            let word = item.trim();
+            if word.is_empty() || word.chars().count() > 80 {
+                continue;
+            }
+            if words.len() >= 2000 {
+                break;
+            }
+            let lower = word.to_lowercase();
+            if !words
+                .iter()
+                .any(|existing| existing.to_lowercase() == lower)
+            {
+                words.push(word.to_string());
+            }
+        }
+        s.custom_words = Some(words);
         let first_name = profile_first_name
             .trim()
             .chars()
@@ -989,10 +1007,11 @@ fn read_log_tail(path: &std::path::Path, max_bytes: u64) -> Result<String, Strin
     let len = f.metadata().map_err(|e| e.to_string())?.len();
     let start = len.saturating_sub(max_bytes);
     f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
-    let mut buf = String::new();
-    f.read_to_string(&mut buf)
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf)
         .map_err(|e| format!("read log: {e}"))?;
-    let mut lines: Vec<&str> = buf.lines().collect();
+    let text = String::from_utf8_lossy(&buf);
+    let mut lines: Vec<&str> = text.lines().collect();
     if start > 0 && !lines.is_empty() {
         lines.remove(0); // first line is likely partial
     }
@@ -1623,7 +1642,8 @@ pub fn set_theme(app: tauri::AppHandle, theme: String) -> Result<String, String>
 }
 
 /// Interface locales shipped with the app (#137).
-pub(crate) const UI_LANGUAGES: &[&str] = &["en", "ru", "de", "es", "fr", "zh", "ja", "ar", "he"];
+pub(crate) const UI_LANGUAGES: &[&str] =
+    &["en", "ru", "zh", "hi", "es", "fr", "ar", "pt", "de", "ja"];
 
 pub(crate) fn normalize_ui_language(code: &str) -> Option<String> {
     let lower = code.trim().to_ascii_lowercase();
