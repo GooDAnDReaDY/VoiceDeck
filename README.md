@@ -12,7 +12,7 @@
   </p>
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GooDAnDReaDY/VoiceDeck/ci.yml?branch=main&style=for-the-badge&label=build&labelColor=27272a&color=52525b" alt="Build status" /></a>
-    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Models-89%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="89 ASR models" /></a>
+    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Models-90%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="90 ASR models" /></a>
     <a href="https://goodandready.app/"><img src="https://img.shields.io/badge/GooDAnDReaDY-projects-ff4500?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e" alt="GooDAnDReaDY projects" /></a>
   </p>
   <a id="readme-languages"></a>
@@ -50,14 +50,14 @@ Press or hold a global shortcut and speak — the finished text lands at the cur
   <img src=".github/assets/demo-en.gif" alt="Hold Ctrl+Space and speak — VoiceDeck types at the cursor" width="80%" />
 </p>
 
-Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The current release ships after repeated security audits covering IPC permissions, runtime checksum verification, and signed, downgrade-protected update manifests. Windows is the primary platform; Linux X11 and Wayland are supported (Wayland binds shortcuts through the desktop portal, with compositor key bindings as a fallback), and macOS builds are not currently released. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing-policy).
+Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The current release ships after repeated security audits covering IPC permissions, runtime checksum verification, and signed update artifacts with version-bound, downgrade-protected minisign signatures. Windows is the primary platform; Linux X11 and Wayland are supported (Wayland binds shortcuts through the desktop portal, with compositor key bindings as a fallback), and macOS builds are not currently released. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing-policy).
 
 ## What you can do
 
 | Feature | What it gives you |
 |---|---|
 | Local recognition on transcribe.cpp (ggml) | Speech and text stay on your computer by default, no mandatory cloud accounts |
-| Catalog of 89 ASR models + a language-ID detector + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
+| Catalog of 90 ASR models + a language-ID detector + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
 | Native live streaming (7 models) + phrase segmentation | Tentative text appears during dictation where the model supports it, other models return finished phrases |
 | Microphone and system audio capture + media pause and mute | Dictate notes or transcribe audio from a window without interrupting background music or video |
 | Silero VAD and long-form chunking with overlap | Long recordings and audio files are split at pauses without losing words at fragment boundaries |
@@ -70,13 +70,13 @@ Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The cur
 
 ### One command
 
-Windows (PowerShell) — downloads the latest installer, verifies SHA-256 and runs the per-user setup silently:
+Windows (PowerShell) — downloads the latest installer, verifies its pinned updater signature and SHA-256, and runs the per-user setup silently:
 
 ```powershell
 irm https://raw.githubusercontent.com/GooDAnDReaDY/VoiceDeck/main/scripts/install.ps1 | iex
 ```
 
-Linux (Debian/Ubuntu x86_64) — adds the signed APT repository and installs `voice-deck`; other x86_64 distributions receive the latest SHA-256-verified AppImage in `~/.local/bin/voicedeck`:
+Linux (Debian/Ubuntu x86_64) — adds the signed APT repository and installs `voice-deck`; other x86_64 distributions receive the latest AppImage with pinned updater signature and SHA-256 verification in `~/.local/bin/voicedeck`:
 
 ```bash
 curl -fsSL https://goodandready.github.io/VoiceDeck/install.sh | sh
@@ -198,7 +198,7 @@ VoiceDeck does not bundle speech-model weights. Models are downloaded from the U
 
 | Document | Contents |
 |---|---|
-| [Model catalog](src-tauri/src/catalog.json) | All 89 catalog entries with language ratings and Live / translate / language-ID badges |
+| [Model catalog](src-tauri/src/catalog.json) | All 90 catalog entries with language ratings and Live / translate / language-ID badges |
 | [CHANGELOG](CHANGELOG.md) | Release history in English and Russian |
 | [THIRD_PARTY](THIRD_PARTY.md) | Third-party components and licenses |
 | [CONTRIBUTING](CONTRIBUTING.md) | How to build, test and contribute |
@@ -222,7 +222,7 @@ Only files built from this repository by its GitHub Actions [release workflow](.
 - **Committers, reviewers and signing approvers:** [GooDAnDReaDY](https://github.com/GooDAnDReaDY) (Vadim). Pull requests from other contributors are reviewed before merging.
 - **Privacy:** VoiceDeck has no telemetry. It does not transfer information to other networked systems unless requested by the user or the person installing or operating it. See the [privacy policy](PRIVACY.md).
 
-Linux packages and update manifests continue to use the existing minisign signatures; post-quantum ML-DSA-65 signatures for installers and update manifests are planned next to them.
+Linux packages and release artifacts continue to use the existing minisign signatures; update manifests reference those signed artifacts and bind the signed version, which enforces the downgrade check. Post-quantum ML-DSA-65 signatures for installers are planned next to them.
 
 ## License
 

@@ -201,7 +201,7 @@ export const fixtures: Record<string, unknown> = {
     model: null,
     worker_alive: false,
   },
-  autostart_status: { registered: false, supported: true },
+  autostart_status: false,
   get_file_jobs: [],
   get_pending_update: null,
   get_available_update: null,
@@ -224,11 +224,10 @@ export async function installTauriMock(
   await page.addInitScript(
     ({ label, fixtures }) => {
       const callbacks: ((event: { payload: unknown }) => void)[] = [];
-      const listeners = new Map<string, number>();
+      const listeners = new Map<string, Set<number>>();
       window.addEventListener("vd-test-event", (event) => {
         const { name, payload } = (event as CustomEvent).detail;
-        const id = listeners.get(name);
-        if (id !== undefined) callbacks[id]({ payload });
+        for (const id of listeners.get(name) ?? []) callbacks[id]?.({ payload });
       });
       const calls: { cmd: string; args?: unknown }[] = [];
       (window as unknown as { __VD_CALLS__: unknown }).__VD_CALLS__ = calls;
@@ -242,11 +241,15 @@ export async function installTauriMock(
           calls.push({ cmd, args });
           if (cmd === "plugin:event|listen") {
             const { event, handler } = args as { event: string; handler: number };
-            listeners.set(event, handler);
+            const set = listeners.get(event) ?? new Set<number>();
+            set.add(handler);
+            listeners.set(event, set);
             return Promise.resolve(handler);
           }
           if (cmd === "plugin:event|unlisten") {
-            listeners.delete((args as { event: string }).event);
+            const { event, eventId } = args as { event: string; eventId?: number };
+            if (eventId !== undefined) listeners.get(event)?.delete(eventId);
+            else listeners.delete(event);
             return Promise.resolve();
           }
           if (cmd in fixtures) {

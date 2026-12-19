@@ -50,10 +50,10 @@ impl Drop for CheckGuard {
     }
 }
 
-/// Updates are checked through the project domain first: the redirect behind
-/// it can be repointed without shipping a new build. GitHub Releases stays as
-/// the fallback for site outages and for installs made before the site
-/// endpoints existed.
+/// GitHub Releases is the source of truth and is tried first: the updater
+/// plugin stops at the first valid manifest, so a stale mirror must never
+/// suppress a newer GitHub release. The project domain remains a mirror and
+/// fallback for GitHub outages.
 const STABLE_SITE: &str = "https://voicedeck.dev/updates/latest.json";
 const BETA_SITE: &str = "https://voicedeck.dev/updates/beta.json";
 const STABLE_GITHUB: &str =
@@ -70,13 +70,13 @@ fn channel(app: &AppHandle) -> String {
     }
 }
 
-/// Manifest endpoints in the order they are tried: the site first, GitHub as
-/// the fallback. The updater plugin walks the list itself.
+/// Manifest endpoints in the order they are tried: GitHub Releases first,
+/// the project domain as the fallback. The updater plugin walks the list.
 fn endpoints_for(channel: &str) -> Vec<&'static str> {
     if channel == "beta" {
-        vec![BETA_SITE, BETA_GITHUB]
+        vec![BETA_GITHUB, BETA_SITE]
     } else {
-        vec![STABLE_SITE, STABLE_GITHUB]
+        vec![STABLE_GITHUB, STABLE_SITE]
     }
 }
 
@@ -523,12 +523,48 @@ pub async fn install_available_update(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?
 }
 
+fn manual_check(app: &AppHandle) -> Result<Option<String>, String> {
+    // Wait briefly if the periodic check is already running, then reuse its
+    // result instead of starting a second network request.
+    let mut guard = None;
+    for _ in 0..20 {
+        if let Some(acquired) = CheckGuard::acquire() {
+            guard = Some(acquired);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let Some(_guard) = guard else {
+        return Ok(available_version(app));
+    };
+    LAST_CHECK_MS.store(now_ms(), Ordering::Relaxed);
+    let update = check_any(app)?;
+    let Some(update) = update else {
+        clear_available(app);
+        return Ok(None);
+    };
+    if !rollout_allows(rollout_of(&update), &install_seed(app)) {
+        clear_available(app);
+        return Ok(None);
+    }
+    set_available(app, &update.version);
+    Ok(Some(update.version))
+}
+
 /// Refresh availability when the user opens the Overview or the tray. The
 /// three-hour loop stays responsible for unattended background checks; this
 /// makes a new release visible as soon as the user looks at the app.
 #[tauri::command]
-pub fn check_updates_now(app: AppHandle) {
-    check_now(app);
+pub async fn check_updates_now(app: AppHandle, force: bool) -> Result<Option<String>, String> {
+    if force {
+        tauri::async_runtime::spawn_blocking(move || manual_check(&app))
+            .await
+            .map_err(|e| e.to_string())?
+    } else {
+        let current = available_version(&app);
+        check_now(app);
+        Ok(current)
+    }
 }
 
 #[tauri::command]
@@ -551,6 +587,8 @@ pub fn set_update_channel(
     // A package staged from the previous channel must not install silently.
     clear_pending(&app);
     clear_available(&app);
+    // Channel switches must check immediately, even inside the UI throttle.
+    LAST_CHECK_MS.store(0, Ordering::Relaxed);
     check_now(app);
     Ok(())
 }
@@ -691,17 +729,11 @@ mod tests {
     #[test]
     fn channels_pick_their_manifest() {
         let stable = endpoints_for("stable");
-        assert_eq!(stable.first().copied(), Some(STABLE_SITE));
-        assert!(stable
-            .last()
-            .unwrap()
-            .ends_with("/releases/latest/download/latest.json"));
+        assert_eq!(stable.first().copied(), Some(STABLE_GITHUB));
+        assert_eq!(stable.last().copied(), Some(STABLE_SITE));
         let beta = endpoints_for("beta");
-        assert_eq!(beta.first().copied(), Some(BETA_SITE));
-        assert!(beta
-            .last()
-            .unwrap()
-            .ends_with("/releases/download/beta/beta.json"));
+        assert_eq!(beta.first().copied(), Some(BETA_GITHUB));
+        assert_eq!(beta.last().copied(), Some(BETA_SITE));
     }
 
     #[test]
