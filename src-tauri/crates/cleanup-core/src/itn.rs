@@ -15,7 +15,10 @@ fn is_phone_boundary_before(prev: Option<char>) -> bool {
 }
 
 fn is_phone_separator(ch: char) -> bool {
-    matches!(ch, ' ' | '\t' | '-' | '(' | ')')
+    matches!(
+        ch,
+        ' ' | '\t' | '-' | '(' | ')' | '\u{00a0}' | '\u{202f}' | '\u{2011}'
+    )
 }
 
 /// Format Russian phone-like digit runs as `+7 XXX XXX-XX-XX`.
@@ -30,8 +33,15 @@ pub fn normalize_phones(text: &str) -> String {
     while i < chars.len() {
         let (start_byte, ch) = chars[i];
         let prev = if i == 0 { None } else { Some(chars[i - 1].1) };
-        let starts_with_plus =
-            ch == '+' && chars.get(i + 1).is_some_and(|(_, n)| n.is_ascii_digit());
+        let starts_with_plus = ch == '+' && {
+            let mut lookahead = i + 1;
+            while lookahead < chars.len() && is_phone_separator(chars[lookahead].1) {
+                lookahead += 1;
+            }
+            chars
+                .get(lookahead)
+                .is_some_and(|(_, next)| next.is_ascii_digit())
+        };
         let starts_with_digit = ch.is_ascii_digit();
         if !(starts_with_plus || starts_with_digit) || !is_phone_boundary_before(prev) {
             i += 1;
@@ -298,14 +308,412 @@ pub fn normalize_wifi_terms(text: &str) -> String {
     out
 }
 
+struct WordToken {
+    start: usize,
+    end: usize,
+    lower: String,
+}
+
+fn word_tokens(text: &str) -> Vec<WordToken> {
+    let mut tokens = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, first)) = chars.next() {
+        if !(first.is_alphanumeric() || first == '-') {
+            continue;
+        }
+        let mut end = start + first.len_utf8();
+        let mut word = String::new();
+        word.push(first);
+        while let Some(&(next_index, next)) = chars.peek() {
+            if next.is_alphanumeric() || next == '-' {
+                word.push(next);
+                end = next_index + next.len_utf8();
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        if word.chars().any(char::is_alphanumeric) {
+            tokens.push(WordToken {
+                start,
+                end,
+                lower: word.to_lowercase(),
+            });
+        }
+    }
+    tokens
+}
+
+fn gap_is_whitespace(text: &str, from: usize, to: usize) -> bool {
+    text.get(from..to)
+        .is_some_and(|gap| !gap.is_empty() && gap.chars().all(char::is_whitespace))
+}
+
+fn apply_replacements(text: &str, mut replacements: Vec<(usize, usize, String)>) -> String {
+    if replacements.is_empty() {
+        return text.to_string();
+    }
+    replacements.sort_by_key(|item| item.0);
+    let mut out = String::with_capacity(text.len());
+    let mut copied_until = 0usize;
+    for (start, end, replacement) in replacements {
+        if start < copied_until || start > end || end > text.len() {
+            continue;
+        }
+        out.push_str(&text[copied_until..start]);
+        out.push_str(&replacement);
+        copied_until = end;
+    }
+    out.push_str(&text[copied_until..]);
+    out
+}
+
+fn day_ordinal_value(word: &str) -> Option<u32> {
+    match word {
+        "первое" | "первого" => Some(1),
+        "второе" | "второго" => Some(2),
+        "третье" | "третьего" => Some(3),
+        "четвёртое" | "четвёртого" | "четвертое" | "четвертого" => {
+            Some(4)
+        }
+        "пятое" | "пятого" => Some(5),
+        "шестое" | "шестого" => Some(6),
+        "седьмое" | "седьмого" => Some(7),
+        "восьмое" | "восьмого" => Some(8),
+        "девятое" | "девятого" => Some(9),
+        "десятое" | "десятого" => Some(10),
+        "одиннадцатое" | "одиннадцатого" => Some(11),
+        "двенадцатое" | "двенадцатого" => Some(12),
+        "тринадцатое" | "тринадцатого" => Some(13),
+        "четырнадцатое" | "четырнадцатого" => Some(14),
+        "пятнадцатое" | "пятнадцатого" => Some(15),
+        "шестнадцатое" | "шестнадцатого" => Some(16),
+        "семнадцатое" | "семнадцатого" => Some(17),
+        "восемнадцатое" | "восемнадцатого" => Some(18),
+        "девятнадцатое" | "девятнадцатого" => Some(19),
+        "двадцатое" | "двадцатого" => Some(20),
+        "тридцатое" | "тридцатого" => Some(30),
+        _ => None,
+    }
+}
+
+fn unit_ordinal_value(word: &str) -> Option<u32> {
+    match word {
+        "первое" | "первого" => Some(1),
+        "второе" | "второго" => Some(2),
+        "третье" | "третьего" => Some(3),
+        "четвёртое" | "четвёртого" | "четвертое" | "четвертого" => {
+            Some(4)
+        }
+        "пятое" | "пятого" => Some(5),
+        "шестое" | "шестого" => Some(6),
+        "седьмое" | "седьмого" => Some(7),
+        "восьмое" | "восьмого" => Some(8),
+        "девятое" | "девятого" => Some(9),
+        _ => None,
+    }
+}
+
+fn month_genitive(word: &str) -> Option<&'static str> {
+    match word {
+        "января" => Some("января"),
+        "февраля" => Some("февраля"),
+        "марта" => Some("марта"),
+        "апреля" => Some("апреля"),
+        "мая" => Some("мая"),
+        "июня" => Some("июня"),
+        "июля" => Some("июля"),
+        "августа" => Some("августа"),
+        "сентября" => Some("сентября"),
+        "октября" => Some("октября"),
+        "ноября" => Some("ноября"),
+        "декабря" => Some("декабря"),
+        _ => None,
+    }
+}
+
+/// Convert spoken Russian calendar dates such as `пятнадцатое марта` into
+/// `15 марта`. Only a day ordinal directly followed (separated by whitespace)
+/// by a genitive month name is rewritten, so ordinary ordinal phrases stay
+/// untouched.
+pub fn normalize_dates(text: &str) -> String {
+    let tokens = word_tokens(text);
+    let mut replacements = Vec::new();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let word = tokens[i].lower.as_str();
+        if matches!(word, "двадцать" | "тридцать")
+            && i + 1 < tokens.len()
+            && gap_is_whitespace(text, tokens[i].end, tokens[i + 1].start)
+        {
+            if let Some(unit) = unit_ordinal_value(&tokens[i + 1].lower) {
+                let day = if word == "двадцать" {
+                    20 + unit
+                } else if unit == 1 {
+                    31
+                } else {
+                    0
+                };
+                if (21..=31).contains(&day)
+                    && i + 2 < tokens.len()
+                    && gap_is_whitespace(text, tokens[i + 1].end, tokens[i + 2].start)
+                {
+                    if let Some(month) = month_genitive(&tokens[i + 2].lower) {
+                        replacements.push((
+                            tokens[i].start,
+                            tokens[i + 2].end,
+                            format!("{day} {month}"),
+                        ));
+                        i += 3;
+                        continue;
+                    }
+                }
+                i += 2;
+                continue;
+            }
+        }
+        if let Some(day) = day_ordinal_value(word) {
+            if i + 1 < tokens.len() && gap_is_whitespace(text, tokens[i].end, tokens[i + 1].start) {
+                if let Some(month) = month_genitive(&tokens[i + 1].lower) {
+                    replacements.push((
+                        tokens[i].start,
+                        tokens[i + 1].end,
+                        format!("{day} {month}"),
+                    ));
+                    i += 2;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    apply_replacements(text, replacements)
+}
+
+fn hour_word(word: &str) -> Option<u32> {
+    match word {
+        "час" | "один" => Some(1),
+        "два" => Some(2),
+        "три" => Some(3),
+        "четыре" => Some(4),
+        "пять" => Some(5),
+        "шесть" => Some(6),
+        "семь" => Some(7),
+        "восемь" => Some(8),
+        "девять" => Some(9),
+        "десять" => Some(10),
+        "одиннадцать" => Some(11),
+        "двенадцать" => Some(12),
+        "тринадцать" => Some(13),
+        "четырнадцать" => Some(14),
+        "пятнадцать" => Some(15),
+        "шестнадцать" => Some(16),
+        "семнадцать" => Some(17),
+        "восемнадцать" => Some(18),
+        "девятнадцать" => Some(19),
+        "двадцать" => Some(20),
+        _ => None,
+    }
+}
+
+fn hour_unit_word(word: &str) -> Option<u32> {
+    match word {
+        "один" => Some(1),
+        "два" => Some(2),
+        "три" => Some(3),
+        _ => None,
+    }
+}
+
+fn minute_unit_word(word: &str) -> Option<u32> {
+    match word {
+        "один" | "одна" | "одну" => Some(1),
+        "два" | "две" => Some(2),
+        "три" => Some(3),
+        "четыре" => Some(4),
+        "пять" => Some(5),
+        "шесть" => Some(6),
+        "семь" => Some(7),
+        "восемь" => Some(8),
+        "девять" => Some(9),
+        _ => None,
+    }
+}
+
+fn minute_teen_word(word: &str) -> Option<u32> {
+    match word {
+        "десять" => Some(10),
+        "одиннадцать" => Some(11),
+        "двенадцать" => Some(12),
+        "тринадцать" => Some(13),
+        "четырнадцать" => Some(14),
+        "пятнадцать" => Some(15),
+        "шестнадцать" => Some(16),
+        "семнадцать" => Some(17),
+        "восемнадцать" => Some(18),
+        "девятнадцать" => Some(19),
+        _ => None,
+    }
+}
+
+fn minute_tens_word(word: &str) -> Option<u32> {
+    match word {
+        "двадцать" => Some(20),
+        "тридцать" => Some(30),
+        "сорок" => Some(40),
+        "пятьдесят" => Some(50),
+        _ => None,
+    }
+}
+
+fn is_clock_suffix(word: &str) -> bool {
+    matches!(word, "час" | "часа" | "часов")
+}
+
+fn is_minute_suffix(word: &str) -> bool {
+    matches!(word, "минут" | "минуты" | "минута")
+}
+
+fn parse_hour(tokens: &[WordToken], text: &str, index: usize) -> Option<(u32, usize)> {
+    let token = tokens.get(index)?;
+    if token.lower.chars().all(|ch| ch.is_ascii_digit()) {
+        let hour: u32 = token.lower.parse().ok()?;
+        return (hour <= 23).then_some((hour, 1));
+    }
+    if token.lower == "двадцать"
+        && index + 1 < tokens.len()
+        && gap_is_whitespace(text, token.end, tokens[index + 1].start)
+    {
+        if let Some(unit) = hour_unit_word(&tokens[index + 1].lower) {
+            return Some((20 + unit, 2));
+        }
+    }
+    hour_word(&token.lower).map(|hour| (hour, 1))
+}
+
+fn parse_minute(tokens: &[WordToken], text: &str, index: usize) -> Option<(u32, usize, bool)> {
+    let token = tokens.get(index)?;
+    if token.lower.chars().all(|ch| ch.is_ascii_digit()) {
+        if token.lower.len() > 2 {
+            return None;
+        }
+        let minute: u32 = token.lower.parse().ok()?;
+        return (minute <= 59).then_some((minute, 1, false));
+    }
+    if token.lower == "ноль-ноль" {
+        return Some((0, 1, true));
+    }
+    if token.lower == "ноль" {
+        if index + 1 < tokens.len()
+            && tokens[index + 1].lower == "ноль"
+            && gap_is_whitespace(text, token.end, tokens[index + 1].start)
+        {
+            return Some((0, 2, true));
+        }
+        return Some((0, 1, true));
+    }
+    if let Some(tens) = minute_tens_word(&token.lower) {
+        if index + 1 < tokens.len() && gap_is_whitespace(text, token.end, tokens[index + 1].start) {
+            if let Some(unit) = minute_unit_word(&tokens[index + 1].lower) {
+                return Some((tens + unit, 2, false));
+            }
+        }
+        return Some((tens, 1, false));
+    }
+    if let Some(teen) = minute_teen_word(&token.lower) {
+        return Some((teen, 1, false));
+    }
+    minute_unit_word(&token.lower).map(|minute| (minute, 1, false))
+}
+
+/// Convert explicit spoken Russian clock times after the preposition `в`:
+/// `в три часа тридцать минут` -> `в 3:30`, `в двенадцать тридцать` ->
+/// `в 12:30`, `в двенадцать ноль-ноль` -> `в 12:00`. A bare hour without
+/// minutes stays untouched so duration phrases such as `в два часа` do not
+/// change meaning.
+pub fn normalize_times(text: &str) -> String {
+    let tokens = word_tokens(text);
+    let mut replacements = Vec::new();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if tokens[i].lower != "в"
+            || i + 1 >= tokens.len()
+            || !gap_is_whitespace(text, tokens[i].end, tokens[i + 1].start)
+        {
+            i += 1;
+            continue;
+        }
+        let Some((hour, hour_consumed)) = parse_hour(&tokens, text, i + 1) else {
+            i += 1;
+            continue;
+        };
+        let after_hour = i + 1 + hour_consumed;
+        if after_hour >= tokens.len() {
+            i += 1;
+            continue;
+        }
+        let has_clock_suffix = is_clock_suffix(&tokens[after_hour].lower);
+        let minute_index = if has_clock_suffix {
+            if !gap_is_whitespace(text, tokens[after_hour - 1].end, tokens[after_hour].start)
+                || after_hour + 1 >= tokens.len()
+                || !gap_is_whitespace(text, tokens[after_hour].end, tokens[after_hour + 1].start)
+            {
+                i += 1;
+                continue;
+            }
+            after_hour + 1
+        } else {
+            if !gap_is_whitespace(text, tokens[after_hour - 1].end, tokens[after_hour].start) {
+                i += 1;
+                continue;
+            }
+            after_hour
+        };
+        let Some((minute, minute_consumed, zero_word)) = parse_minute(&tokens, text, minute_index)
+        else {
+            i += 1;
+            continue;
+        };
+        if minute > 59 {
+            i += 1;
+            continue;
+        }
+        let mut end_index = minute_index + minute_consumed;
+        let mut has_minute_suffix = false;
+        if end_index < tokens.len()
+            && gap_is_whitespace(text, tokens[end_index - 1].end, tokens[end_index].start)
+            && is_minute_suffix(&tokens[end_index].lower)
+        {
+            has_minute_suffix = true;
+            end_index += 1;
+        }
+        if !has_clock_suffix && !has_minute_suffix && !zero_word && minute < 10 {
+            i += 1;
+            continue;
+        }
+        replacements.push((
+            tokens[i + 1].start,
+            tokens[end_index - 1].end,
+            format!("{hour}:{minute:02}"),
+        ));
+        i = end_index;
+    }
+    apply_replacements(text, replacements)
+}
+
 /// Apply all deterministic ITN passes in pipeline order.
 pub fn normalize(text: &str) -> String {
-    normalize_phones(&normalize_technical_symbols(&normalize_wifi_terms(text)))
+    normalize_phones(&normalize_technical_symbols(&normalize_wifi_terms(
+        &normalize_times(&normalize_dates(text)),
+    )))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize, normalize_phones, normalize_technical_symbols, normalize_wifi_terms};
+    use super::{
+        normalize, normalize_dates, normalize_phones, normalize_technical_symbols, normalize_times,
+        normalize_wifi_terms,
+    };
 
     #[test]
     fn formats_spaced_plus_seven_phone() {
@@ -414,6 +822,104 @@ mod tests {
             "superвайфай",
         ] {
             assert_eq!(normalize_wifi_terms(text), text, "{text}");
+        }
+    }
+
+    #[test]
+    fn formats_spoken_calendar_dates() {
+        for (input, expected) in [
+            ("встреча пятнадцатого марта", "встреча 15 марта"),
+            ("Пятнадцатое Марта", "15 марта"),
+            ("первое января", "1 января"),
+            ("двадцать третье февраля", "23 февраля"),
+            ("тридцать первого декабря", "31 декабря"),
+            ("двадцать девятое февраля", "29 февраля"),
+        ] {
+            assert_eq!(normalize_dates(input), expected, "{input}");
+            let once = normalize_dates(input);
+            assert_eq!(normalize_dates(&once), once, "not idempotent: {input}");
+        }
+    }
+
+    #[test]
+    fn dates_do_not_rewrite_ordinary_ordinals() {
+        for text in [
+            "первое время",
+            "третье задание",
+            "пятнадцатого числа",
+            "двадцать третье задание",
+            "тридцать второе марта",
+            "марта",
+        ] {
+            assert_eq!(normalize_dates(text), text, "{text}");
+        }
+    }
+
+    #[test]
+    fn formats_spoken_clock_times() {
+        for (input, expected) in [
+            ("В двенадцать тридцать начнём", "В 12:30 начнём"),
+            ("встреча в три часа тридцать минут", "встреча в 3:30"),
+            ("в двенадцать ноль-ноль", "в 12:00"),
+            ("в двадцать три тридцать", "в 23:30"),
+            ("в двадцать три тридцать минут", "в 23:30"),
+            ("в 12 часов 30 минут", "в 12:30"),
+            ("в час тридцать", "в 1:30"),
+            ("в двенадцать пять минут", "в 12:05"),
+        ] {
+            assert_eq!(normalize_times(input), expected, "{input}");
+            let once = normalize_times(input);
+            assert_eq!(normalize_times(&once), once, "not idempotent: {input}");
+        }
+    }
+
+    #[test]
+    fn times_do_not_rewrite_durations_or_ambiguous_hours() {
+        for text in [
+            "в двадцать три",
+            "В два часа я приду домой.",
+            "Он вернётся в два часа.",
+            "заняло два часа тридцать минут",
+            "в тридцать минут",
+            "в двенадцать пять",
+            "в 12:30",
+            "в пять минут",
+        ] {
+            assert_eq!(normalize_times(text), text, "{text}");
+        }
+    }
+
+    #[test]
+    fn phone_separators_include_typographic_spaces() {
+        assert_eq!(
+            normalize_phones(
+                "+7\u{00a0}4\u{202f}9\u{2011}5\u{00a0}1\u{00a0}2\u{00a0}3\u{00a0}4\u{00a0}5\u{00a0}6\u{00a0}7"
+            ),
+            "+7 495 123-45-67"
+        );
+        assert_eq!(
+            normalize_phones("+ 7 (4 9 5) 1 2 3 4 5 6 7"),
+            "+7 495 123-45-67"
+        );
+    }
+
+    #[test]
+    fn combined_itn_formats_dates_times_and_technical_text() {
+        assert_eq!(
+            normalize("встреча пятнадцатого марта в три часа тридцать минут"),
+            "встреча 15 марта в 3:30"
+        );
+        assert_eq!(
+            normalize("файл cleanup нижнее подчёркивание int 8"),
+            "файл cleanup_int8"
+        );
+        for input in [
+            "встреча пятнадцатого марта в три часа тридцать минут",
+            "файл cleanup нижнее подчёркивание int 8",
+            "в двенадцать ноль-ноль",
+        ] {
+            let once = normalize(input);
+            assert_eq!(normalize(&once), once, "not idempotent: {input}");
         }
     }
 }

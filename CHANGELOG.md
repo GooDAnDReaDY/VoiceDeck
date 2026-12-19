@@ -49,6 +49,11 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - The Russian cleanup model runs only on Russian or mixed Russian/English
   text; pure English dictation uses the safe rule-based cleanup until a
   dedicated English model is shipped.
+- Deterministic normalization now formats spoken dates and times
+  (`пятнадцатого марта` → `15 марта`, `в три часа тридцать минут` → `в 3:30`)
+  and typographic phone separators, and runs before the cleanup model so model
+  punctuation cannot break technical identifiers, Wi-Fi terms or phone
+  formatting (`cleanup_int8` stays intact).
 - Numeric settings fields keep a draft while typing and clamp on blur/Enter;
   language-detector installation reports errors and times out after five
   minutes; switches and playback controls expose accessible labels.
@@ -133,6 +138,11 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Русская модель очистки запускается только для русского или смешанного
   русско-английского текста; чисто английская диктовка проходит через безопасные
   правила до появления отдельной английской модели.
+- Детерминированная нормализация теперь форматирует произнесённые даты и время
+  (`пятнадцатого марта` → `15 марта`, `в три часа тридцать минут` → `в 3:30`)
+  и типографские разделители телефонов, а также выполняется до модели очистки,
+  чтобы её пунктуация не ломала технические идентификаторы, Wi-Fi и телефоны
+  (`cleanup_int8` остаётся целым).
 - Числовые поля настроек хранят черновик при вводе и ограничивают значение по
   потере фокуса/Enter; установка детектора языка показывает ошибку и таймаут
   через пять минут; переключатели и управление воспроизведением получили
