@@ -24,9 +24,12 @@ maintained in English and Russian; the public history starts at 0.2.0.
   entry editor now supports inline text editing with **Save** and
   **Save & remember**, which derives replacement rules from the changed
   fragments. Pair rules are excluded from ASR prompts and cloud LLM glossaries.
-- Catalog additions: GigaAM-Dev and GigaAM-Dev 10K community models, missing
-  Hex models and Underdog Bark 3.0 (90 ASR models total); Russian descriptions
-  for ASR and local LLM model cards with English fallback.
+- Catalog additions: GigaAM-Dev and GigaAM-Dev 10K community fine-tunes,
+  QwenCleo-ASR 1.7B, ivrit.ai Whisper Large v3 Turbo, NB-Whisper Medium,
+  KB-Whisper Medium, Underdog Bark 3.0 / Pro / Clean and Granite Speech 5.0
+  470M TurboCTC Multilingual (87 ASR models plus the language-ID detector,
+  88 catalog entries); Russian descriptions for ASR and local LLM model cards
+  with English fallback.
 - Windows/Linux parity for components, GPU selection, local translation, local
   LLM and Wayland input; FLEURS-based STT benchmark tooling.
 - Complete interface localization for ten major languages: English, Russian,
@@ -115,9 +118,11 @@ maintained in English and Russian; the public history starts at 0.2.0.
   **Сохранить и запомнить**, которая сама составляет правила замены по
   изменённым фрагментам. Пары не попадают в промпты ASR и облачный глоссарий
   LLM.
-- Каталог: модели GigaAM-Dev и GigaAM-Dev 10K, недостающие модели Hex и
-  Underdog Bark 3.0 (всего 90 ASR-моделей); русские описания карточек ASR- и
-  локальных LLM-моделей с английским запасным вариантом.
+- Каталог: модели GigaAM-Dev и GigaAM-Dev 10K, QwenCleo-ASR 1.7B, ivrit.ai
+  Whisper Large v3 Turbo, NB-Whisper Medium, KB-Whisper Medium, Underdog Bark
+  3.0 / Pro / Clean и Granite Speech 5.0 470M TurboCTC Multilingual (всего 87
+  ASR-моделей и определитель языка, 88 записей каталога); русские описания
+  карточек ASR- и локальных LLM-моделей с английским запасным вариантом.
 - Паритет Windows/Linux для компонентов, выбора GPU, локального перевода,
   локального LLM и ввода Wayland; набор инструментов STT-бенчмарка на базе
   FLEURS.

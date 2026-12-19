@@ -12,7 +12,7 @@
   </p>
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GooDAnDReaDY/VoiceDeck/ci.yml?branch=main&style=for-the-badge&label=build&labelColor=27272a&color=52525b" alt="Build status" /></a>
-    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Models-90%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="90 ASR models" /></a>
+    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Models-87%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="87 ASR models" /></a>
     <a href="https://goodandready.app/"><img src="https://img.shields.io/badge/GooDAnDReaDY-projects-ff4500?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e" alt="GooDAnDReaDY projects" /></a>
   </p>
   <a id="readme-languages"></a>
@@ -57,7 +57,7 @@ Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The cur
 | Feature | What it gives you |
 |---|---|
 | Local recognition on transcribe.cpp (ggml) | Speech and text stay on your computer by default, no mandatory cloud accounts |
-| Catalog of 90 ASR models + a language-ID detector + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
+| Catalog of 87 ASR models + a language-ID detector + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
 | Native live streaming (7 models) + phrase segmentation | Tentative text appears during dictation where the model supports it, other models return finished phrases |
 | Microphone and system audio capture + media pause and mute | Dictate notes or transcribe audio from a window without interrupting background music or video |
 | Silero VAD and long-form chunking with overlap | Long recordings and audio files are split at pauses without losing words at fragment boundaries |
@@ -198,7 +198,7 @@ VoiceDeck does not bundle speech-model weights. Models are downloaded from the U
 
 | Document | Contents |
 |---|---|
-| [Model catalog](src-tauri/src/catalog.json) | All 90 catalog entries with language ratings and Live / translate / language-ID badges |
+| [Model catalog](src-tauri/src/catalog.json) | All 88 catalog entries with language ratings and Live / translate / language-ID badges |
 | [CHANGELOG](CHANGELOG.md) | Release history in English and Russian |
 | [THIRD_PARTY](THIRD_PARTY.md) | Third-party components and licenses |
 | [CONTRIBUTING](CONTRIBUTING.md) | How to build, test and contribute |

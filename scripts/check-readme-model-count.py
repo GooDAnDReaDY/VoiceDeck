@@ -20,14 +20,14 @@ CATALOG = ROOT / "src-tauri" / "src" / "catalog.json"
 # Patterns with {n} placeholders, one per quoted spot.
 EXPECT = {
     "README.md": [
-        r"Models-{n}%20ASR",
-        r"Catalog of {n} ASR models",
-        r"All {n} catalog entries",
+        r"Models-{asr}%20ASR",
+        r"Catalog of {asr} ASR models",
+        r"All {total} catalog entries",
     ],
     "README.ru.md": [
-        r"Модели-{n}%20ASR",
-        r"Каталог из {n} ASR-моделей",
-        r"Все {n} записей каталога",
+        r"Модели-{asr}%20ASR",
+        r"Каталог из {asr} ASR-моделей",
+        r"Все {total} записей каталога",
     ],
 }
 BADGE = re.compile(r"(?:Models|Модели)-(\d+)%20ASR")
@@ -41,19 +41,20 @@ def fail(message: str) -> None:
 def main() -> int:
     catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
     models = catalog if isinstance(catalog, list) else catalog.get("models", [])
-    n = len(models)
-    if n <= 0:
-        fail("catalog.json has no models")
+    total = len(models)
+    asr = sum(not str(m.get("id", "")).startswith("lang-id") for m in models)
+    if asr <= 0:
+        fail("catalog.json has no ASR models")
     for name, patterns in EXPECT.items():
         text = (ROOT / name).read_text(encoding="utf-8")
         for pattern in patterns:
-            expected = pattern.format(n=n)
+            expected = pattern.format(asr=asr, total=total)
             if not re.search(expected, text):
                 fail(f"{name}: expected '{expected}'")
         for found in BADGE.findall(text):
-            if int(found) != n:
-                fail(f"{name}: stale badge count {found}, catalog has {n}")
-    print(f"readme-model-count: ok ({n} ASR models)")
+            if int(found) != asr:
+                fail(f"{name}: stale badge count {found}, catalog has {asr} ASR models")
+    print(f"readme-model-count: ok ({asr} ASR models, {total} catalog entries)")
     return 0
 
 
