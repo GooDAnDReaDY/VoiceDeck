@@ -2593,7 +2593,11 @@ pub(crate) fn postprocess_with_edits(
         // identifiers; normalize again after it for its own output.
         let prepared = cleanup_core::itn::normalize(&commanded);
         let base = match crate::cleanup_engine::cleanup_text(&prepared) {
-            Some(model_text) => strip_fillers(model_text.trim(), opts.custom_filler_words),
+            Some(model_text) => {
+                let guarded =
+                    cleanup_core::itn::preserve_terminal_question(&prepared, model_text.trim());
+                strip_fillers(&guarded, opts.custom_filler_words)
+            }
             None => strip_fillers(&strip_repetitions(&prepared), opts.custom_filler_words),
         };
         cleanup_core::itn::normalize(&base)

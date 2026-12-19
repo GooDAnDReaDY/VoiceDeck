@@ -1242,6 +1242,45 @@ pub(crate) fn shutdown_cleanup(app: &tauri::AppHandle) {
     crate::translation_mt::shutdown();
 }
 
+#[cfg(target_os = "linux")]
+fn filter_appimage_gtk_modules(value: &str) -> Option<String> {
+    let original: Vec<&str> = value.split(':').filter(|part| !part.is_empty()).collect();
+    let kept: Vec<&str> = original
+        .iter()
+        .copied()
+        .filter(|module| *module != "xapp-gtk3-module")
+        .collect();
+    if kept == original {
+        return Some(value.to_string());
+    }
+    if kept.is_empty() {
+        None
+    } else {
+        Some(kept.join(":"))
+    }
+}
+
+/// Linux Mint/Cinnamon exports `GTK_MODULES=xapp-gtk3-module` for system GTK
+/// apps. The AppImage bundles its own GTK and cannot load the host xapp
+/// module, which only produces harmless but confusing startup warnings.
+#[cfg(target_os = "linux")]
+fn sanitize_appimage_gtk_environment() {
+    if std::env::var_os("APPIMAGE").is_none() && std::env::var_os("APPDIR").is_none() {
+        return;
+    }
+    let Some(value) = std::env::var_os("GTK_MODULES") else {
+        return;
+    };
+    let value = value.to_string_lossy();
+    match filter_appimage_gtk_modules(&value) {
+        Some(filtered) => std::env::set_var("GTK_MODULES", filtered),
+        None => std::env::remove_var("GTK_MODULES"),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn sanitize_appimage_gtk_environment() {}
+
 pub fn run() {
     let argv: Vec<String> = std::env::args().collect();
     if argv.iter().any(|a| a == "--help" || a == "-h") {
@@ -1260,6 +1299,7 @@ pub fn run() {
     let cli_start_hidden = argv.iter().any(|a| a == "--start-hidden");
     let cli_no_tray = argv.iter().any(|a| a == "--no-tray");
     let cli_toggle_postprocess = argv.iter().any(|a| a == "--toggle-post-process");
+    sanitize_appimage_gtk_environment();
 
     // Logs live under the platform data directory; the path resolves the same
     // way as runtime packages and downloaded models.
@@ -1874,6 +1914,24 @@ mod path_tests {
         let user = PathBuf::from("/usr/bin");
         let merged = rebuild_path(vec![managed.clone(), user.clone()], &[managed], &[]);
         assert_eq!(merged, vec![user]);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod gtk_env_tests {
+    use super::filter_appimage_gtk_modules;
+
+    #[test]
+    fn removes_host_xapp_module_only() {
+        assert_eq!(filter_appimage_gtk_modules("xapp-gtk3-module"), None);
+        assert_eq!(
+            filter_appimage_gtk_modules("xapp-gtk3-module:other-module"),
+            Some("other-module".to_string())
+        );
+        assert_eq!(
+            filter_appimage_gtk_modules("other-module"),
+            Some("other-module".to_string())
+        );
     }
 }
 

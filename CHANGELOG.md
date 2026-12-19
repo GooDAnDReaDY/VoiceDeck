@@ -24,9 +24,9 @@ maintained in English and Russian; the public history starts at 0.2.0.
   entry editor now supports inline text editing with **Save** and
   **Save & remember**, which derives replacement rules from the changed
   fragments. Pair rules are excluded from ASR prompts and cloud LLM glossaries.
-- Catalog additions: GigaAM-Dev and GigaAM-Dev 10K community models and missing
-  Hex models (89 ASR models total); Russian descriptions for ASR and local LLM
-  model cards with English fallback.
+- Catalog additions: GigaAM-Dev and GigaAM-Dev 10K community models, missing
+  Hex models and Underdog Bark 3.0 (90 ASR models total); Russian descriptions
+  for ASR and local LLM model cards with English fallback.
 - Windows/Linux parity for components, GPU selection, local translation, local
   LLM and Wayland input; FLEURS-based STT benchmark tooling.
 - Complete interface localization for ten major languages: English, Russian,
@@ -89,6 +89,9 @@ maintained in English and Russian; the public history starts at 0.2.0.
   key fingerprint; the Snap recipe pins the AppImage checksum.
 - Hotkey state lock is released before slow capture/streaming shutdown work,
   so status, cancel and CLI controls no longer wait on a dying session.
+- Cleanup model no longer rewrites an utterance-final question mark into a
+  period, and the Linux AppImage ignores the host `xapp-gtk3-module` GTK
+  module that only produced confusing startup warnings on Linux Mint.
 - Miscellaneous: history chat input/term caps, non-atomic export/status writes
   replaced with atomic writes, formatting worker shutdown on poisoned lock,
   sync envelope replay rejection, fixed `{{gb}}` interpolation in local-LLM
@@ -112,9 +115,9 @@ maintained in English and Russian; the public history starts at 0.2.0.
   **Сохранить и запомнить**, которая сама составляет правила замены по
   изменённым фрагментам. Пары не попадают в промпты ASR и облачный глоссарий
   LLM.
-- Каталог: модели GigaAM-Dev и GigaAM-Dev 10K, недостающие модели Hex (всего
-  89 ASR-моделей); русские описания карточек ASR- и локальных LLM-моделей с
-  английским запасным вариантом.
+- Каталог: модели GigaAM-Dev и GigaAM-Dev 10K, недостающие модели Hex и
+  Underdog Bark 3.0 (всего 90 ASR-моделей); русские описания карточек ASR- и
+  локальных LLM-моделей с английским запасным вариантом.
 - Паритет Windows/Linux для компонентов, выбора GPU, локального перевода,
   локального LLM и ввода Wayland; набор инструментов STT-бенчмарка на базе
   FLEURS.
@@ -183,6 +186,9 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Блокировка состояния хоткея отпускается до медленных операций остановки
   захвата и потоковой расшифровки, поэтому статус, отмена и CLI-управление
   больше не ждут завершения умирающей сессии.
+- Модель очистки больше не заменяет вопросительный знак в конце фразы на
+  точку, а Linux AppImage игнорирует хостовый GTK-модуль `xapp-gtk3-module`,
+  который давал только непонятные предупреждения при запуске в Linux Mint.
 - Разное: ограничения ввода и числа термов в чате истории, атомарные записи
   экспорта/статуса вместо обычных, завершение worker перевода при отравленном
   мьютексе, отклонение повторно отправленных sync-конвертов, исправленная
