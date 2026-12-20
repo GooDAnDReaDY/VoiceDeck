@@ -1518,11 +1518,14 @@ pub(crate) fn transcribe_samples(
             // Silence/noise is the only state that may discard the ASR
             // result as "no speech". A short audible utterance is kept and
             // marked with a warning instead of being treated as a phantom.
+            let phantom = crate::streaming::is_short_hallucination(&out_text, samples.len());
             let out_text = if utterance.class == vd_core::audio::utterance::UtteranceClass::Silence
+                || (phantom
+                    && utterance.class == vd_core::audio::utterance::UtteranceClass::ShortSpeech)
             {
                 if !out_text.trim().is_empty() {
                     log::info!(
-                        "dropping ASR output on silence/noise ({} chars, active={} ms, rms={:.4})",
+                        "dropping ASR output on silence/short phantom ({} chars, active={} ms, rms={:.4})",
                         out_text.chars().count(),
                         utterance.active_ms,
                         utterance.rms

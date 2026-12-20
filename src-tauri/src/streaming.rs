@@ -352,6 +352,16 @@ fn finalize_segment(
             punct_rules: &punct_rules,
         },
     );
+    if is_short_hallucination(&cleaned, segment_len)
+        && analysis.class == vd_core::audio::utterance::UtteranceClass::ShortSpeech
+    {
+        log::info!(
+            "streaming: dropped short phantom phrase ({} chars, {} samples)",
+            cleaned.chars().count(),
+            segment_len
+        );
+        return true;
+    }
     let mut translated: Option<String> = None;
     if settings.translate_to_english.unwrap_or(false) {
         let source_lang = settings

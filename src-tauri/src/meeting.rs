@@ -995,6 +995,12 @@ fn start_meeting_blocking(app: &AppHandle) -> Result<MeetingStatus, String> {
         return Err("Select and load a speech model first.".into());
     }
     let session = inner.session.wrapping_add(1);
+    // Free an always-on dictation stream before the meeting opens its own
+    // microphone and loopback devices.
+    if let Err(error) = crate::audio_manager::release_idle_streams(app) {
+        inner.error = Some(error.clone());
+        return Err(error);
+    }
     match start_capture_session(app, session) {
         Ok(handle) => {
             inner.session = session;
@@ -1197,7 +1203,13 @@ fn format_vtt(segments: &[TranscriptSegment], you: &str, them: &str) -> String {
 }
 
 fn format_markdown(entry: &HistoryEntry, you: &str, them: &str) -> String {
-    let mut out = format!("# Meeting — {}\n\n", entry.created_at);
+    let created = entry.created_at.parse::<u64>().unwrap_or(0);
+    let timestamp = if created > 0 {
+        crate::history::civil_from_epoch(created)
+    } else {
+        entry.created_at.clone()
+    };
+    let mut out = format!("# Meeting — {timestamp}\n\n");
     let total_secs = entry.duration_ms / 1000;
     out.push_str(&format!(
         "Duration: {:02}:{:02}\n\n",

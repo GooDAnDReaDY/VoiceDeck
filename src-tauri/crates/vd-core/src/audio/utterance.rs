@@ -55,7 +55,7 @@ pub struct UtteranceAnalysis {
 }
 
 /// A few milliseconds of a click or a single frame must not count as speech.
-const MIN_ACTIVE_MS: u32 = 30;
+const MIN_ACTIVE_MS: u32 = 80;
 const FRAME_SAMPLES_16K: usize = 160; // 10 ms at 16 kHz
 
 pub fn analyze_utterance(samples: &[f32], policy: UtterancePolicy) -> UtteranceAnalysis {
@@ -127,6 +127,17 @@ mod tests {
         let empty: Vec<f32> = Vec::new();
         assert_eq!(
             analyze_utterance(&empty, policy).class,
+            UtteranceClass::Silence
+        );
+    }
+
+    #[test]
+    fn a_brief_click_is_still_silence() {
+        let mut clip = vec![0.0f32; 1_600];
+        clip.extend(tone(40, 0.3));
+        clip.extend(vec![0.0f32; 1_600]);
+        assert_eq!(
+            analyze_utterance(&clip, UtterancePolicy::default()).class,
             UtteranceClass::Silence
         );
     }

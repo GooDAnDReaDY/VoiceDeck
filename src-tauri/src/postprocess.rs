@@ -318,6 +318,7 @@ pub fn validate_llm_output(
     }
     let input_lower = input.trim().to_lowercase();
     let output_lower = trimmed.to_lowercase();
+    let input_words = normalize_prefix(&input_lower);
     const PREAMBLES: &[&str] = &[
         "as an ai",
         "i'm sorry",
@@ -345,10 +346,9 @@ pub fn validate_llm_output(
         "пояснение:",
         "перевод:",
     ];
-    if let Some(marker) = PREAMBLES
-        .iter()
-        .find(|marker| output_lower.starts_with(**marker) && !input_lower.starts_with(**marker))
-    {
+    if let Some(marker) = PREAMBLES.iter().find(|marker| {
+        output_lower.starts_with(**marker) && !input_words.starts_with(&normalize_prefix(marker))
+    }) {
         let _ = marker;
         return Err("assistant_preamble");
     }
@@ -369,6 +369,21 @@ pub fn validate_llm_output(
         return Err("length_too_long");
     }
     Ok(())
+}
+
+fn normalize_prefix(text: &str) -> String {
+    text.chars()
+        .map(|ch| {
+            if ch.is_alphanumeric() || ch.is_whitespace() {
+                ch
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn script_of(ch: char) -> Option<&'static str> {
@@ -830,6 +845,11 @@ mod tests {
             &s
         )
         .is_ok());
+        // A dictated phrase that looks like a preface must not be rejected
+        // when cleanup merely added a comma.
+        assert!(
+            validate_llm_output("конечно вот отчёт", "Конечно, вот отчёт.", "clean", &s).is_ok()
+        );
         assert!(validate_llm_output(
             "Привет как дела",
             "Привет, как дела? Рад тебя слышать.",
