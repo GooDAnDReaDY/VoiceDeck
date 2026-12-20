@@ -18,7 +18,11 @@
     "components": "Komponenten",
     "system": "System & Protokolle",
     "open_studio": "Volles Studio",
-    "all": "Alle"
+    "all": "Alle",
+    "meeting": "Besprechungen",
+    "interface": "Oberfläche",
+    "simple": "Einfach",
+    "expert": "Experte"
   },
   "theme": {
     "dark": "Dunkel",
@@ -519,7 +523,9 @@
     "mcp_control": "Diktatsteuerung erlauben",
     "mcp_hint": "Stellt unter POST /mcp einen MCP-JSON-RPC-Endpunkt mit demselben Token bereit. Ohne den Steuerungsschalter können Tools nur den Status und das letzte Transkript lesen.",
     "copied": "Token kopiert",
-    "rotate": "Token erneuern"
+    "rotate": "Token erneuern",
+    "save_history": "API-Transkripte im Verlauf speichern",
+    "hint_save_history": "Wenn aktiviert, wird an /v1/audio/transcriptions gesendetes Audio lokal dekodiert und als Verlaufseintrag mit Quelle API gespeichert."
   },
   "chat": {
     "title": "Fragen an Ihren Verlauf",
@@ -744,5 +750,36 @@
   "warnings": {
     "audio_truncated": "Das Verlaufs-Audio ist auf 10 Minuten begrenzt; der Text ist vollständig.",
     "file_decode": "Einige Audiopakete konnten nicht dekodiert werden ({{count}}); der Text ist möglicherweise unvollständig."
+  },
+  "meeting": {
+    "title": "Besprechungen",
+    "subtitle": "Mikrofon und Systemaudio als zwei getrennte Sprecher aufnehmen; das Transkript bleibt lokal.",
+    "start": "Besprechung starten",
+    "stop": "Stoppen & transkribieren",
+    "cancel": "Verwerfen",
+    "recording": "Besprechung wird aufgenommen",
+    "processing": "Besprechung wird transkribiert…",
+    "processing_hint": "Bei langen Aufnahmen kann das kurz dauern.",
+    "idle_hint": "Mikrofon wird als „Sie“, Systemaudio als „Teilnehmer“ aufgenommen. Audio bleibt auf diesem Computer und wird beim Stoppen im Verlauf gespeichert.",
+    "recording_limit": "Die Aufnahme läuft weiter, solange dieser Tab offen ist. Stoppen Sie sie am Ende der Besprechung.",
+    "mic": "Sie (Mikrofon)",
+    "system": "Teilnehmer (Systemaudio)",
+    "you": "Sie",
+    "them": "Teilnehmer",
+    "history": "Besprechungsaufnahmen",
+    "empty": "Noch keine Besprechungsaufnahmen.",
+    "select_hint": "Wählen Sie eine Aufnahme aus, um das Transkript zu sehen.",
+    "summary": "Zusammenfassung",
+    "summary_make": "Zusammenfassung erstellen",
+    "summary_busy": "Zusammenfassung wird erstellt…",
+    "summary_empty": "Noch keine Zusammenfassung. Richten Sie einen LLM-Anbieter ein und erstellen Sie sie bei Bedarf.",
+    "summary_done": "Zusammenfassung erstellt",
+    "summary_failed": "Zusammenfassung fehlgeschlagen: {{error}}",
+    "exported": "Exportiert: {{path}}",
+    "export_failed": "Export fehlgeschlagen: {{error}}",
+    "error": "Besprechungsfehler: {{error}}",
+    "copy": "Transkript kopieren",
+    "copied": "Kopiert",
+    "transcript": "Transkript"
   }
 }

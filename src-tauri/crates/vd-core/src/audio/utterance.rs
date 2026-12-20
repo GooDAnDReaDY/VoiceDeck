@@ -115,11 +115,20 @@ mod tests {
     fn silence_and_low_noise_are_silence() {
         let policy = UtterancePolicy::default();
         let zero = vec![0.0f32; 16_000];
-        assert_eq!(analyze_utterance(&zero, policy).class, UtteranceClass::Silence);
+        assert_eq!(
+            analyze_utterance(&zero, policy).class,
+            UtteranceClass::Silence
+        );
         let noise = vec![0.002f32; 16_000];
-        assert_eq!(analyze_utterance(&noise, policy).class, UtteranceClass::Silence);
+        assert_eq!(
+            analyze_utterance(&noise, policy).class,
+            UtteranceClass::Silence
+        );
         let empty: Vec<f32> = Vec::new();
-        assert_eq!(analyze_utterance(&empty, policy).class, UtteranceClass::Silence);
+        assert_eq!(
+            analyze_utterance(&empty, policy).class,
+            UtteranceClass::Silence
+        );
     }
 
     #[test]

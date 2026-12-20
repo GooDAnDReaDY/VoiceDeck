@@ -1159,7 +1159,11 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                         ? t("overview.system")
                         : activeEntry.source === "file"
                           ? "File"
-                          : t("overview.mic")}{" "}
+                          : activeEntry.source === "meeting"
+                            ? t("nav.meeting")
+                            : activeEntry.source === "api"
+                              ? "API"
+                              : t("overview.mic")}{" "}
                       · <span className="mono">{activeEntry.model}</span>
                       {activeEntry.original_filename
                         ? ` · ${activeEntry.original_filename}`
@@ -1172,6 +1176,9 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                         : ""}
                       {activeEntry.cleanup_skip_warning
                         ? ` · ${t("history.cleanup_warning")}`
+                        : ""}
+                      {activeEntry.warnings?.length
+                        ? ` · ${activeEntry.warnings.join(" · ")}`
                         : ""}
                       {activeEntry.stop_reason
                         ? ` · ${activeEntry.stop_reason}`

@@ -18,7 +18,11 @@
     "components": "Components",
     "system": "System & Logs",
     "open_studio": "Full Studio",
-    "all": "All"
+    "all": "All",
+    "meeting": "Meetings",
+    "interface": "Interface",
+    "simple": "Simple",
+    "expert": "Expert"
   },
   "theme": {
     "dark": "Dark",
@@ -502,12 +506,12 @@
     "reason_name": "name",
     "reason_frequent": "frequent"
   },
-    "punct": {
-      "title": "Punctuation rules",
-      "hint": "{{n}} custom rule(s) loaded from the punctuation folder. Edit the JSON files and they apply on the next dictation.",
-      "open": "Open folder",
-      "reload": "Reload"
-    },
+  "punct": {
+    "title": "Punctuation rules",
+    "hint": "{{n}} custom rule(s) loaded from the punctuation folder. Edit the JSON files and they apply on the next dictation.",
+    "open": "Open folder",
+    "reload": "Reload"
+  },
   "loopback": {
     "title": "Local API",
     "hint": "A localhost-only HTTP API for agents and scripts. Every request needs the bearer token below; the API never listens on the network.",
@@ -519,7 +523,9 @@
     "mcp_control": "Allow dictation control",
     "mcp_hint": "Exposes an MCP JSON-RPC endpoint at POST /mcp on the same token. Without the control switch, tools can only read status and the last transcript.",
     "copied": "Token copied",
-    "rotate": "Rotate token"
+    "rotate": "Rotate token",
+    "save_history": "Save API transcriptions in History",
+    "hint_save_history": "When enabled, audio sent to /v1/audio/transcriptions is decoded locally and stored as a History entry with source API."
   },
   "chat": {
     "title": "Ask your history",
@@ -744,5 +750,36 @@
   "warnings": {
     "audio_truncated": "History audio is capped at 10 minutes; the transcript itself is complete.",
     "file_decode": "Some audio packets could not be decoded ({{count}}); the transcript may be incomplete."
+  },
+  "meeting": {
+    "title": "Meetings",
+    "subtitle": "Record the microphone and system audio as two separate speakers; the transcript stays local.",
+    "start": "Start meeting",
+    "stop": "Stop & transcribe",
+    "cancel": "Discard",
+    "recording": "Recording meeting",
+    "processing": "Transcribing meeting…",
+    "processing_hint": "This can take a moment for long recordings.",
+    "idle_hint": "Microphone is recorded as You and system audio as Them. Audio stays on this computer and is saved to History when you stop.",
+    "recording_limit": "Recording continues while you are on this tab. Stop it when the meeting ends.",
+    "mic": "You (microphone)",
+    "system": "Them (system audio)",
+    "you": "You",
+    "them": "Them",
+    "history": "Meeting recordings",
+    "empty": "No meeting recordings yet.",
+    "select_hint": "Select a meeting recording to view its transcript.",
+    "summary": "Summary",
+    "summary_make": "Generate summary",
+    "summary_busy": "Generating summary…",
+    "summary_empty": "No summary yet. Configure an LLM provider and generate one on demand.",
+    "summary_done": "Summary generated",
+    "summary_failed": "Could not generate summary: {{error}}",
+    "exported": "Exported: {{path}}",
+    "export_failed": "Export failed: {{error}}",
+    "error": "Meeting error: {{error}}",
+    "copy": "Copy transcript",
+    "copied": "Copied",
+    "transcript": "Transcript"
   }
 }

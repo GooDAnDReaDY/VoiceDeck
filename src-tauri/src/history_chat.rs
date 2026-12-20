@@ -272,6 +272,8 @@ mod tests {
             favorite: false,
             tags: Vec::new(),
             warnings: Vec::new(),
+            summary: None,
+            segments: None,
             original_text: None,
             raw_text: None,
             assistant_action: None,

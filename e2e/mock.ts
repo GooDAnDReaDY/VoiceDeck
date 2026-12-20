@@ -207,7 +207,17 @@ export const fixtures: Record<string, unknown> = {
   get_available_update: null,
   get_update_silent: false,
   get_theme: "dark",
+  get_ui_mode: "expert",
   get_ui_language: "en",
+  meeting_status: {
+    state: "idle",
+    session: 0,
+    elapsed_ms: 0,
+    mic_level: 0,
+    system_level: 0,
+    error: null,
+    history_id: null,
+  },
   get_translation_display: null,
 };
 

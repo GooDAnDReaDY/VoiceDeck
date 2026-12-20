@@ -31,6 +31,7 @@ pub struct LoopbackState {
     pub token: String,
     pub mcp_enabled: bool,
     pub mcp_allow_control: bool,
+    pub save_history: bool,
 }
 
 fn setting_enabled(app: &tauri::AppHandle) -> bool {
@@ -58,6 +59,9 @@ pub fn state(app: &tauri::AppHandle) -> LoopbackState {
         mcp_enabled: crate::settings::load(app).mcp_enabled.unwrap_or(false),
         mcp_allow_control: crate::settings::load(app)
             .mcp_allow_control
+            .unwrap_or(false),
+        save_history: crate::settings::load(app)
+            .loopback_api_save_history
             .unwrap_or(false),
     }
 }
@@ -158,7 +162,7 @@ fn closed(status: u16, reason: &str) -> String {
 fn http_response(status: u16, reason: &str, content_type: &str, body: &str) -> String {
     format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.as_bytes().len()
+        body.len()
     )
 }
 
@@ -167,7 +171,12 @@ fn json_response_status(status: u16, reason: &str, body: &str) -> String {
 }
 
 fn openai_error_response(error: &crate::openai_api::ApiError) -> String {
-    http_response(error.status, error.reason, "application/json", &error.json())
+    http_response(
+        error.status,
+        error.reason,
+        "application/json",
+        &error.json(),
+    )
 }
 
 /// Handle OpenAI Audio API `POST /v1/audio/transcriptions` synchronously.
@@ -665,6 +674,17 @@ pub fn set_mcp(
         s.mcp_enabled = Some(enabled);
         s.mcp_allow_control = Some(allow_control);
     })?;
+    Ok(state(&app))
+}
+
+#[tauri::command]
+pub fn set_loopback_api_history(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    enabled: bool,
+) -> Result<LoopbackState, String> {
+    crate::require_studio(&window)?;
+    crate::settings::update(&app, |s| s.loopback_api_save_history = Some(enabled))?;
     Ok(state(&app))
 }
 

@@ -1,0 +1,459 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { save } from "@tauri-apps/plugin-dialog";
+import { Check, Copy, Download, Loader2, Mic, Square, Users, Volume2 } from "lucide-react";
+import type { HistoryEntry, TranscriptSegment } from "../types";
+import type { useVoiceDeck } from "../hooks/useVoiceDeck";
+
+type DeckState = ReturnType<typeof useVoiceDeck>;
+
+interface MeetingStatus {
+  state: "idle" | "recording" | "processing";
+  session: number;
+  elapsed_ms: number;
+  mic_level: number;
+  system_level: number;
+  error: string | null;
+  history_id: string | null;
+}
+
+interface MeetingFinishedPayload {
+  ok: boolean;
+  history_id?: string;
+  error?: string;
+  entry?: HistoryEntry;
+}
+
+const IDLE_STATUS: MeetingStatus = {
+  state: "idle",
+  session: 0,
+  elapsed_ms: 0,
+  mic_level: 0,
+  system_level: 0,
+  error: null,
+  history_id: null,
+};
+
+function formatClock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "0:00";
+  const total = Math.floor(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+    : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function levelPercent(value: number): number {
+  return Math.min(100, Math.max(0, Math.round(value * 900)));
+}
+
+export function MeetingsTab({ deck }: { deck: DeckState }) {
+  const { t, history, refreshHistory } = deck;
+  const [status, setStatus] = useState<MeetingStatus>(IDLE_STATUS);
+  const [busy, setBusy] = useState<"start" | "stop" | "cancel" | null>(null);
+  const [localError, setLocalError] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [updatedEntries, setUpdatedEntries] = useState<Record<string, HistoryEntry>>({});
+  const [summaryBusy, setSummaryBusy] = useState(false);
+  const [actionStatus, setActionStatus] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let disposed = false;
+    invoke<MeetingStatus>("meeting_status")
+      .then((next) => {
+        if (!disposed) setStatus(next ?? IDLE_STATUS);
+      })
+      .catch(() => {});
+    const unUpdated = listen<MeetingStatus>("meeting-updated", (event) => {
+      if (!disposed) setStatus(event.payload);
+    });
+    const unFinished = listen<MeetingFinishedPayload>("meeting-finished", (event) => {
+      if (disposed) return;
+      const payload = event.payload;
+      setStatus((previous) => ({
+        ...previous,
+        state: "idle",
+        error: payload.ok ? null : payload.error ?? "Meeting processing failed",
+      }));
+      if (payload.entry) {
+        const entry = payload.entry;
+        setUpdatedEntries((previous) => ({ ...previous, [entry.id]: entry }));
+      }
+      if (payload.history_id) setSelectedId(payload.history_id);
+      if (!payload.ok && payload.error) setLocalError(payload.error);
+      refreshHistory();
+    });
+    return () => {
+      disposed = true;
+      void unUpdated.then((off) => off());
+      void unFinished.then((off) => off());
+    };
+  }, [refreshHistory]);
+
+  useEffect(() => {
+    if (status.state !== "recording") return;
+    const id = window.setInterval(() => {
+      invoke<MeetingStatus>("meeting_status")
+        .then((next) => setStatus(next ?? IDLE_STATUS))
+        .catch(() => {});
+    }, 400);
+    return () => window.clearInterval(id);
+  }, [status.state]);
+
+  const meetings = useMemo(
+    () => history.filter((entry) => entry.source === "meeting"),
+    [history],
+  );
+  const activeEntry = meetings.find((entry) => entry.id === selectedId) ?? meetings[0] ?? null;
+  const shown = activeEntry ? updatedEntries[activeEntry.id] ?? activeEntry : null;
+
+  const startMeeting = async () => {
+    setBusy("start");
+    setLocalError("");
+    setActionStatus("");
+    try {
+      const next = await invoke<MeetingStatus>("meeting_start");
+      setStatus(next ?? IDLE_STATUS);
+    } catch (error) {
+      setLocalError(String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const stopMeeting = async () => {
+    setBusy("stop");
+    setLocalError("");
+    try {
+      const next = await invoke<MeetingStatus>("meeting_stop");
+      setStatus(next ?? IDLE_STATUS);
+    } catch (error) {
+      setLocalError(String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const cancelMeeting = async () => {
+    setBusy("cancel");
+    setLocalError("");
+    try {
+      const next = await invoke<MeetingStatus>("meeting_cancel");
+      setStatus(next ?? IDLE_STATUS);
+    } catch (error) {
+      setLocalError(String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const speakerLabel = useCallback(
+    (speaker: string) => (speaker === "you" ? t("meeting.you") : t("meeting.them")),
+    [t],
+  );
+
+  const transcriptText = useMemo(() => {
+    if (!shown) return "";
+    if (shown.segments && shown.segments.length > 0) {
+      return shown.segments
+        .map(
+          (segment) =>
+            `[${formatClock(segment.start_ms)}] ${speakerLabel(segment.speaker)}: ${segment.text}`,
+        )
+        .join("\n");
+    }
+    return shown.text;
+  }, [shown, speakerLabel]);
+
+  const copyTranscript = () => {
+    if (!transcriptText) return;
+    navigator.clipboard?.writeText(transcriptText).catch(() => {});
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1200);
+  };
+
+  const exportMeeting = async (format: "md" | "srt" | "vtt") => {
+    if (!shown) return;
+    setActionStatus("");
+    try {
+      const path = await save({
+        defaultPath: `meeting-${shown.id}.${format}`,
+        filters: [{ name: format.toUpperCase(), extensions: [format] }],
+      });
+      if (!path) return;
+      await invoke("export_meeting", {
+        id: shown.id,
+        format,
+        path,
+        youLabel: t("meeting.you"),
+        themLabel: t("meeting.them"),
+      });
+      setActionStatus(t("meeting.exported", { path }));
+    } catch (error) {
+      setActionStatus(t("meeting.export_failed", { error: String(error) }));
+    }
+  };
+
+  const generateSummary = async () => {
+    if (!shown || summaryBusy) return;
+    setSummaryBusy(true);
+    setActionStatus("");
+    try {
+      const entry = await invoke<HistoryEntry>("summarize_meeting", { id: shown.id });
+      setUpdatedEntries((previous) => ({ ...previous, [entry.id]: entry }));
+      setActionStatus(t("meeting.summary_done"));
+    } catch (error) {
+      setActionStatus(t("meeting.summary_failed", { error: String(error) }));
+    } finally {
+      setSummaryBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-lg font-bold tracking-tight m-0">{t("meeting.title")}</h1>
+        <p className="vd-io-subtitle">{t("meeting.subtitle")}</p>
+      </div>
+
+      {localError && (
+        <div
+          className="px-3.5 py-2 rounded-lg text-xs"
+          style={{ background: "var(--vd-danger-soft)", color: "var(--vd-danger)" }}
+        >
+          {t("meeting.error", { error: localError })}
+        </div>
+      )}
+
+      {status.state === "recording" ? (
+        <div
+          className="vd-card p-4 space-y-3"
+          style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-recording)" }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span
+                className="w-2 h-2 rounded-full vd-pulse"
+                style={{ background: "var(--vd-recording)" }}
+              />
+              <span className="font-bold text-sm">{t("meeting.recording")}</span>
+              <span className="mono text-sm" style={{ color: "var(--vd-muted)" }}>
+                {formatClock(status.elapsed_ms)}
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="vd-btn-cta"
+                disabled={busy !== null}
+                onClick={() => void stopMeeting()}
+              >
+                <Square size={12} />
+                <span>{busy === "stop" ? "…" : t("meeting.stop")}</span>
+              </button>
+              <button
+                type="button"
+                className="vd-btn-danger"
+                disabled={busy !== null}
+                onClick={() => void cancelMeeting()}
+              >
+                {busy === "cancel" ? "…" : t("meeting.cancel")}
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {[
+              { icon: Mic, label: t("meeting.mic"), level: status.mic_level },
+              { icon: Volume2, label: t("meeting.system"), level: status.system_level },
+            ].map(({ icon: Icon, label, level }) => (
+              <div key={label} className="vd-subcard p-2.5 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                  <Icon size={12} />
+                  <span>{label}</span>
+                </div>
+                <div className="h-2 rounded-full overflow-hidden" style={{ background: "var(--vd-border-strong)" }}>
+                  <div
+                    className="h-full transition-all"
+                    style={{ width: `${levelPercent(level)}%`, background: "var(--vd-recording)" }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="text-[11px] m-0" style={{ color: "var(--vd-muted)" }}>
+            {t("meeting.recording_limit")}
+          </p>
+        </div>
+      ) : status.state === "processing" ? (
+        <div className="vd-card p-4 flex items-center gap-3" style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-accent)" }}>
+          <Loader2 size={16} className="animate-spin" />
+          <div>
+            <div className="font-semibold text-sm">{t("meeting.processing")}</div>
+            <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+              {t("meeting.processing_hint")}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="vd-card p-4 space-y-3" style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-accent)" }}>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              className="vd-btn-cta"
+              disabled={busy !== null}
+              onClick={() => void startMeeting()}
+            >
+              <Users size={14} />
+              <span>{busy === "start" ? "…" : t("meeting.start")}</span>
+            </button>
+            <p className="text-xs m-0 flex-1 min-w-[220px]" style={{ color: "var(--vd-muted)" }}>
+              {t("meeting.idle_hint")}
+            </p>
+          </div>
+          {status.error && (
+            <div className="text-[11px]" style={{ color: "var(--vd-danger)" }}>
+              {t("meeting.error", { error: status.error })}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+        <div className="vd-card p-2 max-h-[540px] overflow-y-auto space-y-1">
+          <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+            {t("meeting.history")}
+          </div>
+          {meetings.length === 0 && (
+            <div className="px-2 py-3 text-xs" style={{ color: "var(--vd-muted)" }}>
+              {t("meeting.empty")}
+            </div>
+          )}
+          {meetings.map((entry) => {
+            const active = activeEntry?.id === entry.id;
+            const preview = entry.segments?.[0]?.text || entry.text || "—";
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                onClick={() => {
+                  setSelectedId(entry.id);
+                  setActionStatus("");
+                }}
+                className={`w-full text-left rounded-lg px-2.5 py-2 border-0 cursor-pointer ${
+                  active ? "vd-item-active" : ""
+                }`}
+                style={{ background: active ? "var(--vd-accent-soft)" : "transparent" }}
+              >
+                <div className="flex items-center justify-between gap-2 text-[10.5px]" style={{ color: "var(--vd-muted)" }}>
+                  <span>
+                    {new Date(Number(entry.created_at) * 1000).toLocaleString()}
+                  </span>
+                  <span className="mono">{formatDuration(entry.duration_ms)}</span>
+                </div>
+                <div className="text-xs mt-1 line-clamp-2" style={{ color: "var(--vd-text)" }}>
+                  {preview}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="lg:col-span-2 vd-card p-4 space-y-3">
+          {shown ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b" style={{ borderColor: "var(--vd-border)" }}>
+                <div className="text-xs" style={{ color: "var(--vd-muted)" }}>
+                  {new Date(Number(shown.created_at) * 1000).toLocaleString()} ·{" "}
+                  {formatDuration(shown.duration_ms)} · <span className="mono">{shown.model}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button type="button" className="vd-btn" onClick={() => void exportMeeting("md")}>
+                    <Download size={12} /> MD
+                  </button>
+                  <button type="button" className="vd-btn" onClick={() => void exportMeeting("srt")}>
+                    <Download size={12} /> SRT
+                  </button>
+                  <button type="button" className="vd-btn" onClick={() => void exportMeeting("vtt")}>
+                    <Download size={12} /> VTT
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="vd-btn" onClick={copyTranscript} disabled={!transcriptText}>
+                  {copied ? <Check size={12} /> : <Copy size={12} />}
+                  <span>{copied ? t("meeting.copied") : t("meeting.copy")}</span>
+                </button>
+                <button
+                  type="button"
+                  className="vd-btn"
+                  disabled={summaryBusy}
+                  onClick={() => void generateSummary()}
+                >
+                  {summaryBusy ? t("meeting.summary_busy") : t("meeting.summary_make")}
+                </button>
+              </div>
+              {actionStatus && (
+                <div className="text-[11px] break-all" style={{ color: "var(--vd-muted)" }}>
+                  {actionStatus}
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="font-semibold text-sm">{t("meeting.summary")}</div>
+                <div className="vd-subcard p-3 text-xs whitespace-pre-wrap">
+                  {shown.summary?.trim() ? shown.summary : t("meeting.summary_empty")}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="font-semibold text-sm">{t("meeting.transcript")}</div>
+                {shown.segments && shown.segments.length > 0 ? (
+                  <div className="max-h-[320px] overflow-y-auto space-y-2 pr-1">
+                    {shown.segments.map((segment: TranscriptSegment, index: number) => (
+                      <div key={`${segment.start_ms}-${index}`} className="flex items-start gap-2">
+                        <span className="mono text-[10px] w-11 pt-0.5 text-right shrink-0" style={{ color: "var(--vd-muted)" }}>
+                          {formatClock(segment.start_ms)}
+                        </span>
+                        <span
+                          className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full shrink-0"
+                          style={{
+                            background:
+                              segment.speaker === "you"
+                                ? "var(--vd-accent-soft)"
+                                : "var(--vd-surface-2)",
+                            color: "var(--vd-text)",
+                          }}
+                        >
+                          {speakerLabel(segment.speaker)}
+                        </span>
+                        <span className="text-[13px] leading-relaxed flex-1 whitespace-pre-wrap">{segment.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-[13px] leading-relaxed whitespace-pre-wrap">{shown.text || "—"}</div>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="text-xs m-auto py-8 text-center" style={{ color: "var(--vd-muted)" }}>
+              {t("meeting.select_hint")}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

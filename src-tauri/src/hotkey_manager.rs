@@ -947,6 +947,15 @@ fn begin(
         crate::setup::report_blocked(app, &block);
         return;
     }
+    if crate::meeting::is_active(app) {
+        let msg = crate::overlay::localized_message(
+            app,
+            "Идёт встреча — остановите запись в разделе «Встречи»",
+            "Meeting recording is active — stop it in Meetings",
+        );
+        crate::overlay::set_state(app, "error", None, Some(&msg));
+        return;
+    }
     if edit {
         let copied = match selection {
             Some(text) => Ok(text),

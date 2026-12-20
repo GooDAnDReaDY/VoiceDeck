@@ -18,7 +18,11 @@
     "components": "コンポーネント",
     "system": "システムとログ",
     "open_studio": "フルスタジオ",
-    "all": "すべて"
+    "all": "すべて",
+    "meeting": "会議",
+    "interface": "インターフェース",
+    "simple": "シンプル",
+    "expert": "エキスパート"
   },
   "theme": {
     "dark": "ダーク",
@@ -519,7 +523,9 @@
     "mcp_control": "ディクテーション操作を許可",
     "mcp_hint": "同じトークンで POST /mcp に MCP JSON-RPC エンドポイントを公開します。操作スイッチがない場合、ツールは状態と最後の文字起こしの読み取りのみ可能です。",
     "copied": "トークンをコピーしました",
-    "rotate": "トークンを再生成"
+    "rotate": "トークンを再生成",
+    "save_history": "API の文字起こしを履歴に保存",
+    "hint_save_history": "有効にすると、/v1/audio/transcriptions に送信された音声がローカルでデコードされ、API をソースとして履歴に保存されます。"
   },
   "chat": {
     "title": "履歴に質問",
@@ -744,5 +750,36 @@
   "warnings": {
     "audio_truncated": "履歴音声は10分までです。テキスト自体は完全です。",
     "file_decode": "一部の音声パケットをデコードできませんでした（{{count}}）。テキストが不完全な可能性があります。"
+  },
+  "meeting": {
+    "title": "会議",
+    "subtitle": "マイクとシステム音声を別々の発言者として録音します。文字起こしはローカルに保存されます。",
+    "start": "会議を開始",
+    "stop": "停止して文字起こし",
+    "cancel": "破棄",
+    "recording": "会議を録音中",
+    "processing": "会議を文字起こし中…",
+    "processing_hint": "長い録音では少し時間がかかることがあります。",
+    "idle_hint": "マイクは「あなた」、システム音声は「相手」として録音されます。音声はこのコンピューターに保存され、停止後に履歴へ追加されます。",
+    "recording_limit": "このタブを開いている間は録音が続きます。会議が終わったら停止してください。",
+    "mic": "あなた（マイク）",
+    "system": "相手（システム音声）",
+    "you": "あなた",
+    "them": "相手",
+    "history": "会議の録音",
+    "empty": "会議の録音はまだありません。",
+    "select_hint": "録音を選択すると文字起こしが表示されます。",
+    "summary": "要約",
+    "summary_make": "要約を生成",
+    "summary_busy": "要約を生成中…",
+    "summary_empty": "要約はまだありません。LLM プロバイダーを設定して必要時に生成してください。",
+    "summary_done": "要約を生成しました",
+    "summary_failed": "要約を生成できませんでした：{{error}}",
+    "exported": "エクスポート済み：{{path}}",
+    "export_failed": "エクスポート失敗：{{error}}",
+    "error": "会議エラー：{{error}}",
+    "copy": "文字起こしをコピー",
+    "copied": "コピー済み",
+    "transcript": "文字起こし"
   }
 }

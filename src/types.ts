@@ -1,5 +1,6 @@
 export type Surface = "flyout" | "studio";
 export type ThemeMode = "dark" | "light";
+export type UiMode = "simple" | "expert";
 export interface ChatSource {
   entry_id: string;
   created_at: string;
@@ -14,6 +15,7 @@ export interface VocabSuggestion {
 
 export type StudioTab =
   | "overview"
+  | "meeting"
   | "history"
   | "io"
   | "rules"
@@ -177,6 +179,13 @@ export interface FileJob {
   cancel_requested: boolean;
 }
 
+export interface TranscriptSegment {
+  start_ms: number;
+  end_ms: number;
+  speaker: string;
+  text: string;
+}
+
 export interface HistoryEntry {
   id: string;
   created_at: string;
@@ -190,6 +199,9 @@ export interface HistoryEntry {
   audio_file: string;
   favorite?: boolean;
   tags?: string[];
+  warnings?: string[];
+  summary?: string | null;
+  segments?: TranscriptSegment[] | null;
   original_text?: string | null;
   raw_text?: string | null;
   assistant_action?: string | null;

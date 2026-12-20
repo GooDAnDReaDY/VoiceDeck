@@ -13,6 +13,16 @@ use tauri::{Emitter, Manager};
 static HISTORY_LOCK: Mutex<()> = Mutex::new(());
 static ID_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// One speaker-labelled, timestamped meeting transcript segment.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct TranscriptSegment {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// Canonical role: "you" (microphone) or "them" (system audio).
+    pub speaker: String,
+    pub text: String,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct HistoryEntry {
     pub id: String,
@@ -37,6 +47,12 @@ pub struct HistoryEntry {
     /// Non-fatal processing warnings such as `short_utterance: ...`.
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// On-demand meeting summary generated via the configured LLM.
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// Timestamped speaker segments for meeting recordings.
+    #[serde(default)]
+    pub segments: Option<Vec<TranscriptSegment>>,
     #[serde(default)]
     pub original_text: Option<String>,
     /// Raw ASR text before cleanup, when it differs from `text` (#324).
@@ -385,6 +401,8 @@ pub fn record_with_duration(
         favorite: false,
         tags: tags.to_vec(),
         warnings: Vec::new(),
+        summary: None,
+        segments: None,
         original_text: None,
         raw_text: None,
         assistant_action: None,
@@ -485,6 +503,8 @@ pub fn record_from_wav_with(
         favorite: false,
         tags: tags.to_vec(),
         warnings: Vec::new(),
+        summary: None,
+        segments: None,
         original_text: None,
         raw_text: None,
         assistant_action: None,
@@ -701,6 +721,48 @@ pub fn add_warning(app: &tauri::AppHandle, id: &str, warning: &str) -> Result<()
         write_entries(&path, &entries)?;
     }
     Ok(())
+}
+
+/// Store meeting segments and optional summary on a history entry.
+pub fn set_meeting_data(
+    app: &tauri::AppHandle,
+    id: &str,
+    segments: &[TranscriptSegment],
+    summary: Option<&str>,
+) -> Result<HistoryEntry, String> {
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let entry = entries
+        .iter_mut()
+        .find(|entry| entry.id == id)
+        .ok_or_else(|| "history entry not found".to_string())?;
+    entry.segments = Some(segments.to_vec());
+    if let Some(summary) = summary {
+        entry.summary = Some(summary.to_string());
+    }
+    let updated = entry.clone();
+    write_entries(&path, &entries)?;
+    Ok(updated)
+}
+
+/// Store a generated summary on a history entry and return the updated row.
+pub fn set_meeting_summary(
+    app: &tauri::AppHandle,
+    id: &str,
+    summary: &str,
+) -> Result<HistoryEntry, String> {
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let entry = entries
+        .iter_mut()
+        .find(|entry| entry.id == id)
+        .ok_or_else(|| "history entry not found".to_string())?;
+    entry.summary = Some(summary.to_string());
+    let updated = entry.clone();
+    write_entries(&path, &entries)?;
+    Ok(updated)
 }
 
 /// Store the live-session stop reason on a history entry (#348).
@@ -1719,6 +1781,8 @@ mod tests {
                 favorite: i == 2,
                 tags: Vec::new(),
                 warnings: Vec::new(),
+                summary: None,
+                segments: None,
                 original_text: None,
                 raw_text: None,
                 assistant_action: None,
@@ -1761,6 +1825,8 @@ mod tests {
             favorite,
             tags: Vec::new(),
             warnings: Vec::new(),
+            summary: None,
+            segments: None,
             original_text: None,
             raw_text: None,
             assistant_action: None,
@@ -1949,6 +2015,8 @@ mod recovery_buffer_tests {
             favorite: false,
             tags: tags.iter().map(|t| t.to_string()).collect(),
             warnings: Vec::new(),
+            summary: None,
+            segments: None,
             original_text: None,
             raw_text: None,
             assistant_action: None,

@@ -18,7 +18,11 @@
     "components": "Composants",
     "system": "Système et journaux",
     "open_studio": "Studio complet",
-    "all": "Tout"
+    "all": "Tout",
+    "meeting": "Réunions",
+    "interface": "Interface",
+    "simple": "Simple",
+    "expert": "Expert"
   },
   "theme": {
     "dark": "Sombre",
@@ -519,7 +523,9 @@
     "mcp_control": "Autoriser le contrôle de la dictée",
     "mcp_hint": "Expose un point de terminaison MCP JSON-RPC via POST /mcp avec le même jeton. Sans l’option de contrôle, les outils peuvent seulement lire l’état et la dernière transcription.",
     "copied": "Jeton copié",
-    "rotate": "Renouveler le jeton"
+    "rotate": "Renouveler le jeton",
+    "save_history": "Enregistrer les transcriptions API dans l’historique",
+    "hint_save_history": "Si activé, l’audio envoyé à /v1/audio/transcriptions est décodé localement et enregistré dans l’historique avec la source API."
   },
   "chat": {
     "title": "Interrogez votre historique",
@@ -744,5 +750,36 @@
   "warnings": {
     "audio_truncated": "L’audio de l’historique est limité à 10 minutes ; le texte est complet.",
     "file_decode": "Certains paquets audio n’ont pas pu être décodés ({{count}}) ; le texte peut être incomplet."
+  },
+  "meeting": {
+    "title": "Réunions",
+    "subtitle": "Enregistrez le micro et l’audio système comme deux interlocuteurs distincts ; la transcription reste locale.",
+    "start": "Démarrer une réunion",
+    "stop": "Arrêter et transcrire",
+    "cancel": "Abandonner",
+    "recording": "Enregistrement de la réunion",
+    "processing": "Transcription de la réunion…",
+    "processing_hint": "Cela peut prendre un instant pour les longs enregistrements.",
+    "idle_hint": "Le micro est enregistré comme Vous et l’audio système comme Eux. L’audio reste sur cet ordinateur et est enregistré dans l’historique à l’arrêt.",
+    "recording_limit": "L’enregistrement continue tant que cet onglet est ouvert. Arrêtez-le à la fin de la réunion.",
+    "mic": "Vous (micro)",
+    "system": "Eux (audio système)",
+    "you": "Vous",
+    "them": "Eux",
+    "history": "Enregistrements de réunions",
+    "empty": "Aucun enregistrement de réunion.",
+    "select_hint": "Sélectionnez un enregistrement pour voir sa transcription.",
+    "summary": "Résumé",
+    "summary_make": "Générer un résumé",
+    "summary_busy": "Génération du résumé…",
+    "summary_empty": "Pas encore de résumé. Configurez un fournisseur LLM et générez-le à la demande.",
+    "summary_done": "Résumé généré",
+    "summary_failed": "Impossible de générer le résumé : {{error}}",
+    "exported": "Exporté : {{path}}",
+    "export_failed": "Échec de l’export : {{error}}",
+    "error": "Erreur de réunion : {{error}}",
+    "copy": "Copier la transcription",
+    "copied": "Copié",
+    "transcript": "Transcription"
   }
 }

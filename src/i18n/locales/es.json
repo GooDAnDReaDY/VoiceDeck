@@ -18,7 +18,11 @@
     "components": "Componentes",
     "system": "Sistema y registros",
     "open_studio": "Studio completo",
-    "all": "Todo"
+    "all": "Todo",
+    "meeting": "Reuniones",
+    "interface": "Interfaz",
+    "simple": "Simple",
+    "expert": "Experto"
   },
   "theme": {
     "dark": "Oscuro",
@@ -519,7 +523,9 @@
     "mcp_control": "Permitir el control del dictado",
     "mcp_hint": "Expone un endpoint MCP JSON-RPC en POST /mcp con el mismo token. Sin el interruptor de control, las herramientas solo pueden leer el estado y la última transcripción.",
     "copied": "Token copiado",
-    "rotate": "Rotar token"
+    "rotate": "Rotar token",
+    "save_history": "Guardar transcripciones de API en el historial",
+    "hint_save_history": "Si está activado, el audio enviado a /v1/audio/transcriptions se decodifica localmente y se guarda como entrada del historial con origen API."
   },
   "chat": {
     "title": "Pregunta a tu historial",
@@ -744,5 +750,36 @@
   "warnings": {
     "audio_truncated": "El audio del historial está limitado a 10 minutos; el texto está completo.",
     "file_decode": "No se pudieron decodificar algunos paquetes de audio ({{count}}); el texto puede estar incompleto."
+  },
+  "meeting": {
+    "title": "Reuniones",
+    "subtitle": "Graba el micrófono y el audio del sistema como dos hablantes separados; la transcripción permanece local.",
+    "start": "Iniciar reunión",
+    "stop": "Detener y transcribir",
+    "cancel": "Descartar",
+    "recording": "Grabando reunión",
+    "processing": "Transcribiendo reunión…",
+    "processing_hint": "En grabaciones largas puede tardar un momento.",
+    "idle_hint": "El micrófono se graba como Tú y el audio del sistema como Ellos. El audio permanece en este equipo y se guarda en el historial al detener.",
+    "recording_limit": "La grabación continúa mientras estés en esta pestaña. Detenla cuando termine la reunión.",
+    "mic": "Tú (micrófono)",
+    "system": "Ellos (audio del sistema)",
+    "you": "Tú",
+    "them": "Ellos",
+    "history": "Grabaciones de reuniones",
+    "empty": "Aún no hay grabaciones de reuniones.",
+    "select_hint": "Selecciona una grabación para ver su transcripción.",
+    "summary": "Resumen",
+    "summary_make": "Generar resumen",
+    "summary_busy": "Generando resumen…",
+    "summary_empty": "Aún no hay resumen. Configura un proveedor de LLM y genéralo cuando quieras.",
+    "summary_done": "Resumen generado",
+    "summary_failed": "No se pudo generar el resumen: {{error}}",
+    "exported": "Exportado: {{path}}",
+    "export_failed": "Error al exportar: {{error}}",
+    "error": "Error de reunión: {{error}}",
+    "copy": "Copiar transcripción",
+    "copied": "Copiado",
+    "transcript": "Transcripción"
   }
 }

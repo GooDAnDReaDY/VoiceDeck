@@ -1641,6 +1641,22 @@ pub fn set_theme(app: tauri::AppHandle, theme: String) -> Result<String, String>
     Ok(normalized)
 }
 
+#[tauri::command]
+pub fn get_ui_mode(app: tauri::AppHandle) -> String {
+    match crate::settings::load(&app).ui_mode.as_deref() {
+        Some("expert") => "expert".into(),
+        _ => "simple".into(),
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_ui_mode(app: tauri::AppHandle, mode: String) -> Result<String, String> {
+    let normalized = if mode == "expert" { "expert" } else { "simple" }.to_string();
+    crate::settings::update(&app, |s| s.ui_mode = Some(normalized.clone()))?;
+    let _ = app.emit("ui-mode-changed", &normalized);
+    Ok(normalized)
+}
+
 /// Interface locales shipped with the app (#137).
 pub(crate) const UI_LANGUAGES: &[&str] =
     &["en", "ru", "zh", "hi", "es", "fr", "ar", "pt", "de", "ja"];

@@ -757,8 +757,7 @@ pub(crate) fn transcribe_samples(
     let mut settings = crate::settings::load(app);
     crate::app_modes::apply_overrides(app, &mut settings);
     let utterance_policy = settings.utterance_policy();
-    let utterance =
-        vd_core::audio::utterance::analyze_utterance(samples, utterance_policy);
+    let utterance = vd_core::audio::utterance::analyze_utterance(samples, utterance_policy);
     if force_postprocess {
         settings.postprocess_enabled = Some(true);
         settings.ai_processing_enabled = Some(true);
@@ -1625,8 +1624,12 @@ pub(crate) fn transcribe_samples(
                                     log::warn!("history raw text failed: {e}");
                                 }
                             }
-                            if let Some(warning) = short_utterance_warning(&utterance, utterance_policy) {
-                                if let Err(e) = crate::history::add_warning(app, &entry.id, &warning) {
+                            if let Some(warning) =
+                                short_utterance_warning(&utterance, utterance_policy)
+                            {
+                                if let Err(e) =
+                                    crate::history::add_warning(app, &entry.id, &warning)
+                                {
                                     log::warn!("history warning failed: {e}");
                                 }
                             }

@@ -623,7 +623,10 @@ pub fn transcribe_api_request(
     } = request;
     log::info!(
         "api transcribe: model={model:?} prompt_chars={} save_history={save_history}",
-        prompt.as_deref().map(|value| value.chars().count()).unwrap_or(0)
+        prompt
+            .as_deref()
+            .map(|value| value.chars().count())
+            .unwrap_or(0)
     );
     let filename = filename.unwrap_or_else(|| format!("audio.{extension}"));
     let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());

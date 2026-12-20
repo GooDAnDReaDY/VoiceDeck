@@ -282,3 +282,40 @@ test("history edit saves corrected text and remembers replacement rules", async 
     remember_rules: true,
   });
 });
+
+test("simple mode shows basic navigation and persists switching to expert", async ({ page }) => {
+  await installTauriMock(page, "studio", { get_ui_mode: "simple" });
+  await page.goto(root);
+  await expect(page.getByRole("button", { name: "Meetings" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "System & Logs" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Expert", exact: true }).click();
+  await expect(page.getByRole("button", { name: "System & Logs" })).toBeVisible();
+  const calls = await recordedCalls(page);
+  expect(
+    calls.some((call) => call.cmd === "set_ui_mode" && call.args?.["mode"] === "expert"),
+  ).toBeTruthy();
+});
+
+test("meeting tab renders speaker segments and summary actions", async ({ page }) => {
+  const entry = {
+    id: "m1",
+    created_at: String(Math.floor(Date.now() / 1000)),
+    duration_ms: 120000,
+    source: "meeting",
+    model: "gigaam-v4",
+    text: "You: Hello from the meeting - Them: Hi there",
+    audio_file: "vd-m1.wav",
+    summary: "Agreed to ship the meeting mode.",
+    segments: [
+      { start_ms: 1000, end_ms: 2500, speaker: "you", text: "Hello from the meeting" },
+      { start_ms: 3000, end_ms: 4500, speaker: "them", text: "Hi there" },
+    ],
+  };
+  await installTauriMock(page, "studio", { list_history: [entry] });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Meetings" }).click();
+  await expect(page.getByText("Start meeting")).toBeVisible();
+  await expect(page.getByText("Hello from the meeting").first()).toBeVisible();
+  await expect(page.getByText("Agreed to ship the meeting mode.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Generate summary" })).toBeVisible();
+});

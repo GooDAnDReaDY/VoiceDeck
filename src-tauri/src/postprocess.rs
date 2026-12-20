@@ -345,9 +345,10 @@ pub fn validate_llm_output(
         "пояснение:",
         "перевод:",
     ];
-    if let Some(marker) = PREAMBLES.iter().find(|marker| {
-        output_lower.starts_with(**marker) && !input_lower.starts_with(**marker)
-    }) {
+    if let Some(marker) = PREAMBLES
+        .iter()
+        .find(|marker| output_lower.starts_with(**marker) && !input_lower.starts_with(**marker))
+    {
         let _ = marker;
         return Err("assistant_preamble");
     }
@@ -409,8 +410,8 @@ fn language_switched(input: &str, output: &str) -> bool {
     if input_share < 0.55 {
         return false;
     }
-    let output_share = output_counts.get(input_script).copied().unwrap_or(0) as f32
-        / output_total as f32;
+    let output_share =
+        output_counts.get(input_script).copied().unwrap_or(0) as f32 / output_total as f32;
     if output_share < 0.15 {
         return true;
     }
@@ -790,11 +791,21 @@ mod tests {
     fn sanity_gate_rejects_language_switch_preamble_and_runaway_length() {
         let s = Settings::default();
         assert_eq!(
-            validate_llm_output("Привет, как дела у тебя сегодня?", "Hello, how are you doing today?", "clean", &s),
+            validate_llm_output(
+                "Привет, как дела у тебя сегодня?",
+                "Hello, how are you doing today?",
+                "clean",
+                &s
+            ),
             Err("language_changed")
         );
         assert_eq!(
-            validate_llm_output("Привет, как дела?", "Конечно, вот готовый текст: Привет, как дела?", "clean", &s),
+            validate_llm_output(
+                "Привет, как дела?",
+                "Конечно, вот готовый текст: Привет, как дела?",
+                "clean",
+                &s
+            ),
             Err("assistant_preamble")
         );
         let huge = "Привет, как дела? ".repeat(80);
@@ -811,13 +822,7 @@ mod tests {
     #[test]
     fn sanity_gate_accepts_normal_cleanup_and_mixed_language() {
         let s = Settings::default();
-        assert!(validate_llm_output(
-            "привет как дела",
-            "Привет, как дела?",
-            "clean",
-            &s
-        )
-        .is_ok());
+        assert!(validate_llm_output("привет как дела", "Привет, как дела?", "clean", &s).is_ok());
         assert!(validate_llm_output(
             "Открой config.yaml в macOS",
             "Открой config.yaml в macOS.",
@@ -845,5 +850,4 @@ mod tests {
         let long = "This is a deliberately expanded English version. ".repeat(40);
         assert!(validate_llm_output("Привет", &long, "translate-en", &s).is_ok());
     }
-
 }

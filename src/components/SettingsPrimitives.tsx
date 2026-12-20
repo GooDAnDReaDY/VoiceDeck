@@ -55,6 +55,7 @@ export function SettingRow({
   note,
   stacked = false,
   className = "",
+  hidden = false,
 }: {
   label: string;
   hint?: string;
@@ -62,7 +63,9 @@ export function SettingRow({
   note?: ReactNode;
   stacked?: boolean;
   className?: string;
+  hidden?: boolean;
 }) {
+  if (hidden) return null;
   return (
     <div
       className={`vd-setting-row ${className}`}
@@ -84,12 +87,15 @@ export function SettingsCard({
   icon: Icon,
   children,
   className = "",
+  hidden = false,
 }: {
   title: string;
   icon?: LucideIcon;
   children: ReactNode;
   className?: string;
+  hidden?: boolean;
 }) {
+  if (hidden) return null;
   return (
     <section className={`vd-card vd-settings-card ${className}`}>
       <div className="vd-settings-head">
@@ -109,11 +115,14 @@ export function AdvancedCard({
   title,
   icon: Icon,
   children,
+  hidden = false,
 }: {
   title: string;
   icon?: LucideIcon;
   children: ReactNode;
+  hidden?: boolean;
 }) {
+  if (hidden) return null;
   return (
     <details className="vd-card vd-advanced-card">
       <summary>

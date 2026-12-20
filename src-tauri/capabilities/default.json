@@ -138,7 +138,7 @@
     "allow-restore-history-text",
     "allow-get-postprocess-prefs",
     "allow-set-polish-mode",
-"allow-set-postprocess-prefs",
+    "allow-set-postprocess-prefs",
     "allow-export-settings-bundle",
     "allow-import-settings-bundle",
     "allow-postprocess-providers",
@@ -154,6 +154,15 @@
     "allow-cancel-local-llm-download",
     "allow-remove-local-llm-model",
     "allow-start-local-llm",
-    "allow-stop-local-llm"
+    "allow-stop-local-llm",
+    "allow-get-ui-mode",
+    "allow-set-ui-mode",
+    "allow-meeting-status",
+    "allow-meeting-start",
+    "allow-meeting-stop",
+    "allow-meeting-cancel",
+    "allow-export-meeting",
+    "allow-summarize-meeting",
+    "allow-set-loopback-api-history"
   ]
 }

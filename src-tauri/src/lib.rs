@@ -47,6 +47,7 @@ mod llm;
 mod local_llm;
 mod loopback_api;
 mod media_pause;
+mod meeting;
 mod model_registry;
 mod models;
 #[cfg(windows)]
@@ -1439,6 +1440,7 @@ pub fn run() {
         .manage(local_llm::LocalLlmManager::default())
         .manage(streaming::StreamingManager::default())
         .manage(media_pause::MediaPause::new())
+        .manage(meeting::MeetingManager::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
             audio_manager::list_mics,
@@ -1502,6 +1504,8 @@ pub fn run() {
             tray::open_studio,
             app_commands::get_theme,
             app_commands::set_theme,
+            app_commands::get_ui_mode,
+            app_commands::set_ui_mode,
             app_commands::get_ui_language,
             app_commands::set_ui_language,
             app_commands::get_app_modes,
@@ -1522,6 +1526,13 @@ pub fn run() {
             punct_rules::open_punctuation_folder,
             loopback_api::get_loopback_api_state,
             loopback_api::set_loopback_api,
+            loopback_api::set_loopback_api_history,
+            meeting::meeting_status,
+            meeting::meeting_start,
+            meeting::meeting_stop,
+            meeting::meeting_cancel,
+            meeting::export_meeting,
+            meeting::summarize_meeting,
             loopback_api::rotate_loopback_token,
             loopback_api::set_mcp,
             history_chat::history_chat_ask,

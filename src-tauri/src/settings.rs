@@ -277,6 +277,8 @@ pub struct Settings {
     pub custom_models: Option<Vec<crate::models::CustomModel>>,
     /// UI theme: "dark" (Command Deck) or "light" (Alabaster Studio).
     pub theme: Option<String>,
+    /// Interface density: "simple" (default, basic settings) or "expert".
+    pub ui_mode: Option<String>,
     /// Interface language code (en, ru, de, es, fr, zh, ja); None = system.
     pub ui_language: Option<String>,
 }
@@ -738,6 +740,12 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
     if let Some(theme) = next.theme.as_deref() {
         if !matches!(theme, "dark" | "light") {
             next.theme = current.theme.clone();
+            refused += 1;
+        }
+    }
+    if let Some(mode) = next.ui_mode.as_deref() {
+        if !matches!(mode, "simple" | "expert") {
+            next.ui_mode = current.ui_mode.clone();
             refused += 1;
         }
     }

@@ -140,7 +140,9 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() {
         return None;
     }
-    haystack.windows(needle.len()).position(|window| window == needle)
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 fn header_param(value: &str, key: &str) -> Option<String> {
@@ -358,7 +360,11 @@ pub fn parse_request(content_type: &str, body: &[u8]) -> Result<AudioRequest, Ap
         ));
     }
     let model = model.filter(|value| !value.is_empty());
-    if model.as_deref().map(|value| value.len() > 128).unwrap_or(false) {
+    if model
+        .as_deref()
+        .map(|value| value.len() > 128)
+        .unwrap_or(false)
+    {
         return Err(ApiError::bad_request("model name is too long"));
     }
     let language = language
@@ -372,7 +378,11 @@ pub fn parse_request(content_type: &str, body: &[u8]) -> Result<AudioRequest, Ap
         }
     }
     let prompt = prompt.filter(|value| !value.is_empty());
-    if prompt.as_deref().map(|value| value.chars().count() > 4000).unwrap_or(false) {
+    if prompt
+        .as_deref()
+        .map(|value| value.chars().count() > 4000)
+        .unwrap_or(false)
+    {
         return Err(ApiError::bad_request("prompt is too long"));
     }
     Ok(AudioRequest {
@@ -463,7 +473,9 @@ pub fn format_success(req: &AudioRequest, result: &TranscriptionResult) -> (&'st
 mod tests {
     use super::*;
 
-    fn multipart(boundary: &str, parts: &[(&str, Option<&str>, Option<&str>, &[u8])]) -> Vec<u8> {
+    type MultipartSpec<'a> = (&'a str, Option<&'a str>, Option<&'a str>, &'a [u8]);
+
+    fn multipart(boundary: &str, parts: &[MultipartSpec<'_>]) -> Vec<u8> {
         let mut out = Vec::new();
         for (name, filename, mime, data) in parts {
             out.extend_from_slice(format!("--{boundary}\r\n").as_bytes());

@@ -22,6 +22,7 @@ import type {
   PostprocessPrefs,
   Snippet,
   ThemeMode,
+  UiMode,
   WritingPrefs,
 } from "../types";
 
@@ -63,6 +64,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   const [theme, setThemeState] = useState<ThemeMode>(() =>
     localStorage.getItem("voicedeck.theme") === "light" ? "light" : "dark",
   );
+  const [uiMode, setUiModeState] = useState<UiMode>("simple");
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [fileEnqueueing, setFileEnqueueing] = useState(false);
@@ -118,6 +120,9 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     invoke<boolean>("get_update_silent").then(setSilentUpdate).catch(() => {});
     invoke<ThemeMode>("get_theme")
       .then((th) => applyThemeLocal(th === "light" ? "light" : "dark"))
+      .catch(() => {});
+    invoke<UiMode>("get_ui_mode")
+      .then((mode) => setUiModeState(mode === "expert" ? "expert" : "simple"))
       .catch(() => {});
   }, [applyThemeLocal]);
 
@@ -275,6 +280,9 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
       listen<string>("theme-changed", (e) => {
         applyThemeLocal(e.payload === "light" ? "light" : "dark");
       }),
+      listen<string>("ui-mode-changed", (e) => {
+        setUiModeState(e.payload === "expert" ? "expert" : "simple");
+      }),
     ];
     refreshFileJobs();
     return () => {
@@ -317,6 +325,11 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     },
     [applyThemeLocal],
   );
+
+  const setUiMode = useCallback((next: UiMode) => {
+    setUiModeState(next);
+    invoke("set_ui_mode", { mode: next }).catch(() => {});
+  }, []);
 
   const saveHotkey = useCallback(
     (next: HotkeyConfig) => {
@@ -734,6 +747,8 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     i18n,
     theme,
     setTheme,
+    uiMode,
+    setUiMode,
     recording,
     transcribing,
     fileBusy,
