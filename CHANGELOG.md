@@ -6,6 +6,134 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.9 — 2026-12-20
+
+**English**
+
+### Added
+
+- Full OpenAI-compatible local API: `POST /v1/audio/transcriptions` honors
+  the requested `model` (active model, installed catalog, custom or local
+  model, and the `whisper-1` alias), `prompt` and `temperature` where the
+  model supports them, records the actual model, and returns clear errors for
+  unsupported parameters instead of ignoring them. Added `/v1/models`,
+  `/v1/models/{id}`, `/capabilities`, API version `1`, an owner-only
+  `local-api.json` discovery file written when loopback starts and removed on
+  stop, disable or exit, and optional History storage (`source=api`) through
+  the Settings → System loopback toggle.
+- History transcript variants: up to eight variants per entry, side-by-side
+  word diff, adding a retranscription variant and switching the active one in
+  Studio and through the loopback API.
+- Ranked history search and extended statistics: BM25 ranking across active
+  and inactive variants, Russian/English stemming, phonetic and typo
+  tolerance, quoted phrases, structured filters (`from:`, `to:`, `fromts:`,
+  `tots:`, `source:`, `model:`, `tag:`, `fav:`, `raw:`), plus WPM, active
+  days, streak, 30-day activity and source breakdown.
+- Audio retention controls: `save_dictation_audio` toggle and optional
+  `audio_storage_limit_mb` cap (unlimited by default; an explicit cap is
+  16–5120 MB); the oldest non-favorite WAV files are evicted beyond the cap
+  while favorites, current recordings and meeting recovery audio are kept.
+- Simple/Expert interface mode (Simple by default) with a Studio sidebar
+  toggle; Simple hides expert tabs and advanced settings.
+- Meetings MVP: simultaneous microphone (`you`) and system loopback (`them`)
+  capture, speaker timestamps, stereo WAV, History entries, SRT/VTT/Markdown
+  export, on-demand LLM summary, live meters and timer. Dictation hotkeys are
+  blocked while a meeting is recording or processing.
+- Short-utterance policy that separates silence/noise from short valid speech,
+  keeps one-word replies and records `short_utterance` warnings; configurable
+  `min_speech_ms` and `speech_energy_threshold` thresholds.
+- LLM sanity gate: rejects empty, runaway, language-switched or
+  assistant-preface replies and keeps the pre-LLM transcript with a `sanity:*`
+  reason; custom prompts are exempt from the default length limit.
+
+### Changed
+
+- History edits, assistant results and derived fields now mirror the active
+  transcript variant; switching variants clears stale translation/summary
+  state, and retranscription ensures the active model after idle unload (with
+  a 60-minute cap and at most eight variants).
+- Session start is atomic across dictation and meetings; meeting capture,
+  cancellation, recovery and the loopback API were hardened against races and
+  stale results.
+- New UI features are localized across all ten interface languages.
+
+### Fixed
+
+- OpenAI endpoint parameters `model`, `prompt` and `temperature` are no longer
+  silent compatibility no-ops: they work where supported and produce clear
+  errors otherwise.
+- Cleanup model no longer turns terminal punctuation into a question mark when
+  fillers are removed.
+- History search in Flyout and Studio ignores stale responses and reflects
+  edits and variant changes; audio controls and settings stay consistent under
+  concurrent changes; UI races in meeting summaries and history edits fixed.
+
+**Русский**
+
+### Добавлено
+
+- Полноценный локальный OpenAI-совместимый API: `POST /v1/audio/transcriptions`
+  учитывает `model` (активная модель, установленная каталожная, своя или
+  локальная модель, псевдоним `whisper-1`), `prompt` и `temperature` там, где
+  модель их поддерживает, записывает фактическую модель и возвращает понятную
+  ошибку для неподдерживаемых параметров вместо их молчаливого игнорирования.
+  Добавлены `/v1/models`, `/v1/models/{id}`, `/capabilities`, версия API `1`,
+  принадлежащий только владельцу файл обнаружения `local-api.json` (создаётся
+  при запуске loopback и удаляется при остановке, отключении или выходе) и
+  необязательное сохранение запросов в историю (`source=api`) через переключатель
+  loopback в «Настройки → Система».
+- Варианты расшифровки в истории: до восьми вариантов на запись, построчное
+  сравнение слов, добавление варианта повторной расшифровки и переключение
+  активного варианта в Studio и через loopback API.
+- Ранжированный поиск по истории и расширенная статистика: BM25 по активным и
+  неактивным вариантам, русский/английский стемминг, фонетическая и опечаточная
+  устойчивость, поиск фраз в кавычках, фильтры (`from:`, `to:`, `fromts:`,
+  `tots:`, `source:`, `model:`, `tag:`, `fav:`, `raw:`), а также WPM, активные
+  дни, серия, активность за 30 дней и разбивка по источникам.
+- Управление хранением аудио: переключатель `save_dictation_audio` и
+  необязательный лимит `audio_storage_limit_mb` (по умолчанию без лимита;
+  явный лимит 16–5120 МБ); сверх лимита удаляются самые старые WAV, кроме
+  избранных, текущих и аудио восстановления встреч.
+- Режим интерфейса «Простой/Экспертный» (по умолчанию «Простой») с
+  переключателем в боковой панели Studio; в простом режиме скрыты экспертные
+  вкладки и дополнительные настройки.
+- MVP «Встречи»: одновременная запись микрофона (`you`) и системного звука
+  (`them`), метки говорящих, стерео WAV, записи в истории, экспорт в
+  SRT/VTT/Markdown, сводка через LLM по запросу, живые индикаторы уровня и
+  таймер. Горячие клавиши диктовки заблокированы на время записи или обработки
+  встречи.
+- Политика коротких фраз: отделяет тишину/шум от короткой валидной речи,
+  сохраняет односложные ответы и пишет предупреждение `short_utterance`;
+  настраиваемые пороги `min_speech_ms` и `speech_energy_threshold`.
+- Проверка ответов LLM: отклоняет пустые, зацикленные, переключившие язык или
+  содержащие вступление ассистента ответы и сохраняет исходную расшифровку с
+  причиной `sanity:*`; на пользовательские промпты лимит длины по умолчанию
+  не распространяется.
+
+### Изменено
+
+- Правки истории, результаты ассистента и производные поля синхронизируются с
+  активным вариантом расшифровки; при переключении варианта устаревшие перевод
+  и сводка очищаются, а повторная расшифровка гарантирует загрузку активной
+  модели после простоя (лимит 60 минут и не более восьми вариантов).
+- Начало сессии атомарно для диктовки и встреч; захват, отмена, восстановление
+  встреч и loopback API защищены от гонок и устаревших результатов.
+- Новые элементы интерфейса переведены на все десять языков интерфейса.
+
+### Исправлено
+
+- Параметры OpenAI-endpoint `model`, `prompt` и `temperature` больше не
+  игнорируются молча: они работают там, где поддерживаются, и дают понятную
+  ошибку иначе.
+- Модель очистки больше не превращает конечную пунктуацию в вопросительный
+  знак при удалении слов-паразитов.
+- Поиск в Flyout и Studio игнорирует устаревшие ответы и обновляется после
+  правок и смены вариантов; элементы управления аудио и настройки согласованы
+  при одновременных изменениях; исправлены гонки в сводках встреч и правках
+  истории.
+
+---
+
 ## 0.2.8 — 2026-12-18
 
 **English**
