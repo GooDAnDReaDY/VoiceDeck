@@ -1522,10 +1522,14 @@ pub(crate) fn transcribe_samples(
             // A long transcript from quiet audio (system loopback or low-gain
             // mic) is real text even if the fixed energy threshold says
             // silence; keep it and mark the entry instead of discarding it.
+            let has_signal = utterance.peak >= utterance_policy.speech_rms * 0.25
+                && utterance.rms >= utterance_policy.speech_rms * 0.1;
             let keep_low_energy_long = utterance.class
                 == vd_core::audio::utterance::UtteranceClass::Silence
                 && samples.len() > 3 * 16_000
-                && !out_text.trim().is_empty();
+                && has_signal
+                && !out_text.trim().is_empty()
+                && !crate::streaming::is_common_hallucination(&out_text);
             let out_text = if !keep_low_energy_long
                 && (utterance.class == vd_core::audio::utterance::UtteranceClass::Silence
                     || (phantom

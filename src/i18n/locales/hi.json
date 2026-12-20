@@ -783,6 +783,11 @@
     "transcript": "ट्रांसक्रिप्ट",
     "confirm_cancel": "रिकॉर्डिंग त्यागें",
     "keep_recording": "रिकॉर्डिंग जारी रखें",
-    "cancel_processing": "ट्रांसक्रिप्शन रद्द करें"
+    "cancel_processing": "ट्रांसक्रिप्शन रद्द करें",
+    "retry": "ट्रांसक्रिप्शन फिर से करें",
+    "retrying": "पुनः प्रयास…",
+    "status_failed": "ट्रांसक्रिप्शन विफल",
+    "status_partial": "आंशिक रिकॉर्डिंग",
+    "warnings": "चेतावनी"
   }
 }

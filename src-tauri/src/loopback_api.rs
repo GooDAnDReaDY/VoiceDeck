@@ -203,15 +203,26 @@ fn openai_error_response(error: &crate::openai_api::ApiError) -> String {
 }
 
 /// Handle OpenAI Audio API `POST /v1/audio/transcriptions` synchronously.
+fn openai_busy_response() -> String {
+    let body = r#"{"error":{"message":"Another transcription is already in progress; retry shortly.","type":"server_error","param":null,"code":"busy"}}"#;
+    format!(
+        "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
 fn openai_transcription_response(
     app: &tauri::AppHandle,
     content_type: &str,
-    body: &[u8],
+    body: Vec<u8>,
 ) -> String {
-    let request = match crate::openai_api::parse_request(content_type, body) {
+    let request = match crate::openai_api::parse_request(content_type, &body) {
         Ok(request) => request,
         Err(error) => return openai_error_response(&error),
     };
+    // parse_request copies the uploaded file into AudioRequest; release the
+    // raw HTTP body before decoding/transcribing so memory is not held 2x.
+    drop(body);
     let save_history = crate::settings::load(app)
         .loopback_api_save_history
         .unwrap_or(false);
@@ -244,7 +255,7 @@ fn job_id_from_path(path: &str) -> Option<u64> {
 }
 
 fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let mut head = Vec::new();
     let mut buf = [0u8; 1024];
@@ -286,13 +297,17 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
         return;
     }
     // Reserve the single audio transcription slot before reading a large
-    // body so queued uploads do not each hold 100 MiB in memory.
+    // body so queued uploads do not each hold 100 MiB in memory. Never block
+    // the connection thread indefinitely on a busy slot.
     let _audio_slot = if is_openai_audio {
-        Some(
-            AUDIO_SLOT
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
-        )
+        match AUDIO_SLOT.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                let _ = stream.write_all(openai_busy_response().as_bytes());
+                return;
+            }
+        }
     } else {
         None
     };
@@ -354,7 +369,7 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
     let response = match (method.as_str(), path.as_str()) {
         ("POST", "/v1/audio/transcriptions") => {
             let content_type = header_value(&text, "content-type").unwrap_or_default();
-            openai_transcription_response(app, &content_type, &raw_body)
+            openai_transcription_response(app, &content_type, raw_body)
         }
         ("GET", "/status") => {
             let (recording, streaming) = app

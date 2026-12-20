@@ -218,16 +218,21 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
 
   useEffect(() => {
     let disposed = false;
+    let eventSeen = false;
     invoke<{ state?: string } | null>("meeting_status")
       .then((status) => {
-        if (!disposed && status?.state) setMeetingState(status.state);
+        if (!disposed && !eventSeen && status?.state) setMeetingState(status.state);
       })
       .catch(() => {});
     const unUpdated = listen<{ state?: string }>("meeting-updated", (event) => {
-      if (!disposed && event.payload?.state) setMeetingState(event.payload.state);
+      if (disposed) return;
+      eventSeen = true;
+      if (event.payload?.state) setMeetingState(event.payload.state);
     });
     const unFinished = listen("meeting-finished", () => {
-      if (!disposed) setMeetingState("idle");
+      if (disposed) return;
+      eventSeen = true;
+      setMeetingState("idle");
     });
     return () => {
       disposed = true;

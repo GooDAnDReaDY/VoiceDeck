@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
-import { Check, Copy, Download, Loader2, Mic, Square, Users, Volume2 } from "lucide-react";
+import { Check, Copy, Download, Loader2, Mic, RotateCcw, Square, Users, Volume2 } from "lucide-react";
 import type { HistoryEntry, TranscriptSegment } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 
@@ -68,20 +68,24 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [updatedEntries, setUpdatedEntries] = useState<Record<string, HistoryEntry>>({});
   const [summaryBusy, setSummaryBusy] = useState(false);
-  const [actionStatus, setActionStatus] = useState("");
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [actionStatus, setActionStatus] = useState<{ id: string; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [meetings, setMeetings] = useState<HistoryEntry[]>([]);
   const [meetingsHasMore, setMeetingsHasMore] = useState(false);
   const [meetingsLoadingMore, setMeetingsLoadingMore] = useState(false);
   const copyTimer = useRef<number | null>(null);
+  const meetingsGeneration = useRef(0);
 
   const loadMeetings = useCallback(async (offset = 0) => {
+    const generation = offset === 0 ? ++meetingsGeneration.current : meetingsGeneration.current;
     try {
       const rows = await invoke<HistoryEntry[]>("list_meeting_history", {
         limit: 100,
         offset,
       });
+      if (generation !== meetingsGeneration.current) return;
       const list = Array.isArray(rows) ? rows : [];
       if (offset === 0) {
         setMeetings(list);
@@ -93,7 +97,7 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
       }
       setMeetingsHasMore(list.length === 100);
     } catch {
-      if (offset === 0) setMeetings([]);
+      if (generation === meetingsGeneration.current && offset === 0) setMeetings([]);
     }
   }, []);
 
@@ -106,7 +110,7 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
   }, [loadMeetings]);
 
   useEffect(() => {
-    setActionStatus("");
+    setActionStatus(null);
   }, [selectedId]);
 
   useEffect(
@@ -118,22 +122,27 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
 
   useEffect(() => {
     let disposed = false;
+    let eventSeen = false;
     invoke<MeetingStatus>("meeting_status")
       .then((next) => {
-        if (!disposed) setStatus(next ?? IDLE_STATUS);
+        if (!disposed && !eventSeen) setStatus(next ?? IDLE_STATUS);
       })
       .catch(() => {});
     const unUpdated = listen<MeetingStatus>("meeting-updated", (event) => {
-      if (!disposed) setStatus(event.payload);
+      if (disposed) return;
+      eventSeen = true;
+      setStatus(event.payload);
     });
     const unFinished = listen<MeetingFinishedPayload>("meeting-finished", (event) => {
       if (disposed) return;
+      eventSeen = true;
       const payload = event.payload;
       setStatus((previous) => ({
         ...previous,
         state: "idle",
         error: payload.ok ? null : payload.error ?? "Meeting processing failed",
       }));
+      setBusy(null);
       if (payload.entry) {
         const entry = payload.entry;
         setUpdatedEntries((previous) => ({ ...previous, [entry.id]: entry }));
@@ -164,6 +173,12 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
   const cached = activeEntry ? updatedEntries[activeEntry.id] : undefined;
   const shown =
     activeEntry && cached && cached.text === activeEntry.text ? cached : activeEntry;
+  const shownFailed = Boolean(
+    shown && (shown.status === "failed" || (shown.tags ?? []).includes("failed")),
+  );
+  const shownHasTranscript = Boolean(
+    shown && (shown.text?.trim() || (shown.segments?.length ?? 0) > 0),
+  );
 
   const loadMoreMeetings = async () => {
     if (meetingsLoadingMore || !meetingsHasMore) return;
@@ -178,7 +193,7 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
   const startMeeting = async () => {
     setBusy("start");
     setLocalError("");
-    setActionStatus("");
+    setActionStatus(null);
     setConfirmCancel(false);
     try {
       const next = await invoke<MeetingStatus>("meeting_start");
@@ -249,39 +264,65 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
 
   const exportMeeting = async (format: "md" | "srt" | "vtt") => {
     if (!shown) return;
-    setActionStatus("");
+    const targetId = shown.id;
+    setActionStatus(null);
     try {
       const path = await save({
-        defaultPath: `meeting-${shown.id}.${format}`,
+        defaultPath: `meeting-${targetId}.${format}`,
         filters: [{ name: format.toUpperCase(), extensions: [format] }],
       });
       if (!path) return;
       await invoke("export_meeting", {
-        id: shown.id,
+        id: targetId,
         format,
         path,
         youLabel: t("meeting.you"),
         themLabel: t("meeting.them"),
       });
-      setActionStatus(t("meeting.exported", { path }));
+      setActionStatus({ id: targetId, text: t("meeting.exported", { path }) });
     } catch (error) {
-      setActionStatus(t("meeting.export_failed", { error: String(error) }));
+      setActionStatus({ id: targetId, text: t("meeting.export_failed", { error: String(error) }) });
     }
   };
 
   const generateSummary = async () => {
     if (!shown || summaryBusy) return;
+    const targetId = shown.id;
     setSummaryBusy(true);
-    setActionStatus("");
+    setActionStatus(null);
     try {
-      const entry = await invoke<HistoryEntry>("summarize_meeting", { id: shown.id });
+      const entry = await invoke<HistoryEntry>("summarize_meeting", { id: targetId });
       setUpdatedEntries((previous) => ({ ...previous, [entry.id]: entry }));
       refreshHistory();
-      setActionStatus(t("meeting.summary_done"));
+      setActionStatus({ id: targetId, text: t("meeting.summary_done") });
     } catch (error) {
-      setActionStatus(t("meeting.summary_failed", { error: String(error) }));
+      setActionStatus({
+        id: targetId,
+        text: t("meeting.summary_failed", { error: String(error) }),
+      });
     } finally {
       setSummaryBusy(false);
+    }
+  };
+
+  const retryMeeting = async () => {
+    if (!shown || retryingId) return;
+    const targetId = shown.id;
+    setRetryingId(targetId);
+    setLocalError("");
+    setActionStatus(null);
+    try {
+      const entry = await invoke<HistoryEntry>("retranscribe_history", {
+        id: targetId,
+        model_id: null,
+      });
+      setUpdatedEntries((previous) => ({ ...previous, [entry.id]: entry }));
+      refreshHistory();
+      await loadMeetings(0);
+    } catch (error) {
+      setLocalError(String(error));
+    } finally {
+      setRetryingId(null);
     }
   };
 
@@ -305,19 +346,24 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
 
       {status.state === "recording" ? (
         <div
-          role="status"
-          aria-live="polite"
           className="vd-card p-4 space-y-3"
           style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-recording)" }}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span
+                aria-hidden="true"
                 className="w-2 h-2 rounded-full vd-pulse"
                 style={{ background: "var(--vd-recording)" }}
               />
-              <span className="font-bold text-sm">{t("meeting.recording")}</span>
-              <span className="mono text-sm" style={{ color: "var(--vd-muted)" }}>
+              <span role="status" aria-live="polite" className="font-bold text-sm">
+                {t("meeting.recording")}
+              </span>
+              <span
+                aria-hidden="true"
+                className="mono text-sm"
+                style={{ color: "var(--vd-muted)" }}
+              >
                 {formatClock(status.elapsed_ms)}
               </span>
             </div>
@@ -329,8 +375,12 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
                 aria-busy={busy === "stop"}
                 onClick={() => void stopMeeting()}
               >
-                <Square size={12} />
-                <span>{busy === "stop" ? "…" : t("meeting.stop")}</span>
+                {busy === "stop" ? (
+                  <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Square size={12} aria-hidden="true" />
+                )}
+                <span>{t("meeting.stop")}</span>
               </button>
               {confirmCancel ? (
                 <>
@@ -341,7 +391,10 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
                     aria-busy={busy === "cancel"}
                     onClick={() => void cancelMeeting()}
                   >
-                    {busy === "cancel" ? "…" : t("meeting.confirm_cancel")}
+                    {busy === "cancel" && (
+                      <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                    )}
+                    <span>{t("meeting.confirm_cancel")}</span>
                   </button>
                   <button
                     type="button"
@@ -428,7 +481,10 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
             aria-busy={busy === "cancel"}
             onClick={() => void cancelMeeting()}
           >
-            {busy === "cancel" ? "…" : t("meeting.cancel_processing")}
+            {busy === "cancel" && (
+              <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+            )}
+            <span>{t("meeting.cancel_processing")}</span>
           </button>
         </div>
       ) : (
@@ -441,8 +497,12 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
               aria-busy={busy === "start"}
               onClick={() => void startMeeting()}
             >
-              <Users size={14} />
-              <span>{busy === "start" ? "…" : t("meeting.start")}</span>
+              {busy === "start" ? (
+                <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Users size={14} aria-hidden="true" />
+              )}
+              <span>{t("meeting.start")}</span>
             </button>
             <p className="text-xs m-0 flex-1 min-w-[220px]" style={{ color: "var(--vd-muted)" }}>
               {t("meeting.idle_hint")}
@@ -475,7 +535,7 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
                 type="button"
                 onClick={() => {
                   setSelectedId(entry.id);
-                  setActionStatus("");
+                  setActionStatus(null);
                 }}
                 aria-current={active ? "true" : undefined}
                 className={`w-full text-left rounded-lg px-2.5 py-2 border-0 cursor-pointer ${
@@ -492,6 +552,19 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
                 <div className="text-xs mt-1 line-clamp-2" style={{ color: "var(--vd-text)" }}>
                   {preview}
                 </div>
+                {(entry.status === "failed" || entry.status === "partial") && (
+                  <div
+                    className="text-[10px] mt-0.5"
+                    style={{
+                      color:
+                        entry.status === "failed" ? "var(--vd-danger)" : "var(--vd-muted)",
+                    }}
+                  >
+                    {entry.status === "failed"
+                      ? t("meeting.status_failed")
+                      : t("meeting.status_partial")}
+                  </div>
+                )}
               </button>
             );
           })}
@@ -516,42 +589,102 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
                 <div className="text-xs" style={{ color: "var(--vd-muted)" }}>
                   {new Date(Number(shown.created_at) * 1000).toLocaleString()} ·{" "}
                   {formatDuration(shown.duration_ms)} · <span className="mono">{shown.model}</span>
+                  {shown.status === "failed" && (
+                    <span style={{ color: "var(--vd-danger)" }}>
+                      {" "}· {t("meeting.status_failed")}
+                    </span>
+                  )}
+                  {shown.status === "partial" && (
+                    <span> · {t("meeting.status_partial")}</span>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  <button type="button" className="vd-btn" onClick={() => void exportMeeting("md")}>
-                    <Download size={12} /> MD
+                  <button
+                    type="button"
+                    className="vd-btn"
+                    disabled={!shownHasTranscript}
+                    onClick={() => void exportMeeting("md")}
+                  >
+                    <Download size={12} aria-hidden="true" /> MD
                   </button>
-                  <button type="button" className="vd-btn" onClick={() => void exportMeeting("srt")}>
-                    <Download size={12} /> SRT
+                  <button
+                    type="button"
+                    className="vd-btn"
+                    disabled={!shownHasTranscript}
+                    onClick={() => void exportMeeting("srt")}
+                  >
+                    <Download size={12} aria-hidden="true" /> SRT
                   </button>
-                  <button type="button" className="vd-btn" onClick={() => void exportMeeting("vtt")}>
-                    <Download size={12} /> VTT
+                  <button
+                    type="button"
+                    className="vd-btn"
+                    disabled={!shownHasTranscript}
+                    onClick={() => void exportMeeting("vtt")}
+                  >
+                    <Download size={12} aria-hidden="true" /> VTT
                   </button>
                 </div>
               </div>
 
+              {shown.warnings && shown.warnings.length > 0 && (
+                <div
+                  role="note"
+                  className="text-[11px] px-2.5 py-2 rounded-lg"
+                  style={{
+                    background: "var(--vd-accent-soft)",
+                    color: shownFailed ? "var(--vd-danger)" : "var(--vd-muted)",
+                  }}
+                >
+                  <span className="font-semibold">{t("meeting.warnings")}: </span>
+                  {shown.warnings.join(" · ")}
+                </div>
+              )}
+
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="vd-btn" onClick={copyTranscript} disabled={!transcriptText}>
-                  {copied ? <Check size={12} /> : <Copy size={12} />}
+                <button
+                  type="button"
+                  className="vd-btn"
+                  onClick={copyTranscript}
+                  disabled={!transcriptText}
+                >
+                  {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                   <span>{copied ? t("meeting.copied") : t("meeting.copy")}</span>
                 </button>
                 <button
                   type="button"
                   className="vd-btn"
-                  disabled={summaryBusy}
+                  disabled={summaryBusy || !shownHasTranscript || shownFailed}
                   onClick={() => void generateSummary()}
                 >
                   {summaryBusy ? t("meeting.summary_busy") : t("meeting.summary_make")}
                 </button>
+                {shownFailed && (
+                  <button
+                    type="button"
+                    className="vd-btn"
+                    disabled={retryingId !== null}
+                    aria-busy={retryingId === shown.id}
+                    onClick={() => void retryMeeting()}
+                  >
+                    {retryingId === shown.id ? (
+                      <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <RotateCcw size={12} aria-hidden="true" />
+                    )}
+                    <span>
+                      {retryingId === shown.id ? t("meeting.retrying") : t("meeting.retry")}
+                    </span>
+                  </button>
+                )}
               </div>
-              {actionStatus && (
+              {actionStatus && actionStatus.id === shown.id && (
                 <div
                   role="status"
                   aria-live="polite"
                   className="text-[11px] break-all"
                   style={{ color: "var(--vd-muted)" }}
                 >
-                  {actionStatus}
+                  {actionStatus.text}
                 </div>
               )}
 

@@ -783,6 +783,11 @@
     "transcript": "文字起こし",
     "confirm_cancel": "録音を破棄",
     "keep_recording": "録音を続ける",
-    "cancel_processing": "文字起こしをキャンセル"
+    "cancel_processing": "文字起こしをキャンセル",
+    "retry": "文字起こしを再試行",
+    "retrying": "再試行中…",
+    "status_failed": "文字起こしに失敗",
+    "status_partial": "一部の録音",
+    "warnings": "警告"
   }
 }

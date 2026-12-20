@@ -783,6 +783,11 @@
     "transcript": "Расшифровка",
     "confirm_cancel": "Точно отменить запись",
     "keep_recording": "Продолжить запись",
-    "cancel_processing": "Отменить расшифровку"
+    "cancel_processing": "Отменить расшифровку",
+    "retry": "Повторить расшифровку",
+    "retrying": "Повторяем…",
+    "status_failed": "Ошибка расшифровки",
+    "status_partial": "Запись частичная",
+    "warnings": "Предупреждения"
   }
 }

@@ -783,6 +783,11 @@
     "transcript": "Transkript",
     "confirm_cancel": "Aufnahme verwerfen",
     "keep_recording": "Weiter aufnehmen",
-    "cancel_processing": "Transkription abbrechen"
+    "cancel_processing": "Transkription abbrechen",
+    "retry": "Transkription wiederholen",
+    "retrying": "Wiederholung…",
+    "status_failed": "Transkription fehlgeschlagen",
+    "status_partial": "Teilweise Aufnahme",
+    "warnings": "Warnungen"
   }
 }

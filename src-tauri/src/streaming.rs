@@ -225,6 +225,37 @@ pub(crate) fn is_short_hallucination(text: &str, samples: usize) -> bool {
     )
 }
 
+/// Stock phrases that small ASR models hallucinate on long silence or
+/// background noise. Only applied to low-energy transcripts so normal
+/// speech mentioning these words is unaffected.
+pub(crate) fn is_common_hallucination(text: &str) -> bool {
+    let normalized = text
+        .trim()
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if normalized.is_empty() {
+        return false;
+    }
+    if matches!(
+        normalized.as_str(),
+        "спасибо за просмотр"
+            | "спасибо за внимание"
+            | "продолжение следует"
+            | "thank you for watching"
+            | "thanks for watching"
+            | "please subscribe"
+            | "subscribe to my channel"
+    ) {
+        return true;
+    }
+    ["субтитры сделал", "субтитры создавал", "редактор субтитров"]
+        .iter()
+        .any(|prefix| normalized.starts_with(prefix))
+}
+
 fn strip_trailing_hallucination(text: &str) -> String {
     let trimmed = text.trim_end();
     let Some(cut) = trimmed.rfind(char::is_whitespace) else {
@@ -1368,6 +1399,14 @@ mod tests {
         assert!(is_short_hallucination(" Mm-hmm ", 5_000));
         assert!(!is_short_hallucination("Привет, как дела?", 7_040));
         assert!(!is_short_hallucination("Ohh.", SAMPLE_RATE));
+    }
+
+    #[test]
+    fn long_quiet_hallucinations_are_flagged() {
+        assert!(is_common_hallucination("Спасибо за просмотр!"));
+        assert!(is_common_hallucination("Продолжение следует..."));
+        assert!(is_common_hallucination("Thank you for watching."));
+        assert!(!is_common_hallucination("Спасибо за просмотр договора."));
     }
 
     #[test]

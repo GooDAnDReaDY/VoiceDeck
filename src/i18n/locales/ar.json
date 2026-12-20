@@ -783,6 +783,11 @@
     "transcript": "النص",
     "confirm_cancel": "تأكيد تجاهل التسجيل",
     "keep_recording": "متابعة التسجيل",
-    "cancel_processing": "إلغاء التفريغ"
+    "cancel_processing": "إلغاء التفريغ",
+    "retry": "إعادة النسخ",
+    "retrying": "جارٍ إعادة المحاولة…",
+    "status_failed": "فشل النسخ",
+    "status_partial": "تسجيل جزئي",
+    "warnings": "تحذيرات"
   }
 }

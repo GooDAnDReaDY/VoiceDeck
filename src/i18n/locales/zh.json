@@ -783,6 +783,11 @@
     "transcript": "转写内容",
     "confirm_cancel": "确认放弃录音",
     "keep_recording": "继续录音",
-    "cancel_processing": "取消转写"
+    "cancel_processing": "取消转写",
+    "retry": "重新转写",
+    "retrying": "正在重试…",
+    "status_failed": "转写失败",
+    "status_partial": "部分录音",
+    "warnings": "警告"
   }
 }

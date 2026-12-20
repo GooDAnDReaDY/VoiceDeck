@@ -603,7 +603,9 @@ pub(crate) fn build_recovery(
         if now.saturating_sub(created) > RECOVERY_TTL_SECS {
             continue;
         }
-        let status = if entry.tags.iter().any(|t| t == "failed") {
+        let status = if entry.tags.iter().any(|t| t == "failed")
+            || entry.status.as_deref() == Some("failed")
+        {
             "failed"
         } else if entry.tags.iter().any(|t| t == "recovered") {
             "recovered"
@@ -957,7 +959,14 @@ pub fn open_history_audio(
             .spawn()
             .map_err(|e| e.to_string())?;
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = (&app, &path);
         return Err("opening recordings is not supported on this platform".into());
@@ -970,9 +979,11 @@ pub fn open_history_audio(
 #[tauri::command]
 pub async fn list_meeting_history(
     app: tauri::AppHandle,
+    window: tauri::Window,
     limit: usize,
     offset: Option<usize>,
 ) -> Result<Vec<HistoryEntry>, String> {
+    crate::require_studio(&window)?;
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let path = index_path(&app2)?;
@@ -1298,6 +1309,9 @@ pub async fn retranscribe_history(
     };
     if entry.audio_file.is_empty() {
         return Err("recording was removed".into());
+    }
+    if entry.source == "meeting" && (entry.segments.is_some() || entry.summary.is_some()) {
+        return Err("Meeting recordings with a speaker transcript or summary cannot be re-transcribed; export or copy the transcript instead.".into());
     }
     let samples = read_wav_samples(&recording_path(&app, &entry.audio_file)?)?;
     if samples.is_empty() {
@@ -2175,6 +2189,17 @@ mod recovery_buffer_tests {
         assert!(items.iter().all(|item| item.id != "file"));
         let recovered = items.iter().find(|item| item.id == "recovered").unwrap();
         assert_eq!(recovered.expires_at, now - 30 + RECOVERY_TTL_SECS);
+    }
+
+    #[test]
+    fn failed_status_with_recovery_tag_is_classified_failed() {
+        let now = 1_000_000u64;
+        let mut failed = entry("meeting-failed", now - 10, &["recovery"], "");
+        failed.source = "meeting".into();
+        failed.status = Some("failed".into());
+        let items = build_recovery(&[failed], now, &|_| true);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].status, "failed");
     }
 }
 

@@ -18,6 +18,8 @@ use crate::history::{HistoryEntry, TranscriptSegment};
 
 const SAMPLE_RATE: u64 = 16_000;
 const MAX_MEETING_SECONDS: u64 = 2 * 60 * 60;
+const CANCELLED_SENTINEL: &str = "__meeting_cancelled__";
+const MIN_MEETING_FREE_BYTES: u64 = 1024 * 1024 * 1024;
 const WINDOW_SECONDS: usize = 60;
 const MAX_SEGMENT_SECONDS: usize = 12;
 /// Lock-free mirror of "meeting is recording/processing/cancelling" used by
@@ -54,6 +56,7 @@ struct RunningCapture {
     first_sys_ms: Arc<AtomicU64>,
     writer_error: Arc<Mutex<Option<String>>>,
     capture_error: Arc<Mutex<Option<String>>>,
+    truncated: Arc<AtomicBool>,
 }
 
 struct FinishedRecording {
@@ -65,6 +68,7 @@ struct FinishedRecording {
     first_sys_ms: u64,
     writer_error: Option<String>,
     capture_error: Option<String>,
+    truncated: bool,
 }
 
 enum MeetingPhase {
@@ -141,6 +145,7 @@ impl RunningCapture {
             first_sys_ms: self.first_sys_ms.load(Ordering::Relaxed),
             writer_error,
             capture_error,
+            truncated: self.truncated.load(Ordering::Relaxed),
         })
     }
 }
@@ -177,6 +182,7 @@ struct MonoWavWriter {
     file: File,
     samples: u64,
     truncated: bool,
+    failed: bool,
 }
 
 impl MonoWavWriter {
@@ -187,10 +193,14 @@ impl MonoWavWriter {
             file,
             samples: 0,
             truncated: false,
+            failed: false,
         })
     }
 
     fn write_samples(&mut self, samples: &[f32]) -> Result<(), String> {
+        if self.failed {
+            return Err("meeting recording writer stopped after an I/O error".into());
+        }
         let max_samples = SAMPLE_RATE * MAX_MEETING_SECONDS;
         let room = max_samples.saturating_sub(self.samples) as usize;
         let take = samples.len().min(room);
@@ -205,7 +215,14 @@ impl MonoWavWriter {
             let value = (sample.clamp(-1.0, 1.0) * 32767.0) as i16;
             pcm.extend_from_slice(&value.to_le_bytes());
         }
-        self.file.write_all(&pcm).map_err(|e| e.to_string())?;
+        if let Err(error) = self.file.write_all(&pcm) {
+            // write_all may have written a partial prefix before failing.
+            // Truncate back to the samples we accounted for so the next
+            // sample never continues from a shifted offset.
+            let _ = self.file.set_len(44 + self.samples.saturating_mul(2));
+            self.failed = true;
+            return Err(error.to_string());
+        }
         self.samples += take as u64;
         Ok(())
     }
@@ -215,6 +232,9 @@ impl MonoWavWriter {
         if data_len > u32::MAX as u64 - 36 {
             return Err("meeting recording exceeds the WAV size limit".into());
         }
+        self.file
+            .set_len(44 + data_len)
+            .map_err(|e| e.to_string())?;
         write_wav_header(&mut self.file, 1, data_len as u32)?;
         self.file.flush().map_err(|e| e.to_string())?;
         Ok((self.samples, self.truncated))
@@ -617,6 +637,7 @@ fn spawn_writer(
     capture_stop: Arc<AtomicBool>,
     writer_stop: Arc<AtomicBool>,
     writer_error: Arc<Mutex<Option<String>>>,
+    writer_truncated: Arc<AtomicBool>,
 ) -> Result<std::thread::JoinHandle<()>, String> {
     let mut mic_wav = MonoWavWriter::new(&mic_path)?;
     let mut sys_wav = MonoWavWriter::new(&sys_path)?;
@@ -624,11 +645,10 @@ fn spawn_writer(
         drain_once(&mic_pipeline, &mut mic_wav, &writer_error);
         drain_once(&sys_pipeline, &mut sys_wav, &writer_error);
         if mic_wav.truncated || sys_wav.truncated {
-            if let Ok(mut slot) = writer_error.lock() {
-                if slot.is_none() {
-                    *slot = Some("meeting recording reached the 2-hour limit".into());
-                }
-            }
+            writer_truncated.store(true, Ordering::Relaxed);
+            // The 2-hour cap is a normal recording limit, not a storage
+            // error: stop capture without poisoning the writer_error slot.
+            capture_stop.store(true, Ordering::Relaxed);
         }
         if writer_error
             .lock()
@@ -645,6 +665,7 @@ fn spawn_writer(
             match (mic_result, sys_result) {
                 (Ok((_, mic_truncated)), Ok((_, sys_truncated))) => {
                     if mic_truncated || sys_truncated {
+                        writer_truncated.store(true, Ordering::Relaxed);
                         log::warn!(
                             "meeting recording reached the 2-hour limit; extra audio dropped"
                         );
@@ -687,12 +708,18 @@ fn start_capture_session(app: &AppHandle, session: u64) -> Result<RunningCapture
     let mic_path = tmp_dir.join(format!("mic-{session}.wav"));
     let sys_path = tmp_dir.join(format!("system-{session}.wav"));
     let settings = crate::settings::load(app);
-    let config = vd_core::audio::CaptureConfig {
+    let mic_config = vd_core::audio::CaptureConfig {
         input_gain: settings.input_gain.unwrap_or(1.0),
         ..Default::default()
     };
-    let mic_pipeline = Arc::new(Mutex::new(AudioPipeline::new(&config, 48_000, 1)));
-    let sys_pipeline = Arc::new(Mutex::new(AudioPipeline::new(&config, 48_000, 2)));
+    // input_gain is calibrated for the microphone; applying it to the system
+    // loopback would clip/boost the remote speaker channel.
+    let mic_pipeline = Arc::new(Mutex::new(AudioPipeline::new(&mic_config, 48_000, 1)));
+    let sys_pipeline = Arc::new(Mutex::new(AudioPipeline::new(
+        &vd_core::audio::CaptureConfig::default(),
+        48_000,
+        2,
+    )));
     if let Ok(mut pipeline) = mic_pipeline.lock() {
         pipeline.set_recording(true);
     }
@@ -705,6 +732,7 @@ fn start_capture_session(app: &AppHandle, session: u64) -> Result<RunningCapture
     let first_sys_ms = Arc::new(AtomicU64::new(0));
     let writer_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let capture_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let writer_truncated = Arc::new(AtomicBool::new(false));
     let started_at = Instant::now();
     let mic_join = spawn_mic_capture(
         settings.mic_device.clone(),
@@ -733,6 +761,7 @@ fn start_capture_session(app: &AppHandle, session: u64) -> Result<RunningCapture
         Arc::clone(&stop),
         Arc::clone(&writer_stop),
         Arc::clone(&writer_error),
+        Arc::clone(&writer_truncated),
     ) {
         Ok(join) => join,
         Err(error) => {
@@ -759,6 +788,7 @@ fn start_capture_session(app: &AppHandle, session: u64) -> Result<RunningCapture
         first_sys_ms,
         writer_error,
         capture_error,
+        truncated: writer_truncated,
     })
 }
 
@@ -768,17 +798,35 @@ fn cleanup_files(paths: &[PathBuf]) {
     }
 }
 
+fn unique_recovery_target(dir: &Path, base: &str) -> PathBuf {
+    let mut target = dir.join(base);
+    let mut suffix = 1u32;
+    while target.exists() {
+        target = dir.join(format!("{base}.{suffix}"));
+        suffix = suffix.saturating_add(1);
+    }
+    target
+}
+
 fn preserve_failed_meeting(
     app: &AppHandle,
     session: u64,
     mic: &Path,
     sys: &Path,
     stereo: &Path,
+    stereo_expected_len: Option<u64>,
     duration_ms: u64,
     error: &str,
 ) -> String {
-    if stereo.is_file() {
-        let tags = ["recovery".to_string()];
+    let stereo_complete = stereo_expected_len
+        .and_then(|expected| {
+            std::fs::metadata(stereo)
+                .ok()
+                .map(|meta| meta.is_file() && meta.len() == expected)
+        })
+        .unwrap_or(false);
+    if stereo_complete {
+        let tags = ["recovery".to_string(), "failed".to_string()];
         if let Ok(entry) = crate::history::record_from_wav_with(
             app,
             stereo,
@@ -795,6 +843,8 @@ fn preserve_failed_meeting(
                 &entry.id,
                 &format!("meeting_processing_failed: {error}"),
             );
+            // Only delete the source tracks after the complete stereo file
+            // was accepted into History.
             cleanup_files(&[mic.to_path_buf(), sys.to_path_buf()]);
             let _ = app.emit("history-updated", ());
             return format!(
@@ -812,17 +862,22 @@ fn preserve_failed_meeting(
     };
     let _ = std::fs::create_dir_all(&dir);
     let _ = crate::paths::ensure_private_dir(&dir);
+    let stamp = now_unix_ms();
     let mut kept = 0usize;
     for (label, path) in [("mic", mic), ("system", sys), ("meeting", stereo)] {
-        if path.is_file() {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_else(|| label.to_string());
-            let target = dir.join(format!("{session}-{name}"));
-            if std::fs::rename(path, &target).is_ok() {
-                kept += 1;
-            }
+        if !path.is_file() {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| label.to_string());
+        let base = format!("{stamp}-{session}-{name}");
+        let target = unique_recovery_target(&dir, &base);
+        let moved = std::fs::rename(path, &target).is_ok()
+            || (std::fs::copy(path, &target).is_ok() && std::fs::remove_file(path).is_ok());
+        if moved {
+            kept += 1;
         }
     }
     if kept > 0 {
@@ -996,7 +1051,8 @@ fn process_recording(
 ) -> Result<HistoryEntry, String> {
     let finished = capture.stop_and_finish()?;
     if cancel.load(Ordering::Relaxed) {
-        return Err("Meeting transcription cancelled.".into());
+        cleanup_files(&[finished.mic_path.clone(), finished.sys_path.clone()]);
+        return Err(CANCELLED_SENTINEL.into());
     }
     let tmp_dir = finished.tmp_dir.clone();
     let stereo_path = tmp_dir.join(format!("meeting-{}.wav", finished.session));
@@ -1015,7 +1071,7 @@ fn process_recording(
     } else {
         0
     };
-    let (duration_ms, _) = match combine_stereo_wav(
+    let (duration_ms, total_samples) = match combine_stereo_wav(
         &finished.mic_path,
         &finished.sys_path,
         &stereo_path,
@@ -1024,18 +1080,27 @@ fn process_recording(
     ) {
         Ok(result) => result,
         Err(error) => {
+            // A failed combine may leave a header-only or truncated stereo
+            // file behind; never offer it as a valid history recording.
+            let _ = std::fs::remove_file(&stereo_path);
+            if cancel.load(Ordering::Relaxed) {
+                cleanup_files(&[finished.mic_path.clone(), finished.sys_path.clone()]);
+                return Err(CANCELLED_SENTINEL.into());
+            }
             let kept = preserve_failed_meeting(
                 app,
                 finished.session,
                 &finished.mic_path,
                 &finished.sys_path,
                 &stereo_path,
+                None,
                 0,
                 &error,
             );
             return Err(format!("Could not prepare meeting audio: {error}. {kept}"));
         }
     };
+    let stereo_expected_len = 44u64.saturating_add(total_samples.saturating_mul(4));
     let result: Result<HistoryEntry, String> = (|| {
         let manager = app.state::<crate::engine_manager::EngineManager>();
         let _worker = manager.hold_worker_shared();
@@ -1051,6 +1116,9 @@ fn process_recording(
             &mut vad,
             cancel,
         )?);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED_SENTINEL.into());
+        }
         segments.sort_by_key(|segment| segment.start_ms);
         if segments.is_empty() {
             return Err("No speech detected in the meeting recording.".into());
@@ -1059,12 +1127,10 @@ fn process_recording(
             .iter()
             .map(|segment| format!("{}: {}", speaker_label(&segment.speaker), segment.text))
             .collect::<Vec<_>>()
-            .join(
-                "
-",
-            );
+            .join("\n");
         let partial_error = finished.writer_error.clone();
-        let status = partial_error.as_ref().map(|_| "partial");
+        let truncated = finished.truncated;
+        let status = (partial_error.is_some() || truncated).then_some("partial");
         let entry = crate::history::record_from_wav_with(
             app,
             &stereo_path,
@@ -1101,6 +1167,18 @@ fn process_recording(
                 serde_json::json!({"reason": error, "history_id": updated.id}),
                 20_000,
             );
+        } else if truncated {
+            let warning = "recording_truncated: meeting recording reached the 2-hour limit; extra audio was not recorded".to_string();
+            let _ = crate::history::add_warning(app, &updated.id, &warning);
+            updated.warnings.push(warning);
+            crate::notices::publish(
+                app,
+                "meeting.truncated",
+                "warn",
+                "Meeting recording reached the 2-hour limit; the remaining audio was not recorded.",
+                serde_json::json!({"history_id": updated.id}),
+                20_000,
+            );
         }
         Ok(updated)
     })();
@@ -1113,12 +1191,21 @@ fn process_recording(
                     "Meeting audio was saved in History ({id}), but the transcript metadata could not be updated: {message}"
                 ));
             }
+            if error == CANCELLED_SENTINEL || cancel.load(Ordering::Relaxed) {
+                cleanup_files(&[
+                    finished.mic_path.clone(),
+                    finished.sys_path.clone(),
+                    stereo_path,
+                ]);
+                return Err(CANCELLED_SENTINEL.into());
+            }
             let kept = preserve_failed_meeting(
                 app,
                 finished.session,
                 &finished.mic_path,
                 &finished.sys_path,
                 &stereo_path,
+                Some(stereo_expected_len),
                 duration_ms,
                 &error,
             );
@@ -1264,7 +1351,6 @@ fn start_meeting_blocking(app: &AppHandle) -> Result<MeetingStatus, String> {
     if !has_model {
         return Err("Select and load a speech model first.".into());
     }
-    const MIN_MEETING_FREE_BYTES: u64 = 512 * 1024 * 1024;
     if let Ok(data_dir) = app.path().app_data_dir() {
         if let Some(free) = crate::app_commands::disk_free_bytes(&data_dir) {
             if free < MIN_MEETING_FREE_BYTES {
@@ -1352,8 +1438,8 @@ pub fn meeting_stop(app: AppHandle, window: tauri::Window) -> Result<MeetingStat
                     inner.error = None;
                     inner.last_history_id = Some(entry.id.clone());
                     inner.processing_cancel = None;
+                    MEETING_ACTIVE.store(false, Ordering::Relaxed);
                 }
-                MEETING_ACTIVE.store(false, Ordering::Relaxed);
                 emit_status(&app2);
                 let _ = app2.emit(
                     "meeting-finished",
@@ -1361,13 +1447,26 @@ pub fn meeting_stop(app: AppHandle, window: tauri::Window) -> Result<MeetingStat
                 );
                 let _ = app2.emit("history-updated", ());
             }
+            Err(error) if error == CANCELLED_SENTINEL => {
+                if let Ok(mut inner) = manager.inner.lock() {
+                    inner.phase = MeetingPhase::Idle;
+                    inner.error = None;
+                    inner.processing_cancel = None;
+                    MEETING_ACTIVE.store(false, Ordering::Relaxed);
+                }
+                emit_status(&app2);
+                let _ = app2.emit(
+                    "meeting-finished",
+                    serde_json::json!({ "ok": true, "cancelled": true }),
+                );
+            }
             Err(error) => {
                 if let Ok(mut inner) = manager.inner.lock() {
                     inner.phase = MeetingPhase::Idle;
                     inner.error = Some(error.clone());
                     inner.processing_cancel = None;
+                    MEETING_ACTIVE.store(false, Ordering::Relaxed);
                 }
-                MEETING_ACTIVE.store(false, Ordering::Relaxed);
                 emit_status(&app2);
                 let _ = app2.emit("history-updated", ());
                 let _ = app2.emit(
@@ -1433,9 +1532,9 @@ pub async fn meeting_cancel(
         if let Ok(mut inner) = manager.inner.lock() {
             if matches!(inner.phase, MeetingPhase::Cancelling) {
                 inner.phase = MeetingPhase::Idle;
+                MEETING_ACTIVE.store(false, Ordering::Relaxed);
             }
         }
-        MEETING_ACTIVE.store(false, Ordering::Relaxed);
         emit_status(&app2);
         Ok(meeting_status(app2))
     })
@@ -1483,6 +1582,15 @@ fn cue_timestamp(ms: u64, separator: char) -> String {
         (ms % 60_000) / 1000,
         separator,
         ms % 1000
+    )
+}
+
+fn single_cue(text: &str, duration_ms: u64, separator: char) -> String {
+    format!(
+        "00:00:00{}000 --> {}\n{}\n\n",
+        separator,
+        cue_timestamp(duration_ms.max(1), separator),
+        text.trim()
     )
 }
 
@@ -1578,8 +1686,23 @@ pub fn export_meeting(
     let segments = entry.segments.clone().unwrap_or_default();
     let body = match format.as_str() {
         "md" => format_markdown(&entry, &you, &them),
-        "srt" => format_srt(&segments, &you, &them),
-        "vtt" => format_vtt(&segments, &you, &them),
+        "srt" => {
+            if segments.is_empty() && !entry.text.trim().is_empty() {
+                format!("1\n{}", single_cue(&entry.text, entry.duration_ms, ','))
+            } else {
+                format_srt(&segments, &you, &them)
+            }
+        }
+        "vtt" => {
+            if segments.is_empty() && !entry.text.trim().is_empty() {
+                format!(
+                    "WEBVTT\n\n{}",
+                    single_cue(&entry.text, entry.duration_ms, '.')
+                )
+            } else {
+                format_vtt(&segments, &you, &them)
+            }
+        }
         "txt" => {
             if segments.is_empty() {
                 entry.text.clone()
@@ -1677,6 +1800,28 @@ mod tests {
         assert!(srt.contains("2\n01:02:05,004 --> 01:02:06,000\nСобеседники: Здравствуйте\n\n"));
         let vtt = format_vtt(&sample_segments(), "You", "Them");
         assert!(vtt.starts_with("WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nYou: Привет\n\n"));
+    }
+
+    #[test]
+    fn flat_meeting_export_falls_back_to_single_cue() {
+        let srt = format!(
+            "1
+{}",
+            single_cue("Текст встречи", 5_000, ',')
+        );
+        assert!(srt.contains("00:00:00,000 --> 00:00:05,000"));
+        assert!(srt.contains("Текст встречи"));
+        let vtt = format!(
+            "WEBVTT
+
+{}",
+            single_cue("Meeting text", 5_000, '.')
+        );
+        assert!(vtt.starts_with(
+            "WEBVTT
+
+00:00:00.000 --> 00:00:05.000"
+        ));
     }
 
     #[test]
