@@ -233,14 +233,13 @@ fn openai_transcription_response(
                 crate::openai_api::format_success(&response_format, &result);
             http_response(200, "OK", response_type, &response_body)
         }
-        Err(message) => {
-            log::warn!("loopback api: transcription failed: {message}");
-            let lower = message.to_ascii_lowercase();
-            let error = if lower.contains("no model") || lower.contains("worker") {
-                crate::openai_api::ApiError::internal(message)
-            } else {
-                crate::openai_api::ApiError::transcription_failed(message)
-            };
+        Err(error) => {
+            log::warn!(
+                "loopback api: transcription failed: {} (status {}, code {})",
+                error.message,
+                error.status,
+                error.code
+            );
             openai_error_response(&error)
         }
     }

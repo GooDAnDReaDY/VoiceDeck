@@ -2109,17 +2109,51 @@ pub(crate) fn transcribe_chunk_only(
     transcribe_chunk_with_language(mgr, samples, None)
 }
 
-/// Transcribe one chunk, optionally forwarding an explicit ISO language code
-/// (used by the OpenAI-compatible loopback endpoint).
+/// Transcribe one chunk, optionally forwarding an explicit ISO language code.
 pub(crate) fn transcribe_chunk_with_language(
     mgr: &EngineManager,
     samples: &[f32],
     language: Option<&str>,
 ) -> Result<String, String> {
+    transcribe_chunk_with_options(mgr, samples, language, None, None)
+}
+
+/// Probe the loaded model's prompt / temperature capabilities. The model
+/// must already be loaded (callers ensure it first).
+pub(crate) fn model_features(mgr: &EngineManager) -> Result<(bool, bool), String> {
+    let id = next_request_id(mgr)?;
+    let reply = request(
+        &mgr.inner,
+        id,
+        serde_json::json!({"cmd": "model_features"}),
+        None,
+        Duration::from_secs(5),
+    )?;
+    let mut parts = reply.split('|');
+    Ok((parts.next() == Some("1"), parts.next() == Some("1")))
+}
+
+/// Transcribe one chunk with optional OpenAI-compatible prompt and
+/// temperature. A non-empty prompt is strict: the worker rejects models
+/// without a context-prompt slot instead of silently ignoring it.
+pub(crate) fn transcribe_chunk_with_options(
+    mgr: &EngineManager,
+    samples: &[f32],
+    language: Option<&str>,
+    prompt: Option<&str>,
+    temperature: Option<f32>,
+) -> Result<String, String> {
     let id = next_request_id(mgr)?;
     let mut payload = serde_json::json!({"cmd":"transcribe","pcm_len":samples.len()});
     if let Some(lang) = language.map(str::trim).filter(|value| !value.is_empty()) {
         payload["language"] = serde_json::Value::String(lang.to_string());
+    }
+    if let Some(prompt) = prompt.map(str::trim).filter(|value| !value.is_empty()) {
+        payload["prompt"] = serde_json::Value::String(prompt.to_string());
+        payload["strict_prompt"] = serde_json::Value::Bool(true);
+    }
+    if let Some(temperature) = temperature {
+        payload["temperature"] = serde_json::json!(temperature);
     }
     request(
         &mgr.inner,

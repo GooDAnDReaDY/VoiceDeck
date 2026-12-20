@@ -848,6 +848,20 @@ pub fn run_worker() {
                 }
                 None => reply(serde_json::json!({"ev":"error","id":id,"msg":"no model loaded"})),
             },
+            Some("model_features") => match model.as_ref() {
+                Some(m) => {
+                    let prompt = m.supports(transcribe_cpp::Feature::ContextPrompt);
+                    let temperature = m.supports(transcribe_cpp::Feature::TemperatureFallback);
+                    reply(serde_json::json!({
+                        "ev":"result",
+                        "id":id,
+                        "text":format!("{}|{}", prompt as u8, temperature as u8)
+                    }));
+                }
+                None => reply(serde_json::json!({
+                    "ev":"error","id":id,"msg":"no model loaded"
+                })),
+            },
             Some("transcribe") => {
                 let translate = v
                     .get("translate")
@@ -885,12 +899,57 @@ pub fn run_worker() {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
-                opts.prompt = v
+                let prompt = v
                     .get("prompt")
                     .and_then(|x| x.as_str())
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
+                let strict_prompt = v
+                    .get("strict_prompt")
+                    .and_then(|x| x.as_bool())
+                    .unwrap_or(false);
+                let supports_prompt = model
+                    .as_ref()
+                    .map(|m| m.supports(transcribe_cpp::Feature::ContextPrompt))
+                    .unwrap_or(false);
+                if prompt.is_some() && strict_prompt && !supports_prompt {
+                    reply(serde_json::json!({
+                        "ev":"error","id":id,
+                        "msg":"prompt is not supported by this model"
+                    }));
+                    continue;
+                }
+                opts.prompt = prompt;
+                let temperature = v.get("temperature").and_then(|x| x.as_f64());
+                if let Some(temp) = temperature {
+                    if !temp.is_finite() || !(0.0..=1.0).contains(&temp) {
+                        reply(serde_json::json!({
+                            "ev":"error","id":id,
+                            "msg":"temperature must be between 0 and 1"
+                        }));
+                        continue;
+                    }
+                    if temp > 0.0 {
+                        let supports_temperature = model
+                            .as_ref()
+                            .map(|m| m.supports(transcribe_cpp::Feature::TemperatureFallback))
+                            .unwrap_or(false);
+                        if !supports_temperature {
+                            reply(serde_json::json!({
+                                "ev":"error","id":id,
+                                "msg":"temperature is not supported by this model"
+                            }));
+                            continue;
+                        }
+                        opts.family = Some(transcribe_cpp::RunExtension::Whisper(
+                            transcribe_cpp::WhisperRunOptions {
+                                temperature: Some(temp as f32),
+                                ..Default::default()
+                            },
+                        ));
+                    }
+                }
                 if translate {
                     opts.task = transcribe_cpp::Task::Translate;
                     opts.target_language = Some("en".into());

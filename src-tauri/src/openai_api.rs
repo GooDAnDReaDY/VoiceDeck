@@ -96,6 +96,30 @@ impl ApiError {
         )
     }
 
+    pub fn model_not_found(message: impl Into<String>) -> Self {
+        Self::new(
+            404,
+            "Not Found",
+            "invalid_request_error",
+            "model_not_found",
+            message,
+        )
+    }
+
+    pub fn unsupported_parameter(message: impl Into<String>) -> Self {
+        Self::new(
+            400,
+            "Bad Request",
+            "invalid_request_error",
+            "unsupported_value",
+            message,
+        )
+    }
+
+    pub fn busy(message: impl Into<String>) -> Self {
+        Self::new(503, "Service Unavailable", "server_error", "busy", message)
+    }
+
     pub fn json(&self) -> String {
         serde_json::json!({
             "error": {
@@ -117,6 +141,7 @@ pub struct AudioRequest {
     pub model: Option<String>,
     pub language: Option<String>,
     pub prompt: Option<String>,
+    pub temperature: Option<f32>,
     pub response_format: String,
 }
 
@@ -126,6 +151,7 @@ pub struct TranscriptionResult {
     pub duration_ms: u64,
     pub language: Option<String>,
     pub model: String,
+    pub temperature: f32,
 }
 
 #[derive(Debug)]
@@ -306,6 +332,7 @@ pub fn parse_request(content_type: &str, body: &[u8]) -> Result<AudioRequest, Ap
     let mut model = None;
     let mut language = None;
     let mut prompt = None;
+    let mut temperature: Option<f32> = None;
     let mut response_format = "json".to_string();
     for part in parts {
         let part_name = part.name.clone();
@@ -322,13 +349,15 @@ pub fn parse_request(content_type: &str, body: &[u8]) -> Result<AudioRequest, Ap
             "temperature" => {
                 let raw = String::from_utf8_lossy(&part.data);
                 let parsed = raw.trim().parse::<f64>().ok();
-                if parsed
-                    .map(|value| !value.is_finite() || !(0.0..=2.0).contains(&value))
-                    .unwrap_or(true)
-                {
-                    return Err(ApiError::bad_request(
-                        "temperature must be a number between 0 and 2",
-                    ));
+                match parsed {
+                    Some(value) if value.is_finite() && (0.0..=1.0).contains(&value) => {
+                        temperature = Some(value as f32);
+                    }
+                    _ => {
+                        return Err(ApiError::bad_request(
+                            "temperature must be a number between 0 and 1",
+                        ));
+                    }
                 }
             }
             _ => {}
@@ -373,7 +402,7 @@ pub fn parse_request(content_type: &str, body: &[u8]) -> Result<AudioRequest, Ap
     let model = model.filter(|value| !value.is_empty());
     if model
         .as_deref()
-        .map(|value| value.len() > 128)
+        .map(|value| value.len() > 512)
         .unwrap_or(false)
     {
         return Err(ApiError::bad_request("model name is too long"));
@@ -403,6 +432,7 @@ pub fn parse_request(content_type: &str, body: &[u8]) -> Result<AudioRequest, Ap
         model,
         language,
         prompt,
+        temperature,
         response_format,
     })
 }
@@ -443,6 +473,7 @@ pub fn format_success(
                     "language": language,
                     "duration": duration,
                     "text": text,
+                    "model": result.model,
                     "segments": [{
                         "id": 0,
                         "seek": 0,
@@ -450,7 +481,7 @@ pub fn format_success(
                         "end": duration,
                         "text": text,
                         "tokens": [],
-                        "temperature": 0.0,
+                        "temperature": result.temperature,
                         "avg_logprob": 0.0,
                         "compression_ratio": 1.0,
                         "no_speech_prob": 0.0
@@ -519,8 +550,9 @@ mod tests {
                 ("file", Some("voice.wav"), Some("audio/wav"), &bytes),
                 ("model", None, None, b"whisper-1"),
                 ("language", None, None, b"RU"),
+                ("prompt", None, None, b"hello world"),
                 ("response_format", None, None, b"verbose_json"),
-                ("temperature", None, None, b"0"),
+                ("temperature", None, None, b"0.4"),
             ],
         );
         let req = parse_request("multipart/form-data; boundary=----test-boundary", &body)
@@ -530,7 +562,27 @@ mod tests {
         assert_eq!(req.bytes, bytes);
         assert_eq!(req.model.as_deref(), Some("whisper-1"));
         assert_eq!(req.language.as_deref(), Some("ru"));
+        assert_eq!(req.prompt.as_deref(), Some("hello world"));
+        assert_eq!(req.temperature, Some(0.4));
         assert_eq!(req.response_format, "verbose_json");
+    }
+
+    #[test]
+    fn temperature_is_bounded_and_must_be_numeric() {
+        let file = (
+            "file",
+            Some("voice.wav"),
+            Some("audio/wav"),
+            b"RIFF".as_slice(),
+        );
+        for raw in [&b"-0.1"[..], b"1.1", b"hot"] {
+            let body = multipart("b", &[file, ("temperature", None, None, raw)]);
+            let err = parse_request("multipart/form-data; boundary=b", &body).unwrap_err();
+            assert_eq!(err.status, 400);
+        }
+        let body = multipart("b", &[file, ("temperature", None, None, b"1")]);
+        let req = parse_request("multipart/form-data; boundary=b", &body).expect("request");
+        assert_eq!(req.temperature, Some(1.0));
     }
 
     #[test]
@@ -570,6 +622,7 @@ mod tests {
             model: None,
             language: Some("ru".into()),
             prompt: None,
+            temperature: None,
             response_format: "json".into(),
         };
         let result = TranscriptionResult {
@@ -577,6 +630,7 @@ mod tests {
             duration_ms: 1234,
             language: Some("ru".into()),
             model: "test".into(),
+            temperature: 0.25,
         };
         assert_eq!(
             format_success(&req.response_format, &result).1,
@@ -591,6 +645,8 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(parsed["text"], "Привет");
         assert_eq!(parsed["language"], "ru");
+        assert_eq!(parsed["model"], "test");
+        assert_eq!(parsed["segments"][0]["temperature"], 0.25);
         assert!((parsed["duration"].as_f64().unwrap() - 1.234).abs() < 1e-6);
     }
 
