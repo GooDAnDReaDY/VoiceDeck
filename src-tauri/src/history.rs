@@ -28,7 +28,9 @@ pub struct TranscriptSegment {
 /// top-level HistoryEntry fields (exactly one active variant when non-empty).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct TranscriptVariant {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub model: String,
     #[serde(default)]
     pub model_id: Option<String>,
@@ -36,6 +38,7 @@ pub struct TranscriptVariant {
     pub language: Option<String>,
     #[serde(default)]
     pub workflow_id: Option<String>,
+    #[serde(default)]
     pub text: String,
     #[serde(default)]
     pub raw_text: Option<String>,
@@ -43,6 +46,7 @@ pub struct TranscriptVariant {
     pub rtf: Option<f64>,
     #[serde(default)]
     pub infer_ms: Option<u64>,
+    #[serde(default)]
     pub created_at: String,
     #[serde(default)]
     pub is_active: bool,
@@ -440,7 +444,10 @@ pub fn prune(app: &tauri::AppHandle, limit: Option<u32>, retention_days: Option<
     plan.delete_files.sort();
     plan.delete_files.dedup();
     match write_entries(&path, &entries) {
-        Ok(()) => remove_files(&dir, plan.delete_files),
+        Ok(()) => {
+            drop(_guard);
+            remove_files(&dir, plan.delete_files);
+        }
         Err(e) => log::warn!("history prune: index write failed, keeping recordings: {e}"),
     }
 }
@@ -561,6 +568,7 @@ pub fn record_with_duration(
     }
     plan.delete_files.sort();
     plan.delete_files.dedup();
+    drop(_guard);
     remove_files(&dir, plan.delete_files);
     Ok(entry)
 }
@@ -604,10 +612,12 @@ pub fn record_from_wav_with(
 ) -> Result<HistoryEntry, String> {
     let dir = data_dir(app)?;
     let settings = crate::settings::load(app);
-    // Crash-recovery clips are kept even when normal dictation recordings
-    // are disabled: they exist specifically to be re-transcribed later.
-    let keep_audio =
-        settings.save_dictation_audio_enabled() || tags.iter().any(|tag| tag == "recovered");
+    // Crash-recovery clips and failed-meeting salvage are kept even when
+    // normal dictation recordings are disabled: they exist to be retried.
+    let keep_audio = settings.save_dictation_audio_enabled()
+        || tags
+            .iter()
+            .any(|tag| tag == "recovered" || tag == "recovery");
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let (id, created_at) = new_id();
     let file = if keep_audio {
@@ -690,6 +700,7 @@ pub fn record_from_wav_with(
     }
     plan.delete_files.sort();
     plan.delete_files.dedup();
+    drop(_guard);
     remove_files(&dir, plan.delete_files);
     Ok(entry)
 }
@@ -841,6 +852,7 @@ pub fn set_raw_text(app: &tauri::AppHandle, id: &str, raw: &str) -> Result<(), S
         return Err("history entry not found".into());
     };
     entry.raw_text = Some(raw.to_string());
+    sync_active_variant(entry);
     write_entries(&path, &entries)
 }
 
@@ -1234,7 +1246,7 @@ pub fn get_history_prefs(app: tauri::AppHandle) -> HistoryPrefs {
         retention_days: s.retention_days,
         save_dictation_audio: s.save_dictation_audio_enabled(),
         audio_storage_limit_mb: {
-            let limit = s.audio_storage_limit_mb.unwrap_or(512);
+            let limit = s.audio_storage_limit_mb.unwrap_or(0);
             if limit == 0 {
                 0
             } else {
@@ -1245,29 +1257,36 @@ pub fn get_history_prefs(app: tauri::AppHandle) -> HistoryPrefs {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_history_prefs(
+pub async fn set_history_prefs(
     app: tauri::AppHandle,
+    window: tauri::Window,
     history_limit: Option<u32>,
     retention_days: Option<u32>,
     save_dictation_audio: Option<bool>,
     audio_storage_limit_mb: Option<u32>,
 ) -> Result<(), String> {
-    crate::settings::update(&app, |s| {
-        s.history_limit = history_limit;
-        s.retention_days = retention_days;
-        if let Some(value) = save_dictation_audio {
-            s.save_dictation_audio = Some(value);
-        }
-        if let Some(value) = audio_storage_limit_mb {
-            s.audio_storage_limit_mb = Some(if value == 0 { 0 } else { value.clamp(16, 5120) });
-        }
-    })?;
-    prune(
-        &app,
-        history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
-        retention_days,
-    );
-    Ok(())
+    crate::require_studio(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::settings::update(&app, |s| {
+            s.history_limit = history_limit;
+            s.retention_days = retention_days;
+            if let Some(value) = save_dictation_audio {
+                s.save_dictation_audio = Some(value);
+            }
+            if let Some(value) = audio_storage_limit_mb {
+                s.audio_storage_limit_mb = Some(if value == 0 { 0 } else { value.clamp(16, 5120) });
+            }
+        })?;
+        prune(
+            &app,
+            history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
+            retention_days,
+        );
+        let _ = app.emit("history-updated", ());
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("history prefs task: {error}"))?
 }
 
 #[tauri::command]
@@ -1429,6 +1448,19 @@ fn active_variant_index(entry: &HistoryEntry) -> Option<usize> {
     entry.variants.iter().position(|variant| variant.is_active)
 }
 
+/// Mirror top-level text/model/raw edits into the active variant when the
+/// entry already keeps variant history. Legacy entries without variants stay
+/// untouched until a first variant is added.
+fn sync_active_variant(entry: &mut HistoryEntry) {
+    if let Some(index) = active_variant_index(entry) {
+        let variant = &mut entry.variants[index];
+        variant.text = entry.text.clone();
+        variant.model = entry.model.clone();
+        variant.language = entry.language.clone();
+        variant.raw_text = entry.raw_text.clone();
+    }
+}
+
 /// Switch the top-level text/model fields to the selected variant.
 fn activate_variant(entry: &mut HistoryEntry, variant_id: &str) -> Result<(), String> {
     ensure_variants(entry);
@@ -1446,6 +1478,8 @@ fn activate_variant(entry: &mut HistoryEntry, variant_id: &str) -> Result<(), St
     entry.translation = None;
     entry.original_text = None;
     entry.assistant_action = None;
+    entry.post_insert_action = None;
+    entry.post_insert_result = None;
     entry.cleanup_skipped = false;
     entry.cleanup_skip_reason = None;
     entry.cleanup_skip_warning = None;
@@ -1456,11 +1490,13 @@ fn activate_variant(entry: &mut HistoryEntry, variant_id: &str) -> Result<(), St
     entry.warnings.clear();
     entry.dictionary_applied = false;
     entry.applied_dictionary_rules.clear();
-    entry
-        .tags
-        .retain(|tag| tag != "failed" && tag != "recovered");
-    if entry.status.is_some() {
-        entry.status = Some("done".into());
+    if !selected.text.trim().is_empty() {
+        entry
+            .tags
+            .retain(|tag| tag != "failed" && tag != "recovered");
+        if entry.status.is_some() {
+            entry.status = Some("done".into());
+        }
     }
     clear_meeting_derived(entry);
     Ok(())
@@ -1486,6 +1522,11 @@ fn apply_retranscription(entry: &mut HistoryEntry, text: String, model: Option<S
     if let Some(model) = model {
         entry.model = model;
     }
+    entry.assistant_action = None;
+    entry.post_insert_action = None;
+    entry.post_insert_result = None;
+    entry.dictionary_applied = false;
+    entry.applied_dictionary_rules.clear();
     // A successful retry is no longer failed or a pending salvage: it
     // becomes a normal recent transcript in the recovery buffer.
     entry
@@ -1506,6 +1547,8 @@ fn apply_retranscription(entry: &mut HistoryEntry, text: String, model: Option<S
 }
 
 static RETRANSCRIBE_CANCEL: Mutex<Option<HashMap<String, Arc<AtomicBool>>>> = Mutex::new(None);
+const MAX_RETRANSCRIBE_MS: u64 = 60 * 60 * 1000;
+const MAX_TRANSCRIPT_VARIANTS: usize = 8;
 
 struct RetranscribeCancelGuard(String);
 
@@ -1602,6 +1645,12 @@ async fn retranscribe_history_inner(
     if entry.audio_file.is_empty() {
         return Err("recording was removed".into());
     }
+    if entry.duration_ms > MAX_RETRANSCRIBE_MS {
+        return Err(
+            "recording is longer than 60 minutes; re-transcription is unavailable for this entry"
+                .into(),
+        );
+    }
     if entry.source == "meeting" && (entry.segments.is_some() || entry.summary.is_some()) {
         return Err("Meeting recordings with a speaker transcript or summary cannot be re-transcribed; export or copy the transcript instead.".into());
     }
@@ -1638,6 +1687,8 @@ async fn retranscribe_history_inner(
                 .file_name()
                 .map(|name| name.to_string_lossy().to_string());
             crate::engine_manager::ensure_model(&app, &mgr, model)?;
+        } else {
+            crate::engine_manager::ensure_active_model(&app, &mgr)?;
         }
         let started = std::time::Instant::now();
         let result =
@@ -1706,6 +1757,13 @@ async fn retranscribe_history_inner(
             created_at: variant_created,
             is_active: false,
         });
+        while updated.variants.len() > MAX_TRANSCRIPT_VARIANTS {
+            if let Some(position) = updated.variants.iter().position(|v| !v.is_active) {
+                updated.variants.remove(position);
+            } else {
+                break;
+            }
+        }
     } else {
         apply_retranscription(updated, text, new_model);
     }
@@ -1761,14 +1819,16 @@ pub(crate) fn activate_history_variant(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn set_history_variant(
+pub async fn set_history_variant(
     app: tauri::AppHandle,
     window: tauri::Window,
     id: String,
     variant_id: String,
 ) -> Result<HistoryEntry, String> {
     crate::require_studio(&window)?;
-    activate_history_variant(&app, &id, &variant_id)
+    tauri::async_runtime::spawn_blocking(move || activate_history_variant(&app, &id, &variant_id))
+        .await
+        .map_err(|error| format!("history variant task: {error}"))?
 }
 
 #[tauri::command]
@@ -2151,6 +2211,7 @@ pub(crate) fn apply_assistant_text(
             }
             entry.text = text.to_string();
             entry.assistant_action = Some(action.to_string());
+            sync_active_variant(entry);
             clear_meeting_derived(entry);
             found = true;
         }
@@ -2238,6 +2299,7 @@ pub fn update_history_text(
             }
             item.text = corrected.clone();
             item.assistant_action = Some("edit".to_string());
+            sync_active_variant(item);
             clear_meeting_derived(item);
             found = true;
         }
@@ -2276,6 +2338,7 @@ fn restore_history_text_impl(app: tauri::AppHandle, id: String) -> Result<(), St
         if entry.id == id {
             if let Some(orig) = entry.original_text.take() {
                 entry.text = orig;
+                sync_active_variant(entry);
                 clear_meeting_derived(entry);
             }
             entry.assistant_action = None;
@@ -2577,6 +2640,46 @@ mod transcript_variant_tests {
         );
         assert_eq!(entry.variants[0].text, "original text");
         assert!(activate_variant(&mut entry, "missing").is_err());
+    }
+
+    #[test]
+    fn top_level_edits_sync_into_active_variant() {
+        let mut entry = base();
+        ensure_variants(&mut entry);
+        entry.text = "edited text".into();
+        entry.raw_text = Some("edited raw".into());
+        sync_active_variant(&mut entry);
+        assert_eq!(entry.variants[0].text, "edited text");
+        assert_eq!(entry.variants[0].raw_text.as_deref(), Some("edited raw"));
+    }
+
+    #[test]
+    fn activating_empty_recovery_variant_keeps_recovery_status() {
+        let mut entry = base();
+        entry.text = String::new();
+        entry.status = Some("failed".into());
+        entry.tags = vec!["recovery".into(), "failed".into()];
+        ensure_variants(&mut entry);
+        let base_id = entry.variants[0].id.clone();
+        entry.variants.push(TranscriptVariant {
+            id: "good".into(),
+            model: "m2".into(),
+            model_id: None,
+            language: None,
+            workflow_id: None,
+            text: "recognized".into(),
+            raw_text: None,
+            rtf: None,
+            infer_ms: None,
+            created_at: "200".into(),
+            is_active: false,
+        });
+        activate_variant(&mut entry, &base_id).expect("activate base");
+        assert_eq!(entry.status.as_deref(), Some("failed"));
+        assert!(entry.tags.contains(&"failed".to_string()));
+        activate_variant(&mut entry, "good").expect("activate good");
+        assert_eq!(entry.status.as_deref(), Some("done"));
+        assert!(!entry.tags.contains(&"failed".to_string()));
     }
 
     #[test]

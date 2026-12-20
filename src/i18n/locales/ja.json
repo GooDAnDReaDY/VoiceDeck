@@ -487,15 +487,18 @@
     "adding_variant": "バリエーションを文字起こし中…",
     "active_label": "アクティブ",
     "variant_label": "バリエーション",
-    "diff_summary": "{{changes}} 語が変更 · {{left}} 対 {{right}} 語",
+    "diff_summary": "変更語数: {{changes}} · {{left}} 対 {{right}} 語",
     "search_hint": "語句検索、\"完全一致フレーズ\"、from:YYYY-MM-DD、to:YYYY-MM-DD、source:mic、tag:work、fav:true",
     "save_audio": "録音を保持",
     "audio_limit": "録音の保存上限",
     "audio_limit_mb": "{{mb}} MB",
     "audio_unlimited": "上限なし",
     "audio_storage_hint": "上限を超えると古い非お気に入りの録音から音声が削除されます。テキストは残ります。 オフにすると新しい録音は保存されません。",
-    "stats_summary": "{{words}} 語 · {{wpm}} WPM · {{days}} 日アクティブ · {{streak}} 日連続",
-    "audio_removed": "この項目には音声が保存されていません"
+    "stats_summary": "語数: {{words}} · WPM: {{wpm}} · アクティブ日: {{days}} · 連続: {{streak}} 日",
+    "audio_removed": "この項目には音声が保存されていません",
+    "other_busy": "別の履歴を文字起こし中…",
+    "search_failed": "検索に失敗しました: {{error}}",
+    "clear_filters": "フィルターをクリア"
   },
   "backup": {
     "title": "設定のバックアップ",
@@ -804,6 +807,7 @@
     "retrying": "再試行中…",
     "status_failed": "文字起こしに失敗",
     "status_partial": "一部の録音",
-    "warnings": "警告"
+    "warnings": "警告",
+    "reload": "再読み込み"
   }
 }

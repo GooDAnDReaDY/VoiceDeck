@@ -371,9 +371,13 @@ test("history compares transcript variants, ranks search and toggles audio reten
   await page.goto(root);
   await page.getByRole("navigation").getByRole("button", { name: "History", exact: true }).click();
   await expect(page.getByText("Transcript variants")).toBeVisible();
-  await expect(page.getByText(/2 changed words/)).toBeVisible();
+  await expect(page.getByText(/Changed words: 1/)).toBeVisible();
 
+  await page.evaluate((next) => {
+    (window as unknown as { __VD_FIXTURES__: Record<string, unknown> }).__VD_FIXTURES__.list_history = [next];
+  }, updated);
   await page.getByRole("button", { name: /model-b/ }).click();
+  await expect(page.getByRole("button", { name: /model-b · active/ })).toBeVisible();
   await expect
     .poll(async () =>
       (await recordedCalls(page)).some(

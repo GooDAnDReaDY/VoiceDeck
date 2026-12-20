@@ -487,15 +487,18 @@
     "adding_variant": "Variante wird transkribiert…",
     "active_label": "Aktiv",
     "variant_label": "Variante",
-    "diff_summary": "{{changes}} geänderte Wörter · {{left}} vs. {{right}} Wörter",
+    "diff_summary": "Geänderte Wörter: {{changes}} · {{left}} vs. {{right}} Wörter",
     "search_hint": "Suche nach Wörtern, \"exakten Phrasen\", from:YYYY-MM-DD, to:YYYY-MM-DD, source:mic, tag:work, fav:true",
     "save_audio": "Aufnahmen behalten",
     "audio_limit": "Speicherlimit für Aufnahmen",
     "audio_limit_mb": "{{mb}} MB",
     "audio_unlimited": "Kein Limit",
     "audio_storage_hint": "Übersteigt der Speicher das Limit, verlieren die ältesten Nicht-Favoriten ihr Audio; Transkripte bleiben. Wenn deaktiviert, werden neue Aufnahmen nicht gespeichert.",
-    "stats_summary": "{{words}} Wörter · {{wpm}} WPM · {{days}} aktive Tage · {{streak}}-Tage-Serie",
-    "audio_removed": "Für diesen Eintrag ist kein Audio gespeichert"
+    "stats_summary": "Wörter: {{words}} · WPM: {{wpm}} · Aktive Tage: {{days}} · Serie: {{streak}} Tage",
+    "audio_removed": "Für diesen Eintrag ist kein Audio gespeichert",
+    "other_busy": "Ein anderer Eintrag wird transkribiert…",
+    "search_failed": "Suche fehlgeschlagen: {{error}}",
+    "clear_filters": "Filter zurücksetzen"
   },
   "backup": {
     "title": "Einstellungssicherung",
@@ -804,6 +807,7 @@
     "retrying": "Wiederholung…",
     "status_failed": "Transkription fehlgeschlagen",
     "status_partial": "Teilweise Aufnahme",
-    "warnings": "Warnungen"
+    "warnings": "Warnungen",
+    "reload": "Neu laden"
   }
 }

@@ -125,7 +125,9 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     invoke<Snippet[]>("get_snippets").then(setSnippets).catch(() => {});
     invoke<PostprocessPrefs>("get_postprocess_prefs").then(setPostprocess).catch(() => {});
     invoke<AppBehaviorPrefs>("get_app_behavior").then(setAppBehavior).catch(() => {});
-    invoke<HistoryPrefs>("get_history_prefs").then(setHistoryPrefs).catch(() => {});
+    invoke<HistoryPrefs>("get_history_prefs")
+      .then(setHistoryPrefs)
+      .catch((e) => setError(String(e)));
     invoke<boolean>("get_update_silent").then(setSilentUpdate).catch(() => {});
     invoke<ThemeMode>("get_theme")
       .then((th) => applyThemeLocal(th === "light" ? "light" : "dark"))
@@ -161,14 +163,32 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   const refreshHistory = useCallback(() => {
     invoke<HistoryEntry[]>("list_history", { limit: 100, offset: 0 })
       .then((list) => {
-        setHistory(list);
-        setHistoryHasMore(list.length === 100);
-        if (list.length > 0) {
-          setTranscript((prev) => prev || list[0].text);
+        const rows = Array.isArray(list) ? list : [];
+        setHistory(rows);
+        setHistoryHasMore(rows.length === 100);
+        if (rows.length > 0) {
+          setTranscript((prev) => prev || rows[0].text);
         }
       })
+      .catch((e) => setError(String(e)));
+    invoke<HistoryStats>("get_history_stats")
+      .then((next) => {
+        if (next) setStats(next);
+      })
       .catch(() => {});
-    invoke<HistoryStats>("get_history_stats").then(setStats).catch(() => {});
+  }, []);
+
+  const mergeHistoryEntry = useCallback((entry: HistoryEntry) => {
+    setHistory((prev) => {
+      const exists = prev.some((item) => item.id === entry.id);
+      return exists
+        ? prev.map((item) => (item.id === entry.id ? entry : item))
+        : [entry, ...prev];
+    });
+  }, []);
+
+  const removeHistoryEntry = useCallback((id: string) => {
+    setHistory((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   const loadMoreHistory = useCallback(() => {
@@ -646,16 +666,20 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         history_limit: null,
         retention_days: null,
         save_dictation_audio: true,
-        audio_storage_limit_mb: 512,
+        audio_storage_limit_mb: 0,
       };
       const next = { ...base, ...patch };
       setHistoryPrefs(next);
-      invoke("set_history_prefs", next).catch((e) => {
-        setHistoryPrefs((curr) => (curr === next ? prev : curr));
-        setError(String(e));
-      });
+      return invoke("set_history_prefs", next)
+        .then(() => {
+          refreshHistory();
+        })
+        .catch((e) => {
+          setHistoryPrefs((curr) => (curr === next ? prev : curr));
+          setError(String(e));
+        });
     },
-    [historyPrefs],
+    [historyPrefs, refreshHistory],
   );
 
   const toggleAutostart = useCallback(() => {
@@ -835,6 +859,8 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     loadMoreHistory,
     stats,
     refreshHistory,
+    mergeHistoryEntry,
+    removeHistoryEntry,
     refreshSettings,
     historyPrefs,
     saveHistoryPrefs,

@@ -2,7 +2,10 @@
 //! quoted-phrase matching, prefix and small-typo tolerance, phonetic fallback,
 //! structured filters and deterministic tie-breaking.
 use crate::history::HistoryEntry;
-use std::collections::HashSet;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex, OnceLock};
 const K1: f64 = 1.5;
 const B: f64 = 0.75;
 
@@ -22,15 +25,16 @@ pub(crate) struct SearchQuery {
 
 #[derive(Clone)]
 struct Token {
-    text: String,
     stem: String,
     phone: Option<String>,
 }
 
+type Field = (Vec<String>, Vec<Token>, f64, usize);
+
 #[derive(Clone)]
 struct Doc {
     index: usize,
-    fields: Vec<(Vec<String>, Vec<Token>, f64, usize)>,
+    fields: Arc<Vec<Field>>,
     len: f64,
 }
 
@@ -195,15 +199,12 @@ fn phonetic_key(word: &str) -> Option<String> {
     Some(out)
 }
 
-fn make_token(word: String) -> Token {
+fn make_token(word: &str) -> Token {
     Token {
-        stem: stem(&word),
-        phone: phonetic_key(&word),
-        text: word,
+        stem: stem(word),
+        phone: phonetic_key(word),
     }
 }
-
-type Field = (Vec<String>, Vec<Token>, f64, usize);
 
 fn fields_for(entry: &HistoryEntry, raw: Option<bool>) -> Vec<Field> {
     let mut fields: Vec<Field> = Vec::new();
@@ -214,7 +215,7 @@ fn fields_for(entry: &HistoryEntry, raw: Option<bool>) -> Vec<Field> {
             return;
         }
         let raw_tokens = tokenize_words(text);
-        let tokens: Vec<Token> = raw_tokens.iter().cloned().map(make_token).collect();
+        let tokens: Vec<Token> = raw_tokens.iter().map(|word| make_token(word)).collect();
         let len = raw_tokens.len();
         fields.push((raw_tokens, tokens, weight, len));
     };
@@ -222,6 +223,11 @@ fn fields_for(entry: &HistoryEntry, raw: Option<bool>) -> Vec<Field> {
         add(&entry.text, 1.0);
         if let Some(translation) = entry.translation.as_deref() {
             add(translation, 0.8);
+        }
+        for variant in &entry.variants {
+            if !variant.is_active {
+                add(&variant.text, 0.45);
+            }
         }
     }
     if include_raw {
@@ -237,6 +243,58 @@ fn fields_for(entry: &HistoryEntry, raw: Option<bool>) -> Vec<Field> {
         if let Some(name) = entry.original_filename.as_deref() {
             add(name, 0.35);
         }
+    }
+    fields
+}
+
+type FieldsCacheKey = (String, u64, u8);
+
+fn fields_cache() -> &'static Mutex<HashMap<FieldsCacheKey, Arc<Vec<Field>>>> {
+    static CACHE: OnceLock<Mutex<HashMap<FieldsCacheKey, Arc<Vec<Field>>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn fields_fingerprint(entry: &HistoryEntry, raw: Option<bool>) -> FieldsCacheKey {
+    let mut hasher = DefaultHasher::new();
+    entry.id.hash(&mut hasher);
+    entry.text.hash(&mut hasher);
+    entry.translation.hash(&mut hasher);
+    entry.raw_text.hash(&mut hasher);
+    entry.model.hash(&mut hasher);
+    entry.tags.hash(&mut hasher);
+    entry.original_filename.hash(&mut hasher);
+    for variant in &entry.variants {
+        variant.id.hash(&mut hasher);
+        variant.text.hash(&mut hasher);
+        variant.is_active.hash(&mut hasher);
+    }
+    (
+        entry.id.clone(),
+        hasher.finish(),
+        match raw {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        },
+    )
+}
+
+/// Tokenization/stemming is the expensive part of a query and repeats for the
+/// same history entries while the user types. Cache prepared fields by entry
+/// content hash with a bounded size.
+fn cached_fields(entry: &HistoryEntry, raw: Option<bool>) -> Arc<Vec<Field>> {
+    let key = fields_fingerprint(entry, raw);
+    if let Ok(cache) = fields_cache().lock() {
+        if let Some(found) = cache.get(&key) {
+            return Arc::clone(found);
+        }
+    }
+    let fields = Arc::new(fields_for(entry, raw));
+    if let Ok(mut cache) = fields_cache().lock() {
+        if cache.len() >= 12_000 {
+            cache.clear();
+        }
+        cache.insert(key, Arc::clone(&fields));
     }
     fields
 }
@@ -301,6 +359,18 @@ pub(crate) fn parse_query(query: &str) -> SearchQuery {
             return;
         }
         let lower = raw.to_ascii_lowercase();
+        if let Some(value) = lower.strip_prefix("fromts:") {
+            if let Ok(ts) = value.parse::<u64>() {
+                out.from = Some(ts);
+                return;
+            }
+        }
+        if let Some(value) = lower.strip_prefix("tots:") {
+            if let Ok(ts) = value.parse::<u64>() {
+                out.to = Some(ts);
+                return;
+            }
+        }
         if let Some(value) = lower.strip_prefix("from:") {
             if let Some(ts) = parse_date_start(value) {
                 out.from = Some(ts);
@@ -422,14 +492,14 @@ fn within_typos(query: &str, candidate: &str) -> bool {
     prev[b.len()] <= threshold
 }
 
-fn token_match(term: &str, term_phone: Option<&str>, token: &Token) -> f64 {
-    if token.stem == term || token.text == term {
+fn token_match(term: &str, term_phone: Option<&str>, raw: &str, token: &Token) -> f64 {
+    if token.stem == term || raw == term {
         return 1.0;
     }
     if char_len(term) >= 3 && token.stem.starts_with(term) {
         return 0.7;
     }
-    if within_typos(term, &token.stem) || within_typos(term, &token.text) {
+    if within_typos(term, &token.stem) || within_typos(term, raw) {
         return 0.4;
     }
     if char_len(term) >= 4 {
@@ -510,7 +580,7 @@ pub(crate) fn search_ranked(
         if !matches_filters(entry, &parsed) {
             continue;
         }
-        let fields = fields_for(entry, parsed.raw);
+        let fields = cached_fields(entry, parsed.raw);
         if fields.is_empty() && (has_terms || has_phrases || parsed.raw == Some(true)) {
             continue;
         }
@@ -551,9 +621,9 @@ pub(crate) fn search_ranked(
         for (ti, term) in parsed.terms.iter().enumerate() {
             let phone = term_phones[ti].as_deref();
             let mut total = 0.0;
-            for (_, tokens, weight, _) in &doc.fields {
-                for token in tokens {
-                    let matched = token_match(term, phone, token);
+            for (raw_tokens, tokens, weight, _) in doc.fields.iter() {
+                for (raw, token) in raw_tokens.iter().zip(tokens) {
+                    let matched = token_match(term, phone, raw, token);
                     if matched > 0.0 {
                         total += matched * weight;
                     }
@@ -678,6 +748,52 @@ mod tests {
         let typo = search_ranked(&entries, "kubernetis", 10);
         assert!(typo.iter().any(|row| row.id == "a"));
         assert!(typo.iter().any(|row| row.id == "c"));
+    }
+
+    #[test]
+    fn inactive_variants_are_searchable() {
+        let mut entry = entry(
+            "v1",
+            10,
+            "active transcript words",
+            None,
+            None,
+            "mic",
+            "m",
+            &[],
+            false,
+        );
+        entry.variants = vec![
+            crate::history::TranscriptVariant {
+                id: "a".into(),
+                model: "m".into(),
+                model_id: None,
+                language: None,
+                workflow_id: None,
+                text: "active transcript words".into(),
+                raw_text: None,
+                rtf: None,
+                infer_ms: None,
+                created_at: "10".into(),
+                is_active: true,
+            },
+            crate::history::TranscriptVariant {
+                id: "b".into(),
+                model: "m2".into(),
+                model_id: None,
+                language: None,
+                workflow_id: None,
+                text: "unique variant phrase".into(),
+                raw_text: None,
+                rtf: None,
+                infer_ms: None,
+                created_at: "11".into(),
+                is_active: false,
+            },
+        ];
+        let rows = search_ranked(&[entry], "unique variant", 10);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "v1");
     }
 
     #[test]

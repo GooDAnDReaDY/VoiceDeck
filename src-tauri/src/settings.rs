@@ -125,7 +125,8 @@ pub struct Settings {
     pub retention_days: Option<u32>,
     /// Keep WAV recordings in History (text is always kept). Default true.
     pub save_dictation_audio: Option<bool>,
-    /// Maximum total size of stored recordings in MB (default 512, 0 = no cap).
+    /// Maximum total size of stored recordings in MB (0/unset = no cap).
+    /// Never enabled implicitly for existing users (avoids silent eviction).
     pub audio_storage_limit_mb: Option<u32>,
     /// Custom vocabulary passed to the ASR model.
     pub custom_words: Option<Vec<String>>,
@@ -326,7 +327,7 @@ impl Settings {
     }
 
     pub fn audio_storage_limit_bytes(&self) -> Option<u64> {
-        let mb = self.audio_storage_limit_mb.unwrap_or(512);
+        let mb = self.audio_storage_limit_mb.unwrap_or(0);
         (mb > 0).then(|| (mb.clamp(16, 5120) as u64).saturating_mul(1024 * 1024))
     }
 

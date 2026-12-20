@@ -487,15 +487,18 @@
     "adding_variant": "Transcribing variant…",
     "active_label": "Active",
     "variant_label": "Variant",
-    "diff_summary": "{{changes}} changed words · {{left}} vs {{right}} words",
+    "diff_summary": "Changed words: {{changes}} · {{left}} vs {{right}} words",
     "search_hint": "Search words, \"exact phrases\", from:YYYY-MM-DD, to:YYYY-MM-DD, source:mic, tag:work, fav:true",
     "save_audio": "Keep recordings",
     "audio_limit": "Recording storage limit",
     "audio_limit_mb": "{{mb}} MB",
     "audio_unlimited": "No limit",
     "audio_storage_hint": "When the limit is exceeded, the oldest non-favorite recordings lose audio; transcripts stay. When disabled, new recordings are not stored.",
-    "stats_summary": "{{words}} words · {{wpm}} wpm · {{days}} active days · {{streak}}-day streak",
-    "audio_removed": "Audio is not stored for this entry"
+    "stats_summary": "Words: {{words}} · WPM: {{wpm}} · Active days: {{days}} · Streak: {{streak}} d",
+    "audio_removed": "Audio is not stored for this entry",
+    "other_busy": "Another entry is being transcribed…",
+    "search_failed": "Search failed: {{error}}",
+    "clear_filters": "Clear filters"
   },
   "backup": {
     "title": "Settings backup",
@@ -804,6 +807,7 @@
     "retrying": "Retrying…",
     "status_failed": "Transcription failed",
     "status_partial": "Partial recording",
-    "warnings": "Warnings"
+    "warnings": "Warnings",
+    "reload": "Reload"
   }
 }

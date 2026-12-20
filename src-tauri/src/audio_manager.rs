@@ -32,6 +32,26 @@ pub(crate) static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// from settings so the hook never reads the settings file.
 pub(crate) static HOLD_SPACE_MUTE: AtomicBool = AtomicBool::new(true);
 
+/// Serializes the start of dictation and meeting capture without taking both
+/// managers' locks in opposite order. `MEETING_ACTIVE` and `CAPTURE_ACTIVE`
+/// are published before this guard is released.
+static SESSION_STARTING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) struct SessionStartGuard;
+
+impl Drop for SessionStartGuard {
+    fn drop(&mut self) {
+        SESSION_STARTING.store(false, Ordering::Release);
+    }
+}
+
+pub(crate) fn try_begin_session_start() -> Option<SessionStartGuard> {
+    SESSION_STARTING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+        .ok()
+        .map(|_| SessionStartGuard)
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn capture_active() -> bool {
     CAPTURE_ACTIVE.load(Ordering::Relaxed)

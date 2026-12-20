@@ -487,15 +487,18 @@
     "adding_variant": "正在转写新版本…",
     "active_label": "当前",
     "variant_label": "版本",
-    "diff_summary": "{{changes}} 个词有变化 · {{left}} 对 {{right}} 词",
+    "diff_summary": "改动词数：{{changes}} · {{left}} 对 {{right}} 词",
     "search_hint": "搜索词、\"精确短语\"、from:YYYY-MM-DD、to:YYYY-MM-DD、source:mic、tag:work、fav:true",
     "save_audio": "保留录音",
     "audio_limit": "录音存储上限",
     "audio_limit_mb": "{{mb}} MB",
     "audio_unlimited": "不限",
     "audio_storage_hint": "超出上限时，最早的非收藏录音会删除音频，文字仍保留。 关闭后不再保存新录音。",
-    "stats_summary": "{{words}} 词 · {{wpm}} 词/分 · {{days}} 个活跃日 · 连续 {{streak}} 天",
-    "audio_removed": "此条记录未保存音频"
+    "stats_summary": "词数：{{words}} · 词/分：{{wpm}} · 活跃日：{{days}} · 连续：{{streak}} 天",
+    "audio_removed": "此条记录未保存音频",
+    "other_busy": "正在转写另一条记录…",
+    "search_failed": "搜索失败：{{error}}",
+    "clear_filters": "清除筛选"
   },
   "backup": {
     "title": "设置备份",
@@ -804,6 +807,7 @@
     "retrying": "正在重试…",
     "status_failed": "转写失败",
     "status_partial": "部分录音",
-    "warnings": "警告"
+    "warnings": "警告",
+    "reload": "重新加载"
   }
 }

@@ -1801,6 +1801,7 @@ pub(crate) fn api_model_ids(app: &tauri::AppHandle) -> Vec<String> {
     let mut whisper = settings
         .active_model
         .as_deref()
+        .filter(|path| std::path::Path::new(path).is_file())
         .map(api_is_whisper_path)
         .unwrap_or(false);
     if let Some(dir) = dir.as_deref() {

@@ -1331,6 +1331,9 @@ fn start_meeting_blocking(app: &AppHandle) -> Result<MeetingStatus, String> {
         }
         MeetingPhase::Idle => {}
     }
+    let Some(_start_guard) = crate::audio_manager::try_begin_session_start() else {
+        return Err("Another dictation or meeting is starting; try again.".into());
+    };
     let dictating = crate::audio_manager::capture_active()
         || crate::engine_manager::transcription_in_flight()
         || app

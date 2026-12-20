@@ -487,15 +487,18 @@
     "adding_variant": "वेरिएंट ट्रांसक्राइब हो रहा है…",
     "active_label": "सक्रिय",
     "variant_label": "वेरिएंट",
-    "diff_summary": "{{changes}} शब्द बदले · {{left}} बनाम {{right}} शब्द",
+    "diff_summary": "बदले शब्द: {{changes}} · {{left}} बनाम {{right}} शब्द",
     "search_hint": "शब्द खोजें, \"सटीक वाक्यांश\", from:YYYY-MM-DD, to:YYYY-MM-DD, source:mic, tag:work, fav:true",
     "save_audio": "रिकॉर्डिंग रखें",
     "audio_limit": "रिकॉर्डिंग संग्रहण सीमा",
     "audio_limit_mb": "{{mb}} MB",
     "audio_unlimited": "कोई सीमा नहीं",
     "audio_storage_hint": "सीमा पार होने पर सबसे पुरानी गैर-पसंदीदा रिकॉर्डिंग का ऑडियो हट जाता है; टेक्स्ट रहता है। बंद होने पर नई रिकॉर्डिंग सहेजी नहीं जाती।",
-    "stats_summary": "{{words}} शब्द · {{wpm}} wpm · {{days}} सक्रिय दिन · {{streak}} दिन की श्रृंखला",
-    "audio_removed": "इस प्रविष्टि के लिए ऑडियो सहेजा नहीं गया"
+    "stats_summary": "शब्द: {{words}} · WPM: {{wpm}} · सक्रिय दिन: {{days}} · श्रृंखला: {{streak}} दिन",
+    "audio_removed": "इस प्रविष्टि के लिए ऑडियो सहेजा नहीं गया",
+    "other_busy": "एक अन्य प्रविष्टि ट्रांसक्राइब हो रही है…",
+    "search_failed": "खोज विफल: {{error}}",
+    "clear_filters": "फ़िल्टर साफ़ करें"
   },
   "backup": {
     "title": "सेटिंग्स बैकअप",
@@ -804,6 +807,7 @@
     "retrying": "पुनः प्रयास…",
     "status_failed": "ट्रांसक्रिप्शन विफल",
     "status_partial": "आंशिक रिकॉर्डिंग",
-    "warnings": "चेतावनी"
+    "warnings": "चेतावनी",
+    "reload": "रीलोड करें"
   }
 }

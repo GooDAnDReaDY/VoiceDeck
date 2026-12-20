@@ -1302,6 +1302,7 @@ pub(crate) fn shutdown_cleanup(app: &tauri::AppHandle) {
     crate::hooks::kill_all();
     crate::local_llm::stop_blocking(app);
     crate::translation_mt::shutdown();
+    crate::loopback_api::stop();
 }
 
 #[cfg(target_os = "linux")]
@@ -1776,6 +1777,17 @@ pub fn run() {
             let recovery_handle = app.handle().clone();
             std::thread::spawn(move || {
                 crate::recovery::recover_on_startup(&recovery_handle);
+            });
+            let history_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let settings = crate::settings::load(&history_handle);
+                crate::history::prune(
+                    &history_handle,
+                    settings
+                        .history_limit
+                        .or(Some(crate::history::DEFAULT_HISTORY_LIMIT)),
+                    settings.retention_days,
+                );
             });
             // A previous run killed mid-recording may have left the sink
             // muted; restore it before anything else (audit 0.1.112).

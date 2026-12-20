@@ -7,6 +7,7 @@ import { Segmented, StatusPill, Switch, WaveMeter } from "./UiControls";
 import { BUILTIN_STYLES } from "../lib/styles";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 import type { HistoryEntry } from "../types";
+import { localizeDateFilters } from "../lib/searchQuery";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
@@ -19,14 +20,22 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
   const [assistantAction, setAssistantAction] = useState("");
   const [assistantError, setAssistantError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<HistoryEntry[]>([]);
+  const [searchResults, setSearchResults] = useState<{
+    query: string;
+    rows: HistoryEntry[];
+  } | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const searchSeq = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
 
   // The tray "Search dictations" item opens the flyout focused here.
   useEffect(() => {
     const un = listen("open-search", () => {
       setSearchQuery("");
-      setSearchResults([]);
+      setSearchResults(null);
+      setSearchLoading(false);
+      setSearchError("");
       requestAnimationFrame(() => searchRef.current?.focus());
     });
     return () => {
@@ -35,26 +44,35 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
   }, []);
 
   useEffect(() => {
+    const seq = ++searchSeq.current;
     const q = searchQuery.trim();
+    setSearchError("");
     if (!q) {
-      setSearchResults([]);
+      setSearchResults(null);
+      setSearchLoading(false);
       return;
     }
-    let cancelled = false;
+    setSearchLoading(true);
     const timer = setTimeout(() => {
-      invoke<HistoryEntry[]>("search_history", { query: q, limit: 8 })
+      invoke<HistoryEntry[]>("search_history", { query: localizeDateFilters(q), limit: 8 })
         .then((rows) => {
-          if (!cancelled) setSearchResults(rows);
+          if (seq !== searchSeq.current) return;
+          setSearchResults({ query: q, rows: Array.isArray(rows) ? rows : [] });
+          setSearchLoading(false);
         })
-        .catch(() => {
-          if (!cancelled) setSearchResults([]);
+        .catch((error) => {
+          if (seq !== searchSeq.current) return;
+          setSearchResults({ query: q, rows: [] });
+          setSearchError(String(error));
+          setSearchLoading(false);
         });
     }, 150);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
+    return () => clearTimeout(timer);
   }, [searchQuery]);
+
+  const trimmedSearch = searchQuery.trim();
+  const currentResults =
+    searchResults && searchResults.query === trimmedSearch ? searchResults.rows : [];
 
   const insertItem = (text: string) => {
     invoke("assistant_insert", { text }).catch(() => {});
@@ -283,12 +301,13 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
             type="text"
             className="vd-input w-full"
             placeholder={t("history.search")}
+            aria-busy={searchLoading}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") setSearchQuery("");
-              if (e.key === "Enter" && searchQuery.trim() && searchResults[0]) {
-                insertItem(searchResults[0].text);
+              if (e.key === "Enter" && !searchLoading && trimmedSearch && currentResults[0]) {
+                insertItem(currentResults[0].text);
               }
             }}
           />
@@ -311,13 +330,29 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
             </button>
           </div>
 
-          {searchQuery.trim() ? (
-            searchResults.length === 0 ? (
+          {trimmedSearch ? (
+            searchError ? (
+              <div
+                role="alert"
+                className="vd-card p-3 text-center text-xs"
+                style={{ color: "var(--vd-danger)" }}
+              >
+                {t("history.search_failed", { error: searchError })}
+              </div>
+            ) : searchLoading && currentResults.length === 0 ? (
+              <div
+                aria-busy="true"
+                className="vd-card p-3 text-center text-xs"
+                style={{ color: "var(--vd-muted)" }}
+              >
+                …
+              </div>
+            ) : currentResults.length === 0 ? (
               <div className="vd-card p-3 text-center text-xs" style={{ color: "var(--vd-muted)" }}>
                 {t("flyout.search_empty")}
               </div>
             ) : (
-              searchResults.map((item) => (
+              currentResults.map((item) => (
                 <div key={item.id} className="vd-card p-2.5 space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>

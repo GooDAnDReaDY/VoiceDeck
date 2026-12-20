@@ -67,7 +67,7 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
   const [localError, setLocalError] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [updatedEntries, setUpdatedEntries] = useState<Record<string, HistoryEntry>>({});
-  const [summaryBusy, setSummaryBusy] = useState(false);
+  const [summaryBusyId, setSummaryBusyId] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [actionStatus, setActionStatus] = useState<{ id: string; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -75,6 +75,7 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
   const [meetings, setMeetings] = useState<HistoryEntry[]>([]);
   const [meetingsHasMore, setMeetingsHasMore] = useState(false);
   const [meetingsLoadingMore, setMeetingsLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const copyTimer = useRef<number | null>(null);
   const meetingsGeneration = useRef(0);
 
@@ -96,8 +97,9 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
         });
       }
       setMeetingsHasMore(list.length === 100);
-    } catch {
-      if (generation === meetingsGeneration.current && offset === 0) setMeetings([]);
+      setLoadError("");
+    } catch (error) {
+      if (generation === meetingsGeneration.current) setLoadError(String(error));
     }
   }, []);
 
@@ -111,6 +113,7 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
 
   useEffect(() => {
     setActionStatus(null);
+    setCopied(false);
   }, [selectedId]);
 
   useEffect(
@@ -286,9 +289,9 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
   };
 
   const generateSummary = async () => {
-    if (!shown || summaryBusy) return;
+    if (!shown || summaryBusyId !== null) return;
     const targetId = shown.id;
-    setSummaryBusy(true);
+    setSummaryBusyId(targetId);
     setActionStatus(null);
     try {
       const entry = await invoke<HistoryEntry>("summarize_meeting", { id: targetId });
@@ -301,7 +304,7 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
         text: t("meeting.summary_failed", { error: String(error) }),
       });
     } finally {
-      setSummaryBusy(false);
+      setSummaryBusyId((current) => (current === targetId ? null : current));
     }
   };
 
@@ -521,7 +524,17 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
           <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
             {t("meeting.history")}
           </div>
-          {meetings.length === 0 && (
+          {meetings.length === 0 && loadError && (
+            <div role="alert" className="px-2 py-3 text-xs space-y-1.5">
+              <div style={{ color: "var(--vd-danger)" }}>
+                {t("meeting.error", { error: loadError })}
+              </div>
+              <button type="button" className="vd-btn text-[10px]" onClick={() => void loadMeetings(0)}>
+                {t("meeting.reload")}
+              </button>
+            </div>
+          )}
+          {meetings.length === 0 && !loadError && (
             <div className="px-2 py-3 text-xs" style={{ color: "var(--vd-muted)" }}>
               {t("meeting.empty")}
             </div>
@@ -653,10 +666,12 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
                 <button
                   type="button"
                   className="vd-btn"
-                  disabled={summaryBusy || !shownHasTranscript || shownFailed}
+                  disabled={summaryBusyId !== null || !shownHasTranscript || shownFailed}
                   onClick={() => void generateSummary()}
                 >
-                  {summaryBusy ? t("meeting.summary_busy") : t("meeting.summary_make")}
+                  {summaryBusyId === shown.id
+                    ? t("meeting.summary_busy")
+                    : t("meeting.summary_make")}
                 </button>
                 {shownFailed && (
                   <button

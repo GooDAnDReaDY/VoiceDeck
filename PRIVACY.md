@@ -21,9 +21,15 @@ directory unless you change the settings:
 - dictation history (`history.jsonl`) and optional WAV recordings;
 - downloaded speech models, local translation models, and local LLM files;
 - local logs, and optional recovery-buffer entries while a dictation is in
-  progress.
+  progress;
+- when the optional loopback API is enabled, an owner-only `local-api.json`
+  discovery file with its local port and bearer token (removed when the API
+  is disabled or the app exits).
 
-Recording history, retention limits, and favorites are user-configurable.
+Recording history, audio-retention limits, and favorites are user-configurable.
+New dictation audio can be disabled in History settings; when a storage limit
+is set, the oldest non-favorite recordings lose their audio while transcript
+text stays.
 Removing the application data directory or uninstalling the application
 removes these local files. OS-level credential storage (Windows Credential
 Manager or Linux Secret Service) holds API keys you explicitly enter; keys are

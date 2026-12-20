@@ -110,7 +110,14 @@ fn write_discovery(
         "baseUrl": format!("http://127.0.0.1:{port}"),
         "port": port,
         "token": token,
-        "capabilities": ["dictation", "mcp", "openai.transcriptions", "openai.models", "capabilities"]
+        "capabilities": [
+            "dictation",
+            "mcp",
+            "openai.transcriptions",
+            "openai.models",
+            "history.variants",
+            "capabilities"
+        ]
     });
     let mut text = body.to_string();
     text.push('\n');
@@ -198,6 +205,10 @@ pub fn start(app: &tauri::AppHandle, port: u16) -> Result<(), String> {
 /// Start the API at launch when the user enabled it.
 pub fn autostart(app: &tauri::AppHandle) {
     if !setting_enabled(app) {
+        // Do not leave a token-bearing discovery file from a previous run.
+        if let Ok(path) = discovery_path(app) {
+            let _ = std::fs::remove_file(path);
+        }
         return;
     }
     let port = setting_port(app);
@@ -340,7 +351,8 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
         return;
     };
     let is_openai_audio = method == "POST" && path == "/v1/audio/transcriptions";
-    let is_openai_route = is_openai_audio || (method == "GET" && path.starts_with("/v1/models"));
+    let is_openai_route =
+        is_openai_audio || path == "/v1/models" || path.starts_with("/v1/models/");
     let expected = crate::secrets::loopback_token().unwrap_or_default();
     let presented = auth
         .as_deref()
@@ -462,8 +474,8 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
                     "openai": {
                         "transcriptions": true,
                         "models": true,
-                        "prompt": true,
-                        "temperature": true
+                        "prompt": "model-dependent",
+                        "temperature": "model-dependent"
                     },
                     "limits": {
                         "max_audio_bytes": crate::openai_api::MAX_AUDIO_FILE_BYTES,
@@ -615,6 +627,15 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
         ) =>
         {
             closed(405, "Method Not Allowed")
+        }
+        _ if path == "/v1/models" || path.starts_with("/v1/models/") => {
+            openai_error_response(&crate::openai_api::ApiError::new(
+                405,
+                "Method Not Allowed",
+                "invalid_request_error",
+                "method_not_allowed",
+                "Method not allowed for this endpoint.",
+            ))
         }
         _ => closed(404, "Not Found"),
     };

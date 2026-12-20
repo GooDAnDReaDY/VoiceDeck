@@ -943,6 +943,10 @@ fn begin(
     if inner.recording {
         return;
     }
+    let Some(_start_guard) = crate::audio_manager::try_begin_session_start() else {
+        log::info!("session start skipped: another capture start is in progress");
+        return;
+    };
     if let Err(block) = crate::setup::dictation_preflight(app) {
         crate::setup::report_blocked(app, &block);
         return;

@@ -487,15 +487,18 @@
     "adding_variant": "Transcrevendo variante…",
     "active_label": "Ativa",
     "variant_label": "Variante",
-    "diff_summary": "{{changes}} palavras alteradas · {{left}} vs {{right}} palavras",
+    "diff_summary": "Palavras alteradas: {{changes}} · {{left}} vs {{right}} palavras",
     "search_hint": "Pesquise palavras, \"frases exatas\", from:AAAA-MM-DD, to:AAAA-MM-DD, source:mic, tag:work, fav:true",
     "save_audio": "Manter gravações",
     "audio_limit": "Limite de armazenamento das gravações",
     "audio_limit_mb": "{{mb}} MB",
     "audio_unlimited": "Sem limite",
     "audio_storage_hint": "Ao exceder o limite, as gravações não favoritas mais antigas perdem o áudio; os textos permanecem. Quando desativado, novas gravações não são salvas.",
-    "stats_summary": "{{words}} palavras · {{wpm}} ppm · {{days}} dias ativos · sequência de {{streak}} dias",
-    "audio_removed": "Nenhum áudio foi salvo para esta entrada"
+    "stats_summary": "Palavras: {{words}} · WPM: {{wpm}} · Dias ativos: {{days}} · Sequência: {{streak}} dias",
+    "audio_removed": "Nenhum áudio foi salvo para esta entrada",
+    "other_busy": "Outra entrada está sendo transcrita…",
+    "search_failed": "Falha na busca: {{error}}",
+    "clear_filters": "Limpar filtros"
   },
   "backup": {
     "title": "Backup de configurações",
@@ -804,6 +807,7 @@
     "retrying": "Tentando novamente…",
     "status_failed": "Falha na transcrição",
     "status_partial": "Gravação parcial",
-    "warnings": "Avisos"
+    "warnings": "Avisos",
+    "reload": "Recarregar"
   }
 }

@@ -487,15 +487,18 @@
     "adding_variant": "Transcription de la variante…",
     "active_label": "Active",
     "variant_label": "Variante",
-    "diff_summary": "{{changes}} mots modifiés · {{left}} vs {{right}} mots",
+    "diff_summary": "Mots modifiés : {{changes}} · {{left}} vs {{right}} mots",
     "search_hint": "Recherchez des mots, \"phrases exactes\", from:AAAA-MM-JJ, to:AAAA-MM-JJ, source:mic, tag:work, fav:true",
     "save_audio": "Conserver les enregistrements",
     "audio_limit": "Limite de stockage des enregistrements",
     "audio_limit_mb": "{{mb}} Mo",
     "audio_unlimited": "Sans limite",
     "audio_storage_hint": "Au-delà de la limite, les plus anciens enregistrements non favoris perdent l’audio ; les textes restent. Désactivé, les nouveaux enregistrements ne sont pas conservés.",
-    "stats_summary": "{{words}} mots · {{wpm}} mots/min · {{days}} jours actifs · série de {{streak}} jours",
-    "audio_removed": "Aucun audio n’est conservé pour cette entrée"
+    "stats_summary": "Mots : {{words}} · mots/min : {{wpm}} · Jours actifs : {{days}} · Série : {{streak}} jours",
+    "audio_removed": "Aucun audio n’est conservé pour cette entrée",
+    "other_busy": "Une autre entrée est en cours de transcription…",
+    "search_failed": "Échec de la recherche : {{error}}",
+    "clear_filters": "Effacer les filtres"
   },
   "backup": {
     "title": "Sauvegarde des réglages",
@@ -804,6 +807,7 @@
     "retrying": "Nouvelle tentative…",
     "status_failed": "Échec de la transcription",
     "status_partial": "Enregistrement partiel",
-    "warnings": "Avertissements"
+    "warnings": "Avertissements",
+    "reload": "Recharger"
   }
 }
