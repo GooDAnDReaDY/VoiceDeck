@@ -142,7 +142,7 @@
     "hint_auto_stop_silence": "Finish the recording after this many seconds of silence (0 = off). Starts counting only after speech was detected. Microphone dictation only.",
     "hint_extra_buffer": "Adds audio before and after the detected speech. Helps when the first or last word is cut off.",
     "hint_model_unload": "Unloads the speech model after this many seconds of inactivity to free RAM. It reloads on the next dictation.",
-    "hint_model_keep_loaded": "Never unloads the speech model after idle time. The next dictation starts without a reload delay; the model keeps its RAM or VRAM reserved.",
+    "hint_model_keep_loaded": "Never unloads the speech model after idle time. The next dictation starts without a reload delay; the model keeps its RAM or VRAM reserved. On by default on computers with 8 GB of RAM or more.",
     "hotkey": "Hotkeys & Capture",
     "record": "Shortcut",
     "record_postprocess": "Dictate + post-process",

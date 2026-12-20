@@ -2553,7 +2553,9 @@ fn spawn_unload_timer(app: tauri::AppHandle, arc: Arc<Mutex<EngineInner>>) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(30));
         let settings = crate::settings::load(&app);
-        let keep_loaded = settings.model_keep_loaded.unwrap_or(false);
+        let keep_loaded = settings
+            .model_keep_loaded
+            .unwrap_or_else(crate::app_commands::keep_model_loaded_default);
         let timeout = settings
             .model_unload_timeout_secs
             .unwrap_or(300)

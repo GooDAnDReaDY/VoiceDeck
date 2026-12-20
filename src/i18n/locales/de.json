@@ -142,7 +142,7 @@
     "hint_auto_stop_silence": "Beendet die Aufnahme nach so vielen Sekunden Stille (0 = aus). Die Zählung beginnt erst, nachdem Sprache erkannt wurde. Nur für Mikrofon-Diktat.",
     "hint_extra_buffer": "Fügt Audio vor und nach der erkannten Sprache hinzu. Hilft, wenn das erste oder letzte Wort abgeschnitten wird.",
     "hint_model_unload": "Entlädt das Spracherkennungsmodell nach dieser Leerlaufzeit, um RAM freizugeben. Beim nächsten Diktat wird es neu geladen.",
-    "hint_model_keep_loaded": "Das Spracherkennungsmodell wird nach Leerlauf nie entladen. Das nächste Diktat startet ohne Nachlade-Verzögerung; das Modell belegt weiter RAM oder VRAM.",
+    "hint_model_keep_loaded": "Das Spracherkennungsmodell wird nach Leerlauf nie entladen. Das nächste Diktat startet ohne Nachlade-Verzögerung; das Modell belegt weiter RAM oder VRAM. Auf Computern mit mindestens 8 GB RAM ist dies standardmäßig aktiviert.",
     "hotkey": "Tastenkürzel & Aufnahme",
     "record": "Kürzel",
     "record_postprocess": "Diktieren + Nachbearbeitung",
