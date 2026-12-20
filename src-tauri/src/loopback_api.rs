@@ -23,7 +23,12 @@ static AUDIO_SLOT: Mutex<()> = Mutex::new(());
 struct LoopbackHandle {
     stop: Arc<AtomicBool>,
     join: std::thread::JoinHandle<()>,
+    discovery: Option<std::path::PathBuf>,
 }
+
+/// Version of the loopback HTTP contract; included in /capabilities and the
+/// owner-only local-api.json discovery file.
+pub const API_VERSION: &str = "1";
 
 static SERVER: Mutex<Option<LoopbackHandle>> = Mutex::new(None);
 
@@ -78,7 +83,56 @@ pub fn stop() {
         if handle.join.join().is_err() {
             log::warn!("loopback api: server thread panicked");
         }
+        if let Some(path) = handle.discovery.as_deref() {
+            let _ = std::fs::remove_file(path);
+        }
     }
+}
+
+fn discovery_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("app data dir: {error}"))?;
+    crate::paths::ensure_private_dir(&dir).map_err(|error| error.to_string())?;
+    Ok(dir.join("local-api.json"))
+}
+
+fn write_discovery(
+    app: &tauri::AppHandle,
+    port: u16,
+    token: &str,
+) -> Result<std::path::PathBuf, String> {
+    let path = discovery_path(app)?;
+    let body = serde_json::json!({
+        "apiVersion": API_VERSION,
+        "appVersion": app.package_info().version.to_string(),
+        "baseUrl": format!("http://127.0.0.1:{port}"),
+        "port": port,
+        "token": token,
+        "capabilities": ["dictation", "mcp", "openai.transcriptions", "openai.models", "capabilities"]
+    });
+    let mut text = body.to_string();
+    text.push('\n');
+    crate::atomic_file::write_atomic(&path, text.as_bytes())?;
+    crate::paths::restrict_file(&path);
+    Ok(path)
+}
+
+fn api_model_object(id: &str) -> Value {
+    json!({
+        "id": id,
+        "object": "model",
+        "created": 0,
+        "owned_by": "voicedeck"
+    })
+}
+
+fn api_models_payload(ids: &[String]) -> Value {
+    json!({
+        "object": "list",
+        "data": ids.iter().map(|id| api_model_object(id)).collect::<Vec<_>>()
+    })
 }
 
 pub fn start(app: &tauri::AppHandle, port: u16) -> Result<(), String> {
@@ -91,7 +145,8 @@ pub fn start(app: &tauri::AppHandle, port: u16) -> Result<(), String> {
     listener
         .set_nonblocking(true)
         .map_err(|e| format!("nonblocking listener: {e}"))?;
-    crate::secrets::ensure_loopback_token()?;
+    let token = crate::secrets::ensure_loopback_token()?;
+    let discovery = Some(write_discovery(app, port, &token)?);
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = stop.clone();
     let app = app.clone();
@@ -131,7 +186,11 @@ pub fn start(app: &tauri::AppHandle, port: u16) -> Result<(), String> {
         log::info!("loopback api: stopped");
     });
     if let Ok(mut guard) = SERVER.lock() {
-        *guard = Some(LoopbackHandle { stop, join });
+        *guard = Some(LoopbackHandle {
+            stop,
+            join,
+            discovery,
+        });
     }
     Ok(())
 }
@@ -281,13 +340,14 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
         return;
     };
     let is_openai_audio = method == "POST" && path == "/v1/audio/transcriptions";
+    let is_openai_route = is_openai_audio || (method == "GET" && path.starts_with("/v1/models"));
     let expected = crate::secrets::loopback_token().unwrap_or_default();
     let presented = auth
         .as_deref()
         .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or("");
     if !token_matches(presented, &expected) {
-        let response = if is_openai_audio {
+        let response = if is_openai_route {
             openai_error_response(&crate::openai_api::ApiError::unauthorized())
         } else {
             closed(401, "Unauthorized")
@@ -370,6 +430,49 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
             let content_type = header_value(&text, "content-type").unwrap_or_default();
             openai_transcription_response(app, &content_type, raw_body)
         }
+        ("GET", "/v1/models") => {
+            let ids = crate::models::api_model_ids(app);
+            json_response(&api_models_payload(&ids).to_string())
+        }
+        _ if method == "GET" && path.starts_with("/v1/models/") => {
+            let requested = path.trim_start_matches("/v1/models/");
+            let ids = crate::models::api_model_ids(app);
+            if ids.iter().any(|id| id == requested) {
+                json_response(&api_model_object(requested).to_string())
+            } else {
+                openai_error_response(&crate::openai_api::ApiError::model_not_found(format!(
+                    "Unknown model '{requested}'."
+                )))
+            }
+        }
+        ("GET", "/capabilities") => {
+            let settings = crate::settings::load(app);
+            let active = settings.active_model.map(|path| {
+                std::path::Path::new(&path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or(path)
+            });
+            json_response(
+                &json!({
+                    "api_version": API_VERSION,
+                    "version": app.package_info().version.to_string(),
+                    "active_model": active,
+                    "models": crate::models::api_model_ids(app),
+                    "openai": {
+                        "transcriptions": true,
+                        "models": true,
+                        "prompt": true,
+                        "temperature": true
+                    },
+                    "limits": {
+                        "max_audio_bytes": crate::openai_api::MAX_AUDIO_FILE_BYTES,
+                        "max_concurrent_connections": MAX_CONCURRENT_CONNECTIONS
+                    }
+                })
+                .to_string(),
+            )
+        }
         ("GET", "/status") => {
             let (recording, streaming) = app
                 .state::<crate::hotkey_manager::HotkeyManager>()
@@ -380,6 +483,7 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
             json_response(
                 &serde_json::json!({
                     "version": app.package_info().version.to_string(),
+                    "api_version": API_VERSION,
                     "recording": recording,
                     "streaming": streaming,
                 })
@@ -425,6 +529,43 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
                         }
                     }
                     None => closed(400, "Bad Request"),
+                }
+            }
+        }
+        _ if method == "GET" && path.starts_with("/history/") && path.ends_with("/variants") => {
+            let id = path
+                .trim_start_matches("/history/")
+                .trim_end_matches("/variants");
+            match crate::history::get_entry(app, id) {
+                Some(entry) => {
+                    json_response(&json!({"id": entry.id, "variants": entry.variants}).to_string())
+                }
+                None => closed(404, "Not Found"),
+            }
+        }
+        ("POST", "/history/variant/active") => {
+            let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let id = parsed.get("id").and_then(Value::as_str).unwrap_or("");
+            let variant_id = parsed
+                .get("variant_id")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if id.is_empty() || variant_id.is_empty() {
+                closed(400, "Bad Request")
+            } else {
+                match crate::history::activate_history_variant(app, id, variant_id) {
+                    Ok(entry) => json_response(
+                        &json!({
+                            "id": entry.id,
+                            "text": entry.text,
+                            "model": entry.model,
+                            "variants": entry.variants
+                        })
+                        .to_string(),
+                    ),
+                    Err(error) => {
+                        json_response_status(404, "Not Found", &json!({"error": error}).to_string())
+                    }
                 }
             }
         }
@@ -750,6 +891,13 @@ pub fn rotate_loopback_token(
 ) -> Result<LoopbackState, String> {
     crate::require_studio(&window)?;
     crate::secrets::rotate_loopback_token()?;
+    if running() {
+        let token = crate::secrets::loopback_token().unwrap_or_default();
+        let port = setting_port(&app);
+        if let Err(error) = write_discovery(&app, port, &token) {
+            log::warn!("loopback api: updating discovery file failed: {error}");
+        }
+    }
     Ok(state(&app))
 }
 
@@ -772,6 +920,16 @@ mod tests {
         let (_, path, auth) = parse_head(head).expect("parse");
         assert_eq!(path, "/status");
         assert_eq!(auth.as_deref(), Some("Bearer x"));
+    }
+
+    #[test]
+    fn api_models_payload_has_openai_list_shape() {
+        let payload = api_models_payload(&["whisper-1".into(), "gigaam".into()]);
+        assert_eq!(payload["object"], "list");
+        assert_eq!(payload["data"].as_array().unwrap().len(), 2);
+        assert_eq!(payload["data"][0]["id"], "whisper-1");
+        assert_eq!(payload["data"][0]["object"], "model");
+        assert_eq!(payload["data"][0]["owned_by"], "voicedeck");
     }
 
     #[test]

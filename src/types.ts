@@ -164,6 +164,8 @@ export interface WritingPrefs {
 export interface HistoryPrefs {
   history_limit: number | null;
   retention_days: number | null;
+  save_dictation_audio: boolean;
+  audio_storage_limit_mb: number;
 }
 
 export interface FileJob {
@@ -222,6 +224,21 @@ export interface HistoryEntry {
     after: string;
   }[];
   device_id?: string | null;
+  variants?: TranscriptVariant[];
+}
+
+export interface TranscriptVariant {
+  id: string;
+  model: string;
+  model_id?: string | null;
+  language?: string | null;
+  workflow_id?: string | null;
+  text: string;
+  raw_text?: string | null;
+  rtf?: number | null;
+  infer_ms?: number | null;
+  created_at: string;
+  is_active: boolean;
 }
 
 export interface AppMode {
@@ -346,9 +363,14 @@ export interface HistoryStats {
   recordings_bytes: number;
   words: number;
   duration_secs: number;
+  wpm?: number;
+  active_days?: number;
+  streak_days?: number;
   favorites: number;
   models: Record<string, number>;
+  sources?: Record<string, number>;
   daily: { date: string; count: number }[];
+  daily_30?: { date: string; count: number }[];
   last_24h_count?: number;
   last_24h_duration_ms?: number;
   cleanup_changed?: number;

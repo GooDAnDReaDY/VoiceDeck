@@ -35,6 +35,7 @@ mod file_transcribe;
 mod hash;
 mod history;
 mod history_chat;
+mod history_search;
 mod hooks;
 mod hotkey_manager;
 #[cfg(target_os = "linux")]
@@ -1551,6 +1552,8 @@ pub fn run() {
             history::get_history_audio,
             history::open_history_audio,
             history::retranscribe_history,
+            history::retranscribe_history_variant,
+            history::set_history_variant,
             history::cancel_retranscribe,
             history::search_history,
             history::set_history_tags,

@@ -1792,6 +1792,48 @@ pub(crate) fn resolve_api_model(
     })
 }
 
+/// Installed model identifiers usable through the OpenAI-compatible API,
+/// including the direct `whisper-1` alias when a Whisper model is available.
+pub(crate) fn api_model_ids(app: &tauri::AppHandle) -> Vec<String> {
+    let settings = crate::settings::load(app);
+    let dir = models_dir(app).ok();
+    let mut ids = Vec::new();
+    let mut whisper = settings
+        .active_model
+        .as_deref()
+        .map(api_is_whisper_path)
+        .unwrap_or(false);
+    if let Some(dir) = dir.as_deref() {
+        for model in &catalog().models {
+            if model.family == "voxlingua" || !dir.join(model.file.local_name()).is_file() {
+                continue;
+            }
+            if model.family == "whisper" {
+                whisper = true;
+            }
+            ids.push(model.id.clone());
+        }
+        if let Some(customs) = settings.custom_models.as_deref() {
+            for custom in customs {
+                if dir.join(&custom.filename).is_file() {
+                    ids.push(custom.id.clone());
+                }
+            }
+        }
+    }
+    for path in local_models(app) {
+        if let Some(stem) = path.file_stem() {
+            ids.push(stem.to_string_lossy().to_string());
+        }
+    }
+    if whisper {
+        ids.push("whisper-1".into());
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 #[tauri::command]
 pub async fn use_model(
     app: tauri::AppHandle,

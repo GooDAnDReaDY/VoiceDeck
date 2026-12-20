@@ -22,6 +22,7 @@ import { BilingualText } from "./BilingualText";
 import type { HistoryEntry, HistoryStats, MachineInfo, RecoveryItem, StudioTab } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 import { localizeModelDescription } from "../i18n/modelDescriptions";
+import { diffTranscripts, type DiffToken } from "../lib/textDiff";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
@@ -42,6 +43,37 @@ function formatTimeSec(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function TranscriptDiffColumn({
+  label,
+  model,
+  tokens,
+  tone,
+}: {
+  label: string;
+  model: string;
+  tokens: DiffToken[];
+  tone: "left" | "right";
+}) {
+  const highlight = tone === "left" ? "var(--vd-danger-soft)" : "var(--vd-accent-soft)";
+  return (
+    <div className="space-y-1.5 min-w-0">
+      <div className="text-[11px] truncate" style={{ color: "var(--vd-muted)" }}>
+        {label} · <span className="mono">{model}</span>
+      </div>
+      <div className="vd-subcard p-2.5 text-xs leading-relaxed whitespace-pre-wrap max-h-[240px] overflow-y-auto">
+        {tokens.map((token, index) => (
+          <span
+            key={`${index}-${token.text}`}
+            style={token.changed ? { background: highlight, borderRadius: 3 } : undefined}
+          >
+            {token.text}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export function OverviewTab({
@@ -607,6 +639,9 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   const [editBusy, setEditBusy] = useState(false);
   const [editStatus, setEditStatus] = useState("");
   const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [retryingVariant, setRetryingVariant] = useState(false);
+  const [variantSwitchingId, setVariantSwitchingId] = useState<string | null>(null);
+  const [compareVariantId, setCompareVariantId] = useState<string | null>(null);
   const [retryProgress, setRetryProgress] = useState(0);
   const [recoveryError, setRecoveryError] = useState("");
   useEffect(() => {
@@ -632,10 +667,8 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   useEffect(() => {
     let cancelled = false;
     const q = search.trim();
-    if (!q) {
-      setRemote(null);
-      return;
-    }
+    setRemote(null);
+    if (!q) return;
     const timer = window.setTimeout(() => {
       invoke<HistoryEntry[]>("search_history", { query: q, limit: 500 })
         .then((rows) => {
@@ -653,10 +686,11 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const base = remote ?? history;
+    const ranked = q.length > 0 && remote !== null;
+    const base = ranked ? remote : history;
     return base.filter((e) => {
       if (onlyFav && !e.favorite) return false;
-      if (!q) return true;
+      if (!q || ranked) return true;
       return (
         e.text.toLowerCase().includes(q) ||
         (e.translation ?? "").toLowerCase().includes(q) ||
@@ -671,6 +705,19 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     return filtered.find((e) => e.id === selectedId) ?? filtered[0];
   }, [filtered, selectedId]);
   activeEntryRef.current = activeEntry;
+  const variants = activeEntry?.variants ?? [];
+  const activeVariant = variants.find((variant) => variant.is_active) ?? variants[0] ?? null;
+  const compareVariant =
+    variants.find((variant) => variant.id === compareVariantId && variant.id !== activeVariant?.id) ??
+    variants.find((variant) => variant.id !== activeVariant?.id) ??
+    null;
+  const variantDiff = useMemo(
+    () =>
+      activeVariant && compareVariant
+        ? diffTranscripts(activeVariant.text, compareVariant.text)
+        : null,
+    [activeVariant?.id, activeVariant?.text, compareVariant?.id, compareVariant?.text],
+  );
 
   const stopAudio = () => {
     if (audioRef.current) {
@@ -701,11 +748,18 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     setEditBusy(false);
     setEditStatus("");
     setTagBusy(false);
+    setRetryingVariant(false);
+    setVariantSwitchingId(null);
+    setCompareVariantId(null);
   }, [activeEntry?.id]);
 
   useEffect(() => () => stopAudio(), []);
 
   const togglePlay = async (entry: HistoryEntry) => {
+    if (!entry.audio_file) {
+      setAudioError(t("history.audio_removed"));
+      return;
+    }
     if (audioRef.current) {
       if (playing) {
         audioRef.current.pause();
@@ -859,17 +913,57 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   };
 
   const retryEntry = (entry: HistoryEntry) => {
-    if (retryingId) return;
+    if (retryingId || variantSwitchingId) return;
     setRetryProgress(0);
     setRetryingId(entry.id);
+    setRetryingVariant(false);
     setEditStatus("");
     invoke<HistoryEntry>("retranscribe_history", { id: entry.id, model_id: rtModel || null })
       .then(refreshHistory)
       .catch((e) => setEditStatus(String(e)))
       .finally(() => {
         setRetryingId(null);
+        setRetryingVariant(false);
         setRetryProgress(0);
       });
+  };
+
+  const addVariant = (entry: HistoryEntry) => {
+    if (retryingId || variantSwitchingId || !entry.audio_file) return;
+    setRetryProgress(0);
+    setRetryingId(entry.id);
+    setRetryingVariant(true);
+    setEditStatus("");
+    invoke<HistoryEntry>("retranscribe_history_variant", {
+      id: entry.id,
+      model_id: rtModel || null,
+    })
+      .then((updated) => {
+        const last = updated.variants?.[updated.variants.length - 1];
+        if (last) setCompareVariantId(last.id);
+        refreshHistory();
+      })
+      .catch((e) => setEditStatus(String(e)))
+      .finally(() => {
+        setRetryingId(null);
+        setRetryingVariant(false);
+        setRetryProgress(0);
+      });
+  };
+
+  const switchVariant = (entry: HistoryEntry, variantId: string) => {
+    if (retryingId || variantSwitchingId) return;
+    const previousActive = entry.variants?.find((variant) => variant.is_active)?.id ?? null;
+    setVariantSwitchingId(variantId);
+    setEditStatus("");
+    invoke<HistoryEntry>("set_history_variant", { id: entry.id, variant_id: variantId })
+      .then((updated) => {
+        const active = updated.variants?.find((variant) => variant.is_active)?.id ?? null;
+        if (previousActive && previousActive !== active) setCompareVariantId(previousActive);
+        refreshHistory();
+      })
+      .catch((e) => setEditStatus(String(e)))
+      .finally(() => setVariantSwitchingId(null));
   };
 
   const cancelRetry = (id: string) => {
@@ -1024,6 +1118,8 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
             type="text"
             className="vd-input w-44"
             placeholder={t("history.search")}
+            title={t("history.search_hint")}
+            aria-label={t("history.search")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -1082,9 +1178,49 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
               </option>
             ))}
           </select>
+          <div className="flex items-center gap-1.5 text-[11px]" style={{ color: "var(--vd-muted)" }}>
+            <Switch
+              checked={historyPrefs?.save_dictation_audio ?? true}
+              onToggle={() =>
+                saveHistoryPrefs({
+                  save_dictation_audio: !(historyPrefs?.save_dictation_audio ?? true),
+                })
+              }
+              label={t("history.save_audio")}
+            />
+            <span>{t("history.save_audio")}</span>
+          </div>
+          <select
+            className="vd-input"
+            aria-label={t("history.audio_limit")}
+            title={t("history.audio_storage_hint")}
+            value={historyPrefs?.audio_storage_limit_mb ?? 512}
+            onChange={(e) =>
+              saveHistoryPrefs({ audio_storage_limit_mb: Number(e.target.value) })
+            }
+          >
+            {[128, 256, 512, 1024, 2048].map((n) => (
+              <option key={n} value={n}>
+                {t("history.audio_limit_mb", { mb: n })}
+              </option>
+            ))}
+            <option value={0}>{t("history.audio_unlimited")}</option>
+          </select>
           <span className="text-[11px] basis-full" style={{ color: "var(--vd-muted)" }}>
             {t("history.limit_hint", { size: formatBytes(estimatedBytes) })}
+            {" · "}
+            {t("history.audio_storage_hint")}
           </span>
+          {historyStats && historyStats.entries > 0 && (
+            <span className="text-[11px] basis-full" style={{ color: "var(--vd-muted)" }}>
+              {t("history.stats_summary", {
+                words: historyStats.words,
+                wpm: historyStats.wpm ?? 0,
+                days: historyStats.active_days ?? 0,
+                streak: historyStats.streak_days ?? 0,
+              })}
+            </span>
+          )}
         </div>
       </div>
 
@@ -1249,7 +1385,9 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                     <button
                       type="button"
                       onClick={() => void togglePlay(activeEntry)}
+                      disabled={!activeEntry.audio_file}
                       className="vd-btn-cta w-7 h-7 p-0 rounded-full shrink-0"
+                      style={{ opacity: activeEntry.audio_file ? 1 : 0.4 }}
                       aria-label={playing ? t("history.pause") : t("history.play")}
                     >
                       {playing ? <Pause size={12} /> : <Play size={12} />}
@@ -1302,6 +1440,11 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                     </span>
                   </div>
 
+                  {!activeEntry.audio_file && (
+                    <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                      {t("history.audio_removed")}
+                    </div>
+                  )}
                   {audioError && (
                     <div className="text-[11px]" style={{ color: "var(--vd-danger)" }}>
                       {audioError}
@@ -1360,6 +1503,84 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                   {editStatus && (
                     <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
                       {editStatus}
+                    </div>
+                  )}
+
+                  {variants.length > 1 && activeVariant && compareVariant && variantDiff && (
+                    <div className="vd-subcard p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span
+                          className="text-[11px] font-semibold uppercase tracking-wider"
+                          style={{ color: "var(--vd-muted)" }}
+                        >
+                          {t("history.variants")}
+                        </span>
+                        <label
+                          className="flex items-center gap-1.5 text-[11px]"
+                          style={{ color: "var(--vd-muted)" }}
+                        >
+                          <span>{t("history.compare_with")}</span>
+                          <select
+                            className="vd-input text-[11px]"
+                            value={compareVariant.id}
+                            onChange={(e) => setCompareVariantId(e.target.value)}
+                          >
+                            {variants
+                              .filter((variant) => variant.id !== activeVariant.id)
+                              .map((variant) => (
+                                <option key={variant.id} value={variant.id}>
+                                  {variant.model}
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {variants.map((variant) => (
+                          <button
+                            key={variant.id}
+                            type="button"
+                            className="vd-btn text-[10px]"
+                            disabled={
+                              retryingId !== null || variantSwitchingId !== null || variant.is_active
+                            }
+                            onClick={() => switchVariant(activeEntry, variant.id)}
+                            style={
+                              variant.is_active
+                                ? {
+                                    borderColor: "var(--vd-accent)",
+                                    color: "var(--vd-accent-text)",
+                                  }
+                                : undefined
+                            }
+                          >
+                            {variant.model}
+                            {variant.is_active ? ` · ${t("history.active_variant")}` : ""}
+                            {variant.infer_ms != null ? ` · ${variant.infer_ms} ms` : ""}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                        {t("history.diff_summary", {
+                          changes: variantDiff.changes,
+                          left: variantDiff.wordsLeft,
+                          right: variantDiff.wordsRight,
+                        })}
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        <TranscriptDiffColumn
+                          label={t("history.active_label")}
+                          model={activeVariant.model}
+                          tokens={variantDiff.left}
+                          tone="left"
+                        />
+                        <TranscriptDiffColumn
+                          label={t("history.variant_label")}
+                          model={compareVariant.model}
+                          tokens={variantDiff.right}
+                          tone="right"
+                        />
+                      </div>
                     </div>
                   )}
 
@@ -1474,7 +1695,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                 >
                   <button
                     type="button"
-                    disabled={retryingId !== null}
+                    disabled={retryingId !== null || variantSwitchingId !== null}
                     onClick={() => deleteEntry(activeEntry)}
                     className="vd-btn-danger inline-flex items-center gap-1.5"
                   >
@@ -1482,8 +1703,14 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                     <span>{t("history.delete")}</span>
                   </button>
                   <div className="flex flex-wrap gap-2 min-w-0">
+                    {!activeEntry.audio_file && (
+                      <span className="text-[11px] self-center" style={{ color: "var(--vd-muted)" }}>
+                        {t("history.audio_removed")}
+                      </span>
+                    )}
                     <select
                       className="vd-input text-[11px] w-36 max-w-full"
+                      disabled={!activeEntry.audio_file}
                       value={rtModel}
                       onChange={(e) => setRtModel(e.target.value)}
                       title={t("history.retry_model_hint")}
@@ -1499,15 +1726,32 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                     </select>
                     <button
                       type="button"
-                      disabled={retryingId !== null}
+                      disabled={
+                        retryingId !== null || variantSwitchingId !== null || !activeEntry.audio_file
+                      }
                       onClick={() => retryEntry(activeEntry)}
                       className="vd-btn"
                     >
                       <RotateCcw size={12} />
                       <span>
-                        {retryingId === activeEntry.id
+                        {retryingId === activeEntry.id && !retryingVariant
                           ? `${t("history.retrying")} ${retryProgress}%`
                           : t("history.retry")}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        retryingId !== null || variantSwitchingId !== null || !activeEntry.audio_file
+                      }
+                      onClick={() => addVariant(activeEntry)}
+                      className="vd-btn"
+                    >
+                      <Plus size={12} />
+                      <span>
+                        {retryingId === activeEntry.id && retryingVariant
+                          ? `${t("history.adding_variant")} ${retryProgress}%`
+                          : t("history.add_variant")}
                       </span>
                     </button>
                     {retryingId === activeEntry.id && (

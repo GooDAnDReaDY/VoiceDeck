@@ -165,6 +165,8 @@
     "allow-summarize-meeting",
     "allow-set-loopback-api-history",
     "allow-list-meeting-history",
-    "allow-open-history-audio"
+    "allow-open-history-audio",
+    "allow-retranscribe-history-variant",
+    "allow-set-history-variant"
   ]
 }

@@ -290,6 +290,7 @@ mod tests {
             dictionary_applied: false,
             applied_dictionary_rules: Vec::new(),
             device_id: None,
+            variants: Vec::new(),
         }
     }
 

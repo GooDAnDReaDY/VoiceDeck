@@ -59,6 +59,12 @@ export const fixtures: Record<string, unknown> = {
   },
   list_history: [],
   list_meeting_history: [],
+  get_history_prefs: {
+    history_limit: 2000,
+    retention_days: null,
+    save_dictation_audio: true,
+    audio_storage_limit_mb: 512,
+  },
   get_history_stats: {
     entries: 42,
     recordings_bytes: 0,

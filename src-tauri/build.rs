@@ -156,6 +156,8 @@ const APP_COMMANDS: &[&str] = &[
     "set_loopback_api_history",
     "list_meeting_history",
     "open_history_audio",
+    "retranscribe_history_variant",
+    "set_history_variant",
 ];
 
 fn main() {

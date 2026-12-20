@@ -23,6 +23,31 @@ pub struct TranscriptSegment {
     pub text: String,
 }
 
+/// One transcript produced from the same recording by a particular model or
+/// workflow. `is_active` marks the variant whose text/model is mirrored in the
+/// top-level HistoryEntry fields (exactly one active variant when non-empty).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct TranscriptVariant {
+    pub id: String,
+    pub model: String,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub workflow_id: Option<String>,
+    pub text: String,
+    #[serde(default)]
+    pub raw_text: Option<String>,
+    #[serde(default)]
+    pub rtf: Option<f64>,
+    #[serde(default)]
+    pub infer_ms: Option<u64>,
+    pub created_at: String,
+    #[serde(default)]
+    pub is_active: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct HistoryEntry {
     pub id: String,
@@ -94,6 +119,10 @@ pub struct HistoryEntry {
     /// Actual capture device name/id used for the session (#357).
     #[serde(default)]
     pub device_id: Option<String>,
+    /// Alternative transcripts of this recording (#387). Empty for legacy
+    /// entries, which are treated as having one implicit variant.
+    #[serde(default)]
+    pub variants: Vec<TranscriptVariant>,
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -323,6 +352,66 @@ fn remove_files(dir: &Path, files: Vec<String>) {
     }
 }
 
+fn recording_bytes_by_file(dir: &Path) -> HashMap<String, u64> {
+    let mut sizes = HashMap::new();
+    let Ok(entries) = std::fs::read_dir(dir.join("recordings")) else {
+        return sizes;
+    };
+    for entry in entries.flatten() {
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                sizes.insert(entry.file_name().to_string_lossy().to_string(), meta.len());
+            }
+        }
+    }
+    sizes
+}
+
+/// Evict oldest non-favorite audio files until the stored recordings fit the
+/// byte budget. Entries stay in History; only `audio_file` is cleared. The
+/// currently recorded entry (`keep_id`) and favorites are never evicted.
+fn plan_audio_budget(
+    entries: &mut [HistoryEntry],
+    sizes: &HashMap<String, u64>,
+    limit_bytes: u64,
+    keep_id: Option<&str>,
+) -> Vec<String> {
+    let mut total: u64 = entries
+        .iter()
+        .filter(|entry| !entry.audio_file.is_empty())
+        .map(|entry| sizes.get(&entry.audio_file).copied().unwrap_or(0))
+        .sum();
+    if total <= limit_bytes {
+        return Vec::new();
+    }
+    let mut candidates: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            !entry.audio_file.is_empty() && !entry.favorite && keep_id != Some(entry.id.as_str())
+        })
+        .map(|(index, _)| index)
+        .collect();
+    candidates.sort_by(|a, b| {
+        let sa = entries[*a].created_at.parse::<u64>().unwrap_or(0);
+        let sb = entries[*b].created_at.parse::<u64>().unwrap_or(0);
+        sa.cmp(&sb)
+            .then_with(|| entries[*a].id.cmp(&entries[*b].id))
+    });
+    let mut removed = Vec::new();
+    for index in candidates {
+        if total <= limit_bytes {
+            break;
+        }
+        let file = entries[index].audio_file.clone();
+        let size = sizes.get(&file).copied().unwrap_or(0);
+        entries[index].audio_file.clear();
+        total = total.saturating_sub(size);
+        removed.push(file);
+    }
+    removed
+}
+
 /// Enforce retention: drop whole entries beyond `limit` (oldest first) and
 /// delete recordings older than `retention_days` while keeping their text.
 pub fn prune(app: &tauri::AppHandle, limit: Option<u32>, retention_days: Option<u32>) {
@@ -335,10 +424,21 @@ pub fn prune(app: &tauri::AppHandle, limit: Option<u32>, retention_days: Option<
     };
     let path = dir.join("history.jsonl");
     let mut entries = read_entries(&path);
-    let plan = plan_prune(&mut entries, limit, retention_days);
+    let mut plan = plan_prune(&mut entries, limit, retention_days);
+    let settings = crate::settings::load(app);
+    if let Some(limit_bytes) = settings.audio_storage_limit_bytes() {
+        let sizes = recording_bytes_by_file(&dir);
+        let evicted = plan_audio_budget(&mut entries, &sizes, limit_bytes, None);
+        if !evicted.is_empty() {
+            plan.changed = true;
+            plan.delete_files.extend(evicted);
+        }
+    }
     if !plan.changed {
         return;
     }
+    plan.delete_files.sort();
+    plan.delete_files.dedup();
     match write_entries(&path, &entries) {
         Ok(()) => remove_files(&dir, plan.delete_files),
         Err(e) => log::warn!("history prune: index write failed, keeping recordings: {e}"),
@@ -382,11 +482,19 @@ pub fn record_with_duration(
     tags: &[String],
 ) -> Result<HistoryEntry, String> {
     let dir = data_dir(app)?;
+    let settings = crate::settings::load(app);
+    let keep_audio = settings.save_dictation_audio_enabled();
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let (id, created_at) = new_id();
-    let file = format!("vd-{id}.wav");
-    let final_path = dir.join("recordings").join(&file);
-    write_wav(&final_path, samples)?;
+    let file = if keep_audio {
+        format!("vd-{id}.wav")
+    } else {
+        String::new()
+    };
+    let final_path = keep_audio.then(|| dir.join("recordings").join(&file));
+    if let Some(path) = final_path.as_deref() {
+        write_wav(path, samples)?;
+    }
     let entry = HistoryEntry {
         id: id.clone(),
         created_at,
@@ -419,26 +527,40 @@ pub fn record_with_duration(
         dictionary_applied: false,
         applied_dictionary_rules: Vec::new(),
         device_id: None,
+        variants: Vec::new(),
     };
     let path = match index_path(app) {
         Ok(path) => path,
         Err(error) => {
-            let _ = std::fs::remove_file(&final_path);
+            if let Some(path) = final_path.as_deref() {
+                let _ = std::fs::remove_file(path);
+            }
             return Err(error);
         }
     };
     let mut entries = read_entries(&path);
     entries.push(entry.clone());
-    let s = crate::settings::load(app);
-    let plan = plan_prune(
+    let mut plan = plan_prune(
         &mut entries,
-        s.history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
-        s.retention_days,
+        settings.history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
+        settings.retention_days,
     );
+    if let Some(limit_bytes) = settings.audio_storage_limit_bytes() {
+        let sizes = recording_bytes_by_file(&dir);
+        let evicted = plan_audio_budget(&mut entries, &sizes, limit_bytes, Some(&id));
+        if !evicted.is_empty() {
+            plan.changed = true;
+            plan.delete_files.extend(evicted);
+        }
+    }
     if let Err(e) = write_entries(&path, &entries) {
-        let _ = std::fs::remove_file(&final_path);
+        if let Some(path) = final_path.as_deref() {
+            let _ = std::fs::remove_file(path);
+        }
         return Err(e);
     }
+    plan.delete_files.sort();
+    plan.delete_files.dedup();
     remove_files(&dir, plan.delete_files);
     Ok(entry)
 }
@@ -481,13 +603,26 @@ pub fn record_from_wav_with(
     status: Option<&str>,
 ) -> Result<HistoryEntry, String> {
     let dir = data_dir(app)?;
+    let settings = crate::settings::load(app);
+    // Crash-recovery clips are kept even when normal dictation recordings
+    // are disabled: they exist specifically to be re-transcribed later.
+    let keep_audio =
+        settings.save_dictation_audio_enabled() || tags.iter().any(|tag| tag == "recovered");
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let (id, created_at) = new_id();
-    let file = format!("vd-{id}.wav");
-    let final_path = dir.join("recordings").join(&file);
-    if let Err(error) = std::fs::rename(wav_path, &final_path) {
+    let file = if keep_audio {
+        format!("vd-{id}.wav")
+    } else {
+        String::new()
+    };
+    let final_path = keep_audio.then(|| dir.join("recordings").join(&file));
+    if let Some(path) = final_path.as_deref() {
+        if let Err(error) = std::fs::rename(wav_path, path) {
+            let _ = std::fs::remove_file(wav_path);
+            return Err(error.to_string());
+        }
+    } else {
         let _ = std::fs::remove_file(wav_path);
-        return Err(error.to_string());
     }
     let entry = HistoryEntry {
         id: id.clone(),
@@ -521,20 +656,40 @@ pub fn record_from_wav_with(
         dictionary_applied: false,
         applied_dictionary_rules: Vec::new(),
         device_id: None,
+        variants: Vec::new(),
     };
-    let path = index_path(app)?;
+    let path = match index_path(app) {
+        Ok(path) => path,
+        Err(error) => {
+            if let Some(path) = final_path.as_deref() {
+                let _ = std::fs::remove_file(path);
+            }
+            return Err(error);
+        }
+    };
     let mut entries = read_entries(&path);
     entries.push(entry.clone());
-    let s = crate::settings::load(app);
-    let plan = plan_prune(
+    let mut plan = plan_prune(
         &mut entries,
-        s.history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
-        s.retention_days,
+        settings.history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
+        settings.retention_days,
     );
+    if let Some(limit_bytes) = settings.audio_storage_limit_bytes() {
+        let sizes = recording_bytes_by_file(&dir);
+        let evicted = plan_audio_budget(&mut entries, &sizes, limit_bytes, Some(&id));
+        if !evicted.is_empty() {
+            plan.changed = true;
+            plan.delete_files.extend(evicted);
+        }
+    }
     if let Err(e) = write_entries(&path, &entries) {
-        let _ = std::fs::remove_file(&final_path);
+        if let Some(path) = final_path.as_deref() {
+            let _ = std::fs::remove_file(path);
+        }
         return Err(e);
     }
+    plan.delete_files.sort();
+    plan.delete_files.dedup();
     remove_files(&dir, plan.delete_files);
     Ok(entry)
 }
@@ -1067,6 +1222,8 @@ fn delete_history_impl(app: tauri::AppHandle, id: String) -> Result<(), String> 
 pub struct HistoryPrefs {
     pub history_limit: Option<u32>,
     pub retention_days: Option<u32>,
+    pub save_dictation_audio: bool,
+    pub audio_storage_limit_mb: u32,
 }
 
 #[tauri::command]
@@ -1075,6 +1232,15 @@ pub fn get_history_prefs(app: tauri::AppHandle) -> HistoryPrefs {
     HistoryPrefs {
         history_limit: s.history_limit,
         retention_days: s.retention_days,
+        save_dictation_audio: s.save_dictation_audio_enabled(),
+        audio_storage_limit_mb: {
+            let limit = s.audio_storage_limit_mb.unwrap_or(512);
+            if limit == 0 {
+                0
+            } else {
+                limit.clamp(16, 5120)
+            }
+        },
     }
 }
 
@@ -1083,10 +1249,18 @@ pub fn set_history_prefs(
     app: tauri::AppHandle,
     history_limit: Option<u32>,
     retention_days: Option<u32>,
+    save_dictation_audio: Option<bool>,
+    audio_storage_limit_mb: Option<u32>,
 ) -> Result<(), String> {
     crate::settings::update(&app, |s| {
         s.history_limit = history_limit;
         s.retention_days = retention_days;
+        if let Some(value) = save_dictation_audio {
+            s.save_dictation_audio = Some(value);
+        }
+        if let Some(value) = audio_storage_limit_mb {
+            s.audio_storage_limit_mb = Some(if value == 0 { 0 } else { value.clamp(16, 5120) });
+        }
     })?;
     prune(
         &app,
@@ -1212,7 +1386,88 @@ fn clear_meeting_derived(entry: &mut HistoryEntry) {
     }
 }
 
+fn legacy_variant(entry: &HistoryEntry) -> TranscriptVariant {
+    TranscriptVariant {
+        id: format!("{}-base", entry.id),
+        model: entry.model.clone(),
+        model_id: None,
+        language: entry.language.clone(),
+        workflow_id: None,
+        text: entry.text.clone(),
+        raw_text: entry.raw_text.clone(),
+        rtf: None,
+        infer_ms: None,
+        created_at: entry.created_at.clone(),
+        is_active: true,
+    }
+}
+
+/// Make sure an entry has a variant list with exactly one active variant.
+/// Legacy entries get an implicit first variant from their top-level fields.
+fn ensure_variants(entry: &mut HistoryEntry) {
+    if entry.variants.is_empty() {
+        entry.variants.push(legacy_variant(entry));
+        return;
+    }
+    let active = entry
+        .variants
+        .iter()
+        .position(|variant| variant.is_active)
+        .or_else(|| {
+            entry
+                .variants
+                .iter()
+                .position(|variant| variant.text == entry.text && variant.model == entry.model)
+        })
+        .unwrap_or(0);
+    for (index, variant) in entry.variants.iter_mut().enumerate() {
+        variant.is_active = index == active;
+    }
+}
+
+fn active_variant_index(entry: &HistoryEntry) -> Option<usize> {
+    entry.variants.iter().position(|variant| variant.is_active)
+}
+
+/// Switch the top-level text/model fields to the selected variant.
+fn activate_variant(entry: &mut HistoryEntry, variant_id: &str) -> Result<(), String> {
+    ensure_variants(entry);
+    let Some(index) = entry.variants.iter().position(|v| v.id == variant_id) else {
+        return Err("variant not found".into());
+    };
+    let selected = entry.variants[index].clone();
+    for (i, variant) in entry.variants.iter_mut().enumerate() {
+        variant.is_active = i == index;
+    }
+    entry.text = selected.text.clone();
+    entry.model = selected.model.clone();
+    entry.language = selected.language.clone();
+    entry.raw_text = selected.raw_text.clone();
+    entry.translation = None;
+    entry.original_text = None;
+    entry.assistant_action = None;
+    entry.cleanup_skipped = false;
+    entry.cleanup_skip_reason = None;
+    entry.cleanup_skip_warning = None;
+    entry.stop_reason = None;
+    entry.language_source = None;
+    entry.previous_text = None;
+    entry.previous_model = None;
+    entry.warnings.clear();
+    entry.dictionary_applied = false;
+    entry.applied_dictionary_rules.clear();
+    entry
+        .tags
+        .retain(|tag| tag != "failed" && tag != "recovered");
+    if entry.status.is_some() {
+        entry.status = Some("done".into());
+    }
+    clear_meeting_derived(entry);
+    Ok(())
+}
+
 fn apply_retranscription(entry: &mut HistoryEntry, text: String, model: Option<String>) {
+    ensure_variants(entry);
     if entry.text != text {
         entry.previous_text = Some(entry.text.clone());
         entry.previous_model = Some(entry.model.clone());
@@ -1240,6 +1495,14 @@ fn apply_retranscription(entry: &mut HistoryEntry, text: String, model: Option<S
         entry.status = Some("done".to_string());
     }
     entry.text = text;
+    if let Some(index) = active_variant_index(entry) {
+        let variant = &mut entry.variants[index];
+        variant.text = entry.text.clone();
+        variant.model = entry.model.clone();
+        variant.language = entry.language.clone();
+        variant.raw_text = entry.raw_text.clone();
+        variant.workflow_id = Some("replace".into());
+    }
 }
 
 static RETRANSCRIBE_CANCEL: Mutex<Option<HashMap<String, Arc<AtomicBool>>>> = Mutex::new(None);
@@ -1291,6 +1554,15 @@ fn progress_percent(done: usize, total: usize) -> u32 {
         .min(99) as u32
 }
 
+fn active_model_label(app: &tauri::AppHandle) -> Option<String> {
+    crate::settings::load(app).active_model.map(|path| {
+        std::path::Path::new(&path)
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or(path)
+    })
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn retranscribe_history(
     app: tauri::AppHandle,
@@ -1299,6 +1571,26 @@ pub async fn retranscribe_history(
     model_id: Option<String>,
 ) -> Result<HistoryEntry, String> {
     crate::require_studio(&window)?;
+    retranscribe_history_inner(app, id, model_id, false).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retranscribe_history_variant(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+    model_id: Option<String>,
+) -> Result<HistoryEntry, String> {
+    crate::require_studio(&window)?;
+    retranscribe_history_inner(app, id, model_id, true).await
+}
+
+async fn retranscribe_history_inner(
+    app: tauri::AppHandle,
+    id: String,
+    model_id: Option<String>,
+    add_variant: bool,
+) -> Result<HistoryEntry, String> {
     let entry = {
         let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
         let path = index_path(&app)?;
@@ -1337,6 +1629,7 @@ pub async fn retranscribe_history(
     // never waits on it).
     let _exclusive = mgr.take_worker_exclusive()?;
     let plan = crate::engine_manager::restore_plan(&mgr);
+    let mut infer_ms = 0u64;
     let mut new_model: Option<String> = None;
     let transcription = (|| {
         if let Some(ref mid) = model_id {
@@ -1346,7 +1639,11 @@ pub async fn retranscribe_history(
                 .map(|name| name.to_string_lossy().to_string());
             crate::engine_manager::ensure_model(&app, &mgr, model)?;
         }
-        crate::engine_manager::transcribe_clip_progress(&mgr, &samples, &cancel, &report)
+        let started = std::time::Instant::now();
+        let result =
+            crate::engine_manager::transcribe_clip_progress(&mgr, &samples, &cancel, &report);
+        infer_ms = started.elapsed().as_millis() as u64;
+        result
     })();
     let text = match transcription {
         Ok(text) => text,
@@ -1388,7 +1685,30 @@ pub async fn retranscribe_history(
     let Some(updated) = entries.iter_mut().find(|e| e.id == id) else {
         return Err("entry was deleted during retranscription".into());
     };
-    apply_retranscription(updated, text, new_model);
+    if add_variant {
+        ensure_variants(updated);
+        let label = new_model
+            .clone()
+            .or_else(|| active_model_label(&app))
+            .unwrap_or_else(|| updated.model.clone());
+        let (variant_id, variant_created) = new_id();
+        let rtf = (updated.duration_ms > 0).then(|| infer_ms as f64 / updated.duration_ms as f64);
+        updated.variants.push(TranscriptVariant {
+            id: variant_id,
+            model: label,
+            model_id: model_id.clone(),
+            language: updated.language.clone(),
+            workflow_id: Some("retranscribe".into()),
+            text: text.clone(),
+            raw_text: Some(text.clone()),
+            rtf,
+            infer_ms: Some(infer_ms),
+            created_at: variant_created,
+            is_active: false,
+        });
+    } else {
+        apply_retranscription(updated, text, new_model);
+    }
     let result = updated.clone();
     write_entries(&path, &entries)?;
     drop(_guard);
@@ -1398,15 +1718,57 @@ pub async fn retranscribe_history(
         serde_json::json!({"id": id, "progress": 100, "status": "done"}),
     );
     let _ = app.emit("history-updated", ());
-    crate::notices::publish(
-        &app,
-        "history.retranscribed",
-        "info",
-        "The recording was re-transcribed; the previous transcript is kept as the previous revision.",
-        serde_json::json!({"id": id.to_lowercase(), "model": result.model}),
-        8_000,
-    );
+    if add_variant {
+        crate::notices::publish(
+            &app,
+            "history.variant_added",
+            "info",
+            "A comparison variant was added; the active transcript was kept.",
+            serde_json::json!({"id": id.to_lowercase(), "model": result.variants.last().map(|v| v.model.clone())}),
+            8_000,
+        );
+    } else {
+        crate::notices::publish(
+            &app,
+            "history.retranscribed",
+            "info",
+            "The recording was re-transcribed; the previous transcript is kept as the previous revision.",
+            serde_json::json!({"id": id.to_lowercase(), "model": result.model}),
+            8_000,
+        );
+    }
     Ok(result)
+}
+
+/// Switch which transcript variant is mirrored in the active History fields.
+pub(crate) fn activate_history_variant(
+    app: &tauri::AppHandle,
+    id: &str,
+    variant_id: &str,
+) -> Result<HistoryEntry, String> {
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let path = index_path(app)?;
+    let mut entries = read_entries(&path);
+    let Some(updated) = entries.iter_mut().find(|e| e.id == id) else {
+        return Err("entry not found".into());
+    };
+    activate_variant(updated, variant_id)?;
+    let result = updated.clone();
+    write_entries(&path, &entries)?;
+    drop(_guard);
+    let _ = app.emit("history-updated", ());
+    Ok(result)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_history_variant(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+    variant_id: String,
+) -> Result<HistoryEntry, String> {
+    crate::require_studio(&window)?;
+    activate_history_variant(&app, &id, &variant_id)
 }
 
 #[tauri::command]
@@ -1429,26 +1791,13 @@ fn search_history_impl(
     let Ok(content) = std::fs::read_to_string(path) else {
         return Ok(Vec::new());
     };
-    let q = query.trim().to_lowercase();
-    let mut entries: Vec<HistoryEntry> = content
+    let entries: Vec<HistoryEntry> = content
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
-    entries.reverse();
-    if !q.is_empty() {
-        entries.retain(|e| {
-            e.text.to_lowercase().contains(&q)
-                || e.translation
-                    .as_deref()
-                    .unwrap_or("")
-                    .to_lowercase()
-                    .contains(&q)
-                || e.model.to_lowercase().contains(&q)
-                || e.tags.iter().any(|tag| tag.to_lowercase().contains(&q))
-        });
-    }
-    entries.truncate(limit.min(500));
-    Ok(entries)
+    Ok(crate::history_search::search_ranked(
+        &entries, &query, limit,
+    ))
 }
 
 /// Mark a salvaged entry (audio kept after a failed recognition).
@@ -1673,17 +2022,62 @@ fn history_stats_json(
         daily.push(serde_json::json!({"date": date, "count": count}));
     }
     let mut models = std::collections::BTreeMap::new();
+    let mut sources = std::collections::BTreeMap::new();
+    let mut active_days = std::collections::HashSet::new();
     for e in entries {
         *models.entry(e.model.clone()).or_insert(0u64) += 1;
+        *sources.entry(e.source.clone()).or_insert(0u64) += 1;
+        let ts = e.created_at.parse::<u64>().unwrap_or(0);
+        if ts > 0 {
+            active_days.insert((ts / 86_400) as i64);
+        }
+    }
+    let today = (now / 86_400) as i64;
+    let streak_start = if active_days.contains(&today) {
+        Some(today)
+    } else if active_days.contains(&(today - 1)) {
+        Some(today - 1)
+    } else {
+        None
+    };
+    let mut streak_days = 0u32;
+    if let Some(mut day) = streak_start {
+        while active_days.contains(&day) {
+            streak_days = streak_days.saturating_add(1);
+            day -= 1;
+        }
+    }
+    let wpm = if duration_ms > 0 {
+        ((words as f64) / (duration_ms as f64 / 60_000.0) * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+    let mut daily_30 = Vec::new();
+    for back in (0..30).rev() {
+        let day = now.saturating_sub(back * 86_400);
+        let date = epoch_date(day);
+        let count = entries
+            .iter()
+            .filter(|e| {
+                let secs = e.created_at.parse::<u64>().unwrap_or(0);
+                secs / 86_400 == day / 86_400
+            })
+            .count();
+        daily_30.push(serde_json::json!({"date": date, "count": count}));
     }
     serde_json::json!({
         "entries": entries.len(),
         "recordings_bytes": recordings_bytes,
         "words": words,
         "duration_secs": duration_ms / 1000,
+        "wpm": wpm,
         "favorites": favorites,
+        "active_days": active_days.len(),
+        "streak_days": streak_days,
         "models": models,
+        "sources": sources,
         "daily": daily,
+        "daily_30": daily_30,
         "last_24h_count": last_24h_count,
         "last_24h_duration_ms": last_24h_duration_ms,
         "cleanup_changed": cleanup_changed,
@@ -1931,6 +2325,7 @@ mod tests {
                 dictionary_applied: false,
                 applied_dictionary_rules: Vec::new(),
                 device_id: None,
+                variants: Vec::new(),
             })
             .collect();
         let plan = plan_prune(&mut entries, Some(DEFAULT_HISTORY_LIMIT), None);
@@ -1975,6 +2370,7 @@ mod tests {
             dictionary_applied: false,
             applied_dictionary_rules: Vec::new(),
             device_id: None,
+            variants: Vec::new(),
         }
     }
 
@@ -2129,6 +2525,116 @@ mod tests {
 }
 
 #[cfg(test)]
+mod transcript_variant_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn base() -> HistoryEntry {
+        serde_json::from_value(json!({
+            "id": "e1",
+            "created_at": "100",
+            "duration_ms": 1000,
+            "source": "mic",
+            "model": "model-a",
+            "text": "original text",
+            "audio_file": "e1.wav"
+        }))
+        .expect("entry")
+    }
+
+    #[test]
+    fn legacy_entry_gets_implicit_variant_and_switching_updates_active_fields() {
+        let mut entry = base();
+        ensure_variants(&mut entry);
+        assert_eq!(entry.variants.len(), 1);
+        assert!(entry.variants[0].is_active);
+        assert_eq!(entry.variants[0].text, "original text");
+
+        entry.variants.push(TranscriptVariant {
+            id: "v2".into(),
+            model: "model-b".into(),
+            model_id: Some("model-b".into()),
+            language: Some("ru".into()),
+            workflow_id: Some("retranscribe".into()),
+            text: "better text".into(),
+            raw_text: Some("better text".into()),
+            rtf: Some(0.5),
+            infer_ms: Some(500),
+            created_at: "200".into(),
+            is_active: false,
+        });
+        activate_variant(&mut entry, "v2").expect("activate");
+        assert_eq!(entry.text, "better text");
+        assert_eq!(entry.model, "model-b");
+        assert_eq!(entry.variants.iter().filter(|v| v.is_active).count(), 1);
+        assert!(
+            entry
+                .variants
+                .iter()
+                .find(|v| v.id == "v2")
+                .unwrap()
+                .is_active
+        );
+        assert_eq!(entry.variants[0].text, "original text");
+        assert!(activate_variant(&mut entry, "missing").is_err());
+    }
+
+    #[test]
+    fn replace_retranscription_updates_active_variant_in_place() {
+        let mut entry = base();
+        apply_retranscription(&mut entry, "new text".into(), Some("model-c".into()));
+        assert_eq!(entry.variants.len(), 1);
+        assert_eq!(entry.variants[0].text, "new text");
+        assert_eq!(entry.variants[0].model, "model-c");
+        assert!(entry.variants[0].is_active);
+        assert_eq!(entry.text, "new text");
+    }
+}
+
+#[cfg(test)]
+mod audio_budget_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn entry(id: &str, created: &str, audio: &str, favorite: bool) -> HistoryEntry {
+        serde_json::from_value(json!({
+            "id": id,
+            "created_at": created,
+            "duration_ms": 1000,
+            "source": "mic",
+            "model": "m",
+            "text": "t",
+            "audio_file": audio,
+            "favorite": favorite
+        }))
+        .expect("entry")
+    }
+
+    #[test]
+    fn audio_budget_evicts_oldest_non_favorites_but_keeps_text_and_current() {
+        let mut entries = vec![
+            entry("old", "100", "old.wav", false),
+            entry("fav", "200", "fav.wav", true),
+            entry("new", "300", "new.wav", false),
+        ];
+        let mut sizes = HashMap::new();
+        sizes.insert("old.wav".to_string(), 600u64);
+        sizes.insert("fav.wav".to_string(), 700u64);
+        sizes.insert("new.wav".to_string(), 500u64);
+        let evicted = plan_audio_budget(&mut entries, &sizes, 1000, Some("new"));
+        assert_eq!(evicted, vec!["old.wav"]);
+        assert!(entries[0].audio_file.is_empty());
+        assert_eq!(entries[0].text, "t");
+        assert_eq!(entries[1].audio_file, "fav.wav");
+        assert_eq!(entries[2].audio_file, "new.wav");
+        let evicted = plan_audio_budget(&mut entries, &sizes, 1000, None);
+        assert_eq!(evicted, vec!["new.wav"]);
+        assert_eq!(entries[1].audio_file, "fav.wav");
+        assert!(entries[2].audio_file.is_empty());
+    }
+}
+
+#[cfg(test)]
 mod recovery_buffer_tests {
     use super::{build_recovery, HistoryEntry, RECOVERY_TTL_SECS};
 
@@ -2165,6 +2671,7 @@ mod recovery_buffer_tests {
             dictionary_applied: false,
             applied_dictionary_rules: Vec::new(),
             device_id: None,
+            variants: Vec::new(),
         }
     }
 

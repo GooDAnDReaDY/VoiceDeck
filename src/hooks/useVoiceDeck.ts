@@ -642,7 +642,12 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   const saveHistoryPrefs = useCallback(
     (patch: Partial<HistoryPrefs>) => {
       const prev = historyPrefs;
-      const base: HistoryPrefs = historyPrefs ?? { history_limit: null, retention_days: null };
+      const base: HistoryPrefs = historyPrefs ?? {
+        history_limit: null,
+        retention_days: null,
+        save_dictation_audio: true,
+        audio_storage_limit_mb: 512,
+      };
       const next = { ...base, ...patch };
       setHistoryPrefs(next);
       invoke("set_history_prefs", next).catch((e) => {

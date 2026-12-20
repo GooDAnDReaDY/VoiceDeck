@@ -319,3 +319,89 @@ test("meeting tab renders speaker segments and summary actions", async ({ page }
   await expect(page.getByText("Agreed to ship the meeting mode.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Generate summary" })).toBeVisible();
 });
+
+test("history compares transcript variants, ranks search and toggles audio retention", async ({ page }) => {
+  const entry = {
+    id: "var-e1",
+    created_at: String(Math.floor(Date.now() / 1000)),
+    duration_ms: 2000,
+    text: "alpha beta gamma delta",
+    translation: null,
+    audio_file: "vd-var-e1.wav",
+    favorite: false,
+    tags: [],
+    model: "model-a",
+    source: "mic",
+    language: "en",
+    variants: [
+      {
+        id: "base-v1",
+        model: "model-a",
+        text: "alpha beta gamma delta",
+        raw_text: "alpha beta gamma delta",
+        created_at: "100",
+        is_active: true,
+      },
+      {
+        id: "variant-v2",
+        model: "model-b",
+        text: "alpha beta epsilon delta",
+        raw_text: "alpha beta epsilon delta",
+        infer_ms: 420,
+        rtf: 0.21,
+        created_at: "101",
+        is_active: false,
+      },
+    ],
+  };
+  const updated = {
+    ...entry,
+    text: "alpha beta epsilon delta",
+    model: "model-b",
+    variants: [
+      { ...entry.variants[0], is_active: false },
+      { ...entry.variants[1], is_active: true },
+    ],
+  };
+  await installTauriMock(page, "studio", {
+    list_history: [entry],
+    search_history: [entry],
+    set_history_variant: updated,
+  });
+  await page.goto(root);
+  await page.getByRole("navigation").getByRole("button", { name: "History", exact: true }).click();
+  await expect(page.getByText("Transcript variants")).toBeVisible();
+  await expect(page.getByText(/2 changed words/)).toBeVisible();
+
+  await page.getByRole("button", { name: /model-b/ }).click();
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some(
+        (call) =>
+          call.cmd === "set_history_variant" &&
+          call.args?.["id"] === "var-e1" &&
+          call.args?.["variant_id"] === "variant-v2",
+      ),
+    )
+    .toBe(true);
+
+  const search = page.getByRole("textbox", { name: "Search transcripts…" });
+  await search.fill("alpha");
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some(
+        (call) => call.cmd === "search_history" && call.args?.["query"] === "alpha",
+      ),
+    )
+    .toBe(true);
+
+  await page.getByRole("button", { name: "Keep recordings" }).click();
+  const calls = await recordedCalls(page);
+  expect(
+    calls.some(
+      (call) =>
+        call.cmd === "set_history_prefs" &&
+        call.args?.["save_dictation_audio"] === false,
+    ),
+  ).toBeTruthy();
+});
