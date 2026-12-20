@@ -702,7 +702,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
       return;
     }
     const backendQuery = localizeDateFilters(
-      onlyFav && !/fav(?:orite)?:/i.test(q) ? `${q} fav:true` : q,
+      onlyFav && !/\bfav(?:orite)?:/i.test(q) ? `${q} fav:true` : q,
     );
     setSearchLoading(true);
     const timer = window.setTimeout(() => {
