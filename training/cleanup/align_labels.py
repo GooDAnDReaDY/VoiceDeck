@@ -1303,10 +1303,17 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                     raw_text, unit["end"], units[index + 1]["start"]
                 )
             else:
-                # The next raw unit is a deleted filler/repair; trust the
-                # model for the target punctuation of this boundary rather
-                # than the raw ASR mark around the filler.
-                punct = model_punct
+                # The next raw unit is a deleted filler/repair. Prefer the
+                # raw mark when both marks end a sentence, so a model slip
+                # cannot turn a dictated period into "?" across the removed
+                # filler; otherwise trust the model for this boundary.
+                raw_gap = _gap_punct(
+                    raw_text, unit["end"], units[index + 1]["start"]
+                )
+                if raw_gap in (".", "!", "?") and model_punct in (".", "!", "?"):
+                    punct = raw_gap
+                else:
+                    punct = model_punct
             # Selective restoration on punctuated input: trust raw marks
             # except where the model restores clause punctuation that ASR
             # commonly loses (colon/semicolon, comma before clause words or
