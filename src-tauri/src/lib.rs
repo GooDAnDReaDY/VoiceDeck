@@ -35,6 +35,7 @@ mod file_transcribe;
 mod hash;
 mod history;
 mod history_chat;
+mod history_search;
 mod hooks;
 mod hotkey_manager;
 #[cfg(target_os = "linux")]
@@ -47,11 +48,13 @@ mod llm;
 mod local_llm;
 mod loopback_api;
 mod media_pause;
+mod meeting;
 mod model_registry;
 mod models;
 #[cfg(windows)]
 mod mouse_hook;
 mod notices;
+mod openai_api;
 mod overlay;
 mod paste;
 mod paths;
@@ -846,6 +849,20 @@ pub fn run_worker() {
                 }
                 None => reply(serde_json::json!({"ev":"error","id":id,"msg":"no model loaded"})),
             },
+            Some("model_features") => match model.as_ref() {
+                Some(m) => {
+                    let prompt = m.supports(transcribe_cpp::Feature::ContextPrompt);
+                    let temperature = m.supports(transcribe_cpp::Feature::TemperatureFallback);
+                    reply(serde_json::json!({
+                        "ev":"result",
+                        "id":id,
+                        "text":format!("{}|{}", prompt as u8, temperature as u8)
+                    }));
+                }
+                None => reply(serde_json::json!({
+                    "ev":"error","id":id,"msg":"no model loaded"
+                })),
+            },
             Some("transcribe") => {
                 let translate = v
                     .get("translate")
@@ -883,12 +900,57 @@ pub fn run_worker() {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
-                opts.prompt = v
+                let prompt = v
                     .get("prompt")
                     .and_then(|x| x.as_str())
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
+                let strict_prompt = v
+                    .get("strict_prompt")
+                    .and_then(|x| x.as_bool())
+                    .unwrap_or(false);
+                let supports_prompt = model
+                    .as_ref()
+                    .map(|m| m.supports(transcribe_cpp::Feature::ContextPrompt))
+                    .unwrap_or(false);
+                if prompt.is_some() && strict_prompt && !supports_prompt {
+                    reply(serde_json::json!({
+                        "ev":"error","id":id,
+                        "msg":"prompt is not supported by this model"
+                    }));
+                    continue;
+                }
+                opts.prompt = prompt;
+                let temperature = v.get("temperature").and_then(|x| x.as_f64());
+                if let Some(temp) = temperature {
+                    if !temp.is_finite() || !(0.0..=1.0).contains(&temp) {
+                        reply(serde_json::json!({
+                            "ev":"error","id":id,
+                            "msg":"temperature must be between 0 and 1"
+                        }));
+                        continue;
+                    }
+                    if temp > 0.0 {
+                        let supports_temperature = model
+                            .as_ref()
+                            .map(|m| m.supports(transcribe_cpp::Feature::TemperatureFallback))
+                            .unwrap_or(false);
+                        if !supports_temperature {
+                            reply(serde_json::json!({
+                                "ev":"error","id":id,
+                                "msg":"temperature is not supported by this model"
+                            }));
+                            continue;
+                        }
+                        opts.family = Some(transcribe_cpp::RunExtension::Whisper(
+                            transcribe_cpp::WhisperRunOptions {
+                                temperature: Some(temp as f32),
+                                ..Default::default()
+                            },
+                        ));
+                    }
+                }
                 if translate {
                     opts.task = transcribe_cpp::Task::Translate;
                     opts.target_language = Some("en".into());
@@ -1240,6 +1302,7 @@ pub(crate) fn shutdown_cleanup(app: &tauri::AppHandle) {
     crate::hooks::kill_all();
     crate::local_llm::stop_blocking(app);
     crate::translation_mt::shutdown();
+    crate::loopback_api::stop();
 }
 
 #[cfg(target_os = "linux")]
@@ -1438,6 +1501,7 @@ pub fn run() {
         .manage(local_llm::LocalLlmManager::default())
         .manage(streaming::StreamingManager::default())
         .manage(media_pause::MediaPause::new())
+        .manage(meeting::MeetingManager::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
             audio_manager::list_mics,
@@ -1481,12 +1545,16 @@ pub fn run() {
             app_commands::get_model_language,
             app_commands::set_model_language,
             history::list_history,
+            history::list_meeting_history,
             history::delete_history,
             history::get_history_prefs,
             history::set_history_prefs,
             history::set_history_favorite,
             history::get_history_audio,
+            history::open_history_audio,
             history::retranscribe_history,
+            history::retranscribe_history_variant,
+            history::set_history_variant,
             history::cancel_retranscribe,
             history::search_history,
             history::set_history_tags,
@@ -1501,6 +1569,8 @@ pub fn run() {
             tray::open_studio,
             app_commands::get_theme,
             app_commands::set_theme,
+            app_commands::get_ui_mode,
+            app_commands::set_ui_mode,
             app_commands::get_ui_language,
             app_commands::set_ui_language,
             app_commands::get_app_modes,
@@ -1521,6 +1591,13 @@ pub fn run() {
             punct_rules::open_punctuation_folder,
             loopback_api::get_loopback_api_state,
             loopback_api::set_loopback_api,
+            loopback_api::set_loopback_api_history,
+            meeting::meeting_status,
+            meeting::meeting_start,
+            meeting::meeting_stop,
+            meeting::meeting_cancel,
+            meeting::export_meeting,
+            meeting::summarize_meeting,
             loopback_api::rotate_loopback_token,
             loopback_api::set_mcp,
             history_chat::history_chat_ask,
@@ -1597,6 +1674,8 @@ pub fn run() {
                 provision_linux_backend_modules(app.handle());
             }
             audio_manager::init_silero_vad(app.handle());
+            meeting::cleanup_stale_temp(app.handle());
+            file_transcribe::cleanup_stale_stream_files(app.handle());
             local_llm::autostart(app.handle().clone());
             #[cfg(target_os = "linux")]
             {
@@ -1698,6 +1777,17 @@ pub fn run() {
             let recovery_handle = app.handle().clone();
             std::thread::spawn(move || {
                 crate::recovery::recover_on_startup(&recovery_handle);
+            });
+            let history_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let settings = crate::settings::load(&history_handle);
+                crate::history::prune(
+                    &history_handle,
+                    settings
+                        .history_limit
+                        .or(Some(crate::history::DEFAULT_HISTORY_LIMIT)),
+                    settings.retention_days,
+                );
             });
             // A previous run killed mid-recording may have left the sink
             // muted; restore it before anything else (audit 0.1.112).

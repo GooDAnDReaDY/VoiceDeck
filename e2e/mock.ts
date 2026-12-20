@@ -58,14 +58,26 @@ export const fixtures: Record<string, unknown> = {
     ],
   },
   list_history: [],
+  list_meeting_history: [],
+  get_history_prefs: {
+    history_limit: 2000,
+    retention_days: null,
+    save_dictation_audio: true,
+    audio_storage_limit_mb: 0,
+  },
   get_history_stats: {
     entries: 42,
     recordings_bytes: 0,
     words: 1234,
     duration_secs: 300,
+    wpm: 45.2,
+    active_days: 4,
+    streak_days: 2,
     favorites: 3,
     models: {},
+    sources: { mic: 42 },
     daily: [{ date: today, count: 5 }],
+    daily_30: [{ date: today, count: 5 }],
   },
   search_history: [
     {
@@ -207,7 +219,17 @@ export const fixtures: Record<string, unknown> = {
   get_available_update: null,
   get_update_silent: false,
   get_theme: "dark",
+  get_ui_mode: "expert",
   get_ui_language: "en",
+  meeting_status: {
+    state: "idle",
+    session: 0,
+    elapsed_ms: 0,
+    mic_level: 0,
+    system_level: 0,
+    error: null,
+    history_id: null,
+  },
   get_translation_display: null,
 };
 
@@ -231,6 +253,7 @@ export async function installTauriMock(
       });
       const calls: { cmd: string; args?: unknown }[] = [];
       (window as unknown as { __VD_CALLS__: unknown }).__VD_CALLS__ = calls;
+      (window as unknown as { __VD_FIXTURES__: unknown }).__VD_FIXTURES__ = fixtures;
       (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
         metadata: {
           currentWindow: { label },

@@ -1063,7 +1063,7 @@ pub struct MachineInfo {
     pub gpus: Vec<GpuInfo>,
 }
 
-fn disk_free_bytes(path: &std::path::Path) -> Option<u64> {
+pub(crate) fn disk_free_bytes(path: &std::path::Path) -> Option<u64> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -1638,6 +1638,22 @@ pub fn set_theme(app: tauri::AppHandle, theme: String) -> Result<String, String>
     crate::settings::update(&app, |s| s.theme = Some(normalized.clone()))?;
     crate::apply_titlebar_theme(&app, normalized == "dark");
     let _ = app.emit("theme-changed", &normalized);
+    Ok(normalized)
+}
+
+#[tauri::command]
+pub fn get_ui_mode(app: tauri::AppHandle) -> String {
+    match crate::settings::load(&app).ui_mode.as_deref() {
+        Some("expert") => "expert".into(),
+        _ => "simple".into(),
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_ui_mode(app: tauri::AppHandle, mode: String) -> Result<String, String> {
+    let normalized = if mode == "expert" { "expert" } else { "simple" }.to_string();
+    crate::settings::update(&app, |s| s.ui_mode = Some(normalized.clone()))?;
+    let _ = app.emit("ui-mode-changed", &normalized);
     Ok(normalized)
 }
 

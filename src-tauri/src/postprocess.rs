@@ -285,6 +285,161 @@ pub fn provider_needs_local(s: &Settings) -> bool {
 pub struct PostprocessOutcome {
     pub text: Option<String>,
     pub timed_out: bool,
+    /// Deterministic sanity-gate rejection reason; `text` is `None` and the
+    /// caller must keep the pre-LLM transcript.
+    pub rejected: Option<String>,
+}
+
+/// Deterministic guard against obvious LLM failures before the answer is
+/// pasted: assistant preambles/refusals, a dominant-language switch, or a
+/// runaway length change. Built-in cleanup styles are bounded tightly;
+/// stylistic rewrites get a wider band; user-written prompts are not
+/// length-limited because they ask for arbitrary transformations.
+pub fn validate_llm_output(
+    input: &str,
+    output: &str,
+    style: &str,
+    s: &Settings,
+) -> Result<(), &'static str> {
+    let trimmed = output.trim();
+    if trimmed.is_empty() {
+        return Err("empty");
+    }
+    let custom_prompt = s
+        .postprocess_prompts
+        .as_ref()
+        .map(|list| {
+            list.iter()
+                .any(|prompt| prompt.id == style && !prompt.prompt.trim().is_empty())
+        })
+        .unwrap_or(false);
+    if custom_prompt {
+        return Ok(());
+    }
+    let input_lower = input.trim().to_lowercase();
+    let output_lower = trimmed.to_lowercase();
+    let input_words = normalize_prefix(&input_lower);
+    let output_words = normalize_prefix(&output_lower);
+    const PREAMBLES: &[&str] = &[
+        "as an ai",
+        "i'm sorry",
+        "i am sorry",
+        "i apologize",
+        "i cannot",
+        "i can't",
+        "sure, here",
+        "sure here",
+        "here is the",
+        "here is your",
+        "here's the",
+        "of course",
+        "certainly",
+        "конечно, вот",
+        "конечно вот",
+        "вот готовый",
+        "вот исправленный",
+        "вот текст",
+        "я не могу",
+        "к сожалению, я",
+        "извините, я",
+        "прошу прощения",
+        "как ии",
+        "языковая модель",
+        "примечание:",
+        "пояснение:",
+        "перевод:",
+    ];
+    if let Some(marker) = PREAMBLES.iter().find(|marker| {
+        let marker_words = normalize_prefix(marker);
+        output_words.starts_with(&marker_words) && !input_words.starts_with(&marker_words)
+    }) {
+        let _ = marker;
+        return Err("assistant_preamble");
+    }
+    if language_switched(input, output) {
+        return Err("language_changed");
+    }
+    let in_chars = input.chars().filter(|ch| !ch.is_whitespace()).count();
+    let out_chars = trimmed.chars().filter(|ch| !ch.is_whitespace()).count();
+    let clean = style.trim().is_empty() || style.trim().eq_ignore_ascii_case("clean");
+    if clean {
+        if out_chars > in_chars.saturating_mul(3).saturating_add(120) {
+            return Err("length_too_long");
+        }
+        if in_chars >= 12 && out_chars.saturating_mul(6) < in_chars {
+            return Err("length_too_short");
+        }
+    } else if out_chars > in_chars.saturating_mul(8).saturating_add(800) {
+        return Err("length_too_long");
+    }
+    Ok(())
+}
+
+fn normalize_prefix(text: &str) -> String {
+    text.chars()
+        .map(|ch| {
+            if ch.is_alphanumeric() || ch.is_whitespace() {
+                ch
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn script_of(ch: char) -> Option<&'static str> {
+    let code = ch as u32;
+    match code {
+        0x0400..=0x052F | 0x2DE0..=0x2DFF | 0xA640..=0xA69F => Some("cyrillic"),
+        0x0041..=0x005A | 0x0061..=0x007A | 0x00C0..=0x024F | 0x1E00..=0x1EFF => Some("latin"),
+        0x0370..=0x03FF | 0x1F00..=0x1FFF => Some("greek"),
+        0x0590..=0x05FF => Some("hebrew"),
+        0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF => Some("arabic"),
+        0x0900..=0x097F => Some("devanagari"),
+        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF => Some("cjk"),
+        _ => ch.is_alphabetic().then_some("other"),
+    }
+}
+
+fn language_switched(input: &str, output: &str) -> bool {
+    fn counts(text: &str) -> std::collections::HashMap<&'static str, usize> {
+        let mut map = std::collections::HashMap::new();
+        for ch in text.chars().filter(|ch| ch.is_alphabetic()) {
+            if let Some(script) = script_of(ch) {
+                *map.entry(script).or_insert(0) += 1;
+            }
+        }
+        map
+    }
+    let input_counts = counts(input);
+    let output_counts = counts(output);
+    let input_total: usize = input_counts.values().sum();
+    let output_total: usize = output_counts.values().sum();
+    if input_total < 4 || output_total < 4 {
+        return false;
+    }
+    let Some((input_script, &input_max)) = input_counts.iter().max_by_key(|(_, count)| *count)
+    else {
+        return false;
+    };
+    let input_share = input_max as f32 / input_total as f32;
+    if input_share < 0.55 {
+        return false;
+    }
+    let output_share =
+        output_counts.get(input_script).copied().unwrap_or(0) as f32 / output_total as f32;
+    if output_share < 0.15 {
+        return true;
+    }
+    let Some((output_script, &output_max)) = output_counts.iter().max_by_key(|(_, count)| *count)
+    else {
+        return false;
+    };
+    let output_dominant_share = output_max as f32 / output_total as f32;
+    output_script != input_script && output_dominant_share >= 0.55
 }
 
 fn complete_style(
@@ -327,40 +482,60 @@ pub fn run_outcome(text: &str, s: &Settings) -> PostprocessOutcome {
         .collect();
     if steps.len() <= 1 {
         return match complete_style(text, &style, s, crate::budgets::OpKind::Dictation) {
-            Ok(text) => PostprocessOutcome {
-                text: Some(text),
-                timed_out: false,
+            Ok(candidate) => match validate_llm_output(text, &candidate, &style, s) {
+                Ok(()) => PostprocessOutcome {
+                    text: Some(candidate),
+                    timed_out: false,
+                    rejected: None,
+                },
+                Err(reason) => PostprocessOutcome {
+                    text: None,
+                    timed_out: false,
+                    rejected: Some(reason.to_string()),
+                },
             },
             Err(err) => PostprocessOutcome {
                 text: None,
                 timed_out: err.is_timeout(),
+                rejected: None,
             },
         };
     }
     let mut current = text.to_string();
     let mut results: Vec<Option<String>> = Vec::new();
     let mut timed_out = false;
+    let mut rejected: Option<String> = None;
     for step in &steps {
-        let res = match complete_style(&current, step, s, crate::budgets::OpKind::Long) {
-            Ok(text) => Some(text),
+        match complete_style(&current, step, s, crate::budgets::OpKind::Long) {
+            Ok(candidate) => match validate_llm_output(&current, &candidate, step, s) {
+                Ok(()) => {
+                    current = candidate.clone();
+                    results.push(Some(candidate));
+                }
+                Err(reason) => {
+                    rejected = Some(reason.to_string());
+                    break;
+                }
+            },
             Err(err) => {
                 timed_out |= err.is_timeout();
-                None
+                results.push(None);
+                log::warn!("postprocess: workflow step '{step}' failed; stopping chain");
+                break;
             }
+        }
+    }
+    if let Some(reason) = rejected {
+        return PostprocessOutcome {
+            text: None,
+            timed_out,
+            rejected: Some(reason),
         };
-        let ok = matches!(&res, Some(r) if !r.trim().is_empty());
-        results.push(res);
-        if !ok {
-            log::warn!("postprocess: workflow step '{step}' failed; stopping chain");
-            break;
-        }
-        if let Some(res) = results.last().and_then(|r| r.clone()) {
-            current = res;
-        }
     }
     PostprocessOutcome {
         text: fold_chain(text.to_string(), results),
         timed_out,
+        rejected: None,
     }
 }
 
@@ -385,13 +560,22 @@ fn fold_chain(mut current: String, results: Vec<Option<String>>) -> Option<Strin
 /// post-processing switch is not consulted.
 pub fn run_forced_outcome(text: &str, style: &str, s: &Settings) -> PostprocessOutcome {
     match complete_style(text, style, s, crate::budgets::OpKind::Command) {
-        Ok(text) => PostprocessOutcome {
-            text: Some(text),
-            timed_out: false,
+        Ok(candidate) => match validate_llm_output(text, &candidate, style, s) {
+            Ok(()) => PostprocessOutcome {
+                text: Some(candidate),
+                timed_out: false,
+                rejected: None,
+            },
+            Err(reason) => PostprocessOutcome {
+                text: None,
+                timed_out: false,
+                rejected: Some(reason.to_string()),
+            },
         },
         Err(err) => PostprocessOutcome {
             text: None,
             timed_out: err.is_timeout(),
+            rejected: None,
         },
     }
 }
@@ -621,5 +805,77 @@ mod tests {
         assert!(detect_style_prefix("новый пост: анонс").is_none());
         assert!(detect_style_prefix("продажи -").is_none());
         assert!(detect_style_prefix("").is_none());
+    }
+    #[test]
+    fn sanity_gate_rejects_language_switch_preamble_and_runaway_length() {
+        let s = Settings::default();
+        assert_eq!(
+            validate_llm_output(
+                "Привет, как дела у тебя сегодня?",
+                "Hello, how are you doing today?",
+                "clean",
+                &s
+            ),
+            Err("language_changed")
+        );
+        assert_eq!(
+            validate_llm_output(
+                "Привет, как дела?",
+                "Конечно, вот готовый текст: Привет, как дела?",
+                "clean",
+                &s
+            ),
+            Err("assistant_preamble")
+        );
+        assert_eq!(
+            validate_llm_output("Hello", "Sure! Here is your text: Hello", "clean", &s),
+            Err("assistant_preamble")
+        );
+        let huge = "Привет, как дела? ".repeat(80);
+        assert_eq!(
+            validate_llm_output("Привет, как дела?", &huge, "clean", &s),
+            Err("length_too_long")
+        );
+        assert_eq!(
+            validate_llm_output("Привет, как дела? Всё хорошо.", "Да.", "clean", &s),
+            Err("length_too_short")
+        );
+    }
+
+    #[test]
+    fn sanity_gate_accepts_normal_cleanup_and_mixed_language() {
+        let s = Settings::default();
+        assert!(validate_llm_output("привет как дела", "Привет, как дела?", "clean", &s).is_ok());
+        assert!(validate_llm_output(
+            "Открой config.yaml в macOS",
+            "Открой config.yaml в macOS.",
+            "clean",
+            &s
+        )
+        .is_ok());
+        // A dictated phrase that looks like a preface must not be rejected
+        // when cleanup merely added a comma.
+        assert!(
+            validate_llm_output("конечно вот отчёт", "Конечно, вот отчёт.", "clean", &s).is_ok()
+        );
+        assert!(validate_llm_output(
+            "Привет как дела",
+            "Привет, как дела? Рад тебя слышать.",
+            "letter",
+            &s
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn sanity_gate_skips_length_limits_for_custom_prompts() {
+        let mut s = Settings::default();
+        s.postprocess_prompts = Some(vec![crate::settings::PostprocessPrompt {
+            id: "translate-en".into(),
+            name: "Translate EN".into(),
+            prompt: "Translate the text to English.".into(),
+        }]);
+        let long = "This is a deliberately expanded English version. ".repeat(40);
+        assert!(validate_llm_output("Привет", &long, "translate-en", &s).is_ok());
     }
 }

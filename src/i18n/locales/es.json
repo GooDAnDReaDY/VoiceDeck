@@ -18,7 +18,11 @@
     "components": "Componentes",
     "system": "Sistema y registros",
     "open_studio": "Studio completo",
-    "all": "Todo"
+    "all": "Todo",
+    "meeting": "Reuniones",
+    "interface": "Interfaz",
+    "simple": "Simple",
+    "expert": "Experto"
   },
   "theme": {
     "dark": "Oscuro",
@@ -475,7 +479,26 @@
     "load_more": "Cargar entradas anteriores",
     "loading_more": "Cargando…",
     "seek": "Posición de reproducción",
-    "limit_hint": "Las entradas y grabaciones que superen el límite se eliminan automáticamente; los favoritos se conservan. Tamaño estimado de las grabaciones: {{size}}."
+    "limit_hint": "Las entradas y grabaciones que superen el límite se eliminan automáticamente; los favoritos se conservan. Tamaño estimado de las grabaciones: {{size}}.",
+    "variants": "Variantes de transcripción",
+    "compare_with": "Comparar con",
+    "active_variant": "activa",
+    "add_variant": "Añadir variante",
+    "adding_variant": "Transcribiendo variante…",
+    "active_label": "Activa",
+    "variant_label": "Variante",
+    "diff_summary": "Palabras cambiadas: {{changes}} · {{left}} vs {{right}} palabras",
+    "search_hint": "Busca palabras, \"frases exactas\", from:AAAA-MM-DD, to:AAAA-MM-DD, source:mic, tag:work, fav:true",
+    "save_audio": "Conservar grabaciones",
+    "audio_limit": "Límite de almacenamiento de grabaciones",
+    "audio_limit_mb": "{{mb}} MB",
+    "audio_unlimited": "Sin límite",
+    "audio_storage_hint": "Si se supera el límite, las grabaciones no favoritas más antiguas pierden el audio; los textos permanecen. Si está desactivado, no se guardan nuevas grabaciones.",
+    "stats_summary": "Palabras: {{words}} · ppm: {{wpm}} · Días activos: {{days}} · Racha: {{streak}} días",
+    "audio_removed": "No se guardó audio para esta entrada",
+    "other_busy": "Se está transcribiendo otra entrada…",
+    "search_failed": "Error de búsqueda: {{error}}",
+    "clear_filters": "Limpiar filtros"
   },
   "backup": {
     "title": "Copia de seguridad de los ajustes",
@@ -519,7 +542,9 @@
     "mcp_control": "Permitir el control del dictado",
     "mcp_hint": "Expone un endpoint MCP JSON-RPC en POST /mcp con el mismo token. Sin el interruptor de control, las herramientas solo pueden leer el estado y la última transcripción.",
     "copied": "Token copiado",
-    "rotate": "Rotar token"
+    "rotate": "Rotar token",
+    "save_history": "Guardar transcripciones de API en el historial",
+    "hint_save_history": "Si está activado, el audio enviado a /v1/audio/transcriptions se decodifica localmente y se guarda como entrada del historial con origen API."
   },
   "chat": {
     "title": "Pregunta a tu historial",
@@ -744,5 +769,45 @@
   "warnings": {
     "audio_truncated": "El audio del historial está limitado a 10 minutos; el texto está completo.",
     "file_decode": "No se pudieron decodificar algunos paquetes de audio ({{count}}); el texto puede estar incompleto."
+  },
+  "meeting": {
+    "title": "Reuniones",
+    "subtitle": "Graba el micrófono y el audio del sistema como dos hablantes separados; el audio permanece en este equipo y los resúmenes usan tu proveedor de LLM configurado.",
+    "start": "Iniciar reunión",
+    "stop": "Detener y transcribir",
+    "cancel": "Descartar",
+    "recording": "Grabando reunión",
+    "processing": "Transcribiendo reunión…",
+    "processing_hint": "En grabaciones largas puede tardar un momento.",
+    "idle_hint": "El micrófono se graba como Tú y el audio del sistema como Ellos. El audio permanece en este equipo y se guarda en el historial al detener.",
+    "recording_limit": "La grabación continúa hasta que la detengas, aunque cambies de pestaña o cierres la ventana de Studio.",
+    "mic": "Tú (micrófono)",
+    "system": "Ellos (audio del sistema)",
+    "you": "Tú",
+    "them": "Ellos",
+    "history": "Grabaciones de reuniones",
+    "empty": "Aún no hay grabaciones de reuniones.",
+    "select_hint": "Selecciona una grabación para ver su transcripción.",
+    "summary": "Resumen",
+    "summary_make": "Generar resumen",
+    "summary_busy": "Generando resumen…",
+    "summary_empty": "Aún no hay resumen. Configura un proveedor de LLM y genéralo cuando quieras.",
+    "summary_done": "Resumen generado",
+    "summary_failed": "No se pudo generar el resumen: {{error}}",
+    "exported": "Exportado: {{path}}",
+    "export_failed": "Error al exportar: {{error}}",
+    "error": "Error de reunión: {{error}}",
+    "copy": "Copiar transcripción",
+    "copied": "Copiado",
+    "transcript": "Transcripción",
+    "confirm_cancel": "Descartar grabación",
+    "keep_recording": "Seguir grabando",
+    "cancel_processing": "Cancelar transcripción",
+    "retry": "Reintentar transcripción",
+    "retrying": "Reintentando…",
+    "status_failed": "Error de transcripción",
+    "status_partial": "Grabación parcial",
+    "warnings": "Avisos",
+    "reload": "Recargar"
   }
 }

@@ -123,6 +123,11 @@ pub struct Settings {
     pub history_limit: Option<u32>,
     /// Delete recordings older than this many days (None = keep forever).
     pub retention_days: Option<u32>,
+    /// Keep WAV recordings in History (text is always kept). Default true.
+    pub save_dictation_audio: Option<bool>,
+    /// Maximum total size of stored recordings in MB (0/unset = no cap).
+    /// Never enabled implicitly for existing users (avoids silent eviction).
+    pub audio_storage_limit_mb: Option<u32>,
     /// Custom vocabulary passed to the ASR model.
     pub custom_words: Option<Vec<String>>,
     /// Hugging Face mirror used for model downloads (#299).
@@ -164,6 +169,9 @@ pub struct Settings {
     pub loopback_api_enabled: Option<bool>,
     /// Loopback API port (default 47893).
     pub loopback_api_port: Option<u16>,
+    /// Save loopback API audio transcriptions in History as source=api.
+    /// Off by default: API callers may not expect files in the transcript list.
+    pub loopback_api_save_history: Option<bool>,
     /// Expose the MCP endpoint on the loopback API (#317).
     pub mcp_enabled: Option<bool>,
     /// Allow MCP tools to start/stop dictation, not just read status.
@@ -182,6 +190,11 @@ pub struct Settings {
     pub input_gain: Option<f32>,
     /// VAD sensitivity: "low" | "normal" | "high" (#44).
     pub vad_sensitivity: Option<String>,
+    /// Active-speech duration below this is kept with a `short_utterance`
+    /// warning instead of being dropped (ms, default 300).
+    pub min_speech_ms: Option<u32>,
+    /// Per-frame RMS energy threshold that counts as speech (default 0.01).
+    pub speech_energy_threshold: Option<f32>,
     /// Play a system beep on capture start/stop (#44).
     pub audio_feedback: Option<bool>,
     /// Cue volume in percent (0..100) (#136).
@@ -269,6 +282,8 @@ pub struct Settings {
     pub custom_models: Option<Vec<crate::models::CustomModel>>,
     /// UI theme: "dark" (Command Deck) or "light" (Alabaster Studio).
     pub theme: Option<String>,
+    /// Interface density: "simple" (default, basic settings) or "expert".
+    pub ui_mode: Option<String>,
     /// Interface language code (en, ru, de, es, fr, zh, ja); None = system.
     pub ui_language: Option<String>,
 }
@@ -304,6 +319,27 @@ impl Settings {
 
     pub fn cleanup_warmup_enabled(&self) -> bool {
         self.cleanup_warmup.unwrap_or(true)
+    }
+
+    /// Validated short-utterance policy shared by dictation and streaming.
+    pub fn save_dictation_audio_enabled(&self) -> bool {
+        self.save_dictation_audio.unwrap_or(true)
+    }
+
+    pub fn audio_storage_limit_bytes(&self) -> Option<u64> {
+        let mb = self.audio_storage_limit_mb.unwrap_or(0);
+        (mb > 0).then(|| (mb.clamp(16, 5120) as u64).saturating_mul(1024 * 1024))
+    }
+
+    pub fn utterance_policy(&self) -> vd_core::audio::utterance::UtterancePolicy {
+        vd_core::audio::utterance::UtterancePolicy {
+            min_speech_ms: self.min_speech_ms.unwrap_or(300).clamp(50, 2_000),
+            speech_rms: self
+                .speech_energy_threshold
+                .filter(|value| value.is_finite())
+                .map(|value| value.clamp(0.001, 0.2))
+                .unwrap_or(0.01),
+        }
     }
 }
 
@@ -666,6 +702,17 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
     if let Some(limit) = next.cleanup_skip_max_chars {
         next.cleanup_skip_max_chars = Some(limit.clamp(10, 2000));
     }
+    if let Some(limit) = next.min_speech_ms {
+        next.min_speech_ms = Some(limit.clamp(50, 2_000));
+    }
+    if let Some(energy) = next.speech_energy_threshold {
+        if energy.is_finite() {
+            next.speech_energy_threshold = Some(energy.clamp(0.001, 0.2));
+        } else {
+            next.speech_energy_threshold = current.speech_energy_threshold;
+            refused += 1;
+        }
+    }
     for slot in [
         &mut next.cleanup_budget_dictation_ms,
         &mut next.cleanup_budget_command_ms,
@@ -707,6 +754,12 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
     if let Some(theme) = next.theme.as_deref() {
         if !matches!(theme, "dark" | "light") {
             next.theme = current.theme.clone();
+            refused += 1;
+        }
+    }
+    if let Some(mode) = next.ui_mode.as_deref() {
+        if !matches!(mode, "simple" | "expert") {
+            next.ui_mode = current.ui_mode.clone();
             refused += 1;
         }
     }

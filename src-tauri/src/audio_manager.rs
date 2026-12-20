@@ -32,6 +32,26 @@ pub(crate) static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// from settings so the hook never reads the settings file.
 pub(crate) static HOLD_SPACE_MUTE: AtomicBool = AtomicBool::new(true);
 
+/// Serializes the start of dictation and meeting capture without taking both
+/// managers' locks in opposite order. `MEETING_ACTIVE` and `CAPTURE_ACTIVE`
+/// are published before this guard is released.
+static SESSION_STARTING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) struct SessionStartGuard;
+
+impl Drop for SessionStartGuard {
+    fn drop(&mut self) {
+        SESSION_STARTING.store(false, Ordering::Release);
+    }
+}
+
+pub(crate) fn try_begin_session_start() -> Option<SessionStartGuard> {
+    SESSION_STARTING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+        .ok()
+        .map(|_| SessionStartGuard)
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn capture_active() -> bool {
     CAPTURE_ACTIVE.load(Ordering::Relaxed)
@@ -418,6 +438,9 @@ pub(crate) fn start_capture(
     config: CaptureConfig,
     private: bool,
 ) -> Result<String, String> {
+    if crate::meeting::is_active(app) {
+        return Err("meeting recording is active".into());
+    }
     #[cfg(target_os = "linux")]
     linux_audio::silence_errors();
     let config = validate_capture_config(config)?;
@@ -1121,6 +1144,25 @@ fn finish_capture(
         crate::overlay::set_state(app, "hidden", None, None);
     }
     Ok(stored)
+}
+
+/// Close any idle microphone/loopback stream before a meeting opens its own
+/// capture pair (an always-on stream could hold the device exclusively).
+pub(crate) fn release_idle_streams(app: &AppHandle) -> Result<(), String> {
+    let am = app.state::<AudioManager>();
+    let mut inner = am.inner.lock().map_err(|_| "audio state poisoned")?;
+    if inner.recording {
+        return Err("audio capture is active".into());
+    }
+    stop_mic_stream(&mut inner);
+    stop_system_stream(&mut inner);
+    inner.pipeline = None;
+    inner.source = None;
+    inner.cmd_tx = None;
+    inner.sys_stop = None;
+    drop(inner);
+    std::thread::sleep(Duration::from_millis(120));
+    Ok(())
 }
 
 /// Drain audio captured since the previous call (streaming dictation).

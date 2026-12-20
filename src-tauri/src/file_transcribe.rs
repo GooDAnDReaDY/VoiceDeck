@@ -48,12 +48,31 @@ pub(crate) fn validate_audio_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Remove `.stream-*.wav` files left by a crash/quit during file or API
+/// transcription. Called once at startup, before any new job can start.
+pub(crate) fn cleanup_stale_stream_files(app: &tauri::AppHandle) {
+    let Ok(dir) = app.path().app_data_dir().map(|dir| dir.join("recordings")) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(".stream-") && name.ends_with(".wav") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// A completed file job. On cancellation with a non-empty prefix the history
 /// entry is kept with `status = cancelled`; an empty prefix has no entry.
 pub struct FileJobOutcome {
     pub history: Option<crate::history::HistoryEntry>,
     pub cancelled: bool,
     pub duration_ms: u64,
+    pub text: String,
 }
 
 /// WAV writer that patches the header on finish and streams PCM as it arrives.
@@ -197,6 +216,9 @@ fn drain_chunks(
     vad: &mut Option<transcribe_cpp::VadSession>,
     eof: bool,
     cancel: Option<&AtomicBool>,
+    language: Option<&str>,
+    prompt: Option<&str>,
+    temperature: Option<f32>,
     live_priority: bool,
 ) -> Result<bool, String> {
     let mgr = app.state::<crate::engine_manager::EngineManager>();
@@ -218,7 +240,13 @@ fn drain_chunks(
         let Some((a, b)) = plan.first().copied() else {
             break;
         };
-        let part = crate::engine_manager::transcribe_chunk_only(&mgr, &pending[a..b])?;
+        let part = crate::engine_manager::transcribe_chunk_with_options(
+            &mgr,
+            &pending[a..b],
+            language,
+            prompt,
+            temperature,
+        )?;
         if !part.trim().is_empty() {
             crate::chunking::append_part(text, part.trim(), overlap > 0);
         }
@@ -254,6 +282,7 @@ fn model_name(app: &tauri::AppHandle) -> String {
 /// overlap) is held in memory; the WAV is written directly to a temp file.
 /// `cancel` is polled between packets and chunks: inference is never aborted
 /// in the middle of a chunk, so the worker/model stays in a clean state.
+#[allow(clippy::too_many_arguments)]
 fn transcribe_stream(
     app: &tauri::AppHandle,
     ext: Option<&str>,
@@ -262,6 +291,12 @@ fn transcribe_stream(
     cancel: Option<&AtomicBool>,
     mut progress: Option<&mut dyn FnMut(u64, u64)>,
     live_priority: bool,
+    source: &str,
+    record_history: bool,
+    language: Option<&str>,
+    prompt: Option<&str>,
+    temperature: Option<f32>,
+    model_label: Option<&str>,
 ) -> Result<FileJobOutcome, String> {
     let mut hint = Hint::new();
     if let Some(ext) = ext {
@@ -387,6 +422,9 @@ fn transcribe_stream(
             &mut vad,
             false,
             cancel,
+            language,
+            prompt,
+            temperature,
             live_priority,
         )? {
             cancelled = true;
@@ -402,6 +440,9 @@ fn transcribe_stream(
             &mut vad,
             true,
             cancel,
+            language,
+            prompt,
+            temperature,
             live_priority,
         )?;
     }
@@ -415,9 +456,21 @@ fn transcribe_stream(
                 history: None,
                 cancelled: true,
                 duration_ms: decoded_ms,
+                text: String::new(),
             });
         }
         return Err("empty transcript".into());
+    }
+    let text = text.trim().to_string();
+    if !record_history {
+        let duration_ms = wav.samples * 1000 / SR as u64;
+        drop(wav);
+        return Ok(FileJobOutcome {
+            history: None,
+            cancelled: false,
+            duration_ms,
+            text,
+        });
     }
     let (path, samples) = wav.finish()?;
     let duration_ms = samples * 1000 / SR as u64;
@@ -429,16 +482,20 @@ fn transcribe_stream(
         let _ = app.emit("file-transcribe-warning", decode_errors);
     }
     let status = if cancelled { "cancelled" } else { "done" };
+    let recorded_model = match model_label {
+        Some(label) if !label.trim().is_empty() => label.to_string(),
+        _ => model_name(app),
+    };
     let history = match crate::history::record_from_wav_with(
         app,
         &path,
         duration_ms,
-        text.trim(),
-        "file",
-        &model_name(app),
+        &text,
+        source,
+        &recorded_model,
         &tags,
         original_filename,
-        Some(status),
+        if source == "file" { Some(status) } else { None },
     ) {
         Ok(entry) => entry,
         Err(error) => {
@@ -450,6 +507,7 @@ fn transcribe_stream(
         history: Some(history),
         cancelled,
         duration_ms,
+        text,
     })
 }
 
@@ -476,6 +534,12 @@ pub fn transcribe_job(
         Some(cancel),
         Some(progress),
         true,
+        "file",
+        true,
+        None,
+        None,
+        None,
+        None,
     )
 }
 
@@ -516,6 +580,12 @@ pub async fn transcribe_file(
             None,
             None,
             false,
+            "file",
+            true,
+            None,
+            None,
+            None,
+            None,
         )?
         .history
         .ok_or_else(|| "empty transcript".to_string())
@@ -561,12 +631,180 @@ pub async fn transcribe_file_bytes(
             None,
             None,
             false,
+            "file",
+            true,
+            None,
+            None,
+            None,
+            None,
         )?
         .history
         .ok_or_else(|| "empty transcript".to_string())
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+struct ApiRestoreGuard<'a> {
+    app: &'a tauri::AppHandle,
+    manager: &'a crate::engine_manager::EngineManager,
+    plan: Option<crate::engine_manager::RestorePlan>,
+}
+
+impl Drop for ApiRestoreGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(plan) = self.plan.take() {
+            crate::engine_manager::restore_worker(self.app, self.manager, &plan);
+        }
+    }
+}
+
+fn map_api_model_error(error: crate::models::ApiModelError) -> crate::openai_api::ApiError {
+    use crate::models::ApiModelError;
+    use crate::openai_api::ApiError;
+    match error {
+        ApiModelError::NoActive => ApiError::model_not_found(
+            "No active speech model is selected in VoiceDeck; select or load a model first.",
+        ),
+        ApiModelError::NotInstalled { requested, detail } => {
+            ApiError::model_not_found(format!("Model '{requested}' cannot be used: {detail}."))
+        }
+        ApiModelError::Unsupported { requested, reason } => {
+            ApiError::unsupported_parameter(format!("Model '{requested}' {reason}."))
+        }
+        ApiModelError::Unknown {
+            requested,
+            available,
+        } => {
+            let installed = if available.is_empty() {
+                "No local transcription models are installed.".to_string()
+            } else {
+                format!("Installed models: {}.", available.join(", "))
+            };
+            ApiError::model_not_found(format!("Unknown model '{requested}'. {installed}"))
+        }
+    }
+}
+
+fn map_api_engine_error(message: String) -> crate::openai_api::ApiError {
+    use crate::openai_api::ApiError;
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("prompt is not supported") || lower.contains("temperature is not supported") {
+        ApiError::unsupported_parameter(message)
+    } else if lower.contains("temperature must be between") {
+        ApiError::bad_request(message)
+    } else if lower.contains("no model") || lower.contains("worker") {
+        ApiError::internal(message)
+    } else {
+        ApiError::transcription_failed(message)
+    }
+}
+
+/// OpenAI-compatible loopback transcription: decode uploaded bytes through the
+/// same streaming ASR path as file transcription. Unlike normal dictation it
+/// honors the request model (temporarily, without changing the active model),
+/// context prompt and decoding temperature. History is recorded with
+/// source="api" only when requested.
+pub fn transcribe_api_request(
+    app: &tauri::AppHandle,
+    request: crate::openai_api::AudioRequest,
+    save_history: bool,
+) -> Result<crate::openai_api::TranscriptionResult, crate::openai_api::ApiError> {
+    let handle = app.clone();
+    let manager = app.state::<crate::engine_manager::EngineManager>();
+    let engine: &crate::engine_manager::EngineManager = &manager;
+    let crate::openai_api::AudioRequest {
+        filename,
+        extension,
+        bytes,
+        model,
+        language,
+        prompt,
+        temperature,
+        response_format: _,
+    } = request;
+    let selection = crate::models::resolve_api_model(app, model.as_deref(), language.as_deref())
+        .map_err(map_api_model_error)?;
+    let actual_name = Path::new(&selection.path)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| selection.label.clone());
+    log::info!(
+        "api transcribe: requested_model={:?} selected={} ({}) active={} language={:?} prompt_chars={} temperature={:?} save_history={save_history}",
+        model,
+        selection.label,
+        actual_name,
+        selection.active,
+        language,
+        prompt
+            .as_deref()
+            .map(|value| value.chars().count())
+            .unwrap_or(0),
+        temperature,
+    );
+    let filename = filename.unwrap_or_else(|| format!("audio.{extension}"));
+    let requested_temperature = temperature.unwrap_or(0.0);
+    let run = |bytes: Vec<u8>| -> Result<FileJobOutcome, crate::openai_api::ApiError> {
+        if prompt.is_some() || requested_temperature > 0.0 {
+            let (supports_prompt, supports_temperature) =
+                crate::engine_manager::model_features(engine).map_err(map_api_engine_error)?;
+            if prompt.is_some() && !supports_prompt {
+                return Err(crate::openai_api::ApiError::unsupported_parameter(format!(
+                    "prompt is not supported by model '{actual_name}'."
+                )));
+            }
+            if requested_temperature > 0.0 && !supports_temperature {
+                return Err(crate::openai_api::ApiError::unsupported_parameter(format!(
+                    "temperature is not supported by model '{actual_name}'."
+                )));
+            }
+        }
+        let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
+        transcribe_stream(
+            &handle,
+            Some(extension.as_str()),
+            mss,
+            Some(&filename),
+            None,
+            None,
+            false,
+            "api",
+            save_history,
+            language.as_deref(),
+            prompt.as_deref(),
+            temperature,
+            Some(&actual_name),
+        )
+        .map_err(map_api_engine_error)
+    };
+    let outcome = if selection.active {
+        let _worker = engine.hold_worker_shared();
+        crate::engine_manager::ensure_model(app, engine, selection.path.clone())
+            .map_err(map_api_engine_error)?;
+        run(bytes)?
+    } else {
+        let _exclusive = engine.take_worker_exclusive().map_err(|_| {
+            crate::openai_api::ApiError::busy(
+                "A dictation or model change is in progress; retry shortly.",
+            )
+        })?;
+        let plan = crate::engine_manager::restore_plan(engine);
+        let _restore = ApiRestoreGuard {
+            app,
+            manager: engine,
+            plan: Some(plan),
+        };
+        crate::engine_manager::ensure_model(app, engine, selection.path.clone())
+            .map_err(map_api_engine_error)?;
+        run(bytes)?
+    };
+    Ok(crate::openai_api::TranscriptionResult {
+        text: outcome.text,
+        duration_ms: outcome.duration_ms,
+        language,
+        model: actual_name,
+        temperature: requested_temperature,
+    })
 }
 
 #[cfg(test)]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-loopback-api-history"
+description = "Enables the set_loopback_api_history command without any pre-configured scope."
+commands.allow = ["set_loopback_api_history"]
+
+[[permission]]
+identifier = "deny-set-loopback-api-history"
+description = "Denies the set_loopback_api_history command without any pre-configured scope."
+commands.deny = ["set_loopback_api_history"]

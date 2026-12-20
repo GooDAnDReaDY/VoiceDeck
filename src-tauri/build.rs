@@ -145,6 +145,19 @@ const APP_COMMANDS: &[&str] = &[
     "start_local_llm",
     "stop_local_llm",
     "toggle_capture_pause",
+    "get_ui_mode",
+    "set_ui_mode",
+    "meeting_status",
+    "meeting_start",
+    "meeting_stop",
+    "meeting_cancel",
+    "export_meeting",
+    "summarize_meeting",
+    "set_loopback_api_history",
+    "list_meeting_history",
+    "open_history_audio",
+    "retranscribe_history_variant",
+    "set_history_variant",
 ];
 
 fn main() {

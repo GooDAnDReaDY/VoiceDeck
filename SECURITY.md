@@ -51,4 +51,9 @@ the machine by default. Remote LLM calls are opt-in and API keys are stored in
 the OS credential store. The updater verifies a minisign signature; optional
 runtime packages are pinned by size and SHA-256. When the optional local LLM
 runtime runs, it listens only on `127.0.0.1` with a random bearer token and its
-web UI disabled; no other network listener is opened.
+web UI disabled. The optional loopback API and OpenAI-compatible transcription
+endpoint also listen only on `127.0.0.1`, require the bearer token on every
+request, and can be disabled in settings. While enabled, the owner-only
+discovery file `local-api.json` in the application data directory contains
+the port and token (0600 file / 0700 directory on Unix); it is removed when
+the API is disabled or the app exits.

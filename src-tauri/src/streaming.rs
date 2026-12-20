@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 const SAMPLE_RATE: usize = 16_000;
-const MIN_SEGMENT_SAMPLES: usize = SAMPLE_RATE / 3; // 0.33 s
 const MAX_SEGMENT_SAMPLES: usize = SAMPLE_RATE * 3;
 const SILENCE_SAMPLES: usize = SAMPLE_RATE * 35 / 100; // 350 ms
 /// History WAV is capped at 10 minutes so a forgotten streaming session
@@ -226,6 +225,37 @@ pub(crate) fn is_short_hallucination(text: &str, samples: usize) -> bool {
     )
 }
 
+/// Stock phrases that small ASR models hallucinate on long silence or
+/// background noise. Only applied to low-energy transcripts so normal
+/// speech mentioning these words is unaffected.
+pub(crate) fn is_common_hallucination(text: &str) -> bool {
+    let normalized = text
+        .trim()
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if normalized.is_empty() {
+        return false;
+    }
+    if matches!(
+        normalized.as_str(),
+        "спасибо за просмотр"
+            | "спасибо за внимание"
+            | "продолжение следует"
+            | "thank you for watching"
+            | "thanks for watching"
+            | "please subscribe"
+            | "subscribe to my channel"
+    ) {
+        return true;
+    }
+    ["субтитры сделал", "субтитры создавал", "редактор субтитров"]
+        .iter()
+        .any(|prefix| normalized.starts_with(prefix))
+}
+
 fn strip_trailing_hallucination(text: &str) -> String {
     let trimmed = text.trim_end();
     let Some(cut) = trimmed.rfind(char::is_whitespace) else {
@@ -255,20 +285,31 @@ fn finalize_segment(
     truncated: &mut bool,
     source_all: &mut String,
     translation_all: &mut String,
+    short_warning: &mut Option<String>,
     settings: &crate::settings::Settings,
     target: &str,
 ) -> bool {
-    if pending.len() < MIN_SEGMENT_SAMPLES {
+    let policy = settings.utterance_policy();
+    let analysis = vd_core::audio::utterance::analyze_utterance(pending, policy);
+    // The adaptive VAD is authoritative for quiet microphones: if it heard
+    // speech, do not discard the segment on the fixed absolute threshold.
+    let class =
+        if analysis.class == vd_core::audio::utterance::UtteranceClass::Silence && has_speech {
+            vd_core::audio::utterance::UtteranceClass::ShortSpeech
+        } else {
+            analysis.class
+        };
+    if class == vd_core::audio::utterance::UtteranceClass::Silence {
         pending.clear();
         return true;
     }
-    let mut samples = std::mem::take(pending);
-    // A short silent tail (for example after the last word) must not be sent
-    // to the ASR: Whisper-family models hallucinate phrases like "Mm-hmm".
-    let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-    if !has_speech && peak < 0.01 {
-        return true;
+    if class == vd_core::audio::utterance::UtteranceClass::ShortSpeech {
+        *short_warning = Some(format!(
+            "short_utterance: active_ms={} min_speech_ms={}",
+            analysis.active_ms, policy.min_speech_ms
+        ));
     }
+    let mut samples = std::mem::take(pending);
     normalize_segment(&mut samples);
     let segment_len = samples.len();
     if extend_history_audio(all_samples, &samples, total_samples, truncated) {
@@ -347,15 +388,16 @@ fn finalize_segment(
             punct_rules: &punct_rules,
         },
     );
-    if is_short_hallucination(&cleaned, segment_len) {
+    if is_short_hallucination(&cleaned, segment_len)
+        && class == vd_core::audio::utterance::UtteranceClass::ShortSpeech
+    {
         log::info!(
-            "streaming: dropped short hallucination ({} chars, {} samples)",
+            "streaming: dropped short phantom phrase ({} chars, {} samples)",
             cleaned.chars().count(),
             segment_len
         );
         return true;
     }
-
     let mut translated: Option<String> = None;
     if settings.translate_to_english.unwrap_or(false) {
         let source_lang = settings
@@ -990,6 +1032,18 @@ fn run_stream(
                             log::warn!("streaming: stop reason update failed: {e}");
                         }
                     }
+                    let policy = settings.utterance_policy();
+                    let analysis =
+                        vd_core::audio::utterance::analyze_utterance(&all_samples, policy);
+                    if analysis.class == vd_core::audio::utterance::UtteranceClass::ShortSpeech {
+                        let warning = format!(
+                            "short_utterance: active_ms={} min_speech_ms={}",
+                            analysis.active_ms, policy.min_speech_ms
+                        );
+                        if let Err(e) = crate::history::add_warning(app, &entry.id, &warning) {
+                            log::warn!("streaming: warning update failed: {e}");
+                        }
+                    }
                     let _ = app.emit("history-updated", ());
                     Some(entry)
                 }
@@ -1096,6 +1150,7 @@ fn run_phrases(
     let mut truncated = false;
     let mut source_all = String::new();
     let mut translation_all = String::new();
+    let mut short_warning: Option<String> = None;
     let mut speech_seen = false;
     let mut silence = 0usize;
     let mut insertion_failed = false;
@@ -1127,6 +1182,7 @@ fn run_phrases(
                 &mut truncated,
                 &mut source_all,
                 &mut translation_all,
+                &mut short_warning,
                 &settings,
                 &target,
             );
@@ -1163,6 +1219,7 @@ fn run_phrases(
         &mut truncated,
         &mut source_all,
         &mut translation_all,
+        &mut short_warning,
         &settings,
         &target,
     );
@@ -1206,6 +1263,11 @@ fn run_phrases(
                     }
                     if let Err(e) = crate::history::set_stop_reason(&app, &entry.id, stop_reason) {
                         log::warn!("streaming: stop reason update failed: {e}");
+                    }
+                    if let Some(warning) = short_warning.as_deref() {
+                        if let Err(e) = crate::history::add_warning(&app, &entry.id, warning) {
+                            log::warn!("streaming: warning update failed: {e}");
+                        }
                     }
                     let _ = app.emit("history-updated", ());
                 }
@@ -1337,6 +1399,14 @@ mod tests {
         assert!(is_short_hallucination(" Mm-hmm ", 5_000));
         assert!(!is_short_hallucination("Привет, как дела?", 7_040));
         assert!(!is_short_hallucination("Ohh.", SAMPLE_RATE));
+    }
+
+    #[test]
+    fn long_quiet_hallucinations_are_flagged() {
+        assert!(is_common_hallucination("Спасибо за просмотр!"));
+        assert!(is_common_hallucination("Продолжение следует..."));
+        assert!(is_common_hallucination("Thank you for watching."));
+        assert!(!is_common_hallucination("Спасибо за просмотр договора."));
     }
 
     #[test]

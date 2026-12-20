@@ -271,6 +271,9 @@ mod tests {
             audio_file: format!("{id}.wav"),
             favorite: false,
             tags: Vec::new(),
+            warnings: Vec::new(),
+            summary: None,
+            segments: None,
             original_text: None,
             raw_text: None,
             assistant_action: None,
@@ -287,6 +290,7 @@ mod tests {
             dictionary_applied: false,
             applied_dictionary_rules: Vec::new(),
             device_id: None,
+            variants: Vec::new(),
         }
     }
 

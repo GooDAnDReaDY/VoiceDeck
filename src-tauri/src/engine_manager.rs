@@ -756,6 +756,8 @@ pub(crate) fn transcribe_samples(
     }
     let mut settings = crate::settings::load(app);
     crate::app_modes::apply_overrides(app, &mut settings);
+    let utterance_policy = settings.utterance_policy();
+    let utterance = vd_core::audio::utterance::analyze_utterance(samples, utterance_policy);
     if force_postprocess {
         settings.postprocess_enabled = Some(true);
         settings.ai_processing_enabled = Some(true);
@@ -1015,6 +1017,11 @@ pub(crate) fn transcribe_samples(
                             "elapsed_ms": started.elapsed().as_millis() as u64,
                         }),
                         15_000,
+                    );
+                }
+                if let Some(reason) = outcome.rejected.as_deref() {
+                    log::warn!(
+                        "cleanup: formatting command output rejected by sanity gate ({reason}); keeping dictated text"
                     );
                 }
                 let styled = outcome.text.filter(|res| !res.trim().is_empty());
@@ -1451,6 +1458,21 @@ pub(crate) fn transcribe_samples(
                     if let Some(polished) = outcome.text {
                         out_text = polished;
                     }
+                    if let Some(reason) = outcome.rejected.as_deref() {
+                        cleanup_skipped = true;
+                        cleanup_skip_reason = Some(format!("sanity:{reason}"));
+                        log::warn!(
+                            "cleanup: LLM output rejected by sanity gate ({reason}); keeping raw transcript"
+                        );
+                        crate::notices::publish(
+                            app,
+                            "cleanup.sanity_rejected",
+                            "warn",
+                            "AI cleanup output was ignored; the raw transcript was inserted.",
+                            serde_json::json!({"reason": reason}),
+                            15_000,
+                        );
+                    }
                     if outcome.timed_out {
                         let budget_ms = crate::budgets::OpKind::Dictation.timeout_ms(&settings);
                         log::warn!(
@@ -1493,33 +1515,73 @@ pub(crate) fn transcribe_samples(
                 .and_then(|h| h.source_text.clone())
                 .unwrap_or_else(|| text.clone());
             let out_text = hook.map(|h| h.text).unwrap_or(out_text);
-            let out_text = if crate::streaming::is_short_hallucination(&out_text, samples.len()) {
-                log::info!(
-                    "dropping short ASR hallucination ({} chars)",
-                    out_text.chars().count()
-                );
+            // Silence/noise is the only state that may discard the ASR
+            // result as "no speech". A short audible utterance is kept and
+            // marked with a warning instead of being treated as a phantom.
+            let phantom = crate::streaming::is_short_hallucination(&out_text, samples.len());
+            // A long transcript from quiet audio (system loopback or low-gain
+            // mic) is real text even if the fixed energy threshold says
+            // silence; keep it and mark the entry instead of discarding it.
+            let has_signal = utterance.peak >= utterance_policy.speech_rms * 0.25
+                && utterance.rms >= utterance_policy.speech_rms * 0.1;
+            let keep_low_energy_long = utterance.class
+                == vd_core::audio::utterance::UtteranceClass::Silence
+                && samples.len() > 3 * 16_000
+                && has_signal
+                && !out_text.trim().is_empty()
+                && !crate::streaming::is_common_hallucination(&out_text);
+            let out_text = if !keep_low_energy_long
+                && (utterance.class == vd_core::audio::utterance::UtteranceClass::Silence
+                    || (phantom
+                        && utterance.class
+                            == vd_core::audio::utterance::UtteranceClass::ShortSpeech))
+            {
+                if !out_text.trim().is_empty() {
+                    log::info!(
+                        "dropping ASR output on silence/short phantom ({} chars, active={} ms, rms={:.4})",
+                        out_text.chars().count(),
+                        utterance.active_ms,
+                        utterance.rms
+                    );
+                }
                 String::new()
             } else {
                 out_text
             };
             if out_text.trim().is_empty() {
                 // #264: tell the user nothing was recognized instead of
-                // silently finishing with an empty result.
-                if audible(samples) {
-                    note_silent_asr(app, mgr);
-                } else {
+                // silently finishing with an empty result. "No speech" is
+                // reserved for silence/noise; audible short speech gets a
+                // separate message and still counts as an ASR miss.
+                if utterance.class == vd_core::audio::utterance::UtteranceClass::Silence {
                     reset_silent_asr();
+                    log::info!(
+                        "no speech detected in the recording ({}; active={} ms, rms={:.4})",
+                        crate::session_outcome::SessionOutcome::EmptyRecording.as_str(),
+                        utterance.active_ms,
+                        utterance.rms
+                    );
+                    let msg = crate::overlay::localized_message(
+                        app,
+                        "Речь не обнаружена",
+                        "No speech detected",
+                    );
+                    crate::overlay::set_state(app, "no_speech", Some(0), Some(&msg));
+                } else {
+                    note_silent_asr(app, mgr);
+                    log::info!(
+                        "speech not recognized in the recording (class={:?}, active={} ms, rms={:.4})",
+                        utterance.class,
+                        utterance.active_ms,
+                        utterance.rms
+                    );
+                    let msg = crate::overlay::localized_message(
+                        app,
+                        "Речь не распознана",
+                        "Speech was not recognized",
+                    );
+                    crate::overlay::set_state(app, "no_speech", Some(0), Some(&msg));
                 }
-                log::info!(
-                    "no speech detected in the recording ({})",
-                    crate::session_outcome::SessionOutcome::EmptyRecording.as_str()
-                );
-                let msg = crate::overlay::localized_message(
-                    app,
-                    "Речь не обнаружена",
-                    "No speech detected",
-                );
-                crate::overlay::set_state(app, "no_speech", Some(0), Some(&msg));
                 return Ok(String::new());
             }
             if cleanup_skipped {
@@ -1576,6 +1638,26 @@ pub(crate) fn transcribe_samples(
                                 if let Err(e) = crate::history::set_raw_text(app, &entry.id, &text)
                                 {
                                     log::warn!("history raw text failed: {e}");
+                                }
+                            }
+                            if let Some(warning) =
+                                short_utterance_warning(&utterance, utterance_policy)
+                            {
+                                if let Err(e) =
+                                    crate::history::add_warning(app, &entry.id, &warning)
+                                {
+                                    log::warn!("history warning failed: {e}");
+                                }
+                            }
+                            if keep_low_energy_long {
+                                let warning = format!(
+                                    "low_energy_transcript: active_ms={} rms={:.4}",
+                                    utterance.active_ms, utterance.rms
+                                );
+                                if let Err(e) =
+                                    crate::history::add_warning(app, &entry.id, &warning)
+                                {
+                                    log::warn!("history warning failed: {e}");
                                 }
                             }
                             if !dictionary_edits.is_empty() {
@@ -2024,14 +2106,77 @@ pub(crate) fn transcribe_chunk_only(
     mgr: &EngineManager,
     samples: &[f32],
 ) -> Result<String, String> {
+    transcribe_chunk_with_language(mgr, samples, None)
+}
+
+/// Transcribe one chunk, optionally forwarding an explicit ISO language code.
+pub(crate) fn transcribe_chunk_with_language(
+    mgr: &EngineManager,
+    samples: &[f32],
+    language: Option<&str>,
+) -> Result<String, String> {
+    transcribe_chunk_with_options(mgr, samples, language, None, None)
+}
+
+/// Probe the loaded model's prompt / temperature capabilities. The model
+/// must already be loaded (callers ensure it first).
+pub(crate) fn model_features(mgr: &EngineManager) -> Result<(bool, bool), String> {
     let id = next_request_id(mgr)?;
+    let reply = request(
+        &mgr.inner,
+        id,
+        serde_json::json!({"cmd": "model_features"}),
+        None,
+        Duration::from_secs(5),
+    )?;
+    let mut parts = reply.split('|');
+    Ok((parts.next() == Some("1"), parts.next() == Some("1")))
+}
+
+/// Transcribe one chunk with optional OpenAI-compatible prompt and
+/// temperature. A non-empty prompt is strict: the worker rejects models
+/// without a context-prompt slot instead of silently ignoring it.
+pub(crate) fn transcribe_chunk_with_options(
+    mgr: &EngineManager,
+    samples: &[f32],
+    language: Option<&str>,
+    prompt: Option<&str>,
+    temperature: Option<f32>,
+) -> Result<String, String> {
+    let id = next_request_id(mgr)?;
+    let mut payload = serde_json::json!({"cmd":"transcribe","pcm_len":samples.len()});
+    if let Some(lang) = language.map(str::trim).filter(|value| !value.is_empty()) {
+        payload["language"] = serde_json::Value::String(lang.to_string());
+    }
+    if let Some(prompt) = prompt.map(str::trim).filter(|value| !value.is_empty()) {
+        payload["prompt"] = serde_json::Value::String(prompt.to_string());
+        payload["strict_prompt"] = serde_json::Value::Bool(true);
+    }
+    if let Some(temperature) = temperature {
+        payload["temperature"] = serde_json::json!(temperature);
+    }
     request(
         &mgr.inner,
         id,
-        serde_json::json!({"cmd":"transcribe","pcm_len":samples.len()}),
+        payload,
         Some(samples),
         Duration::from_secs(90),
     )
+}
+
+/// Make sure the persisted active model is loaded in the worker. Used by
+/// HTTP transcription and meeting processing, both of which can arrive after
+/// the idle-unload timer released the model.
+pub(crate) fn ensure_active_model(
+    app: &tauri::AppHandle,
+    mgr: &EngineManager,
+) -> Result<String, String> {
+    let path = crate::settings::load(app)
+        .active_model
+        .filter(|path| std::path::Path::new(path).is_file())
+        .ok_or_else(|| "no model loaded - load a model first".to_string())?;
+    ensure_model(app, mgr, path.clone())?;
+    Ok(path)
 }
 
 pub(crate) fn transcribe_clip_only(mgr: &EngineManager, samples: &[f32]) -> Result<String, String> {
@@ -2503,7 +2648,20 @@ const SILENT_ASR_LIMIT: u32 = 2;
 const SILENT_ASR_REASON: &str = "empty_transcript";
 static SILENT_ASR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+fn short_utterance_warning(
+    analysis: &vd_core::audio::utterance::UtteranceAnalysis,
+    policy: vd_core::audio::utterance::UtterancePolicy,
+) -> Option<String> {
+    (analysis.class == vd_core::audio::utterance::UtteranceClass::ShortSpeech).then(|| {
+        format!(
+            "short_utterance: active_ms={} min_speech_ms={}",
+            analysis.active_ms, policy.min_speech_ms
+        )
+    })
+}
+
 /// Roughly -40 dBFS: a recording above this carries something audible.
+#[cfg_attr(not(test), allow(dead_code))]
 fn audible(samples: &[f32]) -> bool {
     if samples.is_empty() {
         return false;

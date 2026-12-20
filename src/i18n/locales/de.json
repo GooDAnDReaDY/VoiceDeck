@@ -18,7 +18,11 @@
     "components": "Komponenten",
     "system": "System & Protokolle",
     "open_studio": "Volles Studio",
-    "all": "Alle"
+    "all": "Alle",
+    "meeting": "Besprechungen",
+    "interface": "Oberfläche",
+    "simple": "Einfach",
+    "expert": "Experte"
   },
   "theme": {
     "dark": "Dunkel",
@@ -475,7 +479,26 @@
     "load_more": "Ältere Einträge laden",
     "loading_more": "Wird geladen…",
     "seek": "Wiedergabeposition",
-    "limit_hint": "Einträge und Aufnahmen über dem Limit werden automatisch gelöscht; Favoriten bleiben erhalten. Geschätzte Aufnahmegröße: {{size}}."
+    "limit_hint": "Einträge und Aufnahmen über dem Limit werden automatisch gelöscht; Favoriten bleiben erhalten. Geschätzte Aufnahmegröße: {{size}}.",
+    "variants": "Transkript-Varianten",
+    "compare_with": "Vergleichen mit",
+    "active_variant": "aktiv",
+    "add_variant": "Variante hinzufügen",
+    "adding_variant": "Variante wird transkribiert…",
+    "active_label": "Aktiv",
+    "variant_label": "Variante",
+    "diff_summary": "Geänderte Wörter: {{changes}} · {{left}} vs. {{right}} Wörter",
+    "search_hint": "Suche nach Wörtern, \"exakten Phrasen\", from:YYYY-MM-DD, to:YYYY-MM-DD, source:mic, tag:work, fav:true",
+    "save_audio": "Aufnahmen behalten",
+    "audio_limit": "Speicherlimit für Aufnahmen",
+    "audio_limit_mb": "{{mb}} MB",
+    "audio_unlimited": "Kein Limit",
+    "audio_storage_hint": "Übersteigt der Speicher das Limit, verlieren die ältesten Nicht-Favoriten ihr Audio; Transkripte bleiben. Wenn deaktiviert, werden neue Aufnahmen nicht gespeichert.",
+    "stats_summary": "Wörter: {{words}} · WPM: {{wpm}} · Aktive Tage: {{days}} · Serie: {{streak}} Tage",
+    "audio_removed": "Für diesen Eintrag ist kein Audio gespeichert",
+    "other_busy": "Ein anderer Eintrag wird transkribiert…",
+    "search_failed": "Suche fehlgeschlagen: {{error}}",
+    "clear_filters": "Filter zurücksetzen"
   },
   "backup": {
     "title": "Einstellungssicherung",
@@ -519,7 +542,9 @@
     "mcp_control": "Diktatsteuerung erlauben",
     "mcp_hint": "Stellt unter POST /mcp einen MCP-JSON-RPC-Endpunkt mit demselben Token bereit. Ohne den Steuerungsschalter können Tools nur den Status und das letzte Transkript lesen.",
     "copied": "Token kopiert",
-    "rotate": "Token erneuern"
+    "rotate": "Token erneuern",
+    "save_history": "API-Transkripte im Verlauf speichern",
+    "hint_save_history": "Wenn aktiviert, wird an /v1/audio/transcriptions gesendetes Audio lokal dekodiert und als Verlaufseintrag mit Quelle API gespeichert."
   },
   "chat": {
     "title": "Fragen an Ihren Verlauf",
@@ -744,5 +769,45 @@
   "warnings": {
     "audio_truncated": "Das Verlaufs-Audio ist auf 10 Minuten begrenzt; der Text ist vollständig.",
     "file_decode": "Einige Audiopakete konnten nicht dekodiert werden ({{count}}); der Text ist möglicherweise unvollständig."
+  },
+  "meeting": {
+    "title": "Besprechungen",
+    "subtitle": "Mikrofon und Systemaudio als zwei getrennte Sprecher aufnehmen; Audio bleibt auf diesem Computer, Zusammenfassungen nutzen Ihren konfigurierten LLM-Anbieter.",
+    "start": "Besprechung starten",
+    "stop": "Stoppen & transkribieren",
+    "cancel": "Verwerfen",
+    "recording": "Besprechung wird aufgenommen",
+    "processing": "Besprechung wird transkribiert…",
+    "processing_hint": "Bei langen Aufnahmen kann das kurz dauern.",
+    "idle_hint": "Mikrofon wird als „Sie“, Systemaudio als „Teilnehmer“ aufgenommen. Audio bleibt auf diesem Computer und wird beim Stoppen im Verlauf gespeichert.",
+    "recording_limit": "Die Aufnahme läuft bis zum Stopp weiter, auch wenn Sie den Tab wechseln oder das Studio-Fenster schließen.",
+    "mic": "Sie (Mikrofon)",
+    "system": "Teilnehmer (Systemaudio)",
+    "you": "Sie",
+    "them": "Teilnehmer",
+    "history": "Besprechungsaufnahmen",
+    "empty": "Noch keine Besprechungsaufnahmen.",
+    "select_hint": "Wählen Sie eine Aufnahme aus, um das Transkript zu sehen.",
+    "summary": "Zusammenfassung",
+    "summary_make": "Zusammenfassung erstellen",
+    "summary_busy": "Zusammenfassung wird erstellt…",
+    "summary_empty": "Noch keine Zusammenfassung. Richten Sie einen LLM-Anbieter ein und erstellen Sie sie bei Bedarf.",
+    "summary_done": "Zusammenfassung erstellt",
+    "summary_failed": "Zusammenfassung fehlgeschlagen: {{error}}",
+    "exported": "Exportiert: {{path}}",
+    "export_failed": "Export fehlgeschlagen: {{error}}",
+    "error": "Besprechungsfehler: {{error}}",
+    "copy": "Transkript kopieren",
+    "copied": "Kopiert",
+    "transcript": "Transkript",
+    "confirm_cancel": "Aufnahme verwerfen",
+    "keep_recording": "Weiter aufnehmen",
+    "cancel_processing": "Transkription abbrechen",
+    "retry": "Transkription wiederholen",
+    "retrying": "Wiederholung…",
+    "status_failed": "Transkription fehlgeschlagen",
+    "status_partial": "Teilweise Aufnahme",
+    "warnings": "Warnungen",
+    "reload": "Neu laden"
   }
 }

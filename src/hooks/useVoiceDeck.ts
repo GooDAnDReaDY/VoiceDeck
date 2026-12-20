@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -22,6 +22,7 @@ import type {
   PostprocessPrefs,
   Snippet,
   ThemeMode,
+  UiMode,
   WritingPrefs,
 } from "../types";
 
@@ -63,6 +64,11 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   const [theme, setThemeState] = useState<ThemeMode>(() =>
     localStorage.getItem("voicedeck.theme") === "light" ? "light" : "dark",
   );
+  const [uiMode, setUiModeState] = useState<UiMode>(() =>
+    localStorage.getItem("voicedeck.uiMode") === "expert" ? "expert" : "simple",
+  );
+  const [meetingState, setMeetingState] = useState<string>("idle");
+  const uiModeTouched = useRef(false);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [fileEnqueueing, setFileEnqueueing] = useState(false);
@@ -103,6 +109,11 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     localStorage.setItem("voicedeck.theme", next);
   }, []);
 
+  const applyUiModeLocal = useCallback((next: UiMode) => {
+    setUiModeState(next);
+    localStorage.setItem("voicedeck.uiMode", next);
+  }, []);
+
   const refreshSettings = useCallback(() => {
     invoke<DeviceInfo[]>("list_mics").then(setMics).catch(() => {});
     invoke<AudioPrefs>("get_audio_prefs").then(setAudio).catch(() => {});
@@ -114,12 +125,21 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     invoke<Snippet[]>("get_snippets").then(setSnippets).catch(() => {});
     invoke<PostprocessPrefs>("get_postprocess_prefs").then(setPostprocess).catch(() => {});
     invoke<AppBehaviorPrefs>("get_app_behavior").then(setAppBehavior).catch(() => {});
-    invoke<HistoryPrefs>("get_history_prefs").then(setHistoryPrefs).catch(() => {});
+    invoke<HistoryPrefs>("get_history_prefs")
+      .then(setHistoryPrefs)
+      .catch((e) => setError(String(e)));
     invoke<boolean>("get_update_silent").then(setSilentUpdate).catch(() => {});
     invoke<ThemeMode>("get_theme")
       .then((th) => applyThemeLocal(th === "light" ? "light" : "dark"))
       .catch(() => {});
-  }, [applyThemeLocal]);
+    invoke<UiMode>("get_ui_mode")
+      .then((mode) => {
+        if (!uiModeTouched.current) {
+          applyUiModeLocal(mode === "expert" ? "expert" : "simple");
+        }
+      })
+      .catch(() => {});
+  }, [applyThemeLocal, applyUiModeLocal]);
 
   const refreshModels = useCallback(() => {
     invoke<ModelStatus[]>("list_models").then(setModels).catch(() => {});
@@ -143,14 +163,32 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   const refreshHistory = useCallback(() => {
     invoke<HistoryEntry[]>("list_history", { limit: 100, offset: 0 })
       .then((list) => {
-        setHistory(list);
-        setHistoryHasMore(list.length === 100);
-        if (list.length > 0) {
-          setTranscript((prev) => prev || list[0].text);
+        const rows = Array.isArray(list) ? list : [];
+        setHistory(rows);
+        setHistoryHasMore(rows.length === 100);
+        if (rows.length > 0) {
+          setTranscript((prev) => prev || rows[0].text);
         }
       })
+      .catch((e) => setError(String(e)));
+    invoke<HistoryStats>("get_history_stats")
+      .then((next) => {
+        if (next) setStats(next);
+      })
       .catch(() => {});
-    invoke<HistoryStats>("get_history_stats").then(setStats).catch(() => {});
+  }, []);
+
+  const mergeHistoryEntry = useCallback((entry: HistoryEntry) => {
+    setHistory((prev) => {
+      const exists = prev.some((item) => item.id === entry.id);
+      return exists
+        ? prev.map((item) => (item.id === entry.id ? entry : item))
+        : [entry, ...prev];
+    });
+  }, []);
+
+  const removeHistoryEntry = useCallback((id: string) => {
+    setHistory((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   const loadMoreHistory = useCallback(() => {
@@ -197,6 +235,31 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
       })
       .catch(() => {});
   }, [refreshSettings, refreshModels, refreshHistory, refreshDiagnostics]);
+
+  useEffect(() => {
+    let disposed = false;
+    let eventSeen = false;
+    invoke<{ state?: string } | null>("meeting_status")
+      .then((status) => {
+        if (!disposed && !eventSeen && status?.state) setMeetingState(status.state);
+      })
+      .catch(() => {});
+    const unUpdated = listen<{ state?: string }>("meeting-updated", (event) => {
+      if (disposed) return;
+      eventSeen = true;
+      if (event.payload?.state) setMeetingState(event.payload.state);
+    });
+    const unFinished = listen("meeting-finished", () => {
+      if (disposed) return;
+      eventSeen = true;
+      setMeetingState("idle");
+    });
+    return () => {
+      disposed = true;
+      void unUpdated.then((off) => off());
+      void unFinished.then((off) => off());
+    };
+  }, []);
 
   useEffect(() => {
     const uns = [
@@ -275,6 +338,9 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
       listen<string>("theme-changed", (e) => {
         applyThemeLocal(e.payload === "light" ? "light" : "dark");
       }),
+      listen<string>("ui-mode-changed", (e) => {
+        applyUiModeLocal(e.payload === "expert" ? "expert" : "simple");
+      }),
     ];
     refreshFileJobs();
     return () => {
@@ -282,6 +348,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     };
   }, [
     applyThemeLocal,
+    applyUiModeLocal,
     onFileTranscribed,
     refreshFileJobs,
     refreshHistory,
@@ -316,6 +383,15 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
       invoke("set_theme", { theme: next }).catch(() => {});
     },
     [applyThemeLocal],
+  );
+
+  const setUiMode = useCallback(
+    (next: UiMode) => {
+      uiModeTouched.current = true;
+      applyUiModeLocal(next);
+      invoke("set_ui_mode", { mode: next }).catch(() => {});
+    },
+    [applyUiModeLocal],
   );
 
   const saveHotkey = useCallback(
@@ -586,15 +662,24 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   const saveHistoryPrefs = useCallback(
     (patch: Partial<HistoryPrefs>) => {
       const prev = historyPrefs;
-      const base: HistoryPrefs = historyPrefs ?? { history_limit: null, retention_days: null };
+      const base: HistoryPrefs = historyPrefs ?? {
+        history_limit: null,
+        retention_days: null,
+        save_dictation_audio: true,
+        audio_storage_limit_mb: 0,
+      };
       const next = { ...base, ...patch };
       setHistoryPrefs(next);
-      invoke("set_history_prefs", next).catch((e) => {
-        setHistoryPrefs((curr) => (curr === next ? prev : curr));
-        setError(String(e));
-      });
+      return invoke("set_history_prefs", next)
+        .then(() => {
+          refreshHistory();
+        })
+        .catch((e) => {
+          setHistoryPrefs((curr) => (curr === next ? prev : curr));
+          setError(String(e));
+        });
     },
-    [historyPrefs],
+    [historyPrefs, refreshHistory],
   );
 
   const toggleAutostart = useCallback(() => {
@@ -734,6 +819,9 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     i18n,
     theme,
     setTheme,
+    uiMode,
+    setUiMode,
+    meetingState,
     recording,
     transcribing,
     fileBusy,
@@ -771,6 +859,8 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     loadMoreHistory,
     stats,
     refreshHistory,
+    mergeHistoryEntry,
+    removeHistoryEntry,
     refreshSettings,
     historyPrefs,
     saveHistoryPrefs,

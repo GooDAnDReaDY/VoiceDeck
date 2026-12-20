@@ -18,7 +18,11 @@
     "components": "组件",
     "system": "系统与日志",
     "open_studio": "完整工作室",
-    "all": "全部"
+    "all": "全部",
+    "meeting": "会议",
+    "interface": "界面",
+    "simple": "简洁",
+    "expert": "专家"
   },
   "theme": {
     "dark": "深色",
@@ -475,7 +479,26 @@
     "load_more": "加载更早的条目",
     "loading_more": "加载中…",
     "seek": "播放位置",
-    "limit_hint": "超出上限的条目和录音会被自动删除，收藏项会保留。预计录音大小：{{size}}。"
+    "limit_hint": "超出上限的条目和录音会被自动删除，收藏项会保留。预计录音大小：{{size}}。",
+    "variants": "转写版本",
+    "compare_with": "对比",
+    "active_variant": "当前",
+    "add_variant": "添加版本",
+    "adding_variant": "正在转写新版本…",
+    "active_label": "当前",
+    "variant_label": "版本",
+    "diff_summary": "改动词数：{{changes}} · {{left}} 对 {{right}} 词",
+    "search_hint": "搜索词、\"精确短语\"、from:YYYY-MM-DD、to:YYYY-MM-DD、source:mic、tag:work、fav:true",
+    "save_audio": "保留录音",
+    "audio_limit": "录音存储上限",
+    "audio_limit_mb": "{{mb}} MB",
+    "audio_unlimited": "不限",
+    "audio_storage_hint": "超出上限时，最早的非收藏录音会删除音频，文字仍保留。 关闭后不再保存新录音。",
+    "stats_summary": "词数：{{words}} · 词/分：{{wpm}} · 活跃日：{{days}} · 连续：{{streak}} 天",
+    "audio_removed": "此条记录未保存音频",
+    "other_busy": "正在转写另一条记录…",
+    "search_failed": "搜索失败：{{error}}",
+    "clear_filters": "清除筛选"
   },
   "backup": {
     "title": "设置备份",
@@ -519,7 +542,9 @@
     "mcp_control": "允许控制听写",
     "mcp_hint": "在同一令牌下于 POST /mcp 提供 MCP JSON-RPC 端点。未开启控制开关时，工具只能读取状态和最近一次转写。",
     "copied": "令牌已复制",
-    "rotate": "轮换令牌"
+    "rotate": "轮换令牌",
+    "save_history": "将 API 转写保存到历史记录",
+    "hint_save_history": "启用后，发送到 /v1/audio/transcriptions 的音频会在本地解码并以 API 来源保存到历史记录。"
   },
   "chat": {
     "title": "向历史提问",
@@ -744,5 +769,45 @@
   "warnings": {
     "audio_truncated": "历史音频限制为 10 分钟；文本本身是完整的。",
     "file_decode": "部分音频包无法解码（{{count}}）；文本可能不完整。"
+  },
+  "meeting": {
+    "title": "会议",
+    "subtitle": "将麦克风和系统音频录制为两位独立发言人；音频保存在本机，摘要使用你配置的 LLM 提供商。",
+    "start": "开始会议",
+    "stop": "停止并转写",
+    "cancel": "放弃",
+    "recording": "正在录制会议",
+    "processing": "正在转写会议…",
+    "processing_hint": "较长的录音可能需要一些时间。",
+    "idle_hint": "麦克风录制为“你”，系统音频录制为“对方”。音频保存在本机，停止后会存入历史记录。",
+    "recording_limit": "即使切换标签页或关闭 Studio 窗口，录制也会继续，直到你手动停止。",
+    "mic": "你（麦克风）",
+    "system": "对方（系统音频）",
+    "you": "你",
+    "them": "对方",
+    "history": "会议录音",
+    "empty": "还没有会议录音。",
+    "select_hint": "选择一条会议录音以查看转写内容。",
+    "summary": "摘要",
+    "summary_make": "生成摘要",
+    "summary_busy": "正在生成摘要…",
+    "summary_empty": "还没有摘要。请配置 LLM 提供商后按需生成。",
+    "summary_done": "摘要已生成",
+    "summary_failed": "无法生成摘要：{{error}}",
+    "exported": "已导出：{{path}}",
+    "export_failed": "导出失败：{{error}}",
+    "error": "会议出错：{{error}}",
+    "copy": "复制转写",
+    "copied": "已复制",
+    "transcript": "转写内容",
+    "confirm_cancel": "确认放弃录音",
+    "keep_recording": "继续录音",
+    "cancel_processing": "取消转写",
+    "retry": "重新转写",
+    "retrying": "正在重试…",
+    "status_failed": "转写失败",
+    "status_partial": "部分录音",
+    "warnings": "警告",
+    "reload": "重新加载"
   }
 }

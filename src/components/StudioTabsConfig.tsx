@@ -17,6 +17,16 @@ import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
+interface LoopbackState {
+  enabled: boolean;
+  port: number;
+  running: boolean;
+  token: string;
+  mcp_enabled: boolean;
+  mcp_allow_control: boolean;
+  save_history: boolean;
+}
+
 
 export { InputOutputTab } from "./InputOutputTab";
 
@@ -1523,14 +1533,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
   useEffect(() => {
     invoke<string>("get_hf_endpoint").then(setHfEndpoint).catch(() => {});
   }, []);
-  const [loopback, setLoopback] = useState<{
-    enabled: boolean;
-    port: number;
-    running: boolean;
-    token: string;
-    mcp_enabled: boolean;
-    mcp_allow_control: boolean;
-  } | null>(null);
+  const [loopback, setLoopback] = useState<LoopbackState | null>(null);
   const [loopbackPort, setLoopbackPort] = useState("47893");
   const [loopbackStatus, setLoopbackStatus] = useState("");
   const [crashReports, setCrashReports] = useState<
@@ -1549,7 +1552,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
   }, []);
 
   useEffect(() => {
-    invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
+    invoke<LoopbackState>(
       "get_loopback_api_state",
     )
       .then((state) => {
@@ -1871,7 +1874,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
                 return;
               }
               setLoopbackStatus("");
-              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
+              invoke<LoopbackState>(
                 "set_loopback_api",
                 { enabled: !loopback.enabled, port },
               )
@@ -1895,7 +1898,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
                 return;
               }
               if (port === loopback.port) return;
-              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
+              invoke<LoopbackState>(
                 "set_loopback_api",
                 { enabled: loopback.enabled, port },
               )
@@ -1910,7 +1913,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             checked={loopback?.mcp_enabled ?? false}
             onToggle={() => {
               if (!loopback) return;
-              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
+              invoke<LoopbackState>(
                 "set_mcp",
                 { enabled: !loopback.mcp_enabled, allowControl: loopback.mcp_allow_control },
               )
@@ -1925,7 +1928,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             checked={loopback?.mcp_allow_control ?? false}
             onToggle={() => {
               if (!loopback) return;
-              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
+              invoke<LoopbackState>(
                 "set_mcp",
                 { enabled: loopback.mcp_enabled, allowControl: !loopback.mcp_allow_control },
               )
@@ -1934,6 +1937,24 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             }}
           />
         </div>
+        <div className="flex justify-between items-center gap-2">
+          <span>{t("loopback.save_history")}</span>
+          <Switch
+            checked={loopback?.save_history ?? false}
+            onToggle={() => {
+              if (!loopback) return;
+              invoke<LoopbackState>(
+                "set_loopback_api_history",
+                { enabled: !loopback.save_history },
+              )
+                .then(setLoopback)
+                .catch((e) => setLoopbackStatus(String(e)));
+            }}
+          />
+        </div>
+        <p className="text-[10px] m-0 leading-snug" style={{ color: "var(--vd-muted)" }}>
+          {t("loopback.hint_save_history")}
+        </p>
         <p className="text-[10px] m-0 leading-snug" style={{ color: "var(--vd-muted)" }}>
           {t("loopback.mcp_hint")}
         </p>
@@ -1956,7 +1977,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             type="button"
             className="vd-btn text-[11px]"
             onClick={() =>
-              invoke<{ enabled: boolean; port: number; running: boolean; token: string; mcp_enabled: boolean; mcp_allow_control: boolean }>(
+              invoke<LoopbackState>(
                 "rotate_loopback_token",
               )
                 .then(setLoopback)

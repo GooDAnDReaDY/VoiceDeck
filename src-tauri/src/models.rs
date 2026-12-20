@@ -1576,6 +1576,265 @@ pub fn model_path_by_id(app: &tauri::AppHandle, id: &str) -> Result<String, Stri
     model_path(app, id).map(|(path, _, _)| path.to_string_lossy().to_string())
 }
 
+/// A model chosen for one OpenAI-compatible HTTP request. The active model
+/// persisted in settings/UI is not changed.
+#[derive(Debug, Clone)]
+pub(crate) struct ApiModel {
+    pub path: String,
+    pub label: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum ApiModelError {
+    NoActive,
+    NotInstalled {
+        requested: String,
+        detail: String,
+    },
+    Unsupported {
+        requested: String,
+        reason: String,
+    },
+    Unknown {
+        requested: String,
+        available: Vec<String>,
+    },
+}
+
+fn api_name_matches(requested_lower: &str, id: &str, name: &str, filename: &str) -> bool {
+    let stem = std::path::Path::new(filename)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    [id, name, filename, stem]
+        .iter()
+        .any(|value| value.eq_ignore_ascii_case(requested_lower))
+}
+
+fn api_file_label(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string())
+}
+
+fn api_is_whisper_path(path: &str) -> bool {
+    let filename = api_file_label(path);
+    if let Some(model) = catalog()
+        .models
+        .iter()
+        .find(|model| model.file.local_name().eq_ignore_ascii_case(&filename))
+    {
+        return model.family == "whisper";
+    }
+    filename.to_ascii_lowercase().contains("whisper")
+}
+
+/// Resolve the OpenAI `model` field against installed local models.
+///
+/// Accepted values: empty/active/default/voicedeck (active model), the
+/// `whisper-1` alias (installed Whisper model), or an installed catalog,
+/// custom or local model id/name/filename. Unknown or uninstalled models are
+/// reported explicitly instead of silently running another model.
+pub(crate) fn resolve_api_model(
+    app: &tauri::AppHandle,
+    requested: Option<&str>,
+    language: Option<&str>,
+) -> Result<ApiModel, ApiModelError> {
+    let settings = crate::settings::load(app);
+    let active_path = settings
+        .active_model
+        .clone()
+        .filter(|path| std::path::Path::new(path).is_file());
+    let requested = requested.map(str::trim).unwrap_or("");
+    let lower = requested.to_ascii_lowercase();
+    if lower.is_empty()
+        || matches!(
+            lower.as_str(),
+            "active" | "default" | "voicedeck" | "voicedeck-local"
+        )
+    {
+        let path = active_path.ok_or(ApiModelError::NoActive)?;
+        return Ok(ApiModel {
+            label: api_file_label(&path),
+            path,
+            active: true,
+        });
+    }
+    let dir = models_dir(app).ok();
+    if matches!(lower.as_str(), "whisper-1" | "whisper") {
+        if let Some(active) = active_path.as_deref() {
+            if api_is_whisper_path(active) {
+                return Ok(ApiModel {
+                    path: active.to_string(),
+                    label: api_file_label(active),
+                    active: true,
+                });
+            }
+        }
+        if let Some(dir) = dir.as_deref() {
+            let lang = language.map(str::to_ascii_lowercase);
+            let choice = catalog()
+                .models
+                .iter()
+                .filter(|model| model.family == "whisper")
+                .filter(|model| dir.join(model.file.local_name()).is_file())
+                .filter_map(|model| rank(model, lang.as_deref(), false).map(|r| (model, r)))
+                .max_by(|(_, a), (_, b)| a.cmp(b));
+            if let Some((model, _)) = choice {
+                let path = dir.join(model.file.local_name());
+                let active = is_active_model(active_path.as_deref(), &path);
+                return Ok(ApiModel {
+                    label: model.name.clone(),
+                    path: path.to_string_lossy().to_string(),
+                    active,
+                });
+            }
+        }
+        return Err(ApiModelError::NotInstalled {
+            requested: "whisper-1".into(),
+            detail: "no Whisper model is installed".into(),
+        });
+    }
+    let mut missing: Option<(String, String)> = None;
+    if let Some(dir) = dir.as_deref() {
+        for model in &catalog().models {
+            if !api_name_matches(&lower, &model.id, &model.name, model.file.local_name()) {
+                continue;
+            }
+            if model.family == "voxlingua" {
+                return Err(ApiModelError::Unsupported {
+                    requested: model.id.clone(),
+                    reason: "is a language detector and cannot transcribe audio".into(),
+                });
+            }
+            let path = dir.join(model.file.local_name());
+            if path.is_file() {
+                let active = is_active_model(active_path.as_deref(), &path);
+                return Ok(ApiModel {
+                    label: model.name.clone(),
+                    path: path.to_string_lossy().to_string(),
+                    active,
+                });
+            }
+            missing.get_or_insert((model.id.clone(), "model is not installed".into()));
+        }
+        if let Some(customs) = settings.custom_models.as_deref() {
+            for custom in customs {
+                if !api_name_matches(&lower, &custom.id, &custom.name, &custom.filename) {
+                    continue;
+                }
+                let path = dir.join(&custom.filename);
+                if path.is_file() {
+                    let active = is_active_model(active_path.as_deref(), &path);
+                    return Ok(ApiModel {
+                        label: custom.name.clone(),
+                        path: path.to_string_lossy().to_string(),
+                        active,
+                    });
+                }
+                missing.get_or_insert((custom.id.clone(), "model is not installed".into()));
+            }
+        }
+    }
+    for path in local_models(app) {
+        let filename = path
+            .file_name()
+            .map(|value| value.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let stem = path
+            .file_stem()
+            .map(|value| value.to_string_lossy().to_string())
+            .unwrap_or_else(|| filename.clone());
+        let id = local_model_id(&path);
+        if api_name_matches(&lower, &id, &stem, &filename) {
+            let active = is_active_model(active_path.as_deref(), &path);
+            return Ok(ApiModel {
+                label: stem,
+                path: path.to_string_lossy().to_string(),
+                active,
+            });
+        }
+    }
+    if let Some((model, detail)) = missing {
+        return Err(ApiModelError::NotInstalled {
+            requested: model,
+            detail,
+        });
+    }
+    let mut available = Vec::new();
+    if let Some(dir) = dir.as_deref() {
+        for model in &catalog().models {
+            if model.family != "voxlingua" && dir.join(model.file.local_name()).is_file() {
+                available.push(model.id.clone());
+            }
+        }
+        if let Some(customs) = settings.custom_models.as_deref() {
+            for custom in customs {
+                if dir.join(&custom.filename).is_file() {
+                    available.push(custom.id.clone());
+                }
+            }
+        }
+    }
+    for path in local_models(app) {
+        if let Some(stem) = path.file_stem() {
+            available.push(stem.to_string_lossy().to_string());
+        }
+    }
+    available.sort();
+    available.dedup();
+    available.truncate(20);
+    Err(ApiModelError::Unknown {
+        requested: requested.to_string(),
+        available,
+    })
+}
+
+/// Installed model identifiers usable through the OpenAI-compatible API,
+/// including the direct `whisper-1` alias when a Whisper model is available.
+pub(crate) fn api_model_ids(app: &tauri::AppHandle) -> Vec<String> {
+    let settings = crate::settings::load(app);
+    let dir = models_dir(app).ok();
+    let mut ids = Vec::new();
+    let mut whisper = settings
+        .active_model
+        .as_deref()
+        .filter(|path| std::path::Path::new(path).is_file())
+        .map(api_is_whisper_path)
+        .unwrap_or(false);
+    if let Some(dir) = dir.as_deref() {
+        for model in &catalog().models {
+            if model.family == "voxlingua" || !dir.join(model.file.local_name()).is_file() {
+                continue;
+            }
+            if model.family == "whisper" {
+                whisper = true;
+            }
+            ids.push(model.id.clone());
+        }
+        if let Some(customs) = settings.custom_models.as_deref() {
+            for custom in customs {
+                if dir.join(&custom.filename).is_file() {
+                    ids.push(custom.id.clone());
+                }
+            }
+        }
+    }
+    for path in local_models(app) {
+        if let Some(stem) = path.file_stem() {
+            ids.push(stem.to_string_lossy().to_string());
+        }
+    }
+    if whisper {
+        ids.push("whisper-1".into());
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 #[tauri::command]
 pub async fn use_model(
     app: tauri::AppHandle,
@@ -1736,6 +1995,34 @@ pub(crate) fn select_installed_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn api_model_names_match_ids_display_names_and_files() {
+        assert!(api_name_matches(
+            "whisper-large-v3",
+            "whisper-large-v3",
+            "Whisper Large v3",
+            "whisper-large-v3-Q5_K_M.gguf"
+        ));
+        assert!(api_name_matches(
+            "whisper large v3",
+            "whisper-large-v3",
+            "Whisper Large v3",
+            "whisper-large-v3-Q5_K_M.gguf"
+        ));
+        assert!(api_name_matches(
+            "whisper-large-v3-q5_k_m",
+            "whisper-large-v3",
+            "Whisper Large v3",
+            "whisper-large-v3-Q5_K_M.gguf"
+        ));
+        assert!(!api_name_matches(
+            "whisper-small",
+            "whisper-large-v3",
+            "Whisper Large v3",
+            "whisper-large-v3-Q5_K_M.gguf"
+        ));
+    }
 
     #[test]
     fn catalog_local_filenames_are_unique() {

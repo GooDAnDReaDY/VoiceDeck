@@ -1,13 +1,18 @@
-import { Activity, BookOpen, Cpu, History as HistoryIcon, Languages, LayoutGrid, MessageSquare, Package, Sliders, Sparkles } from "lucide-react";
+import { useEffect } from "react";
+import { Activity, BookOpen, Cpu, History as HistoryIcon, Languages, LayoutGrid, MessageSquare, Package, Sliders, Sparkles, Users } from "lucide-react";
 import { LogoMark } from "./LogoMark";
-import { StatusPill } from "./UiControls";
+import { Segmented, StatusPill } from "./UiControls";
 import { HistoryTab, ModelsTab, OverviewTab } from "./StudioTabsPrimary";
 import { ChatTab, InputOutputTab, RulesTab, SystemTab, ComponentsTab, VocabTab } from "./StudioTabsConfig";
+import { MeetingsTab } from "./MeetingsTab";
 import { LocalLlmCard } from "./LocalLlmCard";
 import type { StudioTab } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
+
+const SIMPLE_TABS: StudioTab[] = ["overview", "meeting", "history", "io", "models"];
+const MEETING_SUPPORTED = !/Macintosh|Mac OS X/i.test(navigator.userAgent || "");
 
 export function StudioView({
   deck,
@@ -26,34 +31,87 @@ export function StudioView({
     setTab("components");
   };
 
-  const groups: { label: string; items: { id: StudioTab; icon: typeof LayoutGrid; title: string }[] }[] = [
-    {
-      label: t("nav.work"),
-      items: [
-        { id: "overview", icon: LayoutGrid, title: t("nav.overview") },
-        { id: "history", icon: HistoryIcon, title: t("nav.history") },
-        { id: "chat", icon: MessageSquare, title: t("nav.chat") },
-      ],
-    },
-    {
-      label: t("nav.config"),
-      items: [
-        { id: "io", icon: Sliders, title: t("nav.io") },
-        { id: "rules", icon: BookOpen, title: t("nav.rules") },
-        { id: "vocab", icon: Languages, title: t("nav.vocab") },
-      ],
-    },
-    {
-      label: t("nav.engine"),
-      items: [
-        { id: "models", icon: Cpu, title: t("nav.models") },
-        { id: "slm", icon: Sparkles, title: t("nav.slm") },
-        { id: "components", icon: Package, title: t("nav.components") },
-        { id: "system", icon: Activity, title: t("nav.system") },
-      ],
-    },
-  ];
-
+  const simple = deck.uiMode !== "expert";
+  const simpleTabs = SIMPLE_TABS;
+  type NavGroup = {
+    label: string;
+    items: { id: StudioTab; icon: typeof LayoutGrid; title: string }[];
+  };
+  const rawGroups: NavGroup[] = simple
+    ? [
+        {
+          label: t("nav.work"),
+          items: [
+            { id: "overview", icon: LayoutGrid, title: t("nav.overview") },
+            { id: "meeting", icon: Users, title: t("nav.meeting") },
+            { id: "history", icon: HistoryIcon, title: t("nav.history") },
+          ],
+        },
+        {
+          label: t("nav.config"),
+          items: [
+            { id: "io", icon: Sliders, title: t("nav.io") },
+            { id: "models", icon: Cpu, title: t("nav.models") },
+          ],
+        },
+      ]
+    : [
+        {
+          label: t("nav.work"),
+          items: [
+            { id: "overview", icon: LayoutGrid, title: t("nav.overview") },
+            { id: "meeting", icon: Users, title: t("nav.meeting") },
+            { id: "history", icon: HistoryIcon, title: t("nav.history") },
+            { id: "chat", icon: MessageSquare, title: t("nav.chat") },
+          ],
+        },
+        {
+          label: t("nav.config"),
+          items: [
+            { id: "io", icon: Sliders, title: t("nav.io") },
+            { id: "rules", icon: BookOpen, title: t("nav.rules") },
+            { id: "vocab", icon: Languages, title: t("nav.vocab") },
+          ],
+        },
+        {
+          label: t("nav.engine"),
+          items: [
+            { id: "models", icon: Cpu, title: t("nav.models") },
+            { id: "slm", icon: Sparkles, title: t("nav.slm") },
+            { id: "components", icon: Package, title: t("nav.components") },
+            { id: "system", icon: Activity, title: t("nav.system") },
+          ],
+        },
+      ];
+  const groups: NavGroup[] = rawGroups.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => item.id !== "meeting" || MEETING_SUPPORTED),
+  }));
+  const effectiveTab =
+    (tab === "meeting" && !MEETING_SUPPORTED) || (simple && !simpleTabs.includes(tab))
+      ? "overview"
+      : tab;
+  const changeMode = (next: "simple" | "expert") => {
+    deck.setUiMode(next);
+    if (next === "simple" && !simpleTabs.includes(tab)) setTab("overview");
+  };
+  useEffect(() => {
+    if (tab === "meeting" && !MEETING_SUPPORTED) {
+      setTab("overview");
+      return;
+    }
+    if (!simple || simpleTabs.includes(tab)) return;
+    const fallback: StudioTab =
+      tab === "rules" || tab === "vocab"
+        ? "io"
+        : tab === "chat"
+          ? "history"
+          : tab === "components" || tab === "slm"
+            ? "models"
+            : "overview";
+    setTab(fallback);
+  }, [simple, simpleTabs, setTab, tab]);
+  const meetingActive = deck.meetingState !== "idle";
   return (
     <div className="studio-shell">
       <aside className="studio-sidebar">
@@ -82,7 +140,7 @@ export function StudioView({
                     key={id}
                     type="button"
                     onClick={() => setTab(id)}
-                    className={`vd-nav-btn${tab === id ? " active" : ""}`}
+                    className={`vd-nav-btn${effectiveTab === id ? " active" : ""}`}
                   >
                     <Icon size={15} strokeWidth={1.9} />
                     <span>{title}</span>
@@ -95,10 +153,36 @@ export function StudioView({
 
         <div className="pt-3 border-t space-y-2.5" style={{ borderColor: "var(--vd-border)" }}>
           <div className="flex items-center justify-between px-1">
-            <StatusPill phase={phase} recording={recording} busy={transcribing || fileBusy} />
+            <StatusPill
+              phase={
+                meetingActive
+                  ? deck.meetingState === "recording"
+                    ? t("meeting.recording")
+                    : t("meeting.processing")
+                  : phase
+              }
+              recording={recording || deck.meetingState === "recording"}
+              busy={transcribing || fileBusy || deck.meetingState === "processing"}
+            />
             <span className="mono text-[11px]" style={{ color: "var(--vd-muted)" }}>
               v{version}
             </span>
+          </div>
+          <div className="space-y-1">
+            <div
+              className="px-1 text-[10px] font-bold uppercase tracking-wider"
+              style={{ color: "var(--vd-muted)" }}
+            >
+              {t("nav.interface")}
+            </div>
+            <Segmented
+              value={deck.uiMode}
+              options={[
+                { value: "simple", label: t("nav.simple") },
+                { value: "expert", label: t("nav.expert") },
+              ]}
+              onChange={changeMode}
+            />
           </div>
           <div className="vd-subcard p-1 grid grid-cols-2 gap-1">
             <button
@@ -128,7 +212,7 @@ export function StudioView({
       </aside>
 
       <main className="studio-content">
-        <div className="view-fade h-full" key={tab}>
+        <div className="view-fade h-full" key={effectiveTab}>
           {error && (
             <div
               className="mb-3 px-3.5 py-2 rounded-lg text-xs"
@@ -137,16 +221,32 @@ export function StudioView({
               {error}
             </div>
           )}
-          {tab === "overview" && <OverviewTab deck={deck} onNavigate={setTab} />}
-          {tab === "history" && <HistoryTab deck={deck} />}
-          {tab === "chat" && <ChatTab deck={deck} />}
-          {tab === "io" && <InputOutputTab deck={deck} onOpenComponents={openComponents} />}
-          {tab === "rules" && <RulesTab deck={deck} />}
-          {tab === "vocab" && <VocabTab deck={deck} />}
-          {tab === "models" && <ModelsTab deck={deck} />}
-          {tab === "slm" && <LocalLlmCard />}
-          {tab === "components" && <ComponentsTab />}
-          {tab === "system" && <SystemTab deck={deck} checkTick={checkTick} />}
+          {meetingActive && effectiveTab !== "meeting" && (
+            <div
+              className="mb-3 vd-card px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
+              style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-recording)" }}
+            >
+              <span>
+                {deck.meetingState === "recording"
+                  ? t("meeting.recording")
+                  : t("meeting.processing")}
+              </span>
+              <button type="button" className="vd-btn" onClick={() => setTab("meeting")}>
+                {t("nav.meeting")}
+              </button>
+            </div>
+          )}
+          {effectiveTab === "overview" && <OverviewTab deck={deck} onNavigate={setTab} />}
+          {effectiveTab === "meeting" && <MeetingsTab deck={deck} />}
+          {effectiveTab === "history" && <HistoryTab deck={deck} />}
+          {effectiveTab === "chat" && <ChatTab deck={deck} />}
+          {effectiveTab === "io" && <InputOutputTab deck={deck} onOpenComponents={openComponents} simple={simple} />}
+          {effectiveTab === "rules" && <RulesTab deck={deck} />}
+          {effectiveTab === "vocab" && <VocabTab deck={deck} />}
+          {effectiveTab === "models" && <ModelsTab deck={deck} />}
+          {effectiveTab === "slm" && <LocalLlmCard />}
+          {effectiveTab === "components" && <ComponentsTab />}
+          {effectiveTab === "system" && <SystemTab deck={deck} checkTick={checkTick} />}
         </div>
       </main>
     </div>

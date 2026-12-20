@@ -70,9 +70,11 @@ function NumberInput({
 export function InputOutputTab({
   deck,
   onOpenComponents,
+  simple = false,
 }: {
   deck: DeckState;
   onOpenComponents?: () => void;
+  simple?: boolean;
 }) {
   const { t, hotkey, saveHotkey, mics, audio, saveAudio, output, saveOutput, writing, saveWriting } = deck;
   const [capturing, setCapturing] = useState<
@@ -349,7 +351,7 @@ export function InputOutputTab({
             </button>
           </SettingRow>
 
-          <SettingRow label={t("general.record_translate")} hint={t("general.hint_record_translate")}>
+          <SettingRow label={t("general.record_translate")} hidden={simple} hint={t("general.hint_record_translate")}>
             <button
               type="button"
               onClick={() => setCapturing("translate")}
@@ -366,7 +368,7 @@ export function InputOutputTab({
             </button>
           </SettingRow>
 
-          <SettingRow label={t("general.edit_selection")} hint={t("general.hint_edit_selection")}>
+          <SettingRow label={t("general.edit_selection")} hidden={simple} hint={t("general.hint_edit_selection")}>
             <button
               type="button"
               onClick={() => setCapturing("edit")}
@@ -381,7 +383,7 @@ export function InputOutputTab({
             </button>
           </SettingRow>
 
-          <SettingRow label={t("general.undo_last")} hint={t("general.hint_undo_last")}>
+          <SettingRow label={t("general.undo_last")} hidden={simple} hint={t("general.hint_undo_last")}>
             <button
               type="button"
               onClick={() => setCapturing("undo")}
@@ -396,7 +398,7 @@ export function InputOutputTab({
             </button>
           </SettingRow>
 
-          <SettingRow label={t("general.command_mode")} hint={t("general.hint_command_mode")}>
+          <SettingRow label={t("general.command_mode")} hidden={simple} hint={t("general.hint_command_mode")}>
             <button
               type="button"
               onClick={() => setCapturing("command")}
@@ -413,7 +415,7 @@ export function InputOutputTab({
             </button>
           </SettingRow>
 
-          <SettingRow label={t("general.search_hotkey")} hint={t("general.hint_search_hotkey")}>
+          <SettingRow label={t("general.search_hotkey")} hidden={simple} hint={t("general.hint_search_hotkey")}>
             <button
               type="button"
               onClick={() => setCapturing("search")}
@@ -442,7 +444,7 @@ export function InputOutputTab({
             />
           </SettingRow>
 
-          <SettingRow label={t("general.mouse_button")} hint={t("general.hint_mouse")}>
+          <SettingRow label={t("general.mouse_button")} hidden={simple} hint={t("general.hint_mouse")}>
             <Segmented
               value={(hotkey?.mouse_button ?? "none") as "none" | "x1" | "x2" | "middle"}
               options={[
@@ -558,7 +560,7 @@ export function InputOutputTab({
             </div>
           </SettingRow>
 
-          <SettingRow label={t("general.input_gain")} hint={t("general.hint_input_gain")}>
+          <SettingRow label={t("general.input_gain")} hidden={simple} hint={t("general.hint_input_gain")}>
             <NumberInput
               min={0.5}
               max={4}
@@ -569,14 +571,14 @@ export function InputOutputTab({
             />
           </SettingRow>
 
-          <SettingRow label={t("general.vad_enabled")} hint={t("general.hint_vad")}>
+          <SettingRow label={t("general.vad_enabled")} hidden={simple} hint={t("general.hint_vad")}>
             <Switch
               checked={audio?.vad_enabled ?? true}
               onToggle={() => saveAudio({ vad_enabled: !(audio?.vad_enabled ?? true) })}
             />
           </SettingRow>
 
-          <SettingRow label={t("general.vad_sensitivity")} hint={t("general.hint_vad_sensitivity")} stacked>
+          <SettingRow label={t("general.vad_sensitivity")} hidden={simple} hint={t("general.hint_vad_sensitivity")} stacked>
             <Segmented
               value={(audio?.vad_sensitivity ?? "normal") as "low" | "normal" | "high"}
               options={[
@@ -598,7 +600,7 @@ export function InputOutputTab({
               }
             />
           </SettingRow>
-          <SettingRow label={t("general.end_words")} hint={t("general.hint_end_words")} stacked>
+          <SettingRow label={t("general.end_words")} hidden={simple} hint={t("general.hint_end_words")} stacked>
             <div className="w-full space-y-1">
               <textarea
                 className="vd-input w-full mono text-[11px]"
@@ -674,7 +676,7 @@ export function InputOutputTab({
             )}
           </SettingRow>
 
-          <SettingRow label={t("general.paste_delay")} hint={t("general.hint_paste_delay")}>
+          <SettingRow label={t("general.paste_delay")} hidden={simple} hint={t("general.hint_paste_delay")}>
             <NumberInput
               min={0}
               max={1000}
@@ -685,7 +687,7 @@ export function InputOutputTab({
             />
           </SettingRow>
 
-          <SettingRow label={t("general.clipboard_handling")} hint={t("general.hint_clipboard")}>
+          <SettingRow label={t("general.clipboard_handling")} hidden={simple} hint={t("general.hint_clipboard")}>
             <Segmented
               value={(output?.clipboard_handling ?? "restore") as "restore" | "leave"}
               options={[
@@ -777,7 +779,7 @@ export function InputOutputTab({
           )}
         </SettingsCard>
 
-        <SettingsCard icon={Volume2} title={t("general.card_feedback")}>
+        <SettingsCard icon={Volume2} title={t("general.card_feedback")} hidden={simple}>
           <SettingRow label={t("general.audio_feedback")} hint={t("general.hint_audio_feedback")}>
             <Switch
               checked={!!audio?.audio_feedback}
@@ -853,7 +855,7 @@ export function InputOutputTab({
             />
           </SettingRow>
 
-          <SettingRow label={t("general.private_apps")} hint={t("general.hint_private_apps")}>
+          <SettingRow label={t("general.private_apps")} hidden={simple} hint={t("general.hint_private_apps")}>
             <input
               type="text"
               className="vd-input w-52 text-[11px]"
@@ -880,7 +882,7 @@ export function InputOutputTab({
             />
           </SettingRow>
 
-          <SettingRow label={t("general.island_position")} hint={t("general.hint_island")}>
+          <SettingRow label={t("general.island_position")} hidden={simple} hint={t("general.hint_island")}>
             <Segmented
               value={(writing?.island_position ?? "bottom") as "bottom" | "top"}
               options={[
@@ -891,7 +893,7 @@ export function InputOutputTab({
             />
           </SettingRow>
 
-          <SettingRow label={t("general.island_margin")} hint={t("general.hint_island_margin")}>
+          <SettingRow label={t("general.island_margin")} hidden={simple} hint={t("general.hint_island_margin")}>
             <NumberInput
               min={0}
               max={500}
@@ -903,7 +905,7 @@ export function InputOutputTab({
           </SettingRow>
         </SettingsCard>
 
-        <SettingsCard icon={ArrowLeftRight} title={t("general.card_translation")}>
+        <SettingsCard icon={ArrowLeftRight} title={t("general.card_translation")} hidden={simple}>
           <SettingRow label={t("general.translate_en")} hint={t("general.hint_translate_en")}>
             <Switch
               checked={!!output?.translate_to_english}
@@ -981,7 +983,7 @@ export function InputOutputTab({
         </SettingsCard>
       </div>
 
-      <AdvancedCard icon={SlidersHorizontal} title={t("general.advanced")}>
+      <AdvancedCard icon={SlidersHorizontal} title={t("general.advanced")} hidden={simple}>
         <SettingRow label={t("general.threshold")} hint={t("general.hint_threshold")}>
           <NumberInput
             min={100}
@@ -1066,7 +1068,7 @@ export function InputOutputTab({
           />
         </SettingRow>
 
-        <SettingRow label={t("general.paste_delay_after")} hint={t("general.hint_paste_delay_after")}>
+        <SettingRow label={t("general.paste_delay_after")} hidden={simple} hint={t("general.hint_paste_delay_after")}>
           <NumberInput
             min={0}
             max={3000}

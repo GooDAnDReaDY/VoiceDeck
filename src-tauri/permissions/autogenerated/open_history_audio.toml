@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-history-audio"
+description = "Enables the open_history_audio command without any pre-configured scope."
+commands.allow = ["open_history_audio"]
+
+[[permission]]
+identifier = "deny-open-history-audio"
+description = "Denies the open_history_audio command without any pre-configured scope."
+commands.deny = ["open_history_audio"]
