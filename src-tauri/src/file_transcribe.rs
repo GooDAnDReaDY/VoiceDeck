@@ -686,6 +686,26 @@ fn map_api_model_error(error: crate::models::ApiModelError) -> crate::openai_api
     }
 }
 
+fn validate_api_parameters(
+    model_name: &str,
+    supports_prompt: bool,
+    supports_temperature: bool,
+    prompt: Option<&str>,
+    temperature: Option<f32>,
+) -> Result<(), crate::openai_api::ApiError> {
+    if prompt.is_some() && !supports_prompt {
+        return Err(crate::openai_api::ApiError::unsupported_parameter(format!(
+            "prompt is not supported by model '{model_name}'."
+        )));
+    }
+    if temperature.is_some() && !supports_temperature {
+        return Err(crate::openai_api::ApiError::unsupported_parameter(format!(
+            "temperature is not supported by model '{model_name}'."
+        )));
+    }
+    Ok(())
+}
+
 fn map_api_engine_error(message: String) -> crate::openai_api::ApiError {
     use crate::openai_api::ApiError;
     let lower = message.to_ascii_lowercase();
@@ -745,19 +765,16 @@ pub fn transcribe_api_request(
     let filename = filename.unwrap_or_else(|| format!("audio.{extension}"));
     let requested_temperature = temperature.unwrap_or(0.0);
     let run = |bytes: Vec<u8>| -> Result<FileJobOutcome, crate::openai_api::ApiError> {
-        if prompt.is_some() || requested_temperature > 0.0 {
+        if prompt.is_some() || temperature.is_some() {
             let (supports_prompt, supports_temperature) =
                 crate::engine_manager::model_features(engine).map_err(map_api_engine_error)?;
-            if prompt.is_some() && !supports_prompt {
-                return Err(crate::openai_api::ApiError::unsupported_parameter(format!(
-                    "prompt is not supported by model '{actual_name}'."
-                )));
-            }
-            if requested_temperature > 0.0 && !supports_temperature {
-                return Err(crate::openai_api::ApiError::unsupported_parameter(format!(
-                    "temperature is not supported by model '{actual_name}'."
-                )));
-            }
+            validate_api_parameters(
+                &actual_name,
+                supports_prompt,
+                supports_temperature,
+                prompt.as_deref(),
+                temperature,
+            )?;
         }
         let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
         transcribe_stream(
@@ -842,5 +859,94 @@ mod tests {
         std::fs::write(&valid, [0u8; 64]).expect("valid");
         assert!(validate_audio_path(&valid).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod api_validation_tests {
+    use super::{map_api_engine_error, map_api_model_error, validate_api_parameters};
+    use crate::models::ApiModelError;
+    use crate::openai_api::ApiError;
+
+    #[test]
+    fn api_model_parameters_are_validated_strictly() {
+        assert!(validate_api_parameters("m", false, false, None, None).is_ok());
+        let err = validate_api_parameters("m", false, true, Some("ctx"), None).unwrap_err();
+        assert_eq!(err.status, 400);
+        assert_eq!(err.code, "unsupported_value");
+        assert!(err.message.contains("prompt is not supported"));
+        assert!(err.message.contains("'m'"));
+        let err = validate_api_parameters("m", true, false, None, Some(0.0)).unwrap_err();
+        assert_eq!(err.status, 400);
+        assert!(err.message.contains("temperature is not supported"));
+        let err = validate_api_parameters("m", true, false, None, Some(0.7)).unwrap_err();
+        assert_eq!(err.code, "unsupported_value");
+        assert!(validate_api_parameters("m", true, true, Some("ctx"), Some(0.7)).is_ok());
+        assert!(validate_api_parameters("m", true, false, Some("ctx"), None).is_ok());
+        assert!(validate_api_parameters("m", false, true, None, Some(0.0)).is_ok());
+    }
+
+    #[test]
+    fn model_resolution_errors_map_to_openai_envelopes() {
+        let error = map_api_model_error(ApiModelError::NoActive);
+        assert_eq!((error.status, error.code), (404, "model_not_found"));
+        assert!(error.message.contains("No active speech model"));
+
+        let error = map_api_model_error(ApiModelError::NotInstalled {
+            requested: "gigaam".into(),
+            detail: "model is not installed".into(),
+        });
+        assert_eq!((error.status, error.code), (404, "model_not_found"));
+        assert!(error.message.contains("'gigaam'"));
+        assert!(error.message.contains("model is not installed"));
+
+        let error = map_api_model_error(ApiModelError::Unsupported {
+            requested: "lang-id".into(),
+            reason: "is a language detector".into(),
+        });
+        assert_eq!((error.status, error.code), (400, "unsupported_value"));
+        assert!(error.message.contains("'lang-id'"));
+
+        let error = map_api_model_error(ApiModelError::Unknown {
+            requested: "missing".into(),
+            available: vec![],
+        });
+        assert_eq!(error.status, 404);
+        assert!(error
+            .message
+            .contains("No local transcription models are installed."));
+        let error = map_api_model_error(ApiModelError::Unknown {
+            requested: "missing".into(),
+            available: vec!["a".into(), "b".into()],
+        });
+        assert!(error.message.contains("Installed models: a, b."));
+    }
+
+    #[test]
+    fn engine_errors_are_classified_for_clients() {
+        let cases = [
+            (
+                "prompt is not supported by model 'x'",
+                400,
+                "unsupported_value",
+            ),
+            (
+                "temperature is not supported by model 'x'",
+                400,
+                "unsupported_value",
+            ),
+            (
+                "temperature must be between 0 and 1",
+                400,
+                "invalid_request",
+            ),
+            ("no model loaded", 500, "internal_error"),
+            ("worker request failed", 500, "internal_error"),
+            ("decoder failed", 422, "transcription_failed"),
+        ];
+        for (message, status, code) in cases {
+            let error: ApiError = map_api_engine_error(message.into());
+            assert_eq!((error.status, error.code), (status, code), "{message}");
+        }
     }
 }

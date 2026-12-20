@@ -254,6 +254,7 @@ export async function installTauriMock(
       const calls: { cmd: string; args?: unknown }[] = [];
       (window as unknown as { __VD_CALLS__: unknown }).__VD_CALLS__ = calls;
       (window as unknown as { __VD_FIXTURES__: unknown }).__VD_FIXTURES__ = fixtures;
+      (window as unknown as { __VD_HANDLERS__: Record<string, unknown> }).__VD_HANDLERS__ = {};
       (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
         metadata: {
           currentWindow: { label },
@@ -274,6 +275,19 @@ export async function installTauriMock(
             if (eventId !== undefined) listeners.get(event)?.delete(eventId);
             else listeners.delete(event);
             return Promise.resolve();
+          }
+          const handlers = (
+            window as unknown as {
+              __VD_HANDLERS__?: Record<string, (args?: unknown, fixtures?: unknown) => unknown>;
+            }
+          ).__VD_HANDLERS__;
+          const handler = handlers?.[cmd];
+          if (typeof handler === "function") {
+            try {
+              return Promise.resolve(handler(args, fixtures));
+            } catch (error) {
+              return Promise.reject(error);
+            }
           }
           if (cmd in fixtures) {
             return Promise.resolve(structuredClone(fixtures[cmd as string]));

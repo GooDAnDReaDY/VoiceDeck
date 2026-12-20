@@ -6,7 +6,7 @@
 //! MIT-licensed Handy catalog; per-language quality numbers are our
 //! curated WER estimates.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1631,22 +1631,16 @@ fn api_is_whisper_path(path: &str) -> bool {
     filename.to_ascii_lowercase().contains("whisper")
 }
 
-/// Resolve the OpenAI `model` field against installed local models.
-///
-/// Accepted values: empty/active/default/voicedeck (active model), the
-/// `whisper-1` alias (installed Whisper model), or an installed catalog,
-/// custom or local model id/name/filename. Unknown or uninstalled models are
-/// reported explicitly instead of silently running another model.
-pub(crate) fn resolve_api_model(
-    app: &tauri::AppHandle,
+fn resolve_api_model_from(
     requested: Option<&str>,
     language: Option<&str>,
+    active_setting: Option<&str>,
+    dir: Option<&Path>,
+    custom_models: &[CustomModel],
+    local_paths: &[PathBuf],
 ) -> Result<ApiModel, ApiModelError> {
-    let settings = crate::settings::load(app);
-    let active_path = settings
-        .active_model
-        .clone()
-        .filter(|path| std::path::Path::new(path).is_file());
+    let active_setting = active_setting.filter(|path| Path::new(path).is_file());
+    let active_path = active_setting.map(Path::new);
     let requested = requested.map(str::trim).unwrap_or("");
     let lower = requested.to_ascii_lowercase();
     if lower.is_empty()
@@ -1657,23 +1651,22 @@ pub(crate) fn resolve_api_model(
     {
         let path = active_path.ok_or(ApiModelError::NoActive)?;
         return Ok(ApiModel {
-            label: api_file_label(&path),
-            path,
+            label: api_file_label(&path.to_string_lossy()),
+            path: path.to_string_lossy().to_string(),
             active: true,
         });
     }
-    let dir = models_dir(app).ok();
     if matches!(lower.as_str(), "whisper-1" | "whisper") {
-        if let Some(active) = active_path.as_deref() {
-            if api_is_whisper_path(active) {
+        if let Some(active) = active_path {
+            if api_is_whisper_path(&active.to_string_lossy()) {
                 return Ok(ApiModel {
-                    path: active.to_string(),
-                    label: api_file_label(active),
+                    path: active.to_string_lossy().to_string(),
+                    label: api_file_label(&active.to_string_lossy()),
                     active: true,
                 });
             }
         }
-        if let Some(dir) = dir.as_deref() {
+        if let Some(dir) = dir {
             let lang = language.map(str::to_ascii_lowercase);
             let choice = catalog()
                 .models
@@ -1684,7 +1677,7 @@ pub(crate) fn resolve_api_model(
                 .max_by(|(_, a), (_, b)| a.cmp(b));
             if let Some((model, _)) = choice {
                 let path = dir.join(model.file.local_name());
-                let active = is_active_model(active_path.as_deref(), &path);
+                let active = is_active_model(active_setting, &path);
                 return Ok(ApiModel {
                     label: model.name.clone(),
                     path: path.to_string_lossy().to_string(),
@@ -1698,7 +1691,7 @@ pub(crate) fn resolve_api_model(
         });
     }
     let mut missing: Option<(String, String)> = None;
-    if let Some(dir) = dir.as_deref() {
+    if let Some(dir) = dir {
         for model in &catalog().models {
             if !api_name_matches(&lower, &model.id, &model.name, model.file.local_name()) {
                 continue;
@@ -1711,7 +1704,7 @@ pub(crate) fn resolve_api_model(
             }
             let path = dir.join(model.file.local_name());
             if path.is_file() {
-                let active = is_active_model(active_path.as_deref(), &path);
+                let active = is_active_model(active_setting, &path);
                 return Ok(ApiModel {
                     label: model.name.clone(),
                     path: path.to_string_lossy().to_string(),
@@ -1720,25 +1713,23 @@ pub(crate) fn resolve_api_model(
             }
             missing.get_or_insert((model.id.clone(), "model is not installed".into()));
         }
-        if let Some(customs) = settings.custom_models.as_deref() {
-            for custom in customs {
-                if !api_name_matches(&lower, &custom.id, &custom.name, &custom.filename) {
-                    continue;
-                }
-                let path = dir.join(&custom.filename);
-                if path.is_file() {
-                    let active = is_active_model(active_path.as_deref(), &path);
-                    return Ok(ApiModel {
-                        label: custom.name.clone(),
-                        path: path.to_string_lossy().to_string(),
-                        active,
-                    });
-                }
-                missing.get_or_insert((custom.id.clone(), "model is not installed".into()));
+        for custom in custom_models {
+            if !api_name_matches(&lower, &custom.id, &custom.name, &custom.filename) {
+                continue;
             }
+            let path = dir.join(&custom.filename);
+            if path.is_file() {
+                let active = is_active_model(active_setting, &path);
+                return Ok(ApiModel {
+                    label: custom.name.clone(),
+                    path: path.to_string_lossy().to_string(),
+                    active,
+                });
+            }
+            missing.get_or_insert((custom.id.clone(), "model is not installed".into()));
         }
     }
-    for path in local_models(app) {
+    for path in local_paths {
         let filename = path
             .file_name()
             .map(|value| value.to_string_lossy().to_string())
@@ -1747,9 +1738,9 @@ pub(crate) fn resolve_api_model(
             .file_stem()
             .map(|value| value.to_string_lossy().to_string())
             .unwrap_or_else(|| filename.clone());
-        let id = local_model_id(&path);
+        let id = local_model_id(path);
         if api_name_matches(&lower, &id, &stem, &filename) {
-            let active = is_active_model(active_path.as_deref(), &path);
+            let active = is_active_model(active_setting, path);
             return Ok(ApiModel {
                 label: stem,
                 path: path.to_string_lossy().to_string(),
@@ -1764,21 +1755,19 @@ pub(crate) fn resolve_api_model(
         });
     }
     let mut available = Vec::new();
-    if let Some(dir) = dir.as_deref() {
+    if let Some(dir) = dir {
         for model in &catalog().models {
             if model.family != "voxlingua" && dir.join(model.file.local_name()).is_file() {
                 available.push(model.id.clone());
             }
         }
-        if let Some(customs) = settings.custom_models.as_deref() {
-            for custom in customs {
-                if dir.join(&custom.filename).is_file() {
-                    available.push(custom.id.clone());
-                }
+        for custom in custom_models {
+            if dir.join(&custom.filename).is_file() {
+                available.push(custom.id.clone());
             }
         }
     }
-    for path in local_models(app) {
+    for path in local_paths {
         if let Some(stem) = path.file_stem() {
             available.push(stem.to_string_lossy().to_string());
         }
@@ -1792,19 +1781,37 @@ pub(crate) fn resolve_api_model(
     })
 }
 
-/// Installed model identifiers usable through the OpenAI-compatible API,
-/// including the direct `whisper-1` alias when a Whisper model is available.
-pub(crate) fn api_model_ids(app: &tauri::AppHandle) -> Vec<String> {
+pub(crate) fn resolve_api_model(
+    app: &tauri::AppHandle,
+    requested: Option<&str>,
+    language: Option<&str>,
+) -> Result<ApiModel, ApiModelError> {
     let settings = crate::settings::load(app);
     let dir = models_dir(app).ok();
+    let local = local_models(app);
+    let custom = settings.custom_models.unwrap_or_default();
+    resolve_api_model_from(
+        requested,
+        language,
+        settings.active_model.as_deref(),
+        dir.as_deref(),
+        &custom,
+        &local,
+    )
+}
+
+fn api_model_ids_from(
+    active_setting: Option<&str>,
+    dir: Option<&Path>,
+    custom_models: &[CustomModel],
+    local_paths: &[PathBuf],
+) -> Vec<String> {
     let mut ids = Vec::new();
-    let mut whisper = settings
-        .active_model
-        .as_deref()
-        .filter(|path| std::path::Path::new(path).is_file())
+    let mut whisper = active_setting
+        .filter(|path| Path::new(path).is_file())
         .map(api_is_whisper_path)
         .unwrap_or(false);
-    if let Some(dir) = dir.as_deref() {
+    if let Some(dir) = dir {
         for model in &catalog().models {
             if model.family == "voxlingua" || !dir.join(model.file.local_name()).is_file() {
                 continue;
@@ -1814,15 +1821,13 @@ pub(crate) fn api_model_ids(app: &tauri::AppHandle) -> Vec<String> {
             }
             ids.push(model.id.clone());
         }
-        if let Some(customs) = settings.custom_models.as_deref() {
-            for custom in customs {
-                if dir.join(&custom.filename).is_file() {
-                    ids.push(custom.id.clone());
-                }
+        for custom in custom_models {
+            if dir.join(&custom.filename).is_file() {
+                ids.push(custom.id.clone());
             }
         }
     }
-    for path in local_models(app) {
+    for path in local_paths {
         if let Some(stem) = path.file_stem() {
             ids.push(stem.to_string_lossy().to_string());
         }
@@ -1833,6 +1838,21 @@ pub(crate) fn api_model_ids(app: &tauri::AppHandle) -> Vec<String> {
     ids.sort();
     ids.dedup();
     ids
+}
+
+/// Installed model identifiers usable through the OpenAI-compatible API,
+/// including the direct `whisper-1` alias when a Whisper model is available.
+pub(crate) fn api_model_ids(app: &tauri::AppHandle) -> Vec<String> {
+    let settings = crate::settings::load(app);
+    let dir = models_dir(app).ok();
+    let local = local_models(app);
+    let custom = settings.custom_models.unwrap_or_default();
+    api_model_ids_from(
+        settings.active_model.as_deref(),
+        dir.as_deref(),
+        &custom,
+        &local,
+    )
 }
 
 #[tauri::command]
@@ -2300,5 +2320,263 @@ mod model_path_tests {
             None
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod api_model_readiness_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "vd-models-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    fn custom(id: &str, filename: &str) -> CustomModel {
+        CustomModel {
+            id: id.into(),
+            name: format!("Custom {id}"),
+            url: "https://example.com/model.gguf".into(),
+            filename: filename.into(),
+            languages: vec!["en".into()],
+            size: 0,
+            sha256: None,
+            added_at: 0,
+        }
+    }
+
+    #[test]
+    fn api_name_matching_and_whisper_detection_are_case_insensitive() {
+        assert!(api_name_matches(
+            "gigaam-v4",
+            "gigaam-v4",
+            "GigaAM v4",
+            "gigaam-v4-q5.gguf"
+        ));
+        assert!(api_name_matches(
+            "GIGAAM-V4-Q5.GGUF",
+            "other",
+            "Other",
+            "gigaam-v4-q5.gguf"
+        ));
+        assert!(!api_name_matches(
+            "other",
+            "gigaam-v4",
+            "GigaAM v4",
+            "gigaam-v4-q5.gguf"
+        ));
+        assert_eq!(api_file_label("/tmp/a/b.gguf"), "b.gguf");
+        let whisper = catalog()
+            .models
+            .iter()
+            .find(|model| model.family == "whisper")
+            .expect("catalog whisper");
+        assert!(api_is_whisper_path(&format!(
+            "/models/{}",
+            whisper.file.local_name()
+        )));
+        assert!(api_is_whisper_path("/models/My-Whisper-Custom.gguf"));
+        assert!(!api_is_whisper_path("/models/model.gguf"));
+    }
+
+    #[test]
+    fn active_aliases_and_whisper_selection_work() {
+        let dir = temp_dir("active");
+        let active = dir.join("active.gguf");
+        std::fs::write(&active, b"x").expect("active");
+        let active_str = active.to_string_lossy().to_string();
+        for alias in ["", " active ", "default", "voicedeck", "voicedeck-local"] {
+            let model = resolve_api_model_from(
+                if alias.is_empty() { None } else { Some(alias) },
+                None,
+                Some(&active_str),
+                Some(&dir),
+                &[],
+                &[],
+            )
+            .expect("active alias");
+            assert_eq!(model.path, active_str);
+            assert!(model.active);
+            assert_eq!(model.label, "active.gguf");
+        }
+        assert!(matches!(
+            resolve_api_model_from(None, None, None, Some(&dir), &[], &[]),
+            Err(ApiModelError::NoActive)
+        ));
+        let whisper = catalog()
+            .models
+            .iter()
+            .find(|model| model.family == "whisper")
+            .expect("whisper catalog");
+        let whisper_path = dir.join(whisper.file.local_name());
+        std::fs::write(&whisper_path, b"w").expect("whisper");
+        let chosen = resolve_api_model_from(
+            Some("whisper-1"),
+            None,
+            Some(&active_str),
+            Some(&dir),
+            &[],
+            &[],
+        )
+        .expect("whisper alias");
+        assert_eq!(chosen.path, whisper_path.to_string_lossy());
+        assert_eq!(chosen.label, whisper.name);
+        assert!(!chosen.active);
+        std::fs::write(dir.join("whisper-active.gguf"), b"w").expect("active whisper");
+        let active_whisper = dir.join("whisper-active.gguf");
+        let active_whisper_str = active_whisper.to_string_lossy().to_string();
+        let chosen = resolve_api_model_from(
+            Some("whisper-1"),
+            None,
+            Some(&active_whisper_str),
+            Some(&dir),
+            &[],
+            &[],
+        )
+        .expect("active whisper");
+        assert_eq!(chosen.path, active_whisper.to_string_lossy());
+        assert!(chosen.active);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn catalog_custom_local_and_error_resolution_are_strict() {
+        let dir = temp_dir("resolve");
+        let other = catalog()
+            .models
+            .iter()
+            .find(|model| model.family != "whisper" && model.family != "voxlingua")
+            .expect("catalog ASR");
+        let vox = catalog()
+            .models
+            .iter()
+            .find(|model| model.family == "voxlingua")
+            .expect("catalog voxlingua");
+        let missing = catalog()
+            .models
+            .iter()
+            .find(|model| {
+                model.family != "voxlingua" && model.id != other.id && model.family != "whisper"
+            })
+            .expect("second catalog ASR");
+        let other_path = dir.join(other.file.local_name());
+        std::fs::write(&other_path, b"a").expect("other");
+        let model = resolve_api_model_from(Some(&other.id), None, None, Some(&dir), &[], &[])
+            .expect("catalog id");
+        assert_eq!(model.path, other_path.to_string_lossy());
+        assert_eq!(model.label, other.name);
+        let by_name = resolve_api_model_from(Some(&other.name), None, None, Some(&dir), &[], &[])
+            .expect("catalog name");
+        assert_eq!(by_name.path, other_path.to_string_lossy());
+        assert!(matches!(
+            resolve_api_model_from(Some(&vox.id), None, None, Some(&dir), &[], &[]),
+            Err(ApiModelError::Unsupported { .. })
+        ));
+        assert!(matches!(
+            resolve_api_model_from(Some(&missing.id), None, None, Some(&dir), &[], &[]),
+            Err(ApiModelError::NotInstalled { .. })
+        ));
+        let custom_model = custom("custom-1", "custom.gguf");
+        let custom_path = dir.join("custom.gguf");
+        std::fs::write(&custom_path, b"c").expect("custom");
+        let model = resolve_api_model_from(
+            Some("Custom custom-1"),
+            None,
+            None,
+            Some(&dir),
+            std::slice::from_ref(&custom_model),
+            &[],
+        )
+        .expect("custom by name");
+        assert_eq!(model.path, custom_path.to_string_lossy());
+        assert_eq!(model.label, "Custom custom-1");
+        let local_path = dir.join("local-voice.gguf");
+        std::fs::write(&local_path, b"l").expect("local");
+        let model = resolve_api_model_from(
+            Some("local-voice"),
+            None,
+            None,
+            Some(&dir),
+            &[custom_model],
+            std::slice::from_ref(&local_path),
+        )
+        .expect("local by stem");
+        assert_eq!(model.label, "local-voice");
+        assert_eq!(model.path, local_path.to_string_lossy());
+        let full_id = local_model_id(&local_path);
+        assert!(resolve_api_model_from(
+            Some(&full_id.to_lowercase()),
+            None,
+            None,
+            Some(&dir),
+            &[],
+            &[local_path]
+        )
+        .is_ok());
+        let err = resolve_api_model_from(Some("unknown-id"), None, None, Some(&dir), &[], &[])
+            .unwrap_err();
+        match err {
+            ApiModelError::Unknown { available, .. } => {
+                assert!(available.contains(&other.id));
+                assert!(available.windows(2).all(|pair| pair[0] <= pair[1]));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn api_model_ids_lists_installed_models_and_whisper_alias() {
+        let dir = temp_dir("ids");
+        let whisper = catalog()
+            .models
+            .iter()
+            .find(|model| model.family == "whisper")
+            .expect("whisper");
+        let other = catalog()
+            .models
+            .iter()
+            .find(|model| model.family != "whisper" && model.family != "voxlingua")
+            .expect("other");
+        let vox = catalog()
+            .models
+            .iter()
+            .find(|model| model.family == "voxlingua")
+            .expect("vox");
+        for model in [whisper, other, vox] {
+            std::fs::write(dir.join(model.file.local_name()), b"x").expect("model");
+        }
+        let custom_model = custom("custom-1", "custom.gguf");
+        std::fs::write(dir.join("custom.gguf"), b"c").expect("custom");
+        let local_path = dir.join("local-model.gguf");
+        std::fs::write(&local_path, b"l").expect("local");
+        let ids = api_model_ids_from(
+            None,
+            Some(&dir),
+            std::slice::from_ref(&custom_model),
+            std::slice::from_ref(&local_path),
+        );
+        assert!(ids.contains(&whisper.id));
+        assert!(ids.contains(&other.id));
+        assert!(ids.contains(&"custom-1".to_string()));
+        assert!(ids.contains(&"local-model".to_string()));
+        assert!(ids.contains(&"whisper-1".to_string()));
+        assert!(!ids.contains(&vox.id));
+        assert!(ids.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert_eq!(ids.iter().filter(|id| *id == "whisper-1").count(), 1);
+        let no_whisper = api_model_ids_from(None, Some(&temp_dir("empty")), &[], &[]);
+        assert!(no_whisper.is_empty());
+        let active_whisper = temp_dir("active").join("my-whisper.gguf");
+        std::fs::write(&active_whisper, b"w").expect("active whisper");
+        let ids = api_model_ids_from(Some(&active_whisper.to_string_lossy()), None, &[], &[]);
+        assert_eq!(ids, vec!["whisper-1".to_string()]);
     }
 }

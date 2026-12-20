@@ -1419,3 +1419,45 @@ mod migration_tests {
         assert_eq!(settings.translate_to, None);
     }
 }
+
+#[cfg(test)]
+mod readiness_prefs_tests {
+    use super::Settings;
+
+    #[test]
+    fn audio_retention_defaults_and_clamps_are_stable() {
+        let mut s = Settings::default();
+        assert!(s.save_dictation_audio_enabled());
+        assert!(s.audio_storage_limit_bytes().is_none());
+        s.save_dictation_audio = Some(false);
+        assert!(!s.save_dictation_audio_enabled());
+        s.audio_storage_limit_mb = Some(0);
+        assert!(s.audio_storage_limit_bytes().is_none());
+        s.audio_storage_limit_mb = Some(1);
+        assert_eq!(s.audio_storage_limit_bytes(), Some(16 * 1024 * 1024));
+        s.audio_storage_limit_mb = Some(5120);
+        assert_eq!(s.audio_storage_limit_bytes(), Some(5120 * 1024 * 1024));
+        s.audio_storage_limit_mb = Some(9000);
+        assert_eq!(s.audio_storage_limit_bytes(), Some(5120 * 1024 * 1024));
+    }
+
+    #[test]
+    fn utterance_policy_defaults_and_clamps_are_stable() {
+        let mut s = Settings::default();
+        let policy = s.utterance_policy();
+        assert_eq!(policy.min_speech_ms, 300);
+        assert_eq!(policy.speech_rms, 0.01);
+        s.min_speech_ms = Some(1);
+        s.speech_energy_threshold = Some(0.0);
+        let policy = s.utterance_policy();
+        assert_eq!(policy.min_speech_ms, 50);
+        assert_eq!(policy.speech_rms, 0.001);
+        s.min_speech_ms = Some(99_999);
+        s.speech_energy_threshold = Some(9.0);
+        let policy = s.utterance_policy();
+        assert_eq!(policy.min_speech_ms, 2_000);
+        assert_eq!(policy.speech_rms, 0.2);
+        s.speech_energy_threshold = Some(f32::NAN);
+        assert_eq!(s.utterance_policy().speech_rms, 0.01);
+    }
+}

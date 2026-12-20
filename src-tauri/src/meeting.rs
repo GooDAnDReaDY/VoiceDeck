@@ -1667,6 +1667,46 @@ fn format_markdown(entry: &HistoryEntry, you: &str, them: &str) -> String {
     out
 }
 
+fn export_payload(
+    entry: &HistoryEntry,
+    format: &str,
+    you: &str,
+    them: &str,
+) -> Result<String, String> {
+    let segments = entry.segments.clone().unwrap_or_default();
+    match format {
+        "md" => Ok(format_markdown(entry, you, them)),
+        "srt" => {
+            if segments.is_empty() && !entry.text.trim().is_empty() {
+                Ok(format!(
+                    "1\n{}",
+                    single_cue(&entry.text, entry.duration_ms, ',')
+                ))
+            } else {
+                Ok(format_srt(&segments, you, them))
+            }
+        }
+        "vtt" => {
+            if segments.is_empty() && !entry.text.trim().is_empty() {
+                Ok(format!(
+                    "WEBVTT\n\n{}",
+                    single_cue(&entry.text, entry.duration_ms, '.')
+                ))
+            } else {
+                Ok(format_vtt(&segments, you, them))
+            }
+        }
+        "txt" => {
+            if segments.is_empty() {
+                Ok(entry.text.clone())
+            } else {
+                Ok(transcript_lines(&segments, you, them))
+            }
+        }
+        other => Err(format!("unsupported format: {other}")),
+    }
+}
+
 #[tauri::command]
 pub fn export_meeting(
     app: tauri::AppHandle,
@@ -1686,35 +1726,7 @@ pub fn export_meeting(
     let them = them_label
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "Them".into());
-    let segments = entry.segments.clone().unwrap_or_default();
-    let body = match format.as_str() {
-        "md" => format_markdown(&entry, &you, &them),
-        "srt" => {
-            if segments.is_empty() && !entry.text.trim().is_empty() {
-                format!("1\n{}", single_cue(&entry.text, entry.duration_ms, ','))
-            } else {
-                format_srt(&segments, &you, &them)
-            }
-        }
-        "vtt" => {
-            if segments.is_empty() && !entry.text.trim().is_empty() {
-                format!(
-                    "WEBVTT\n\n{}",
-                    single_cue(&entry.text, entry.duration_ms, '.')
-                )
-            } else {
-                format_vtt(&segments, &you, &them)
-            }
-        }
-        "txt" => {
-            if segments.is_empty() {
-                entry.text.clone()
-            } else {
-                transcript_lines(&segments, &you, &them)
-            }
-        }
-        other => return Err(format!("unsupported format: {other}")),
-    };
+    let body = export_payload(&entry, &format, &you, &them)?;
     crate::atomic_file::write_atomic(std::path::Path::new(&path), body.as_bytes())
         .map_err(|error| error.to_string())
 }
@@ -1923,6 +1935,192 @@ mod tests {
         let right_last = i16::from_le_bytes([bytes[offset + 2], bytes[offset + 3]]);
         assert_eq!(left_last, 0);
         assert!(right_last > 3_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn meeting_entry(segments: bool) -> HistoryEntry {
+        let base = json!({
+            "id": "m1",
+            "created_at": "1700000000",
+            "duration_ms": 5000,
+            "source": "meeting",
+            "model": "test",
+            "text": "You: Привет\nYou: Здравствуйте",
+            "audio_file": "vd-m1.wav",
+            "summary": "Договорились."
+        });
+        if !segments {
+            return serde_json::from_value(base).expect("flat entry");
+        }
+        let mut value = base;
+        value["segments"] = json!([
+            {"start_ms": 1000, "end_ms": 2000, "speaker": "you", "text": "Привет"},
+            {"start_ms": 3000, "end_ms": 4000, "speaker": "them", "text": "Здравствуйте"}
+        ]);
+        serde_json::from_value(value).expect("segmented entry")
+    }
+
+    #[test]
+    fn export_payload_covers_all_formats_and_flat_fallback() {
+        let entry = meeting_entry(true);
+        let md = export_payload(&entry, "md", "Вы", "Собеседники").unwrap();
+        assert!(md.contains("Duration: 00:05"));
+        assert!(md.contains("## Summary"));
+        assert!(md.contains("Договорились."));
+        assert!(md.contains("**Вы** `00:00:01`: Привет"));
+        assert!(md.contains("**Собеседники** `00:00:03`: Здравствуйте"));
+        let srt = export_payload(&entry, "srt", "Вы", "Собеседники").unwrap();
+        assert!(srt.starts_with("1\n00:00:01,000 --> 00:00:02,000\nВы: Привет\n\n"));
+        assert!(srt.contains("2\n00:00:03,000 --> 00:00:04,000\nСобеседники: Здравствуйте"));
+        let vtt = export_payload(&entry, "vtt", "Вы", "Собеседники").unwrap();
+        assert!(vtt.starts_with("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nВы: Привет\n\n"));
+        let txt = export_payload(&entry, "txt", "Вы", "Собеседники").unwrap();
+        assert_eq!(txt, "Вы: Привет\nСобеседники: Здравствуйте");
+
+        let mut flat = meeting_entry(false);
+        flat.text = "Flat text".into();
+        flat.summary = None;
+        let flat_md = export_payload(&flat, "md", "You", "Them").unwrap();
+        assert!(flat_md.contains("Flat text"));
+        assert!(!flat_md.contains("## Summary"));
+        let flat_srt = export_payload(&flat, "srt", "You", "Them").unwrap();
+        assert!(flat_srt.starts_with("1\n00:00:00,000 --> 00:00:05,000\nFlat text"));
+        let flat_vtt = export_payload(&flat, "vtt", "You", "Them").unwrap();
+        assert!(flat_vtt.starts_with("WEBVTT\n\n00:00:00.000 --> 00:00:05.000\nFlat text"));
+        let flat_txt = export_payload(&flat, "txt", "You", "Them").unwrap();
+        assert_eq!(flat_txt, "Flat text");
+        let err = export_payload(&entry, "pdf", "You", "Them").unwrap_err();
+        assert!(err.contains("unsupported format: pdf"));
+    }
+
+    #[test]
+    fn transcript_labels_and_timecodes_handle_boundaries() {
+        assert_eq!(meeting_label("you", "A", "B"), "A");
+        assert_eq!(meeting_label("them", "A", "B"), "B");
+        assert_eq!(meeting_label("unknown", "A", "B"), "B");
+        let segments = vec![
+            TranscriptSegment {
+                start_ms: 0,
+                end_ms: 100,
+                speaker: "you".into(),
+                text: "Hi".into(),
+            },
+            TranscriptSegment {
+                start_ms: 100,
+                end_ms: 200,
+                speaker: "them".into(),
+                text: "Bye".into(),
+            },
+        ];
+        assert_eq!(transcript_lines(&segments, "A", "B"), "A: Hi\nB: Bye");
+        assert_eq!(hms_timestamp(0), "00:00:00");
+        assert_eq!(hms_timestamp(59_999), "00:00:59");
+        assert_eq!(hms_timestamp(3_600_000), "01:00:00");
+        assert_eq!(cue_timestamp(0, ','), "00:00:00,000");
+        assert_eq!(cue_timestamp(3_725_004, '.'), "01:02:05.004");
+        assert_eq!(
+            single_cue("  hi  ", 0, ','),
+            "00:00:00,000 --> 00:00:00,001\nhi\n\n"
+        );
+    }
+
+    #[test]
+    fn status_for_reports_idle_and_processing_states() {
+        let mut inner = MeetingInner {
+            session: 7,
+            phase: MeetingPhase::Idle,
+            error: Some("last error".into()),
+            last_history_id: Some("h7".into()),
+            processing_cancel: None,
+        };
+        let idle = status_for(&inner);
+        assert_eq!(idle.state, "idle");
+        assert_eq!(idle.session, 7);
+        assert_eq!(idle.error.as_deref(), Some("last error"));
+        assert_eq!(idle.history_id.as_deref(), Some("h7"));
+        inner.phase = MeetingPhase::Processing;
+        assert_eq!(status_for(&inner).state, "processing");
+        inner.phase = MeetingPhase::Cancelling;
+        let cancelling = status_for(&inner);
+        assert_eq!(cancelling.state, "processing");
+        assert_eq!(cancelling.elapsed_ms, 0);
+    }
+
+    #[test]
+    fn mono_wav_writer_headers_clamp_and_empty_audio() {
+        let dir = std::env::temp_dir().join(format!(
+            "vd-meeting-writer-{}-{}",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let empty = dir.join("empty.wav");
+        let writer = MonoWavWriter::new(&empty).expect("writer");
+        let (samples, truncated) = writer.finish().expect("finish");
+        assert_eq!(samples, 0);
+        assert!(!truncated);
+        let bytes = std::fs::read(&empty).expect("bytes");
+        assert_eq!(bytes.len(), 44);
+        assert_eq!(&bytes[0..4], b"RIFF");
+        assert_eq!(&bytes[8..12], b"WAVE");
+        assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), 1);
+        assert_eq!(
+            u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]),
+            16_000
+        );
+        assert_eq!(wav_sample_count(&empty).unwrap(), 0);
+
+        let pcm = dir.join("pcm.wav");
+        let mut writer = MonoWavWriter::new(&pcm).expect("writer");
+        writer.write_samples(&[1.5, -1.5, 0.25]).expect("write");
+        let (samples, truncated) = writer.finish().expect("finish");
+        assert_eq!(samples, 3);
+        assert!(!truncated);
+        let bytes = std::fs::read(&pcm).expect("bytes");
+        assert_eq!(bytes.len(), 44 + 6);
+        assert_eq!(i16::from_le_bytes([bytes[44], bytes[45]]), 32_767);
+        assert_eq!(i16::from_le_bytes([bytes[46], bytes[47]]), -32_767);
+        assert_eq!(i16::from_le_bytes([bytes[48], bytes[49]]), 8_191);
+        assert_eq!(wav_sample_count(&pcm).unwrap(), 3);
+        assert!(wav_sample_count(&dir.join("missing.wav")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recovery_targets_never_overwrite_and_empty_combine_fails() {
+        let dir = std::env::temp_dir().join(format!(
+            "vd-meeting-recovery-{}-{}",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        assert_eq!(
+            unique_recovery_target(&dir, "base.wav"),
+            dir.join("base.wav")
+        );
+        std::fs::write(dir.join("base.wav"), b"a").expect("write");
+        assert_eq!(
+            unique_recovery_target(&dir, "base.wav"),
+            dir.join("base.wav.1")
+        );
+        std::fs::write(dir.join("base.wav.1"), b"b").expect("write");
+        assert_eq!(
+            unique_recovery_target(&dir, "base.wav"),
+            dir.join("base.wav.2")
+        );
+        let mic = dir.join("mic.wav");
+        let sys = dir.join("sys.wav");
+        let out = dir.join("out.wav");
+        MonoWavWriter::new(&mic).unwrap().finish().unwrap();
+        MonoWavWriter::new(&sys).unwrap().finish().unwrap();
+        let err = combine_stereo_wav(&mic, &sys, &out, 0, 0).unwrap_err();
+        assert!(err.contains("empty"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -42,11 +42,41 @@ fn is_cyrillic(c: char) -> bool {
     matches!(c as u32, 0x0400..=0x04FF)
 }
 
+fn is_cjk(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x2E80..=0x2EFF
+            | 0x3000..=0x303F
+            | 0x3040..=0x30FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+    )
+}
+
 fn tokenize_words(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|part| !part.is_empty())
-        .map(str::to_lowercase)
-        .collect()
+    // CJK scripts do not put spaces between words; index each character as a
+    // token so a short CJK query can still match inside a longer passage.
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let push_current = |current: &mut String, words: &mut Vec<String>| {
+        if !current.is_empty() {
+            words.push(std::mem::take(current));
+        }
+    };
+    for ch in text.chars() {
+        if ch.is_alphanumeric() && !is_cjk(ch) {
+            current.extend(ch.to_lowercase());
+        } else {
+            push_current(&mut current, &mut words);
+            if is_cjk(ch) {
+                words.push(ch.to_lowercase().collect());
+            }
+        }
+    }
+    push_current(&mut current, &mut words);
+    words
 }
 
 fn strip_suffix(word: &str, suffixes: &[&str], min_stem: usize) -> String {
@@ -301,14 +331,27 @@ fn cached_fields(entry: &HistoryEntry, raw: Option<bool>) -> Arc<Vec<Field>> {
 
 fn parse_ymd(value: &str) -> Option<(i64, u32, u32)> {
     let mut parts = value.split('-');
-    let y: i64 = parts.next()?.parse().ok()?;
-    let m: u32 = parts.next()?.parse().ok()?;
-    let d: u32 = parts.next()?.parse().ok()?;
-    if parts.next().is_some()
-        || !(1970..=9999).contains(&y)
-        || !(1..=12).contains(&m)
-        || !(1..=31).contains(&d)
-    {
+    let ys = parts.next()?;
+    let ms = parts.next()?;
+    let ds = parts.next()?;
+    if ys.len() != 4 || ms.len() != 2 || ds.len() != 2 {
+        return None;
+    }
+    let y: i64 = ys.parse().ok()?;
+    let m: u32 = ms.parse().ok()?;
+    let d: u32 = ds.parse().ok()?;
+    if parts.next().is_some() || !(1970..=9999).contains(&y) || !(1..=12).contains(&m) {
+        return None;
+    }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let max_day = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if !(1..=max_day).contains(&d) {
         return None;
     }
     Some((y, m, d))
@@ -926,5 +969,208 @@ mod tests {
             first.iter().map(|e| &e.id).collect::<Vec<_>>(),
             second.iter().map(|e| &e.id).collect::<Vec<_>>()
         );
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn entry(
+        id: &str,
+        created: u64,
+        text: &str,
+        raw: Option<&str>,
+        source: &str,
+        model: &str,
+        tags: &[&str],
+        favorite: bool,
+    ) -> HistoryEntry {
+        serde_json::from_value(json!({
+            "id": id,
+            "created_at": created.to_string(),
+            "duration_ms": 1000,
+            "source": source,
+            "model": model,
+            "text": text,
+            "raw_text": raw,
+            "audio_file": format!("{id}.wav"),
+            "favorite": favorite,
+            "tags": tags
+        }))
+        .expect("history entry")
+    }
+
+    fn ids(rows: Vec<HistoryEntry>) -> Vec<String> {
+        rows.into_iter().map(|row| row.id).collect()
+    }
+
+    #[test]
+    fn query_parser_handles_filters_phrases_and_invalid_dates() {
+        let q = parse_query("from:2024-02-29 to:2024-03-01");
+        assert_eq!(q.from, Some(days_from_civil(2024, 2, 29) as u64 * 86_400));
+        assert_eq!(
+            q.to,
+            Some(days_from_civil(2024, 3, 1) as u64 * 86_400 + 86_399)
+        );
+        assert!(parse_ymd("2024-02-29").is_some());
+        assert!(parse_ymd("2023-02-29").is_none());
+        assert!(parse_ymd("2024-04-31").is_none());
+        assert!(parse_ymd("2024-13-01").is_none());
+        assert!(parse_ymd("2024-01-00").is_none());
+        assert!(parse_ymd("2024-01-01-extra").is_none());
+        assert!(parse_ymd("1969-12-31").is_none());
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        for invalid in ["from:2023-02-29", "to:2024-04-31", "from:2024-1-1"] {
+            let q = parse_query(invalid);
+            assert!(q.from.is_none(), "{invalid}");
+            assert!(q.to.is_none(), "{invalid}");
+        }
+        let q = parse_query(
+            "fromts:100 tots:200 source:api tag:Work model:Whisper fav:yes raw:on \"Exact Phrase\" deploy deploy",
+        );
+        assert_eq!(q.from, Some(100));
+        assert_eq!(q.to, Some(200));
+        assert_eq!(q.source.as_deref(), Some("api"));
+        assert_eq!(q.tag.as_deref(), Some("work"));
+        assert_eq!(q.model.as_deref(), Some("whisper"));
+        assert_eq!(q.favorite, Some(true));
+        assert_eq!(q.raw, Some(true));
+        assert_eq!(
+            q.phrases,
+            vec![vec!["exact".to_string(), "phrase".to_string()]]
+        );
+        assert_eq!(q.terms, vec![stem("deploy")]);
+        let q = parse_query("favorite:no raw:false raw");
+        assert_eq!(q.favorite, Some(false));
+        assert_eq!(q.raw, Some(true));
+        let q = parse_query("\"unterminated phrase");
+        assert_eq!(q.phrases.len(), 1);
+        assert!(q.terms.is_empty());
+    }
+
+    #[test]
+    fn cjk_and_punctuation_text_is_searchable() {
+        let entries = vec![
+            entry("zh", 10, "机器学习模型部署", None, "mic", "m", &[], false),
+            entry(
+                "ru",
+                20,
+                "Привет, мир! hello_world",
+                None,
+                "mic",
+                "m",
+                &[],
+                false,
+            ),
+        ];
+        assert_eq!(ids(search_ranked(&entries, "机器", 10)), vec!["zh"]);
+        assert_eq!(ids(search_ranked(&entries, "学习模型", 10)), vec!["zh"]);
+        assert_eq!(
+            ids(search_ranked(&entries, "\"机器 学习\"", 10)),
+            vec!["zh"]
+        );
+        assert_eq!(ids(search_ranked(&entries, "hello world", 10)), vec!["ru"]);
+        assert_eq!(ids(search_ranked(&entries, "мир", 10)), vec!["ru"]);
+        assert!(!search_ranked(&entries, "机器 部署 模型", 10).is_empty());
+    }
+
+    #[test]
+    fn filters_are_inclusive_case_insensitive_and_raw_isolated() {
+        let entries = vec![
+            entry(
+                "a",
+                100,
+                "visible text",
+                Some("hidden raw"),
+                "api",
+                "Whisper-Large",
+                &["Work"],
+                false,
+            ),
+            entry("b", 200, "alpha beta", None, "mic", "gigaam", &[], true),
+            entry(
+                "c",
+                300,
+                "gamma delta",
+                Some("secret raw"),
+                "file",
+                "gigaam",
+                &[],
+                false,
+            ),
+        ];
+        assert_eq!(
+            ids(search_ranked(&entries, "fromts:200 tots:200", 10)),
+            vec!["b"]
+        );
+        assert_eq!(ids(search_ranked(&entries, "tots:150", 10)), vec!["a"]);
+        assert_eq!(
+            ids(search_ranked(&entries, "fromts:150 source:mic", 10)),
+            vec!["b"]
+        );
+        assert_eq!(
+            ids(search_ranked(&entries, "tag:work model:whisper", 10)),
+            vec!["a"]
+        );
+        assert_eq!(ids(search_ranked(&entries, "fav:true", 10)), vec!["b"]);
+        assert_eq!(ids(search_ranked(&entries, "raw:true", 10)), vec!["c", "a"]);
+        assert_eq!(
+            ids(search_ranked(&entries, "hidden raw:true", 10)),
+            vec!["a"]
+        );
+        assert!(search_ranked(&entries, "visible raw:true", 10).is_empty());
+        assert!(search_ranked(&entries, "hidden raw:false", 10).is_empty());
+        assert_eq!(
+            ids(search_ranked(&entries, "visible raw:false", 10)),
+            vec!["a"]
+        );
+        assert!(search_ranked(&entries, "fromts:10 tots:500 source:unknown", 10).is_empty());
+    }
+
+    #[test]
+    fn typo_prefix_and_phonetic_thresholds_are_bounded() {
+        assert_eq!(phonetic_key("abc"), None);
+        assert!(phonetic_key("robert").is_some());
+        assert!(phonetic_key("роберт").is_some());
+        assert!(!within_typos("cat", "cut"));
+        assert!(within_typos("hello", "hallo"));
+        assert!(!within_typos("hello", "hxxlo"));
+        assert!(within_typos("abcdefghi", "abcdexxhi"));
+        assert!(!within_typos("abcdefghi", "abcdefxyz"));
+        let entries = vec![
+            entry("short", 10, "cat cut", None, "mic", "m", &[], false),
+            entry(
+                "long",
+                20,
+                "deployment pipeline",
+                None,
+                "mic",
+                "m",
+                &[],
+                false,
+            ),
+        ];
+        assert_eq!(ids(search_ranked(&entries, "cat", 10)), vec!["short"]);
+        assert!(search_ranked(&entries, "ca", 10).is_empty());
+        assert_eq!(ids(search_ranked(&entries, "deploy", 10)), vec!["long"]);
+        assert_eq!(ids(search_ranked(&entries, "deplyment", 10)), vec!["long"]);
+    }
+
+    #[test]
+    fn cache_refreshes_after_edits_and_limits_hold() {
+        let mut entries = vec![
+            entry("a", 10, "alpha text", None, "mic", "m", &[], false),
+            entry("b", 20, "beta text", None, "mic", "m", &[], false),
+            entry("c", 30, "gamma text", None, "mic", "m", &[], false),
+        ];
+        assert_eq!(ids(search_ranked(&entries, "alpha", 10)), vec!["a"]);
+        entries[0].text = "omega text".into();
+        assert!(search_ranked(&entries, "alpha", 10).is_empty());
+        assert_eq!(ids(search_ranked(&entries, "omega", 10)), vec!["a"]);
+        assert_eq!(ids(search_ranked(&entries, "", 2)), vec!["c", "b"]);
+        assert!(search_ranked(&entries, "", 0).is_empty());
+        assert!(search_ranked(&entries, "nonexistent", 10).is_empty());
     }
 }

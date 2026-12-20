@@ -879,3 +879,109 @@ mod tests {
         assert!(validate_llm_output("Привет", &long, "translate-en", &s).is_ok());
     }
 }
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+
+    fn custom(id: &str, prompt: &str) -> Settings {
+        let mut settings = Settings::default();
+        settings.postprocess_prompts = Some(vec![crate::settings::PostprocessPrompt {
+            id: id.into(),
+            name: "Custom".into(),
+            prompt: prompt.into(),
+        }]);
+        settings
+    }
+
+    #[test]
+    fn sanity_gate_empty_and_length_boundaries() {
+        let s = Settings::default();
+        assert_eq!(
+            validate_llm_output("text", "   ", "clean", &s),
+            Err("empty")
+        );
+        let input = "123456789012";
+        assert!(validate_llm_output(input, "ab", "clean", &s).is_ok());
+        assert_eq!(
+            validate_llm_output(input, "a", "clean", &s),
+            Err("length_too_short")
+        );
+        let max = "a".repeat(12 * 3 + 120);
+        assert!(validate_llm_output(input, &max, "clean", &s).is_ok());
+        assert_eq!(
+            validate_llm_output(input, &format!("{max}a"), "clean", &s),
+            Err("length_too_long")
+        );
+        let letter_max = "a".repeat(10 * 8 + 800);
+        assert!(validate_llm_output("abcdefghij", &letter_max, "letter", &s).is_ok());
+        assert_eq!(
+            validate_llm_output("abcdefghij", &format!("{letter_max}a"), "letter", &s),
+            Err("length_too_long")
+        );
+    }
+
+    #[test]
+    fn sanity_gate_detects_script_switches_and_ignores_short_or_mixed_input() {
+        let s = Settings::default();
+        assert_eq!(
+            validate_llm_output(
+                "Hello, how are you today?",
+                "Привет, как у тебя дела?",
+                "clean",
+                &s
+            ),
+            Err("language_changed")
+        );
+        assert_eq!(
+            validate_llm_output(
+                "你好世界这是测试",
+                "Hello world this is a test",
+                "clean",
+                &s
+            ),
+            Err("language_changed")
+        );
+        assert!(validate_llm_output("hello привет", "Hello, hello.", "clean", &s).is_ok());
+        assert!(validate_llm_output("да", "Yes.", "clean", &s).is_ok());
+    }
+
+    #[test]
+    fn sanity_gate_preambles_respect_input_and_custom_prompt_rules() {
+        let s = Settings::default();
+        assert_eq!(
+            validate_llm_output(
+                "hello world",
+                "Here is your cleaned text: hello world",
+                "clean",
+                &s
+            ),
+            Err("assistant_preamble")
+        );
+        assert!(validate_llm_output(
+            "sure here is the report",
+            "Sure, here is the report.",
+            "clean",
+            &s
+        )
+        .is_ok());
+        let empty_prompt = custom("x", "   ");
+        assert_eq!(
+            validate_llm_output(
+                "Привет, как дела?",
+                "Hello, how are you?",
+                "x",
+                &empty_prompt
+            ),
+            Err("language_changed")
+        );
+        let translate = custom("translate-en", "Translate to English.");
+        assert!(validate_llm_output(
+            "Привет, как дела?",
+            "Hello, how are you?",
+            "translate-en",
+            &translate
+        )
+        .is_ok());
+    }
+}

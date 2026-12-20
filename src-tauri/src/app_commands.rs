@@ -1641,17 +1641,26 @@ pub fn set_theme(app: tauri::AppHandle, theme: String) -> Result<String, String>
     Ok(normalized)
 }
 
+fn effective_ui_mode(mode: Option<&str>) -> &'static str {
+    if mode == Some("expert") {
+        "expert"
+    } else {
+        "simple"
+    }
+}
+
+fn normalize_ui_mode(mode: &str) -> &'static str {
+    effective_ui_mode(Some(mode))
+}
+
 #[tauri::command]
 pub fn get_ui_mode(app: tauri::AppHandle) -> String {
-    match crate::settings::load(&app).ui_mode.as_deref() {
-        Some("expert") => "expert".into(),
-        _ => "simple".into(),
-    }
+    effective_ui_mode(crate::settings::load(&app).ui_mode.as_deref()).into()
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn set_ui_mode(app: tauri::AppHandle, mode: String) -> Result<String, String> {
-    let normalized = if mode == "expert" { "expert" } else { "simple" }.to_string();
+    let normalized = normalize_ui_mode(&mode).to_string();
     crate::settings::update(&app, |s| s.ui_mode = Some(normalized.clone()))?;
     let _ = app.emit("ui-mode-changed", &normalized);
     Ok(normalized)
@@ -2200,4 +2209,21 @@ pub fn set_compute_device(app: tauri::AppHandle, device: Option<String>) -> Resu
     }
     let _ = app.emit("settings-changed", ());
     Ok(())
+}
+
+#[cfg(test)]
+mod ui_mode_tests {
+    use super::{effective_ui_mode, normalize_ui_mode};
+
+    #[test]
+    fn ui_mode_is_limited_to_simple_and_expert() {
+        assert_eq!(effective_ui_mode(None), "simple");
+        assert_eq!(effective_ui_mode(Some("simple")), "simple");
+        assert_eq!(effective_ui_mode(Some("expert")), "expert");
+        assert_eq!(effective_ui_mode(Some("unknown")), "simple");
+        assert_eq!(normalize_ui_mode("expert"), "expert");
+        assert_eq!(normalize_ui_mode("EXPERT"), "simple");
+        assert_eq!(normalize_ui_mode("simple"), "simple");
+        assert_eq!(normalize_ui_mode("anything"), "simple");
+    }
 }

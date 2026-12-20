@@ -190,8 +190,8 @@ fn header_param(value: &str, key: &str) -> Option<String> {
 }
 
 fn boundary_from_content_type(content_type: &str) -> Result<String, ApiError> {
-    let lower = content_type.to_ascii_lowercase();
-    if !lower.starts_with("multipart/form-data") {
+    let media_type = content_type.split(';').next().unwrap_or("").trim();
+    if !media_type.eq_ignore_ascii_case("multipart/form-data") {
         return Err(ApiError::bad_request(
             "Content-Type must be multipart/form-data",
         ));
@@ -657,5 +657,269 @@ mod tests {
         assert_eq!(parsed["error"]["type"], "invalid_request_error");
         assert_eq!(parsed["error"]["code"], "unsupported_media_type");
         assert_eq!(parsed["error"]["message"], "bad");
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+
+    type Part<'a> = (&'a str, Option<&'a str>, Option<&'a str>, &'a [u8]);
+
+    fn multipart_crlf(boundary: &str, parts: &[Part<'_>]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (name, filename, mime, data) in parts {
+            out.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+            let mut disposition = format!("Content-Disposition: form-data; name=\"{name}\"");
+            if let Some(filename) = filename {
+                disposition.push_str(&format!("; filename=\"{filename}\""));
+            }
+            out.extend_from_slice(disposition.as_bytes());
+            out.extend_from_slice(b"\r\n");
+            if let Some(mime) = mime {
+                out.extend_from_slice(format!("Content-Type: {mime}\r\n").as_bytes());
+            }
+            out.extend_from_slice(b"\r\n");
+            out.extend_from_slice(data);
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        out
+    }
+
+    fn file_part() -> Part<'static> {
+        (
+            "file",
+            Some("voice.wav"),
+            Some("audio/wav"),
+            b"RIFF".as_slice(),
+        )
+    }
+
+    fn parse_with(extra: &[Part<'_>]) -> Result<AudioRequest, ApiError> {
+        let mut parts = vec![file_part()];
+        parts.extend_from_slice(extra);
+        let body = multipart_crlf("b", &parts);
+        parse_request("multipart/form-data; boundary=b", &body)
+    }
+
+    #[test]
+    fn boundary_media_type_must_be_exact_and_bounded() {
+        assert_eq!(
+            boundary_from_content_type("multipart/form-data; boundary=abc").unwrap(),
+            "abc"
+        );
+        assert_eq!(
+            boundary_from_content_type("Multipart/Form-Data; charset=x; boundary=\"q\"").unwrap(),
+            "q"
+        );
+        for bad in [
+            "multipart/form-datax; boundary=abc",
+            "multipart/form-data",
+            "application/json",
+            "multipart/form-data; boundary=",
+        ] {
+            assert_eq!(boundary_from_content_type(bad).unwrap_err().status, 400);
+        }
+        let long = format!("multipart/form-data; boundary={}", "x".repeat(71));
+        assert_eq!(boundary_from_content_type(&long).unwrap_err().status, 400);
+    }
+
+    #[test]
+    fn multipart_accepts_lf_only_binary_and_field_order() {
+        let body = b"--b\nContent-Disposition: form-data; name=\"model\"\n\nwhisper-1\n--b\nContent-Disposition: form-data; name=\"file\"; filename=\"dir\\clip.wav\"\nContent-Type: audio/wav\n\nRIFF\x00\xff\n--b--\n";
+        let req = parse_request("multipart/form-data; boundary=b", body).expect("request");
+        assert_eq!(req.model.as_deref(), Some("whisper-1"));
+        assert_eq!(req.filename.as_deref(), Some("clip.wav"));
+        assert_eq!(req.extension, "wav");
+        assert_eq!(req.bytes, b"RIFF\x00\xff");
+        assert_eq!(req.response_format, "json");
+    }
+
+    #[test]
+    fn multipart_rejects_malformed_oversized_and_too_many_parts() {
+        let no_headers = b"--b\r\n\r\ndata\r\n--b--\r\n";
+        assert_eq!(
+            parse_request("multipart/form-data; boundary=b", no_headers)
+                .unwrap_err()
+                .status,
+            400
+        );
+        let unterminated = b"--b\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nRIFF\r\n";
+        assert_eq!(
+            parse_request("multipart/form-data; boundary=b", unterminated)
+                .unwrap_err()
+                .status,
+            400
+        );
+        let oversized = vec![b'a'; 64 * 1024 + 1];
+        let err = parse_with(&[("prompt", None, None, &oversized)]).unwrap_err();
+        assert_eq!(err.status, 400);
+        assert!(err.message.contains("too large"));
+        let mut many = Vec::new();
+        for _ in 0..65 {
+            many.extend_from_slice(
+                b"--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\nR\r\n",
+            );
+        }
+        many.extend_from_slice(b"--b--\r\n");
+        let err = parse_request("multipart/form-data; boundary=b", &many).unwrap_err();
+        assert_eq!(err.status, 400);
+        assert!(err.message.contains("too many"));
+    }
+
+    #[test]
+    fn request_validation_covers_fields_and_limits() {
+        let err = parse_with(&[("response_format", None, None, b"xml")]).unwrap_err();
+        assert_eq!(err.status, 400);
+        let req = parse_with(&[
+            ("response_format", None, None, b"TEXT"),
+            ("language", None, None, b" AUTO "),
+            ("model", None, None, b"   "),
+            ("prompt", None, None, b"  "),
+        ])
+        .expect("request");
+        assert_eq!(req.response_format, "text");
+        assert!(req.language.is_none());
+        assert!(req.model.is_none());
+        assert!(req.prompt.is_none());
+        let req = parse_with(&[
+            ("language", None, None, b"en-US"),
+            ("prompt", None, None, b"context"),
+            ("temperature", None, None, b"0"),
+        ])
+        .expect("request");
+        assert_eq!(req.language.as_deref(), Some("en-us"));
+        assert_eq!(req.prompt.as_deref(), Some("context"));
+        assert_eq!(req.temperature, Some(0.0));
+        for (name, value) in [
+            ("language", b"ru_ru".as_slice()),
+            ("language", "a".repeat(17).as_bytes()),
+            ("model", "m".repeat(513).as_bytes()),
+            ("prompt", "p".repeat(4001).as_bytes()),
+        ] {
+            let err = parse_with(&[(name, None, None, value)]).unwrap_err();
+            assert_eq!(err.status, 400, "{name}");
+        }
+        let err = parse_with(&[("file", Some("empty.wav"), Some("audio/wav"), b"")]).unwrap_err();
+        assert!(err.message.contains("empty"));
+    }
+
+    #[test]
+    fn filename_mime_and_extension_rules_are_strict() {
+        assert_eq!(
+            sanitize_filename(r"C:\Users\me\Voice.WAV").as_deref(),
+            Some("Voice.WAV")
+        );
+        assert_eq!(
+            sanitize_filename("a\"b'c\x01d.wav").as_deref(),
+            Some("abcd.wav")
+        );
+        assert_eq!(sanitize_filename("///"), None);
+        let long = format!("{}.wav", "x".repeat(300));
+        assert_eq!(sanitize_filename(&long).unwrap().chars().count(), 255);
+        assert_eq!(extension_from_mime("audio/mpeg"), Some("mp3"));
+        assert_eq!(extension_from_mime("AUDIO/X-WAV"), Some("wav"));
+        assert_eq!(extension_from_mime("audio/mp4"), Some("m4a"));
+        assert_eq!(extension_from_mime("audio/ogg"), Some("ogg"));
+        assert_eq!(extension_from_mime("audio/webm"), Some("webm"));
+        assert_eq!(extension_from_mime("audio/aac"), Some("aac"));
+        assert_eq!(extension_from_mime("audio/aiff"), Some("aiff"));
+        assert_eq!(extension_from_mime("audio/x-caf"), Some("caf"));
+        assert_eq!(extension_from_mime("video/mp4"), Some("mp4"));
+        assert_eq!(extension_from_mime("text/plain"), None);
+        assert!(mime_is_audio_like(""));
+        assert!(mime_is_audio_like("audio/anything"));
+        assert!(mime_is_audio_like("video/webm"));
+        assert!(mime_is_audio_like("application/octet-stream"));
+        assert!(mime_is_audio_like("application/ogg"));
+        assert!(!mime_is_audio_like("text/plain"));
+        let body = multipart_crlf(
+            "b",
+            &[(
+                "file",
+                Some("clip.bin"),
+                Some("application/octet-stream"),
+                b"OggS".as_slice(),
+            )],
+        );
+        let err = parse_request("multipart/form-data; boundary=b", &body).unwrap_err();
+        assert_eq!(err.status, 415);
+        let body = multipart_crlf(
+            "b",
+            &[("file", None, Some("audio/wav"), b"RIFF".as_slice())],
+        );
+        let req = parse_request("multipart/form-data; boundary=b", &body).expect("fallback mime");
+        assert_eq!(req.extension, "wav");
+        assert!(req.filename.is_none());
+    }
+
+    #[test]
+    fn success_formats_cover_timecodes_and_unknown_defaults() {
+        let result = TranscriptionResult {
+            text: " Привет ".into(),
+            duration_ms: 3_725_004,
+            language: None,
+            model: "actual-model".into(),
+            temperature: 0.0,
+        };
+        let (ctype, body) = format_success("json", &result);
+        assert_eq!(ctype, "application/json");
+        assert_eq!(body, "{\"text\":\"Привет\"}");
+        let (_, verbose) = format_success("verbose_json", &result);
+        let parsed: serde_json::Value = serde_json::from_str(&verbose).unwrap();
+        assert_eq!(parsed["language"], "unknown");
+        assert_eq!(parsed["model"], "actual-model");
+        assert_eq!(parsed["segments"][0]["temperature"], 0.0);
+        assert!((parsed["duration"].as_f64().unwrap() - 3725.004).abs() < 1e-6);
+        let (ctype, srt) = format_success("srt", &result);
+        assert_eq!(ctype, "application/x-subrip; charset=utf-8");
+        assert_eq!(srt, "1\n00:00:00,000 --> 01:02:05,004\nПривет\n");
+        let (ctype, vtt) = format_success("vtt", &result);
+        assert_eq!(ctype, "text/vtt; charset=utf-8");
+        assert_eq!(vtt, "WEBVTT\n\n00:00:00.000 --> 01:02:05.004\nПривет\n");
+        let mut zero = result.clone();
+        zero.duration_ms = 0;
+        let (_, srt_zero) = format_success("srt", &zero);
+        assert!(srt_zero.contains("00:00:00,000 --> 00:00:00,001"));
+        let (_, vtt_zero) = format_success("vtt", &zero);
+        assert!(vtt_zero.contains("00:00:00.000 --> 00:00:00.001"));
+        let (_, fallback) = format_success("unexpected", &result);
+        assert_eq!(fallback, "{\"text\":\"Привет\"}");
+    }
+
+    #[test]
+    fn error_envelopes_cover_every_status_and_code() {
+        let cases: Vec<(ApiError, u16, &str)> = vec![
+            (ApiError::unauthorized(), 401, "invalid_api_key"),
+            (ApiError::bad_request("bad"), 400, "invalid_request"),
+            (ApiError::too_large("big"), 413, "file_too_large"),
+            (
+                ApiError::unsupported_media("mime"),
+                415,
+                "unsupported_media_type",
+            ),
+            (
+                ApiError::transcription_failed("fail"),
+                422,
+                "transcription_failed",
+            ),
+            (ApiError::internal("boom"), 500, "internal_error"),
+            (ApiError::model_not_found("missing"), 404, "model_not_found"),
+            (
+                ApiError::unsupported_parameter("param"),
+                400,
+                "unsupported_value",
+            ),
+            (ApiError::busy("wait"), 503, "busy"),
+        ];
+        for (error, status, code) in cases {
+            assert_eq!(error.status, status);
+            let parsed: serde_json::Value = serde_json::from_str(&error.json()).unwrap();
+            assert_eq!(parsed["error"]["code"], code);
+            assert_eq!(parsed["error"]["type"], error.error_type);
+            assert_eq!(parsed["error"]["message"], error.message);
+            assert_eq!(parsed["error"]["param"], serde_json::Value::Null);
+        }
     }
 }
