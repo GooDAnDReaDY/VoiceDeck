@@ -2419,10 +2419,19 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
                     let mut resolved = if kept[index + 1] {
                         gap_punct(raw_text, unit.end, units[index + 1].start)
                     } else {
-                        // The next raw unit is a deleted filler/repair; trust
-                        // the model for this boundary rather than the raw ASR
-                        // mark around the filler.
-                        model_punct.to_string()
+                        // The next raw unit is a deleted filler/repair. Prefer
+                        // the raw mark when both marks end a sentence, so a
+                        // model slip cannot turn a dictated period into "?"
+                        // across the removed filler; otherwise trust the model
+                        // for this boundary.
+                        let raw_gap = gap_punct(raw_text, unit.end, units[index + 1].start);
+                        if matches!(raw_gap.as_str(), "." | "!" | "?")
+                            && matches!(model_punct, "." | "!" | "?")
+                        {
+                            raw_gap
+                        } else {
+                            model_punct.to_string()
+                        }
                     };
                     // Selective restoration on punctuated input: trust raw
                     // marks except where the model restores clause punctuation
@@ -2787,6 +2796,27 @@ mod tests {
             let result = cleanup_from_labels(raw, &labels(rows)).expect("cleanup");
             assert_eq!(result, expected, "raw: {raw}");
         }
+    }
+
+    #[test]
+    fn deleted_filler_does_not_turn_raw_period_into_question_mark() {
+        let raw = "он сказал что это происходило. Ну, как я писал";
+        let result = cleanup_from_labels(
+            raw,
+            &labels(&[
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "?", "keep"),
+                ("FILLER_DISCOURSE", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", ".", "keep"),
+            ]),
+        )
+        .expect("cleanup");
+        assert_eq!(result, "Он сказал что это происходило. Как я писал.");
     }
 
     #[test]
