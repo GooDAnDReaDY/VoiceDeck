@@ -51,6 +51,35 @@ test("input and output toggles reach the backend", async ({ page }) => {
   ).toBeTruthy();
 });
 
+test("keep model loaded switch disables the idle unload timeout", async ({ page }) => {
+  await installTauriMock(page, "studio");
+  await page.goto(root);
+  await page.getByRole("button", { name: "Input & Output" }).click();
+  // The switch lives in the collapsed "Advanced" card.
+  await page
+    .locator("details.vd-advanced-card", { hasText: "Advanced" })
+    .locator("summary")
+    .click();
+  const toggle = page.getByRole("button", { name: "Keep model loaded" });
+  const timeout = page.getByRole("spinbutton", { name: "Model unload, s" });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(timeout).toBeEnabled();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(timeout).toBeDisabled();
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some(
+        (c) => c.cmd === "set_audio_prefs" && c.args?.["model_keep_loaded"] === true,
+      ),
+    )
+    .toBe(true);
+  // Switching it back re-enables the timeout field.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(timeout).toBeEnabled();
+});
+
 test("flyout surface renders", async ({ page }) => {
   await installTauriMock(page, "main");
   await page.goto(root);

@@ -2527,9 +2527,17 @@ pub(crate) fn unload_model(mgr: &EngineManager) {
 
 /// The idle timer must not unload a model while a dictation is recording or
 /// its transcription is in flight (#304): a reload after the stop would add
-/// a model-load delay to the user's own dictation.
-fn should_unload(has_model: bool, busy: bool, idle: Duration, timeout_secs: u64) -> bool {
-    has_model && !busy && idle > Duration::from_secs(timeout_secs)
+/// a model-load delay to the user's own dictation. `keep_loaded` is the
+/// user's "never unload" switch: the model then stays in memory and the
+/// timeout is ignored.
+fn should_unload(
+    has_model: bool,
+    busy: bool,
+    idle: Duration,
+    timeout_secs: u64,
+    keep_loaded: bool,
+) -> bool {
+    !keep_loaded && has_model && !busy && idle > Duration::from_secs(timeout_secs)
 }
 
 pub(crate) fn ensure_unload_timer(app: &tauri::AppHandle, mgr: &EngineManager) {
@@ -2544,7 +2552,9 @@ pub(crate) fn ensure_unload_timer(app: &tauri::AppHandle, mgr: &EngineManager) {
 fn spawn_unload_timer(app: tauri::AppHandle, arc: Arc<Mutex<EngineInner>>) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(30));
-        let timeout = crate::settings::load(&app)
+        let settings = crate::settings::load(&app);
+        let keep_loaded = settings.model_keep_loaded.unwrap_or(false);
+        let timeout = settings
             .model_unload_timeout_secs
             .unwrap_or(300)
             .clamp(30, 3600);
@@ -2561,7 +2571,7 @@ fn spawn_unload_timer(app: tauri::AppHandle, arc: Arc<Mutex<EngineInner>>) {
             let busy = crate::audio_manager::CAPTURE_ACTIVE
                 .load(std::sync::atomic::Ordering::Relaxed)
                 || transcription_in_flight();
-            if should_unload(guard.model_path.is_some(), busy, idle, timeout) {
+            if should_unload(guard.model_path.is_some(), busy, idle, timeout, keep_loaded) {
                 guard.next_id += 1;
                 (true, guard.next_id)
             } else {
@@ -4148,14 +4158,59 @@ mod unload_tests {
 
     #[test]
     fn a_busy_dictation_keeps_the_model() {
-        assert!(!should_unload(true, true, Duration::from_secs(3_600), 300));
-        assert!(!should_unload(true, false, Duration::from_secs(300), 300));
-        assert!(should_unload(true, false, Duration::from_secs(301), 300));
+        assert!(!should_unload(
+            true,
+            true,
+            Duration::from_secs(3_600),
+            300,
+            false
+        ));
+        assert!(!should_unload(
+            true,
+            false,
+            Duration::from_secs(300),
+            300,
+            false
+        ));
+        assert!(should_unload(
+            true,
+            false,
+            Duration::from_secs(301),
+            300,
+            false
+        ));
         assert!(!should_unload(
             false,
             false,
             Duration::from_secs(3_600),
-            300
+            300,
+            false
+        ));
+    }
+
+    #[test]
+    fn keep_loaded_switch_disables_idle_unload() {
+        assert!(!should_unload(
+            true,
+            false,
+            Duration::from_secs(86_400),
+            30,
+            true
+        ));
+        assert!(!should_unload(
+            true,
+            false,
+            Duration::from_secs(86_400),
+            3_600,
+            true
+        ));
+        // The same idle time unloads when the switch is off.
+        assert!(should_unload(
+            true,
+            false,
+            Duration::from_secs(86_400),
+            3_600,
+            false
         ));
     }
 }

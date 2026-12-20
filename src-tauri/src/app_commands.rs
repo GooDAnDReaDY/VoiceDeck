@@ -30,6 +30,8 @@ pub struct AudioPrefs {
     pub vad_enabled: bool,
     pub vad_backend: String,
     pub model_unload_timeout_secs: u64,
+    /// Never unload the speech model after idle time.
+    pub model_keep_loaded: bool,
     pub overlay_enabled: bool,
 }
 
@@ -58,6 +60,7 @@ pub fn get_audio_prefs(app: tauri::AppHandle) -> AudioPrefs {
         vad_enabled: s.vad_enabled.unwrap_or(true),
         vad_backend: s.vad_backend.unwrap_or_else(|| "auto".into()),
         model_unload_timeout_secs: s.model_unload_timeout_secs.unwrap_or(300).clamp(30, 3600),
+        model_keep_loaded: s.model_keep_loaded.unwrap_or(false),
         overlay_enabled: s.overlay_enabled.unwrap_or(true),
     }
 }
@@ -86,6 +89,7 @@ pub fn set_audio_prefs(
     vad_enabled: Option<bool>,
     vad_backend: Option<String>,
     model_unload_timeout_secs: Option<u64>,
+    model_keep_loaded: Option<bool>,
     overlay_enabled: Option<bool>,
 ) -> Result<(), String> {
     crate::settings::update(&app, |s| {
@@ -146,6 +150,9 @@ pub fn set_audio_prefs(
         }
         if let Some(v) = model_unload_timeout_secs {
             s.model_unload_timeout_secs = Some(v.clamp(30, 3600));
+        }
+        if let Some(v) = model_keep_loaded {
+            s.model_keep_loaded = Some(v);
         }
         if let Some(v) = overlay_enabled {
             s.overlay_enabled = Some(v);
