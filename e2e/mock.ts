@@ -58,6 +58,7 @@ export const fixtures: Record<string, unknown> = {
     ],
   },
   list_history: [],
+  list_meeting_history: [],
   get_history_stats: {
     entries: 42,
     recordings_bytes: 0,

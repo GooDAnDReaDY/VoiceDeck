@@ -4,7 +4,7 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,6 +15,10 @@ use tauri::Manager;
 pub const DEFAULT_PORT: u16 = 47893;
 const MAX_HEAD: usize = 8 * 1024;
 const MAX_BODY: usize = 64 * 1024;
+const MAX_CONCURRENT_CONNECTIONS: usize = 32;
+/// Audio transcriptions are serialized: one upload at a time, while control
+/// endpoints stay responsive on their own connection threads.
+static AUDIO_SLOT: Mutex<()> = Mutex::new(());
 
 struct LoopbackHandle {
     stop: Arc<AtomicBool>,
@@ -91,11 +95,30 @@ pub fn start(app: &tauri::AppHandle, port: u16) -> Result<(), String> {
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = stop.clone();
     let app = app.clone();
+    let active = Arc::new(AtomicUsize::new(0));
+    struct ActiveGuard(Arc<AtomicUsize>);
+    impl Drop for ActiveGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
     let join = std::thread::spawn(move || {
         log::info!("loopback api: listening on 127.0.0.1:{port}");
         while !stop_thread.load(Ordering::Relaxed) {
             match listener.accept() {
-                Ok((stream, _)) => serve(&app, stream),
+                Ok((mut stream, _)) => {
+                    if active.load(Ordering::Relaxed) >= MAX_CONCURRENT_CONNECTIONS {
+                        let _ = stream.write_all(closed(503, "Service Unavailable").as_bytes());
+                        continue;
+                    }
+                    active.fetch_add(1, Ordering::Relaxed);
+                    let guard = ActiveGuard(Arc::clone(&active));
+                    let app = app.clone();
+                    std::thread::spawn(move || {
+                        let _guard = guard;
+                        serve(&app, stream);
+                    });
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(100));
                 }
@@ -192,13 +215,15 @@ fn openai_transcription_response(
     let save_history = crate::settings::load(app)
         .loopback_api_save_history
         .unwrap_or(false);
-    match crate::file_transcribe::transcribe_api_request(app, request.clone(), save_history) {
+    let response_format = request.response_format.clone();
+    match crate::file_transcribe::transcribe_api_request(app, request, save_history) {
         Ok(result) => {
             let (response_type, response_body) =
-                crate::openai_api::format_success(&request, &result);
+                crate::openai_api::format_success(&response_format, &result);
             http_response(200, "OK", response_type, &response_body)
         }
         Err(message) => {
+            log::warn!("loopback api: transcription failed: {message}");
             let lower = message.to_ascii_lowercase();
             let error = if lower.contains("no model") || lower.contains("worker") {
                 crate::openai_api::ApiError::internal(message)
@@ -260,6 +285,17 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
         let _ = stream.write_all(response.as_bytes());
         return;
     }
+    // Reserve the single audio transcription slot before reading a large
+    // body so queued uploads do not each hold 100 MiB in memory.
+    let _audio_slot = if is_openai_audio {
+        Some(
+            AUDIO_SLOT
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    } else {
+        None
+    };
     let content_length = header_value(&text, "content-length")
         .and_then(|value| value.trim().parse::<usize>().ok())
         .unwrap_or(0);
@@ -308,8 +344,13 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
             Err(_) => return,
         }
     }
-    let raw_body = body[..content_length.min(body.len())].to_vec();
-    let body = String::from_utf8_lossy(&raw_body).to_string();
+    let mut raw_body = body;
+    raw_body.truncate(content_length.min(raw_body.len()));
+    let body = if is_openai_audio {
+        String::new()
+    } else {
+        String::from_utf8_lossy(&raw_body).to_string()
+    };
     let response = match (method.as_str(), path.as_str()) {
         ("POST", "/v1/audio/transcriptions") => {
             let content_type = header_value(&text, "content-type").unwrap_or_default();

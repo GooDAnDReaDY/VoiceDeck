@@ -926,6 +926,75 @@ pub async fn list_history(
     .map_err(|e| format!("join: {e}"))?
 }
 
+/// Open a recording with the OS default media player. Used for long files
+/// that should not be copied through the webview IPC in one piece.
+#[tauri::command]
+pub fn open_history_audio(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let entry = get_entry(&app, &id).ok_or("entry not found")?;
+    if entry.audio_file.is_empty() {
+        return Err("recording was removed".into());
+    }
+    let path = recording_path(&app, &entry.audio_file)?;
+    if !path.is_file() {
+        return Err("recording file is missing".into());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = (&app, &path);
+        return Err("opening recordings is not supported on this platform".into());
+    }
+    Ok(())
+}
+
+/// Meeting-only history page used by the Meetings tab so older recordings
+/// stay reachable after more than 100 ordinary dictations.
+#[tauri::command]
+pub async fn list_meeting_history(
+    app: tauri::AppHandle,
+    limit: usize,
+    offset: Option<usize>,
+) -> Result<Vec<HistoryEntry>, String> {
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = index_path(&app2)?;
+        let Ok(content) = std::fs::read_to_string(path) else {
+            return Ok(Vec::new());
+        };
+        let mut entries: Vec<HistoryEntry> = content
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .filter(|entry: &HistoryEntry| entry.source == "meeting")
+            .collect();
+        entries.reverse();
+        Ok(entries
+            .into_iter()
+            .skip(offset.unwrap_or(0))
+            .take(limit.min(100))
+            .collect())
+    })
+    .await
+    .map_err(|error| format!("join: {error}"))?
+}
+
 fn list_history_impl(
     app: tauri::AppHandle,
     limit: usize,
@@ -1079,13 +1148,57 @@ fn get_history_audio_impl(
 
 fn read_wav_samples(path: &std::path::Path) -> Result<Vec<f32>, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    if bytes.len() <= 44 {
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err("invalid WAV file".into());
+    }
+    let mut channels = 1usize;
+    let mut data_start = 44usize;
+    let mut data_end = bytes.len();
+    let mut pos = 12usize;
+    while pos + 8 <= bytes.len() {
+        let id = &bytes[pos..pos + 4];
+        let size = u32::from_le_bytes([
+            bytes[pos + 4],
+            bytes[pos + 5],
+            bytes[pos + 6],
+            bytes[pos + 7],
+        ]) as usize;
+        let body = pos + 8;
+        if id == b"fmt " && size >= 4 && body + 4 <= bytes.len() {
+            channels = u16::from_le_bytes([bytes[body + 2], bytes[body + 3]]).max(1) as usize;
+        } else if id == b"data" {
+            data_start = body.min(bytes.len());
+            data_end = body.saturating_add(size).min(bytes.len());
+            break;
+        }
+        let next = body.saturating_add(size).saturating_add(size % 2);
+        if next <= pos {
+            break;
+        }
+        pos = next;
+    }
+    if data_start >= data_end {
         return Ok(Vec::new());
     }
-    Ok(bytes[44..]
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
+    let frame_bytes = channels * 2;
+    let data = &bytes[data_start..data_end];
+    Ok(data
+        .chunks_exact(frame_bytes)
+        .map(|frame| {
+            let sum: f32 = frame
+                .chunks_exact(2)
+                .map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0)
+                .sum();
+            sum / channels as f32
+        })
         .collect())
+}
+
+fn clear_meeting_derived(entry: &mut HistoryEntry) {
+    if entry.segments.is_some() || entry.summary.is_some() {
+        entry.segments = None;
+        entry.summary = None;
+    }
 }
 
 fn apply_retranscription(entry: &mut HistoryEntry, text: String, model: Option<String>) {
@@ -1101,6 +1214,8 @@ fn apply_retranscription(entry: &mut HistoryEntry, text: String, model: Option<S
         entry.stop_reason = None;
         entry.language = None;
         entry.language_source = None;
+        entry.warnings.clear();
+        clear_meeting_derived(entry);
     }
     if let Some(model) = model {
         entry.model = model;
@@ -1628,6 +1743,7 @@ pub(crate) fn apply_assistant_text(
             }
             entry.text = text.to_string();
             entry.assistant_action = Some(action.to_string());
+            clear_meeting_derived(entry);
             found = true;
         }
     }
@@ -1714,6 +1830,7 @@ pub fn update_history_text(
             }
             item.text = corrected.clone();
             item.assistant_action = Some("edit".to_string());
+            clear_meeting_derived(item);
             found = true;
         }
     }
@@ -1751,6 +1868,7 @@ fn restore_history_text_impl(app: tauri::AppHandle, id: String) -> Result<(), St
         if entry.id == id {
             if let Some(orig) = entry.original_text.take() {
                 entry.text = orig;
+                clear_meeting_derived(entry);
             }
             entry.assistant_action = None;
             found = true;
@@ -2116,5 +2234,51 @@ mod history_stats_tests {
         assert_eq!(daily[13]["count"], 1);
         assert_eq!(daily[12]["count"], 1);
         assert_eq!(daily[11]["count"], 0);
+    }
+}
+
+#[cfg(test)]
+mod wav_reader_tests {
+    use super::read_wav_samples;
+
+    fn stereo_wav(frames: &[(i16, i16)]) -> Vec<u8> {
+        let data_len = (frames.len() * 4) as u32;
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&16_000u32.to_le_bytes());
+        out.extend_from_slice(&64_000u32.to_le_bytes());
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+        for (left, right) in frames {
+            out.extend_from_slice(&left.to_le_bytes());
+            out.extend_from_slice(&right.to_le_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn stereo_meeting_wav_is_mixed_to_mono_for_retranscription() {
+        let path = std::env::temp_dir().join(format!(
+            "vd-stereo-mix-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let bytes = stereo_wav(&[(16_000, -16_000), (8_000, 8_000)]);
+        std::fs::write(&path, bytes).expect("write wav");
+        let samples = read_wav_samples(&path).expect("read samples");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(samples.len(), 2);
+        assert!(samples[0].abs() < 0.001);
+        assert!((samples[1] - 8_000.0 / 32_768.0).abs() < 0.001);
     }
 }

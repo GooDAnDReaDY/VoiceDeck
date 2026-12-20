@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -37,9 +37,12 @@ const IDLE_STATUS: MeetingStatus = {
 
 function formatClock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
-  const m = Math.floor(total / 60);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+    : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 function formatDuration(ms: number): string {
@@ -58,7 +61,7 @@ function levelPercent(value: number): number {
 }
 
 export function MeetingsTab({ deck }: { deck: DeckState }) {
-  const { t, history, refreshHistory } = deck;
+  const { t, refreshHistory } = deck;
   const [status, setStatus] = useState<MeetingStatus>(IDLE_STATUS);
   const [busy, setBusy] = useState<"start" | "stop" | "cancel" | null>(null);
   const [localError, setLocalError] = useState("");
@@ -67,6 +70,51 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
   const [summaryBusy, setSummaryBusy] = useState(false);
   const [actionStatus, setActionStatus] = useState("");
   const [copied, setCopied] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [meetings, setMeetings] = useState<HistoryEntry[]>([]);
+  const [meetingsHasMore, setMeetingsHasMore] = useState(false);
+  const [meetingsLoadingMore, setMeetingsLoadingMore] = useState(false);
+  const copyTimer = useRef<number | null>(null);
+
+  const loadMeetings = useCallback(async (offset = 0) => {
+    try {
+      const rows = await invoke<HistoryEntry[]>("list_meeting_history", {
+        limit: 100,
+        offset,
+      });
+      const list = Array.isArray(rows) ? rows : [];
+      if (offset === 0) {
+        setMeetings(list);
+      } else {
+        setMeetings((previous) => {
+          const known = new Set(previous.map((entry) => entry.id));
+          return [...previous, ...list.filter((entry) => !known.has(entry.id))];
+        });
+      }
+      setMeetingsHasMore(list.length === 100);
+    } catch {
+      if (offset === 0) setMeetings([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMeetings(0);
+    const un = listen("history-updated", () => void loadMeetings(0));
+    return () => {
+      void un.then((off) => off());
+    };
+  }, [loadMeetings]);
+
+  useEffect(() => {
+    setActionStatus("");
+  }, [selectedId]);
+
+  useEffect(
+    () => () => {
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     let disposed = false;
@@ -93,13 +141,14 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
       if (payload.history_id) setSelectedId(payload.history_id);
       if (!payload.ok && payload.error) setLocalError(payload.error);
       refreshHistory();
+      void loadMeetings(0);
     });
     return () => {
       disposed = true;
       void unUpdated.then((off) => off());
       void unFinished.then((off) => off());
     };
-  }, [refreshHistory]);
+  }, [refreshHistory, loadMeetings]);
 
   useEffect(() => {
     if (status.state !== "recording") return;
@@ -111,17 +160,26 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
     return () => window.clearInterval(id);
   }, [status.state]);
 
-  const meetings = useMemo(
-    () => history.filter((entry) => entry.source === "meeting"),
-    [history],
-  );
   const activeEntry = meetings.find((entry) => entry.id === selectedId) ?? meetings[0] ?? null;
-  const shown = activeEntry ? updatedEntries[activeEntry.id] ?? activeEntry : null;
+  const cached = activeEntry ? updatedEntries[activeEntry.id] : undefined;
+  const shown =
+    activeEntry && cached && cached.text === activeEntry.text ? cached : activeEntry;
+
+  const loadMoreMeetings = async () => {
+    if (meetingsLoadingMore || !meetingsHasMore) return;
+    setMeetingsLoadingMore(true);
+    try {
+      await loadMeetings(meetings.length);
+    } finally {
+      setMeetingsLoadingMore(false);
+    }
+  };
 
   const startMeeting = async () => {
     setBusy("start");
     setLocalError("");
     setActionStatus("");
+    setConfirmCancel(false);
     try {
       const next = await invoke<MeetingStatus>("meeting_start");
       setStatus(next ?? IDLE_STATUS);
@@ -151,6 +209,7 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
     try {
       const next = await invoke<MeetingStatus>("meeting_cancel");
       setStatus(next ?? IDLE_STATUS);
+      setConfirmCancel(false);
     } catch (error) {
       setLocalError(String(error));
     } finally {
@@ -176,11 +235,16 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
     return shown.text;
   }, [shown, speakerLabel]);
 
-  const copyTranscript = () => {
+  const copyTranscript = async () => {
     if (!transcriptText) return;
-    navigator.clipboard?.writeText(transcriptText).catch(() => {});
+    try {
+      await navigator.clipboard.writeText(transcriptText);
+    } catch {
+      return;
+    }
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1200);
+    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => setCopied(false), 1200);
   };
 
   const exportMeeting = async (format: "md" | "srt" | "vtt") => {
@@ -212,6 +276,7 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
     try {
       const entry = await invoke<HistoryEntry>("summarize_meeting", { id: shown.id });
       setUpdatedEntries((previous) => ({ ...previous, [entry.id]: entry }));
+      refreshHistory();
       setActionStatus(t("meeting.summary_done"));
     } catch (error) {
       setActionStatus(t("meeting.summary_failed", { error: String(error) }));
@@ -229,6 +294,8 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
 
       {localError && (
         <div
+          role="alert"
+          aria-live="assertive"
           className="px-3.5 py-2 rounded-lg text-xs"
           style={{ background: "var(--vd-danger-soft)", color: "var(--vd-danger)" }}
         >
@@ -238,6 +305,8 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
 
       {status.state === "recording" ? (
         <div
+          role="status"
+          aria-live="polite"
           className="vd-card p-4 space-y-3"
           style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-recording)" }}
         >
@@ -257,32 +326,68 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
                 type="button"
                 className="vd-btn-cta"
                 disabled={busy !== null}
+                aria-busy={busy === "stop"}
                 onClick={() => void stopMeeting()}
               >
                 <Square size={12} />
                 <span>{busy === "stop" ? "…" : t("meeting.stop")}</span>
               </button>
-              <button
-                type="button"
-                className="vd-btn-danger"
-                disabled={busy !== null}
-                onClick={() => void cancelMeeting()}
-              >
-                {busy === "cancel" ? "…" : t("meeting.cancel")}
-              </button>
+              {confirmCancel ? (
+                <>
+                  <button
+                    type="button"
+                    className="vd-btn-danger"
+                    disabled={busy !== null}
+                    aria-busy={busy === "cancel"}
+                    onClick={() => void cancelMeeting()}
+                  >
+                    {busy === "cancel" ? "…" : t("meeting.confirm_cancel")}
+                  </button>
+                  <button
+                    type="button"
+                    className="vd-btn"
+                    disabled={busy !== null}
+                    onClick={() => setConfirmCancel(false)}
+                  >
+                    {t("meeting.keep_recording")}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="vd-btn-danger"
+                  disabled={busy !== null}
+                  onClick={() => setConfirmCancel(true)}
+                >
+                  {t("meeting.cancel")}
+                </button>
+              )}
             </div>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {[
-              { icon: Mic, label: t("meeting.mic"), level: status.mic_level },
-              { icon: Volume2, label: t("meeting.system"), level: status.system_level },
-            ].map(({ icon: Icon, label, level }) => (
-              <div key={label} className="vd-subcard p-2.5 space-y-1.5">
+              { id: "mic", icon: Mic, label: t("meeting.mic"), level: status.mic_level },
+              {
+                id: "system",
+                icon: Volume2,
+                label: t("meeting.system"),
+                level: status.system_level,
+              },
+            ].map(({ id, icon: Icon, label, level }) => (
+              <div key={id} className="vd-subcard p-2.5 space-y-1.5">
                 <div className="flex items-center gap-1.5 text-[11px]" style={{ color: "var(--vd-muted)" }}>
                   <Icon size={12} />
                   <span>{label}</span>
                 </div>
-                <div className="h-2 rounded-full overflow-hidden" style={{ background: "var(--vd-border-strong)" }}>
+                <div
+                  role="progressbar"
+                  aria-label={label}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={levelPercent(level)}
+                  className="h-2 rounded-full overflow-hidden"
+                  style={{ background: "var(--vd-border-strong)" }}
+                >
                   <div
                     className="h-full transition-all"
                     style={{ width: `${levelPercent(level)}%`, background: "var(--vd-recording)" }}
@@ -291,19 +396,40 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
               </div>
             ))}
           </div>
+          {status.error && (
+            <div className="text-[11px]" style={{ color: "var(--vd-danger)" }}>
+              {t("meeting.error", { error: status.error })}
+            </div>
+          )}
           <p className="text-[11px] m-0" style={{ color: "var(--vd-muted)" }}>
             {t("meeting.recording_limit")}
           </p>
         </div>
       ) : status.state === "processing" ? (
-        <div className="vd-card p-4 flex items-center gap-3" style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-accent)" }}>
-          <Loader2 size={16} className="animate-spin" />
-          <div>
-            <div className="font-semibold text-sm">{t("meeting.processing")}</div>
-            <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
-              {t("meeting.processing_hint")}
+        <div
+          role="status"
+          aria-live="polite"
+          className="vd-card p-4 flex items-center justify-between gap-3"
+          style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-accent)" }}
+        >
+          <div className="flex items-center gap-3">
+            <Loader2 size={16} className="animate-spin" />
+            <div>
+              <div className="font-semibold text-sm">{t("meeting.processing")}</div>
+              <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                {t("meeting.processing_hint")}
+              </div>
             </div>
           </div>
+          <button
+            type="button"
+            className="vd-btn"
+            disabled={busy !== null}
+            aria-busy={busy === "cancel"}
+            onClick={() => void cancelMeeting()}
+          >
+            {busy === "cancel" ? "…" : t("meeting.cancel_processing")}
+          </button>
         </div>
       ) : (
         <div className="vd-card p-4 space-y-3" style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-accent)" }}>
@@ -312,6 +438,7 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
               type="button"
               className="vd-btn-cta"
               disabled={busy !== null}
+              aria-busy={busy === "start"}
               onClick={() => void startMeeting()}
             >
               <Users size={14} />
@@ -350,6 +477,7 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
                   setSelectedId(entry.id);
                   setActionStatus("");
                 }}
+                aria-current={active ? "true" : undefined}
                 className={`w-full text-left rounded-lg px-2.5 py-2 border-0 cursor-pointer ${
                   active ? "vd-item-active" : ""
                 }`}
@@ -367,6 +495,18 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
               </button>
             );
           })}
+          {meetingsHasMore && (
+            <div className="p-2">
+              <button
+                type="button"
+                className="vd-btn w-full text-xs"
+                disabled={meetingsLoadingMore}
+                onClick={() => void loadMoreMeetings()}
+              >
+                {meetingsLoadingMore ? t("history.loading_more") : t("history.load_more")}
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="lg:col-span-2 vd-card p-4 space-y-3">
@@ -405,7 +545,12 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
                 </button>
               </div>
               {actionStatus && (
-                <div className="text-[11px] break-all" style={{ color: "var(--vd-muted)" }}>
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="text-[11px] break-all"
+                  style={{ color: "var(--vd-muted)" }}
+                >
                   {actionStatus}
                 </div>
               )}

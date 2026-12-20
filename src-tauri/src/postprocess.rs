@@ -319,10 +319,12 @@ pub fn validate_llm_output(
     let input_lower = input.trim().to_lowercase();
     let output_lower = trimmed.to_lowercase();
     let input_words = normalize_prefix(&input_lower);
+    let output_words = normalize_prefix(&output_lower);
     const PREAMBLES: &[&str] = &[
         "as an ai",
         "i'm sorry",
         "i am sorry",
+        "i apologize",
         "i cannot",
         "i can't",
         "sure, here",
@@ -340,6 +342,7 @@ pub fn validate_llm_output(
         "я не могу",
         "к сожалению, я",
         "извините, я",
+        "прошу прощения",
         "как ии",
         "языковая модель",
         "примечание:",
@@ -347,7 +350,8 @@ pub fn validate_llm_output(
         "перевод:",
     ];
     if let Some(marker) = PREAMBLES.iter().find(|marker| {
-        output_lower.starts_with(**marker) && !input_words.starts_with(&normalize_prefix(marker))
+        let marker_words = normalize_prefix(marker);
+        output_words.starts_with(&marker_words) && !input_words.starts_with(&marker_words)
     }) {
         let _ = marker;
         return Err("assistant_preamble");
@@ -821,6 +825,10 @@ mod tests {
                 "clean",
                 &s
             ),
+            Err("assistant_preamble")
+        );
+        assert_eq!(
+            validate_llm_output("Hello", "Sure! Here is your text: Hello", "clean", &s),
             Err("assistant_preamble")
         );
         let huge = "Привет, как дела? ".repeat(80);

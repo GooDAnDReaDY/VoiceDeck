@@ -1519,9 +1519,18 @@ pub(crate) fn transcribe_samples(
             // result as "no speech". A short audible utterance is kept and
             // marked with a warning instead of being treated as a phantom.
             let phantom = crate::streaming::is_short_hallucination(&out_text, samples.len());
-            let out_text = if utterance.class == vd_core::audio::utterance::UtteranceClass::Silence
-                || (phantom
-                    && utterance.class == vd_core::audio::utterance::UtteranceClass::ShortSpeech)
+            // A long transcript from quiet audio (system loopback or low-gain
+            // mic) is real text even if the fixed energy threshold says
+            // silence; keep it and mark the entry instead of discarding it.
+            let keep_low_energy_long = utterance.class
+                == vd_core::audio::utterance::UtteranceClass::Silence
+                && samples.len() > 3 * 16_000
+                && !out_text.trim().is_empty();
+            let out_text = if !keep_low_energy_long
+                && (utterance.class == vd_core::audio::utterance::UtteranceClass::Silence
+                    || (phantom
+                        && utterance.class
+                            == vd_core::audio::utterance::UtteranceClass::ShortSpeech))
             {
                 if !out_text.trim().is_empty() {
                     log::info!(
@@ -1630,6 +1639,17 @@ pub(crate) fn transcribe_samples(
                             if let Some(warning) =
                                 short_utterance_warning(&utterance, utterance_policy)
                             {
+                                if let Err(e) =
+                                    crate::history::add_warning(app, &entry.id, &warning)
+                                {
+                                    log::warn!("history warning failed: {e}");
+                                }
+                            }
+                            if keep_low_energy_long {
+                                let warning = format!(
+                                    "low_energy_transcript: active_ms={} rms={:.4}",
+                                    utterance.active_ms, utterance.rms
+                                );
                                 if let Err(e) =
                                     crate::history::add_warning(app, &entry.id, &warning)
                                 {

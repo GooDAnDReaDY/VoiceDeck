@@ -48,6 +48,24 @@ pub(crate) fn validate_audio_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Remove `.stream-*.wav` files left by a crash/quit during file or API
+/// transcription. Called once at startup, before any new job can start.
+pub(crate) fn cleanup_stale_stream_files(app: &tauri::AppHandle) {
+    let Ok(dir) = app.path().app_data_dir().map(|dir| dir.join("recordings")) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(".stream-") && name.ends_with(".wav") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// A completed file job. On cancellation with a non-empty prefix the history
 /// entry is kept with `status = cancelled`; an empty prefix has no entry.
 pub struct FileJobOutcome {

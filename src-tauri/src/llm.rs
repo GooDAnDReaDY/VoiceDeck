@@ -400,7 +400,7 @@ pub(crate) fn complete(
     if !cloud_consent_allows(s, &primary.url) {
         audit_cloud(&primary.provider, &primary.url, user.chars().count(), false);
         return Err(LlmError::Rejected(
-            "cloud-consent-required: разрешите облачную обработку в Studio → Правила".into(),
+            "cloud-consent-required: разрешите облачную обработку в Studio → Эксперт → Правила или выберите локальную модель".into(),
         ));
     }
     audit_cloud(&primary.provider, &primary.url, user.chars().count(), true);

@@ -718,6 +718,12 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     }
     setAudioError("");
     try {
+      // Long recordings can be hundreds of MB; do not copy them through IPC
+      // into the webview. Hand them to the system media player instead.
+      if (entry.duration_ms > 5 * 60 * 1000) {
+        await invoke("open_history_audio", { id: entry.id });
+        return;
+      }
       const raw = await invoke<ArrayBuffer>("get_history_audio", { id: entry.id });
       const blob = new Blob([raw], { type: "audio/wav" });
       const url = URL.createObjectURL(blob);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -64,7 +64,11 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   const [theme, setThemeState] = useState<ThemeMode>(() =>
     localStorage.getItem("voicedeck.theme") === "light" ? "light" : "dark",
   );
-  const [uiMode, setUiModeState] = useState<UiMode>("simple");
+  const [uiMode, setUiModeState] = useState<UiMode>(() =>
+    localStorage.getItem("voicedeck.uiMode") === "expert" ? "expert" : "simple",
+  );
+  const [meetingState, setMeetingState] = useState<string>("idle");
+  const uiModeTouched = useRef(false);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [fileEnqueueing, setFileEnqueueing] = useState(false);
@@ -105,6 +109,11 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     localStorage.setItem("voicedeck.theme", next);
   }, []);
 
+  const applyUiModeLocal = useCallback((next: UiMode) => {
+    setUiModeState(next);
+    localStorage.setItem("voicedeck.uiMode", next);
+  }, []);
+
   const refreshSettings = useCallback(() => {
     invoke<DeviceInfo[]>("list_mics").then(setMics).catch(() => {});
     invoke<AudioPrefs>("get_audio_prefs").then(setAudio).catch(() => {});
@@ -122,9 +131,13 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
       .then((th) => applyThemeLocal(th === "light" ? "light" : "dark"))
       .catch(() => {});
     invoke<UiMode>("get_ui_mode")
-      .then((mode) => setUiModeState(mode === "expert" ? "expert" : "simple"))
+      .then((mode) => {
+        if (!uiModeTouched.current) {
+          applyUiModeLocal(mode === "expert" ? "expert" : "simple");
+        }
+      })
       .catch(() => {});
-  }, [applyThemeLocal]);
+  }, [applyThemeLocal, applyUiModeLocal]);
 
   const refreshModels = useCallback(() => {
     invoke<ModelStatus[]>("list_models").then(setModels).catch(() => {});
@@ -204,6 +217,26 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   }, [refreshSettings, refreshModels, refreshHistory, refreshDiagnostics]);
 
   useEffect(() => {
+    let disposed = false;
+    invoke<{ state?: string } | null>("meeting_status")
+      .then((status) => {
+        if (!disposed && status?.state) setMeetingState(status.state);
+      })
+      .catch(() => {});
+    const unUpdated = listen<{ state?: string }>("meeting-updated", (event) => {
+      if (!disposed && event.payload?.state) setMeetingState(event.payload.state);
+    });
+    const unFinished = listen("meeting-finished", () => {
+      if (!disposed) setMeetingState("idle");
+    });
+    return () => {
+      disposed = true;
+      void unUpdated.then((off) => off());
+      void unFinished.then((off) => off());
+    };
+  }, []);
+
+  useEffect(() => {
     const uns = [
       listen<MicLevel>("mic-level", (e) => setLevel(e.payload)),
       listen<string>("capture-state", (e) => {
@@ -281,7 +314,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         applyThemeLocal(e.payload === "light" ? "light" : "dark");
       }),
       listen<string>("ui-mode-changed", (e) => {
-        setUiModeState(e.payload === "expert" ? "expert" : "simple");
+        applyUiModeLocal(e.payload === "expert" ? "expert" : "simple");
       }),
     ];
     refreshFileJobs();
@@ -290,6 +323,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     };
   }, [
     applyThemeLocal,
+    applyUiModeLocal,
     onFileTranscribed,
     refreshFileJobs,
     refreshHistory,
@@ -326,10 +360,14 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     [applyThemeLocal],
   );
 
-  const setUiMode = useCallback((next: UiMode) => {
-    setUiModeState(next);
-    invoke("set_ui_mode", { mode: next }).catch(() => {});
-  }, []);
+  const setUiMode = useCallback(
+    (next: UiMode) => {
+      uiModeTouched.current = true;
+      applyUiModeLocal(next);
+      invoke("set_ui_mode", { mode: next }).catch(() => {});
+    },
+    [applyUiModeLocal],
+  );
 
   const saveHotkey = useCallback(
     (next: HotkeyConfig) => {
@@ -749,6 +787,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
     setTheme,
     uiMode,
     setUiMode,
+    meetingState,
     recording,
     transcribing,
     fileBusy,

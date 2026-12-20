@@ -753,7 +753,7 @@
   },
   "meeting": {
     "title": "Reuniões",
-    "subtitle": "Grave o microfone e o áudio do sistema como dois participantes separados; a transcrição fica local.",
+    "subtitle": "Grave o microfone e o áudio do sistema como dois participantes separados; o áudio fica neste computador e os resumos usam o provedor LLM configurado.",
     "start": "Iniciar reunião",
     "stop": "Parar e transcrever",
     "cancel": "Descartar",
@@ -761,7 +761,7 @@
     "processing": "Transcrevendo reunião…",
     "processing_hint": "Em gravações longas isso pode levar um tempo.",
     "idle_hint": "O microfone é gravado como Você e o áudio do sistema como Eles. O áudio fica neste computador e é salvo no histórico ao parar.",
-    "recording_limit": "A gravação continua enquanto você estiver nesta aba. Pare-a quando a reunião terminar.",
+    "recording_limit": "A gravação continua até você pará-la, mesmo ao trocar de aba ou fechar a janela do Studio.",
     "mic": "Você (microfone)",
     "system": "Eles (áudio do sistema)",
     "you": "Você",
@@ -780,6 +780,9 @@
     "error": "Erro da reunião: {{error}}",
     "copy": "Copiar transcrição",
     "copied": "Copiado",
-    "transcript": "Transcrição"
+    "transcript": "Transcrição",
+    "confirm_cancel": "Descartar gravação",
+    "keep_recording": "Continuar gravando",
+    "cancel_processing": "Cancelar transcrição"
   }
 }

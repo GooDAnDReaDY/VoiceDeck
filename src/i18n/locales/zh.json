@@ -753,7 +753,7 @@
   },
   "meeting": {
     "title": "会议",
-    "subtitle": "将麦克风和系统音频录制为两位独立发言人；转写内容仅保存在本地。",
+    "subtitle": "将麦克风和系统音频录制为两位独立发言人；音频保存在本机，摘要使用你配置的 LLM 提供商。",
     "start": "开始会议",
     "stop": "停止并转写",
     "cancel": "放弃",
@@ -761,7 +761,7 @@
     "processing": "正在转写会议…",
     "processing_hint": "较长的录音可能需要一些时间。",
     "idle_hint": "麦克风录制为“你”，系统音频录制为“对方”。音频保存在本机，停止后会存入历史记录。",
-    "recording_limit": "只要停留在本标签页，录制就会继续。会议结束时请停止录制。",
+    "recording_limit": "即使切换标签页或关闭 Studio 窗口，录制也会继续，直到你手动停止。",
     "mic": "你（麦克风）",
     "system": "对方（系统音频）",
     "you": "你",
@@ -780,6 +780,9 @@
     "error": "会议出错：{{error}}",
     "copy": "复制转写",
     "copied": "已复制",
-    "transcript": "转写内容"
+    "transcript": "转写内容",
+    "confirm_cancel": "确认放弃录音",
+    "keep_recording": "继续录音",
+    "cancel_processing": "取消转写"
   }
 }

@@ -753,7 +753,7 @@
   },
   "meeting": {
     "title": "Réunions",
-    "subtitle": "Enregistrez le micro et l’audio système comme deux interlocuteurs distincts ; la transcription reste locale.",
+    "subtitle": "Enregistrez le micro et l’audio système comme deux interlocuteurs distincts ; l’audio reste sur cet ordinateur et les résumés utilisent votre fournisseur LLM configuré.",
     "start": "Démarrer une réunion",
     "stop": "Arrêter et transcrire",
     "cancel": "Abandonner",
@@ -761,7 +761,7 @@
     "processing": "Transcription de la réunion…",
     "processing_hint": "Cela peut prendre un instant pour les longs enregistrements.",
     "idle_hint": "Le micro est enregistré comme Vous et l’audio système comme Eux. L’audio reste sur cet ordinateur et est enregistré dans l’historique à l’arrêt.",
-    "recording_limit": "L’enregistrement continue tant que cet onglet est ouvert. Arrêtez-le à la fin de la réunion.",
+    "recording_limit": "L’enregistrement continue jusqu’à ce que vous l’arrêtiez, même si vous changez d’onglet ou fermez la fenêtre Studio.",
     "mic": "Vous (micro)",
     "system": "Eux (audio système)",
     "you": "Vous",
@@ -780,6 +780,9 @@
     "error": "Erreur de réunion : {{error}}",
     "copy": "Copier la transcription",
     "copied": "Copié",
-    "transcript": "Transcription"
+    "transcript": "Transcription",
+    "confirm_cancel": "Abandonner l’enregistrement",
+    "keep_recording": "Continuer l’enregistrement",
+    "cancel_processing": "Annuler la transcription"
   }
 }

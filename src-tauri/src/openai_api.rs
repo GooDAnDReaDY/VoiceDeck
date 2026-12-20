@@ -236,6 +236,12 @@ fn parse_multipart(boundary: &str, body: &[u8]) -> Result<Vec<MultipartPart>, Ap
             }
         }
         if let Some(name) = name {
+            if parts.len() >= 64 {
+                return Err(ApiError::bad_request("too many multipart fields"));
+            }
+            if name != "file" && data.len() > 64 * 1024 {
+                return Err(ApiError::bad_request("multipart field is too large"));
+            }
             parts.push(MultipartPart {
                 name,
                 filename,
@@ -296,13 +302,14 @@ fn mime_is_audio_like(mime: &str) -> bool {
 pub fn parse_request(content_type: &str, body: &[u8]) -> Result<AudioRequest, ApiError> {
     let boundary = boundary_from_content_type(content_type)?;
     let parts = parse_multipart(&boundary, body)?;
-    let mut file: Option<&MultipartPart> = None;
+    let mut file: Option<MultipartPart> = None;
     let mut model = None;
     let mut language = None;
     let mut prompt = None;
     let mut response_format = "json".to_string();
-    for part in &parts {
-        match part.name.as_str() {
+    for part in parts {
+        let part_name = part.name.clone();
+        match part_name.as_str() {
             "file" => file = Some(part),
             "model" => model = Some(String::from_utf8_lossy(&part.data).trim().to_string()),
             "language" => language = Some(String::from_utf8_lossy(&part.data).trim().to_string()),
@@ -314,9 +321,13 @@ pub fn parse_request(content_type: &str, body: &[u8]) -> Result<AudioRequest, Ap
             }
             "temperature" => {
                 let raw = String::from_utf8_lossy(&part.data);
-                if raw.trim().parse::<f64>().is_err() {
+                let parsed = raw.trim().parse::<f64>().ok();
+                if parsed
+                    .map(|value| !value.is_finite() || !(0.0..=2.0).contains(&value))
+                    .unwrap_or(true)
+                {
                     return Err(ApiError::bad_request(
-                        "temperature must be a number between 0 and 1",
+                        "temperature must be a number between 0 and 2",
                     ));
                 }
             }
@@ -388,7 +399,7 @@ pub fn parse_request(content_type: &str, body: &[u8]) -> Result<AudioRequest, Ap
     Ok(AudioRequest {
         filename,
         extension,
-        bytes: file.data.clone(),
+        bytes: file.data,
         model,
         language,
         prompt,
@@ -412,9 +423,12 @@ fn vtt_timestamp(ms: u64) -> String {
     srt_timestamp(ms).replace(',', ".")
 }
 
-pub fn format_success(req: &AudioRequest, result: &TranscriptionResult) -> (&'static str, String) {
+pub fn format_success(
+    response_format: &str,
+    result: &TranscriptionResult,
+) -> (&'static str, String) {
     let text = result.text.trim().to_string();
-    match req.response_format.as_str() {
+    match response_format {
         "text" => ("text/plain; charset=utf-8", text),
         "verbose_json" => {
             let duration = result.duration_ms as f64 / 1000.0;
@@ -564,13 +578,16 @@ mod tests {
             language: Some("ru".into()),
             model: "test".into(),
         };
-        assert_eq!(format_success(&req, &result).1, "{\"text\":\"Привет\"}");
+        assert_eq!(
+            format_success(&req.response_format, &result).1,
+            "{\"text\":\"Привет\"}"
+        );
         req.response_format = "text".into();
-        let (ctype, body) = format_success(&req, &result);
+        let (ctype, body) = format_success(&req.response_format, &result);
         assert!(ctype.starts_with("text/plain"));
         assert_eq!(body, "Привет");
         req.response_format = "verbose_json".into();
-        let (_, body) = format_success(&req, &result);
+        let (_, body) = format_success(&req.response_format, &result);
         let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(parsed["text"], "Привет");
         assert_eq!(parsed["language"], "ru");

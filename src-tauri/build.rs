@@ -154,6 +154,8 @@ const APP_COMMANDS: &[&str] = &[
     "export_meeting",
     "summarize_meeting",
     "set_loopback_api_history",
+    "list_meeting_history",
+    "open_history_audio",
 ];
 
 fn main() {

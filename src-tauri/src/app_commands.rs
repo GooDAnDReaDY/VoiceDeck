@@ -1063,7 +1063,7 @@ pub struct MachineInfo {
     pub gpus: Vec<GpuInfo>,
 }
 
-fn disk_free_bytes(path: &std::path::Path) -> Option<u64> {
+pub(crate) fn disk_free_bytes(path: &std::path::Path) -> Option<u64> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;

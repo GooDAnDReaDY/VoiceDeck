@@ -1484,11 +1484,13 @@ pub fn run() {
             app_commands::get_model_language,
             app_commands::set_model_language,
             history::list_history,
+            history::list_meeting_history,
             history::delete_history,
             history::get_history_prefs,
             history::set_history_prefs,
             history::set_history_favorite,
             history::get_history_audio,
+            history::open_history_audio,
             history::retranscribe_history,
             history::cancel_retranscribe,
             history::search_history,
@@ -1609,6 +1611,8 @@ pub fn run() {
                 provision_linux_backend_modules(app.handle());
             }
             audio_manager::init_silero_vad(app.handle());
+            meeting::cleanup_stale_temp(app.handle());
+            file_transcribe::cleanup_stale_stream_files(app.handle());
             local_llm::autostart(app.handle().clone());
             #[cfg(target_os = "linux")]
             {

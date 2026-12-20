@@ -260,14 +260,19 @@ fn finalize_segment(
 ) -> bool {
     let policy = settings.utterance_policy();
     let analysis = vd_core::audio::utterance::analyze_utterance(pending, policy);
-    // Silence/noise is dropped; a short audible reply ("да", "ок") is sent
-    // to the ASR and marked with a warning instead of being discarded.
-    if analysis.class == vd_core::audio::utterance::UtteranceClass::Silence {
+    // The adaptive VAD is authoritative for quiet microphones: if it heard
+    // speech, do not discard the segment on the fixed absolute threshold.
+    let class =
+        if analysis.class == vd_core::audio::utterance::UtteranceClass::Silence && has_speech {
+            vd_core::audio::utterance::UtteranceClass::ShortSpeech
+        } else {
+            analysis.class
+        };
+    if class == vd_core::audio::utterance::UtteranceClass::Silence {
         pending.clear();
         return true;
     }
-    let _ = has_speech;
-    if analysis.class == vd_core::audio::utterance::UtteranceClass::ShortSpeech {
+    if class == vd_core::audio::utterance::UtteranceClass::ShortSpeech {
         *short_warning = Some(format!(
             "short_utterance: active_ms={} min_speech_ms={}",
             analysis.active_ms, policy.min_speech_ms
@@ -353,7 +358,7 @@ fn finalize_segment(
         },
     );
     if is_short_hallucination(&cleaned, segment_len)
-        && analysis.class == vd_core::audio::utterance::UtteranceClass::ShortSpeech
+        && class == vd_core::audio::utterance::UtteranceClass::ShortSpeech
     {
         log::info!(
             "streaming: dropped short phantom phrase ({} chars, {} samples)",

@@ -418,6 +418,9 @@ pub(crate) fn start_capture(
     config: CaptureConfig,
     private: bool,
 ) -> Result<String, String> {
+    if crate::meeting::is_active(app) {
+        return Err("meeting recording is active".into());
+    }
     #[cfg(target_os = "linux")]
     linux_audio::silence_errors();
     let config = validate_capture_config(config)?;

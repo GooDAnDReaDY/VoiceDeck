@@ -311,7 +311,7 @@ test("meeting tab renders speaker segments and summary actions", async ({ page }
       { start_ms: 3000, end_ms: 4500, speaker: "them", text: "Hi there" },
     ],
   };
-  await installTauriMock(page, "studio", { list_history: [entry] });
+  await installTauriMock(page, "studio", { list_meeting_history: [entry] });
   await page.goto(root);
   await page.getByRole("button", { name: "Meetings" }).click();
   await expect(page.getByText("Start meeting")).toBeVisible();

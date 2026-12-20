@@ -753,7 +753,7 @@
   },
   "meeting": {
     "title": "Meetings",
-    "subtitle": "Record the microphone and system audio as two separate speakers; the transcript stays local.",
+    "subtitle": "Record the microphone and system audio as two separate speakers; audio stays on this computer, while summaries use your configured LLM provider.",
     "start": "Start meeting",
     "stop": "Stop & transcribe",
     "cancel": "Discard",
@@ -761,7 +761,7 @@
     "processing": "Transcribing meeting…",
     "processing_hint": "This can take a moment for long recordings.",
     "idle_hint": "Microphone is recorded as You and system audio as Them. Audio stays on this computer and is saved to History when you stop.",
-    "recording_limit": "Recording continues while you are on this tab. Stop it when the meeting ends.",
+    "recording_limit": "Recording continues until you stop it, even if you switch tabs or close the Studio window.",
     "mic": "You (microphone)",
     "system": "Them (system audio)",
     "you": "You",
@@ -780,6 +780,9 @@
     "error": "Meeting error: {{error}}",
     "copy": "Copy transcript",
     "copied": "Copied",
-    "transcript": "Transcript"
+    "transcript": "Transcript",
+    "confirm_cancel": "Discard recording",
+    "keep_recording": "Keep recording",
+    "cancel_processing": "Cancel transcription"
   }
 }

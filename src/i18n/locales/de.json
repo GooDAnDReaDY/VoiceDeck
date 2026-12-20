@@ -753,7 +753,7 @@
   },
   "meeting": {
     "title": "Besprechungen",
-    "subtitle": "Mikrofon und Systemaudio als zwei getrennte Sprecher aufnehmen; das Transkript bleibt lokal.",
+    "subtitle": "Mikrofon und Systemaudio als zwei getrennte Sprecher aufnehmen; Audio bleibt auf diesem Computer, Zusammenfassungen nutzen Ihren konfigurierten LLM-Anbieter.",
     "start": "Besprechung starten",
     "stop": "Stoppen & transkribieren",
     "cancel": "Verwerfen",
@@ -761,7 +761,7 @@
     "processing": "Besprechung wird transkribiert…",
     "processing_hint": "Bei langen Aufnahmen kann das kurz dauern.",
     "idle_hint": "Mikrofon wird als „Sie“, Systemaudio als „Teilnehmer“ aufgenommen. Audio bleibt auf diesem Computer und wird beim Stoppen im Verlauf gespeichert.",
-    "recording_limit": "Die Aufnahme läuft weiter, solange dieser Tab offen ist. Stoppen Sie sie am Ende der Besprechung.",
+    "recording_limit": "Die Aufnahme läuft bis zum Stopp weiter, auch wenn Sie den Tab wechseln oder das Studio-Fenster schließen.",
     "mic": "Sie (Mikrofon)",
     "system": "Teilnehmer (Systemaudio)",
     "you": "Sie",
@@ -780,6 +780,9 @@
     "error": "Besprechungsfehler: {{error}}",
     "copy": "Transkript kopieren",
     "copied": "Kopiert",
-    "transcript": "Transkript"
+    "transcript": "Transkript",
+    "confirm_cancel": "Aufnahme verwerfen",
+    "keep_recording": "Weiter aufnehmen",
+    "cancel_processing": "Transkription abbrechen"
   }
 }

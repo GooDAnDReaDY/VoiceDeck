@@ -163,6 +163,8 @@
     "allow-meeting-cancel",
     "allow-export-meeting",
     "allow-summarize-meeting",
-    "allow-set-loopback-api-history"
+    "allow-set-loopback-api-history",
+    "allow-list-meeting-history",
+    "allow-open-history-audio"
   ]
 }
