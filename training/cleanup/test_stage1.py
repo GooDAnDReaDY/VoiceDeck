@@ -114,6 +114,27 @@ class AsrProfileTests(unittest.TestCase):
         cleaned = align.cleanup_from_labels(raw, labels)
         self.assertEqual(cleaned, target)
 
+    def test_hyphenated_words_are_never_collapsed_as_a_repeat(self):
+        import align_labels as align
+
+        raw = "лежит то-то так-то так-то так побольше инфы"
+        rows = [
+            ("KEEP", "none", "keep"),
+            ("KEEP", "none", "keep"),
+            ("KEEP", "none", "keep"),
+            ("REPEAT", ".", "keep"),
+            ("KEEP", "none", "capitalize"),
+            ("KEEP", "none", "keep"),
+            ("KEEP", "none", "keep"),
+        ]
+        labels = [
+            dict(zip(("delete", "punct_after", "case"), row), quote="O") for row in rows
+        ]
+        self.assertEqual(
+            align.cleanup_from_labels(raw, labels),
+            "Лежит то-то так-то так-то. Так побольше инфы.",
+        )
+
     def test_vrode_is_not_a_filler(self):
         import align_labels as align
 

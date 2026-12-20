@@ -796,7 +796,13 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
         delete = label["delete"]
         if delete != "KEEP" and not unit["protected"]:
             normalized = normalize_unit(unit["text"])
-            allowed_repeat = delete == "REPEAT" and previous_kept == normalized
+            # Hyphenated words repeat on purpose in speech ("так-то, так-то"):
+            # the model's repeat label does not collapse them.
+            allowed_repeat = (
+                delete == "REPEAT"
+                and previous_kept == normalized
+                and "-" not in unit["text"]
+            )
             allowed_filler = (
                 delete in ("FILLER_VOCAL", "FILLER_DISCOURSE")
                 and index in allowed_fillers

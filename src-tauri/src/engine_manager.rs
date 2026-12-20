@@ -2829,8 +2829,9 @@ pub(crate) fn postprocess_with_model(
             }
         };
         // One quote style per Russian text: ASR straight quotes and the
-        // model's guillemets must not mix.
-        cleanup_core::guards::unify_quotes(&cleanup_core::itn::normalize(&base))
+        // model's guillemets must not mix. Compound conjunctions stay whole.
+        let unified = cleanup_core::guards::unify_quotes(&cleanup_core::itn::normalize(&base));
+        cleanup_core::guards::fix_conjunction_commas(&unified)
     } else {
         strip_repetitions(&commanded).trim().to_string()
     };

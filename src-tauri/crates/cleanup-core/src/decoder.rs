@@ -1867,8 +1867,11 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
         let mut delete = label.delete.as_str();
         if delete != "KEEP" && !unit.protected {
             let normalized = normalize_unit(&unit.text);
-            let allowed_repeat =
-                delete == "REPEAT" && previous_kept.as_deref() == Some(normalized.as_str());
+            // Hyphenated words repeat on purpose in speech ("так-то, так-то"):
+            // the model's repeat label does not collapse them.
+            let allowed_repeat = delete == "REPEAT"
+                && previous_kept.as_deref() == Some(normalized.as_str())
+                && !unit.text.contains('-');
             let allowed_filler = matches!(delete, "FILLER_VOCAL" | "FILLER_DISCOURSE")
                 && allowed_fillers.contains_key(&index);
             let allowed_repair =
@@ -2941,6 +2944,25 @@ mod tests {
         )
         .expect("cleanup");
         assert_eq!(result, "Кот сидит.");
+    }
+
+    #[test]
+    fn hyphenated_words_are_never_collapsed_as_a_repeat() {
+        let raw = "лежит то-то так-то так-то так побольше инфы";
+        let result = cleanup_from_labels(
+            raw,
+            &labels(&[
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("REPEAT", ".", "keep"),
+                ("KEEP", "none", "capitalize"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+            ]),
+        )
+        .expect("cleanup");
+        assert_eq!(result, "Лежит то-то так-то так-то. Так побольше инфы.");
     }
 
     #[test]

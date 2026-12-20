@@ -267,21 +267,30 @@ fn is_question_sentence(words: &[String], sentences: &[usize], index: usize) -> 
 enum Edit {
     Replace(usize, char),
     Insert(usize, char),
+    InsertStr(usize, &'static str),
     Upper(usize),
 }
 
 fn edit_position(edit: &Edit) -> usize {
     match edit {
-        Edit::Replace(pos, _) | Edit::Insert(pos, _) | Edit::Upper(pos) => *pos,
+        Edit::Replace(pos, _)
+        | Edit::Insert(pos, _)
+        | Edit::InsertStr(pos, _)
+        | Edit::Upper(pos) => *pos,
     }
+}
+
+/// A dash written as a separate sign in the input (" — ").
+fn spaced_dash(gap: &str) -> bool {
+    gap.contains(" — ") || gap.contains(" – ")
 }
 
 /// Restore input punctuation that the cleanup model dropped or downgraded.
 ///
 /// Guaranteed when the input already had it: an explanatory colon before a
 /// lowercase word, the question mark of a sentence with an interrogative
-/// marker, and a sentence boundary before a capitalised word. Everything
-/// else is left to the model. The function is idempotent.
+/// marker, a sentence boundary before a capitalised word, and a spaced dash.
+/// Everything else is left to the model. The function is idempotent.
 pub fn enforce_invariants(raw: &str, cleaned: &str) -> String {
     let raw_spans = word_spans(raw);
     let out_spans = word_spans(cleaned);
@@ -308,6 +317,9 @@ pub fn enforce_invariants(raw: &str, cleaned: &str) -> String {
         }
     };
 
+    // A question the model joined to the next sentence with a comma stays
+    // open until the joined sentence ends; that full stop becomes the mark.
+    let mut open_question = false;
     for i in 0..raw_spans.len() {
         let Some(j) = align[i] else {
             continue;
@@ -330,6 +342,13 @@ pub fn enforce_invariants(raw: &str, cleaned: &str) -> String {
         let anchor = out_spans[j].1;
         let next_word = &raw[raw_spans[i2].0..raw_spans[i2].1];
 
+        if open_question {
+            open_question = !has_any(out_gap, TERMINALS);
+            if let Some(offset) = last_byte_of(out_gap, ".") {
+                edits.push(Edit::Replace(anchor + offset, '?'));
+            }
+        }
+
         if raw_gap.contains(':')
             && !out_gap.contains(':')
             && letter_after(raw_gap, ':', next_word).is_some_and(char::is_lowercase)
@@ -347,15 +366,26 @@ pub fn enforce_invariants(raw: &str, cleaned: &str) -> String {
         {
             match last_byte_of(out_gap, ".") {
                 Some(offset) => edits.push(Edit::Replace(anchor + offset, '?')),
-                // A comma join keeps the model's reading of one continuing
-                // sentence; only a hard stop or a missing mark is undone.
+                // A hard stop is undone, a missing mark restored.
                 None if !has_any(out_gap, ",;:!…") => {
                     edits.push(Edit::Insert(anchor, '?'));
                     capitalize_next(&mut edits, j2, next_word);
                     inserted = true;
                 }
-                None => {}
+                // A comma join is the model's own reading of one continuing
+                // sentence; the question closes where that sentence ends.
+                None => open_question = true,
             }
+        }
+
+        // Direct-speech typography: a spaced dash of the input survives
+        // ("«Я приеду завтра», — и улыбнулся"). Two sentences are left alone.
+        if spaced_dash(raw_gap) && !has_any(out_gap, "—–") && !has_any(out_gap, TERMINALS) {
+            let punctuation = out_gap
+                .char_indices()
+                .find(|(_, ch)| ch.is_whitespace())
+                .map_or(0, |(offset, _)| offset);
+            edits.push(Edit::InsertStr(anchor + punctuation, " —"));
         }
 
         let terminal = raw_gap.chars().find(|ch| TERMINALS.contains(*ch));
@@ -380,11 +410,11 @@ pub fn enforce_invariants(raw: &str, cleaned: &str) -> String {
         let last_out = align[last_raw].unwrap_or_default();
         let raw_tail = &raw[raw_spans[last_raw].1..];
         let out_tail = &cleaned[out_spans[last_out].1..];
-        if raw_tail.contains('?')
+        if (raw_tail.contains('?') || open_question)
             && !out_tail.contains('?')
             && !out_tail.contains('!')
             && !out_tail.contains('…')
-            && is_question_sentence(&raw_words, &sentences, last_raw)
+            && (open_question || is_question_sentence(&raw_words, &sentences, last_raw))
         {
             let base = out_spans[last_out].1;
             let trimmed = out_tail.trim_end();
@@ -407,10 +437,55 @@ pub fn enforce_invariants(raw: &str, cleaned: &str) -> String {
         match edit {
             Edit::Replace(pos, ch) => out.replace_range(pos..pos + 1, &ch.to_string()),
             Edit::Insert(pos, ch) => out.insert(pos, ch),
+            Edit::InsertStr(pos, text) => out.insert_str(pos, text),
             Edit::Upper(pos) => {
                 let ch = out[pos..].chars().next().unwrap_or_default();
                 let upper: String = ch.to_uppercase().collect();
                 out.replace_range(pos..pos + ch.len_utf8(), &upper);
+            }
+        }
+    }
+    out
+}
+
+/// Drop the comma a model slips into a compound conjunction. "то есть" is
+/// never split; "так что" keeps its comma only when "так" belongs to the
+/// previous words ("сделай так, что запомнится"), not after a boundary.
+/// The function is idempotent.
+pub fn fix_conjunction_commas(text: &str) -> String {
+    // (first word, second word, needs a sentence boundary before the pair)
+    const PAIRS: [(&str, &str, bool); 4] = [
+        ("то", "есть", false),
+        ("То", "есть", false),
+        ("так", "что", true),
+        ("Так", "что", true),
+    ];
+    let mut out = text.to_string();
+    for (first, second, needs_boundary) in PAIRS {
+        let needle = format!("{first}, {second}");
+        let mut start = 0usize;
+        while let Some(offset) = out[start..].find(&needle) {
+            let at = start + offset;
+            let head = &out[..at];
+            let word_before = head
+                .chars()
+                .next_back()
+                .is_some_and(|ch| ch.is_alphanumeric() || ch == '-');
+            let after_boundary = head
+                .trim_end()
+                .chars()
+                .next_back()
+                .is_none_or(|ch| ".!?;:—".contains(ch));
+            let word_after = out[at + needle.len()..]
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric);
+            let comma = at + first.len();
+            if !word_before && !word_after && (after_boundary || !needs_boundary) {
+                out.replace_range(comma..comma + 1, "");
+                start = comma;
+            } else {
+                start = comma + 1;
             }
         }
     }
@@ -609,13 +684,14 @@ mod tests {
             ),
             "Можно ли сопоставить то, что есть на диске? Этот геймс большой."
         );
-        // A comma join is the model's reading of one continuing sentence.
+        // A comma join is the model's reading of one continuing question: it
+        // ends with the question mark, not with a full stop.
         assert_eq!(
             restored(
                 "Можно ли сопоставить то, что есть на диске? Этот геймс большой.",
                 "Можно ли сопоставить то, что есть на диске, этот геймс большой."
             ),
-            "Можно ли сопоставить то, что есть на диске, этот геймс большой."
+            "Можно ли сопоставить то, что есть на диске, этот геймс большой?"
         );
     }
 
@@ -752,6 +828,63 @@ mod tests {
             ),
             "Он сейчас придёт. Потом проверим: как вышло."
         );
+    }
+
+    #[test]
+    fn spaced_dash_from_the_input_is_kept() {
+        // The model dropped the dash of direct speech.
+        assert_eq!(
+            restored(
+                "Он сказал: \"Я приеду завтра\", — и улыбнулся.",
+                "Он сказал: «Я приеду завтра», и улыбнулся."
+            ),
+            "Он сказал: «Я приеду завтра», — и улыбнулся."
+        );
+        // Kept by the model, or read as two sentences: nothing is added.
+        assert_eq!(
+            restored("Москва — столица.", "Москва — столица."),
+            "Москва — столица."
+        );
+        assert_eq!(
+            restored("Сказал — и ушёл.", "Сказал. И ушёл."),
+            "Сказал. И ушёл."
+        );
+    }
+
+    #[test]
+    fn joined_question_closes_with_a_question_mark() {
+        // The model joined the question to the next clause with a comma and
+        // ended the whole sentence with a full stop.
+        assert_eq!(
+            restored(
+                "Можно ли сопоставить то, что есть на диске? Вот этот геймс с раздачами и найти версии.",
+                "Можно ли сопоставить то, что есть на диске, вот этот геймс с раздачами и найти версии."
+            ),
+            "Можно ли сопоставить то, что есть на диске, вот этот геймс с раздачами и найти версии?"
+        );
+        // A statement joined the same way keeps its full stop.
+        assert_eq!(
+            restored(
+                "Надо проверить диск. Вот этот геймс.",
+                "Надо проверить диск, вот этот геймс."
+            ),
+            "Надо проверить диск, вот этот геймс."
+        );
+    }
+
+    #[test]
+    fn conjunctions_are_not_split_by_a_comma() {
+        assert_eq!(
+            fix_conjunction_commas("Так, что давай дальше."),
+            "Так что давай дальше."
+        );
+        assert_eq!(fix_conjunction_commas("то, есть завтра"), "то есть завтра");
+        // "Так" of the previous clause keeps its comma.
+        assert_eq!(
+            fix_conjunction_commas("Сделай так, что запомнится."),
+            "Сделай так, что запомнится."
+        );
+        assert_eq!(fix_conjunction_commas("Без изменений."), "Без изменений.");
     }
 
     #[test]
