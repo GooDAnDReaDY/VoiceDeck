@@ -4064,3 +4064,32 @@ mod cleanup_style_tests {
         assert!(!cleanup_style_is_default(&settings));
     }
 }
+
+#[cfg(test)]
+mod short_utterance_tests {
+    use super::short_utterance_warning;
+    use vd_core::audio::utterance::{UtteranceAnalysis, UtteranceClass, UtterancePolicy};
+
+    fn analysis(class: UtteranceClass, active_ms: u32) -> UtteranceAnalysis {
+        UtteranceAnalysis {
+            class,
+            active_ms,
+            rms: 0.05,
+            peak: 0.1,
+        }
+    }
+
+    #[test]
+    fn short_utterance_warning_is_emitted_only_for_short_valid_speech() {
+        let policy = UtterancePolicy {
+            min_speech_ms: 300,
+            speech_rms: 0.01,
+        };
+        assert_eq!(
+            short_utterance_warning(&analysis(UtteranceClass::ShortSpeech, 120), policy).as_deref(),
+            Some("short_utterance: active_ms=120 min_speech_ms=300")
+        );
+        assert!(short_utterance_warning(&analysis(UtteranceClass::Speech, 500), policy).is_none());
+        assert!(short_utterance_warning(&analysis(UtteranceClass::Silence, 0), policy).is_none());
+    }
+}

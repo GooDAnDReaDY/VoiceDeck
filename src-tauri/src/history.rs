@@ -597,6 +597,13 @@ pub fn record_from_wav(
     )
 }
 
+fn keep_audio_for_entry(settings_enabled: bool, tags: &[String]) -> bool {
+    settings_enabled
+        || tags
+            .iter()
+            .any(|tag| tag == "recovered" || tag == "recovery")
+}
+
 /// File records carry the original name and processing status (#345).
 #[allow(clippy::too_many_arguments)]
 pub fn record_from_wav_with(
@@ -614,10 +621,7 @@ pub fn record_from_wav_with(
     let settings = crate::settings::load(app);
     // Crash-recovery clips and failed-meeting salvage are kept even when
     // normal dictation recordings are disabled: they exist to be retried.
-    let keep_audio = settings.save_dictation_audio_enabled()
-        || tags
-            .iter()
-            .any(|tag| tag == "recovered" || tag == "recovery");
+    let keep_audio = keep_audio_for_entry(settings.save_dictation_audio_enabled(), tags);
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let (id, created_at) = new_id();
     let file = if keep_audio {
@@ -1590,6 +1594,33 @@ pub fn cancel_retranscribe(
     Ok(found)
 }
 
+fn validate_retranscription(entry: &HistoryEntry) -> Result<(), String> {
+    if entry.audio_file.is_empty() {
+        return Err("recording was removed".into());
+    }
+    if entry.duration_ms > MAX_RETRANSCRIBE_MS {
+        return Err(
+            "recording is longer than 60 minutes; re-transcription is unavailable for this entry"
+                .into(),
+        );
+    }
+    if entry.source == "meeting" && (entry.segments.is_some() || entry.summary.is_some()) {
+        return Err("Meeting recordings with a speaker transcript or summary cannot be re-transcribed; export or copy the transcript instead.".into());
+    }
+    Ok(())
+}
+
+fn append_variant_bounded(entry: &mut HistoryEntry, variant: TranscriptVariant) {
+    entry.variants.push(variant);
+    while entry.variants.len() > MAX_TRANSCRIPT_VARIANTS {
+        if let Some(position) = entry.variants.iter().position(|v| !v.is_active) {
+            entry.variants.remove(position);
+        } else {
+            break;
+        }
+    }
+}
+
 fn progress_percent(done: usize, total: usize) -> u32 {
     done.saturating_mul(100)
         .checked_div(total)
@@ -1642,18 +1673,7 @@ async fn retranscribe_history_inner(
             .find(|e| e.id == id)
             .ok_or("entry not found")?
     };
-    if entry.audio_file.is_empty() {
-        return Err("recording was removed".into());
-    }
-    if entry.duration_ms > MAX_RETRANSCRIBE_MS {
-        return Err(
-            "recording is longer than 60 minutes; re-transcription is unavailable for this entry"
-                .into(),
-        );
-    }
-    if entry.source == "meeting" && (entry.segments.is_some() || entry.summary.is_some()) {
-        return Err("Meeting recordings with a speaker transcript or summary cannot be re-transcribed; export or copy the transcript instead.".into());
-    }
+    validate_retranscription(&entry)?;
     let samples = read_wav_samples(&recording_path(&app, &entry.audio_file)?)?;
     if samples.is_empty() {
         return Err("recording is empty".into());
@@ -1744,26 +1764,22 @@ async fn retranscribe_history_inner(
             .unwrap_or_else(|| updated.model.clone());
         let (variant_id, variant_created) = new_id();
         let rtf = (updated.duration_ms > 0).then(|| infer_ms as f64 / updated.duration_ms as f64);
-        updated.variants.push(TranscriptVariant {
-            id: variant_id,
-            model: label,
-            model_id: model_id.clone(),
-            language: updated.language.clone(),
-            workflow_id: Some("retranscribe".into()),
-            text: text.clone(),
-            raw_text: Some(text.clone()),
-            rtf,
-            infer_ms: Some(infer_ms),
-            created_at: variant_created,
-            is_active: false,
-        });
-        while updated.variants.len() > MAX_TRANSCRIPT_VARIANTS {
-            if let Some(position) = updated.variants.iter().position(|v| !v.is_active) {
-                updated.variants.remove(position);
-            } else {
-                break;
-            }
-        }
+        append_variant_bounded(
+            updated,
+            TranscriptVariant {
+                id: variant_id,
+                model: label,
+                model_id: model_id.clone(),
+                language: updated.language.clone(),
+                workflow_id: Some("retranscribe".into()),
+                text: text.clone(),
+                raw_text: Some(text.clone()),
+                rtf,
+                infer_ms: Some(infer_ms),
+                created_at: variant_created,
+                is_active: false,
+            },
+        );
     } else {
         apply_retranscription(updated, text, new_model);
     }
@@ -2915,5 +2931,474 @@ mod wav_reader_tests {
         assert_eq!(samples.len(), 2);
         assert!(samples[0].abs() < 0.001);
         assert!((samples[1] - 8_000.0 / 32_768.0).abs() < 0.001);
+    }
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn entry(
+        id: &str,
+        created: u64,
+        text: &str,
+        source: &str,
+        model: &str,
+        tags: &[&str],
+        favorite: bool,
+    ) -> HistoryEntry {
+        serde_json::from_value(json!({
+            "id": id,
+            "created_at": created.to_string(),
+            "duration_ms": 1000,
+            "source": source,
+            "model": model,
+            "text": text,
+            "audio_file": format!("{id}.wav"),
+            "favorite": favorite,
+            "tags": tags
+        }))
+        .expect("entry")
+    }
+
+    fn variant(id: &str, model: &str, text: &str, active: bool) -> TranscriptVariant {
+        TranscriptVariant {
+            id: id.into(),
+            model: model.into(),
+            model_id: None,
+            language: None,
+            workflow_id: None,
+            text: text.into(),
+            raw_text: None,
+            rtf: None,
+            infer_ms: None,
+            created_at: "10".into(),
+            is_active: active,
+        }
+    }
+
+    #[test]
+    fn ensure_variants_normalizes_exactly_one_active_variant() {
+        let mut e = entry("e", 10, "base", "mic", "m", &[], false);
+        e.variants = vec![
+            variant("a", "m", "base", true),
+            variant("b", "m2", "other", true),
+        ];
+        ensure_variants(&mut e);
+        assert_eq!(e.variants.iter().filter(|v| v.is_active).count(), 1);
+        assert!(e.variants[0].is_active);
+        assert!(!e.variants[1].is_active);
+
+        e.variants = vec![
+            variant("a", "m", "old", false),
+            variant("b", "m", "base", false),
+        ];
+        ensure_variants(&mut e);
+        assert!(!e.variants[0].is_active);
+        assert!(e.variants[1].is_active);
+
+        e.variants = vec![
+            variant("a", "x", "nope", false),
+            variant("b", "y", "nope2", false),
+        ];
+        ensure_variants(&mut e);
+        assert!(e.variants[0].is_active);
+        assert_eq!(e.variants.iter().filter(|v| v.is_active).count(), 1);
+    }
+
+    #[test]
+    fn activate_variant_clears_derived_fields_and_keeps_unrelated_tags() {
+        let mut e: HistoryEntry = serde_json::from_value(json!({
+            "id": "e",
+            "created_at": "10",
+            "duration_ms": 1000,
+            "source": "meeting",
+            "model": "m",
+            "text": "base",
+            "audio_file": "e.wav",
+            "favorite": true,
+            "tags": ["failed", "recovered", "keep"],
+            "status": "failed",
+            "translation": "old translation",
+            "original_text": "old original",
+            "raw_text": "old raw",
+            "assistant_action": "fix",
+            "post_insert_action": "letter",
+            "post_insert_result": "ok",
+            "cleanup_skipped": true,
+            "cleanup_skip_reason": "capability_short_text",
+            "cleanup_skip_warning": "missing-punctuation",
+            "stop_reason": "end_word",
+            "language": "ru",
+            "language_source": "detected",
+            "previous_text": "prev",
+            "previous_model": "prev-model",
+            "warnings": ["w1"],
+            "dictionary_applied": true,
+            "applied_dictionary_rules": [{
+                "term": "b", "start": 0, "end": 1, "before": "a", "after": "b"
+            }],
+            "summary": "old summary",
+            "segments": [{"start_ms": 0, "end_ms": 100, "speaker": "you", "text": "base"}]
+        }))
+        .expect("entry");
+        e.variants = vec![
+            variant("base", "m", "base", true),
+            TranscriptVariant {
+                raw_text: Some("fresh raw".into()),
+                language: Some("en".into()),
+                ..variant("alt", "m2", "fresh text", false)
+            },
+        ];
+        activate_variant(&mut e, "alt").expect("activate");
+        assert_eq!(e.text, "fresh text");
+        assert_eq!(e.model, "m2");
+        assert_eq!(e.language.as_deref(), Some("en"));
+        assert_eq!(e.raw_text.as_deref(), Some("fresh raw"));
+        assert!(e.favorite);
+        assert_eq!(e.tags, vec!["keep".to_string()]);
+        assert_eq!(e.status.as_deref(), Some("done"));
+        assert!(e.translation.is_none());
+        assert!(e.original_text.is_none());
+        assert!(e.assistant_action.is_none());
+        assert!(e.post_insert_action.is_none());
+        assert!(e.post_insert_result.is_none());
+        assert!(!e.cleanup_skipped);
+        assert!(e.cleanup_skip_reason.is_none());
+        assert!(e.cleanup_skip_warning.is_none());
+        assert!(e.stop_reason.is_none());
+        assert!(e.language_source.is_none());
+        assert!(e.previous_text.is_none());
+        assert!(e.previous_model.is_none());
+        assert!(e.warnings.is_empty());
+        assert!(!e.dictionary_applied);
+        assert!(e.applied_dictionary_rules.is_empty());
+        assert!(e.summary.is_none());
+        assert!(e.segments.is_none());
+        assert!(!e.variants[0].is_active && e.variants[1].is_active);
+    }
+
+    #[test]
+    fn model_only_retranscription_keeps_previous_text_absent() {
+        let mut e = entry("e", 10, "same", "mic", "old-model", &[], false);
+        apply_retranscription(&mut e, "same".into(), Some("new-model".into()));
+        assert_eq!(e.model, "new-model");
+        assert_eq!(e.variants[0].model, "new-model");
+        assert!(e.previous_text.is_none());
+        assert!(e.previous_model.is_none());
+    }
+
+    #[test]
+    fn audio_retention_helper_and_budget_edges() {
+        assert!(!keep_audio_for_entry(false, &[]));
+        assert!(!keep_audio_for_entry(false, &["other".into()]));
+        assert!(keep_audio_for_entry(false, &["recovered".into()]));
+        assert!(keep_audio_for_entry(false, &["recovery".into()]));
+        assert!(keep_audio_for_entry(true, &[]));
+        let mut entries = vec![
+            entry("old", 100, "a", "mic", "m", &[], false),
+            entry("fav", 200, "b", "mic", "m", &[], true),
+            entry("cur", 300, "c", "mic", "m", &[], false),
+        ];
+        let sizes: HashMap<String, u64> = [
+            ("old.wav".to_string(), 600),
+            ("fav.wav".to_string(), 700),
+            ("cur.wav".to_string(), 500),
+        ]
+        .into_iter()
+        .collect();
+        assert!(plan_audio_budget(&mut entries, &sizes, 1800, Some("cur")).is_empty());
+        assert_eq!(
+            plan_audio_budget(&mut entries, &sizes, 1000, Some("cur")),
+            vec!["old.wav"]
+        );
+        assert!(entries[0].audio_file.is_empty());
+        assert_eq!(entries[1].audio_file, "fav.wav");
+        assert_eq!(entries[2].audio_file, "cur.wav");
+        let mut protected = vec![
+            entry("old", 100, "a", "mic", "m", &[], false),
+            entry("fav", 200, "b", "mic", "m", &[], true),
+        ];
+        let sizes2: HashMap<String, u64> =
+            [("old.wav".to_string(), 600), ("fav.wav".to_string(), 700)]
+                .into_iter()
+                .collect();
+        assert!(plan_audio_budget(&mut protected, &sizes2, 1, Some("old")).is_empty());
+        assert_eq!(protected[0].audio_file, "old.wav");
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stat_entry(
+        id: &str,
+        created: u64,
+        text: &str,
+        duration_ms: u64,
+        model: &str,
+        source: &str,
+        favorite: bool,
+        raw: bool,
+        dict: bool,
+        edited: bool,
+    ) -> HistoryEntry {
+        let mut value = json!({
+            "id": id,
+            "created_at": created.to_string(),
+            "duration_ms": duration_ms,
+            "source": source,
+            "model": model,
+            "text": text,
+            "audio_file": format!("{id}.wav"),
+            "favorite": favorite,
+            "tags": []
+        });
+        if raw {
+            value["raw_text"] = json!("raw text");
+        }
+        if dict {
+            value["dictionary_applied"] = json!(true);
+        }
+        if edited {
+            value["original_text"] = json!("original text");
+        }
+        serde_json::from_value(value).expect("entry")
+    }
+
+    #[test]
+    fn extended_stats_report_wpm_activity_streak_sources_and_daily() {
+        let now = 1_700_000_000u64;
+        let day = (now / 86_400) * 86_400;
+        let entries = vec![
+            stat_entry(
+                "today",
+                day + 10,
+                "one two three four",
+                60_000,
+                "m1",
+                "mic",
+                true,
+                true,
+                true,
+                true,
+            ),
+            stat_entry(
+                "yesterday",
+                day - 1,
+                "two three",
+                30_000,
+                "m2",
+                "system",
+                false,
+                false,
+                false,
+                false,
+            ),
+            stat_entry(
+                "two",
+                day - 86_401,
+                "four",
+                30_000,
+                "m1",
+                "file",
+                false,
+                false,
+                false,
+                false,
+            ),
+            stat_entry(
+                "ten",
+                day - 10 * 86_400 + 10,
+                "five six",
+                30_000,
+                "m2",
+                "mic",
+                false,
+                false,
+                false,
+                false,
+            ),
+        ];
+        let stats = history_stats_json(&entries, 999, now);
+        assert_eq!(stats["entries"], 4);
+        assert_eq!(stats["words"], 9);
+        assert_eq!(stats["duration_secs"], 150);
+        assert_eq!(stats["wpm"], 3.6);
+        assert_eq!(stats["favorites"], 1);
+        assert_eq!(stats["active_days"], 4);
+        assert_eq!(stats["streak_days"], 3);
+        assert_eq!(stats["recordings_bytes"], 999);
+        assert_eq!(stats["models"]["m1"], 2);
+        assert_eq!(stats["models"]["m2"], 2);
+        assert_eq!(stats["sources"]["mic"], 2);
+        assert_eq!(stats["sources"]["system"], 1);
+        assert_eq!(stats["sources"]["file"], 1);
+        assert_eq!(stats["last_24h_count"], 2);
+        assert_eq!(stats["last_24h_duration_ms"], 90_000);
+        assert_eq!(stats["cleanup_changed"], 1);
+        assert_eq!(stats["dictionary_applied"], 1);
+        assert_eq!(stats["edited"], 1);
+        let daily = stats["daily_30"].as_array().unwrap();
+        assert_eq!(daily.len(), 30);
+        assert_eq!(daily[29]["date"], epoch_date(now));
+        assert_eq!(daily[29]["count"], 1);
+        assert_eq!(daily[28]["count"], 1);
+        assert_eq!(daily[27]["count"], 1);
+        assert_eq!(daily[19]["count"], 1);
+    }
+
+    #[test]
+    fn stats_streak_handles_yesterday_only_and_bad_timestamps() {
+        let now = 1_700_000_000u64;
+        let day = (now / 86_400) * 86_400;
+        let mut bad = stat_entry(
+            "bad", day, "ignored", 1_000, "m", "api", false, false, false, false,
+        );
+        bad.created_at = "not-a-timestamp".into();
+        let stats = history_stats_json(
+            &[
+                stat_entry(
+                    "y",
+                    day - 1,
+                    "one",
+                    1_000,
+                    "m",
+                    "mic",
+                    false,
+                    false,
+                    false,
+                    false,
+                ),
+                stat_entry(
+                    "y2",
+                    day - 86_400 - 1,
+                    "two",
+                    1_000,
+                    "m",
+                    "mic",
+                    false,
+                    false,
+                    false,
+                    false,
+                ),
+                bad,
+            ],
+            0,
+            now,
+        );
+        assert_eq!(stats["active_days"], 2);
+        assert_eq!(stats["streak_days"], 2);
+        let empty = history_stats_json(&[], 0, now);
+        assert_eq!(empty["wpm"], 0.0);
+        assert_eq!(empty["active_days"], 0);
+        assert_eq!(empty["streak_days"], 0);
+        assert_eq!(empty["daily_30"].as_array().unwrap().len(), 30);
+        assert_eq!(empty["sources"].as_object().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn progress_epoch_and_recording_name_guards() {
+        assert_eq!(progress_percent(0, 10), 0);
+        assert_eq!(progress_percent(1, 2), 50);
+        assert_eq!(progress_percent(10, 10), 99);
+        assert_eq!(progress_percent(0, 0), 99);
+        assert_eq!(epoch_date(0), "1970-01-01");
+        assert_eq!(epoch_date(86_400), "1970-01-02");
+        assert_eq!(epoch_date(1_700_000_000), "2023-11-14");
+        assert!(safe_recording_name("vd-1.wav"));
+        for bad in ["", ".", "..", "a/b.wav", r"a\b.wav"] {
+            assert!(!safe_recording_name(bad), "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod variant_limit_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn entry(source: &str, duration_ms: u64, audio: &str) -> HistoryEntry {
+        serde_json::from_value(json!({
+            "id": "e1",
+            "created_at": "10",
+            "duration_ms": duration_ms,
+            "source": source,
+            "model": "m",
+            "text": "text",
+            "audio_file": audio
+        }))
+        .expect("entry")
+    }
+
+    #[test]
+    fn retranscription_eligibility_rejects_removed_long_and_meeting_entries() {
+        let mut e = entry("mic", 60_000, "");
+        assert!(validate_retranscription(&e)
+            .unwrap_err()
+            .contains("removed"));
+        e.audio_file = "e.wav".into();
+        assert!(validate_retranscription(&e).is_ok());
+        e.duration_ms = MAX_RETRANSCRIBE_MS;
+        assert!(validate_retranscription(&e).is_ok());
+        e.duration_ms = MAX_RETRANSCRIBE_MS + 1;
+        assert!(validate_retranscription(&e)
+            .unwrap_err()
+            .contains("60 minutes"));
+        e.duration_ms = 1_000;
+        e.source = "meeting".into();
+        e.segments = Some(Vec::new());
+        assert!(validate_retranscription(&e)
+            .unwrap_err()
+            .contains("Meeting recordings"));
+        e.segments = None;
+        e.summary = Some("summary".into());
+        assert!(validate_retranscription(&e)
+            .unwrap_err()
+            .contains("Meeting recordings"));
+        e.summary = None;
+        assert!(validate_retranscription(&e).is_ok());
+        e.source = "mic".into();
+        e.summary = Some("summary".into());
+        assert!(validate_retranscription(&e).is_ok());
+    }
+
+    #[test]
+    fn append_variant_bounded_keeps_active_and_drops_oldest_inactive() {
+        let mut e = entry("mic", 1_000, "e.wav");
+        e.variants = (0..MAX_TRANSCRIPT_VARIANTS)
+            .map(|index| TranscriptVariant {
+                id: format!("v{index}"),
+                model: "m".into(),
+                model_id: None,
+                language: None,
+                workflow_id: None,
+                text: format!("text {index}"),
+                raw_text: None,
+                rtf: None,
+                infer_ms: None,
+                created_at: "10".into(),
+                is_active: index == 0,
+            })
+            .collect();
+        append_variant_bounded(
+            &mut e,
+            TranscriptVariant {
+                id: "new".into(),
+                model: "m2".into(),
+                model_id: None,
+                language: None,
+                workflow_id: Some("retranscribe".into()),
+                text: "new text".into(),
+                raw_text: Some("new text".into()),
+                rtf: None,
+                infer_ms: Some(100),
+                created_at: "20".into(),
+                is_active: false,
+            },
+        );
+        assert_eq!(e.variants.len(), MAX_TRANSCRIPT_VARIANTS);
+        assert!(e.variants[0].is_active);
+        assert!(!e.variants.iter().any(|v| v.id == "v1"));
+        assert!(e.variants.iter().any(|v| v.id == "new"));
+        assert_eq!(e.variants.iter().filter(|v| v.is_active).count(), 1);
     }
 }

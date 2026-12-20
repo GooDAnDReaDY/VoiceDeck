@@ -98,15 +98,10 @@ fn discovery_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> 
     Ok(dir.join("local-api.json"))
 }
 
-fn write_discovery(
-    app: &tauri::AppHandle,
-    port: u16,
-    token: &str,
-) -> Result<std::path::PathBuf, String> {
-    let path = discovery_path(app)?;
-    let body = serde_json::json!({
+fn discovery_payload(port: u16, app_version: &str, token: &str) -> Value {
+    json!({
         "apiVersion": API_VERSION,
-        "appVersion": app.package_info().version.to_string(),
+        "appVersion": app_version,
         "baseUrl": format!("http://127.0.0.1:{port}"),
         "port": port,
         "token": token,
@@ -118,7 +113,16 @@ fn write_discovery(
             "history.variants",
             "capabilities"
         ]
-    });
+    })
+}
+
+fn write_discovery(
+    app: &tauri::AppHandle,
+    port: u16,
+    token: &str,
+) -> Result<std::path::PathBuf, String> {
+    let path = discovery_path(app)?;
+    let body = discovery_payload(port, &app.package_info().version.to_string(), token);
     let mut text = body.to_string();
     text.push('\n');
     crate::atomic_file::write_atomic(&path, text.as_bytes())?;
@@ -315,6 +319,35 @@ fn openai_transcription_response(
     }
 }
 
+fn capabilities_payload(version: &str, active_model: Option<String>, models: Vec<String>) -> Value {
+    json!({
+        "api_version": API_VERSION,
+        "version": version,
+        "active_model": active_model,
+        "models": models,
+        "openai": {
+            "transcriptions": true,
+            "models": true,
+            "prompt": "model-dependent",
+            "temperature": "model-dependent"
+        },
+        "limits": {
+            "max_audio_bytes": crate::openai_api::MAX_AUDIO_FILE_BYTES,
+            "max_concurrent_connections": MAX_CONCURRENT_CONNECTIONS
+        }
+    })
+}
+
+fn model_id_from_models_path(path: &str) -> Option<&str> {
+    path.strip_prefix("/v1/models/")
+}
+
+fn variants_id_from_path(path: &str) -> Option<&str> {
+    path.strip_prefix("/history/")
+        .and_then(|rest| rest.strip_suffix("/variants"))
+        .filter(|id| !id.is_empty() && !id.contains('/'))
+}
+
 fn json_response(body: &str) -> String {
     json_response_status(200, "OK", body)
 }
@@ -446,8 +479,8 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
             let ids = crate::models::api_model_ids(app);
             json_response(&api_models_payload(&ids).to_string())
         }
-        _ if method == "GET" && path.starts_with("/v1/models/") => {
-            let requested = path.trim_start_matches("/v1/models/");
+        _ if method == "GET" && model_id_from_models_path(&path).is_some() => {
+            let requested = model_id_from_models_path(&path).unwrap_or("");
             let ids = crate::models::api_model_ids(app);
             if ids.iter().any(|id| id == requested) {
                 json_response(&api_model_object(requested).to_string())
@@ -465,25 +498,12 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
                     .map(|name| name.to_string_lossy().to_string())
                     .unwrap_or(path)
             });
-            json_response(
-                &json!({
-                    "api_version": API_VERSION,
-                    "version": app.package_info().version.to_string(),
-                    "active_model": active,
-                    "models": crate::models::api_model_ids(app),
-                    "openai": {
-                        "transcriptions": true,
-                        "models": true,
-                        "prompt": "model-dependent",
-                        "temperature": "model-dependent"
-                    },
-                    "limits": {
-                        "max_audio_bytes": crate::openai_api::MAX_AUDIO_FILE_BYTES,
-                        "max_concurrent_connections": MAX_CONCURRENT_CONNECTIONS
-                    }
-                })
-                .to_string(),
-            )
+            let payload = capabilities_payload(
+                &app.package_info().version.to_string(),
+                active,
+                crate::models::api_model_ids(app),
+            );
+            json_response(&payload.to_string())
         }
         ("GET", "/status") => {
             let (recording, streaming) = app
@@ -544,10 +564,8 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
                 }
             }
         }
-        _ if method == "GET" && path.starts_with("/history/") && path.ends_with("/variants") => {
-            let id = path
-                .trim_start_matches("/history/")
-                .trim_end_matches("/variants");
+        _ if method == "GET" && variants_id_from_path(&path).is_some() => {
+            let id = variants_id_from_path(&path).unwrap_or("");
             match crate::history::get_entry(app, id) {
                 Some(entry) => {
                     json_response(&json!({"id": entry.id, "variants": entry.variants}).to_string())
@@ -1009,5 +1027,110 @@ mod tests {
     fn malformed_request_is_rejected() {
         assert!(parse_head("").is_none());
         assert!(parse_head("GET\r\n\r\n").is_none());
+    }
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+
+    #[test]
+    fn discovery_payload_is_complete_and_owner_scoped() {
+        let value = discovery_payload(47893, "0.2.9", "secret-token");
+        assert_eq!(value["apiVersion"], "1");
+        assert_eq!(value["appVersion"], "0.2.9");
+        assert_eq!(value["baseUrl"], "http://127.0.0.1:47893");
+        assert_eq!(value["port"], 47893);
+        assert_eq!(value["token"], "secret-token");
+        let caps = value["capabilities"].as_array().unwrap();
+        for cap in [
+            "dictation",
+            "mcp",
+            "openai.transcriptions",
+            "openai.models",
+            "history.variants",
+            "capabilities",
+        ] {
+            assert!(caps.iter().any(|item| item == cap), "{cap}");
+        }
+    }
+
+    #[test]
+    fn http_and_openai_errors_have_exact_headers_and_lengths() {
+        let response = http_response(200, "OK", "text/plain; charset=utf-8", "Привет");
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(response.contains("Content-Type: text/plain; charset=utf-8\r\n"));
+        assert!(response.contains("Content-Length: 12\r\n"));
+        assert!(response.contains("Connection: close\r\n\r\nПривет"));
+        let closed_response = closed(404, "Not Found");
+        assert!(closed_response.contains("HTTP/1.1 404 Not Found\r\n"));
+        assert!(closed_response.contains("Content-Length: 0\r\n"));
+        let busy = openai_busy_response();
+        assert!(busy.contains("HTTP/1.1 503 Service Unavailable\r\n"));
+        assert!(busy.contains("Retry-After: 1\r\n"));
+        let body = busy.split("\r\n\r\n").nth(1).unwrap();
+        assert!(busy.contains(&format!("Content-Length: {}\r\n", body.len())));
+        let error = openai_error_response(&crate::openai_api::ApiError::unauthorized());
+        assert!(error.starts_with("HTTP/1.1 401 Unauthorized\r\n"));
+        assert!(error.contains("invalid_api_key"));
+    }
+
+    #[test]
+    fn model_object_and_request_head_edges_are_stable() {
+        let object = api_model_object("gigaam");
+        assert_eq!(object["id"], "gigaam");
+        assert_eq!(object["object"], "model");
+        assert_eq!(object["created"], 0);
+        assert_eq!(object["owned_by"], "voicedeck");
+        let head = "GET  /status?verbose=1 HTTP/1.1\r\nAuthorization:  Bearer tok \r\n\r\n";
+        let (method, path, auth) = parse_head(head).expect("head");
+        assert_eq!(method, "GET");
+        assert_eq!(path, "/status?verbose=1");
+        assert_eq!(auth.as_deref(), Some("Bearer tok"));
+        assert!(parse_head("GET /only-path").is_some());
+        assert!(parse_head("GET").is_none());
+    }
+}
+
+#[cfg(test)]
+mod route_contract_tests {
+    use super::*;
+
+    #[test]
+    fn capabilities_payload_exposes_api_and_model_flags() {
+        let value =
+            capabilities_payload("0.2.9", Some("gigaam.gguf".into()), vec!["gigaam".into()]);
+        assert_eq!(value["api_version"], "1");
+        assert_eq!(value["version"], "0.2.9");
+        assert_eq!(value["active_model"], "gigaam.gguf");
+        assert_eq!(value["models"][0], "gigaam");
+        assert_eq!(value["openai"]["transcriptions"], true);
+        assert_eq!(value["openai"]["models"], true);
+        assert_eq!(value["openai"]["prompt"], "model-dependent");
+        assert_eq!(value["openai"]["temperature"], "model-dependent");
+        assert_eq!(
+            value["limits"]["max_audio_bytes"],
+            crate::openai_api::MAX_AUDIO_FILE_BYTES
+        );
+        assert_eq!(
+            value["limits"]["max_concurrent_connections"],
+            MAX_CONCURRENT_CONNECTIONS
+        );
+    }
+
+    #[test]
+    fn model_and_variant_paths_are_parsed_strictly() {
+        assert_eq!(
+            model_id_from_models_path("/v1/models/whisper-1"),
+            Some("whisper-1")
+        );
+        assert_eq!(model_id_from_models_path("/v1/models/"), Some(""));
+        assert_eq!(model_id_from_models_path("/v1/models"), None);
+        assert_eq!(model_id_from_models_path("/v1/modelsX/a"), None);
+        assert_eq!(variants_id_from_path("/history/abc/variants"), Some("abc"));
+        assert_eq!(variants_id_from_path("/history//variants"), None);
+        assert_eq!(variants_id_from_path("/history/a/b/variants"), None);
+        assert_eq!(variants_id_from_path("/history/abc/variants/extra"), None);
+        assert_eq!(variants_id_from_path("/history/abc"), None);
     }
 }

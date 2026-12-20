@@ -181,3 +181,55 @@ mod tests {
         assert_eq!(policy.speech_rms, 0.2);
     }
 }
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+
+    #[test]
+    fn active_frame_boundaries_are_exact() {
+        let frames = |n: usize| vec![0.2f32; FRAME_SAMPLES_16K * n];
+        let policy = UtterancePolicy::default();
+        let silent = analyze_utterance(&frames(7), policy);
+        assert_eq!(silent.class, UtteranceClass::Silence);
+        assert_eq!(silent.active_ms, 70);
+        let short = analyze_utterance(&frames(8), policy);
+        assert_eq!(short.class, UtteranceClass::ShortSpeech);
+        assert_eq!(short.active_ms, 80);
+        let almost = analyze_utterance(&frames(29), policy);
+        assert_eq!(almost.class, UtteranceClass::ShortSpeech);
+        let speech = analyze_utterance(&frames(30), policy);
+        assert_eq!(speech.class, UtteranceClass::Speech);
+        assert_eq!(speech.active_ms, 300);
+        assert!((speech.rms - 0.2).abs() < 1e-5);
+        assert!((speech.peak - 0.2).abs() < 1e-5);
+        let custom = UtterancePolicy {
+            min_speech_ms: 100,
+            speech_rms: 0.01,
+        };
+        assert_eq!(
+            analyze_utterance(&frames(9), custom).class,
+            UtteranceClass::ShortSpeech
+        );
+        assert_eq!(
+            analyze_utterance(&frames(10), custom).class,
+            UtteranceClass::Speech
+        );
+    }
+
+    #[test]
+    fn speech_threshold_is_inclusive_and_low_energy_is_silence() {
+        let policy = UtterancePolicy {
+            min_speech_ms: 80,
+            speech_rms: 0.2,
+        };
+        assert_eq!(
+            analyze_utterance(&vec![0.199f32; FRAME_SAMPLES_16K * 10], policy).class,
+            UtteranceClass::Silence
+        );
+        assert_eq!(
+            analyze_utterance(&vec![0.2f32; FRAME_SAMPLES_16K * 10], policy).class,
+            UtteranceClass::Speech
+        );
+    }
+}
