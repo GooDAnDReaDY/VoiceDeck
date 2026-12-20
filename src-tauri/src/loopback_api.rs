@@ -155,12 +155,50 @@ fn closed(status: u16, reason: &str) -> String {
     format!("HTTP/1.1 {status} {reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
 }
 
-fn json_response_status(status: u16, reason: &str, body: &str) -> String {
+fn http_response(status: u16, reason: &str, content_type: &str, body: &str) -> String {
     format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.as_bytes().len()
     )
+}
+
+fn json_response_status(status: u16, reason: &str, body: &str) -> String {
+    http_response(status, reason, "application/json", body)
+}
+
+fn openai_error_response(error: &crate::openai_api::ApiError) -> String {
+    http_response(error.status, error.reason, "application/json", &error.json())
+}
+
+/// Handle OpenAI Audio API `POST /v1/audio/transcriptions` synchronously.
+fn openai_transcription_response(
+    app: &tauri::AppHandle,
+    content_type: &str,
+    body: &[u8],
+) -> String {
+    let request = match crate::openai_api::parse_request(content_type, body) {
+        Ok(request) => request,
+        Err(error) => return openai_error_response(&error),
+    };
+    let save_history = crate::settings::load(app)
+        .loopback_api_save_history
+        .unwrap_or(false);
+    match crate::file_transcribe::transcribe_api_request(app, request.clone(), save_history) {
+        Ok(result) => {
+            let (response_type, response_body) =
+                crate::openai_api::format_success(&request, &result);
+            http_response(200, "OK", response_type, &response_body)
+        }
+        Err(message) => {
+            let lower = message.to_ascii_lowercase();
+            let error = if lower.contains("no model") || lower.contains("worker") {
+                crate::openai_api::ApiError::internal(message)
+            } else {
+                crate::openai_api::ApiError::transcription_failed(message)
+            };
+            openai_error_response(&error)
+        }
+    }
 }
 
 fn json_response(body: &str) -> String {
@@ -198,21 +236,43 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
         let _ = stream.write_all(closed(400, "Bad Request").as_bytes());
         return;
     };
+    let is_openai_audio = method == "POST" && path == "/v1/audio/transcriptions";
     let expected = crate::secrets::loopback_token().unwrap_or_default();
     let presented = auth
         .as_deref()
         .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or("");
     if !token_matches(presented, &expected) {
-        let _ = stream.write_all(closed(401, "Unauthorized").as_bytes());
+        let response = if is_openai_audio {
+            openai_error_response(&crate::openai_api::ApiError::unauthorized())
+        } else {
+            closed(401, "Unauthorized")
+        };
+        let _ = stream.write_all(response.as_bytes());
         return;
     }
     let content_length = header_value(&text, "content-length")
         .and_then(|value| value.trim().parse::<usize>().ok())
         .unwrap_or(0);
-    if content_length > MAX_BODY {
-        let _ = stream.write_all(closed(413, "Payload Too Large").as_bytes());
+    let max_body = if is_openai_audio {
+        crate::openai_api::MAX_AUDIO_FILE_BYTES.saturating_add(1024 * 1024)
+    } else {
+        MAX_BODY
+    };
+    if content_length > max_body {
+        let response = if is_openai_audio {
+            openai_error_response(&crate::openai_api::ApiError::too_large(format!(
+                "audio request exceeds the {} MiB limit",
+                crate::openai_api::MAX_AUDIO_FILE_BYTES / (1024 * 1024)
+            )))
+        } else {
+            closed(413, "Payload Too Large")
+        };
+        let _ = stream.write_all(response.as_bytes());
         return;
+    }
+    if is_openai_audio {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     }
     let mut body = match head.windows(4).position(|w| w == b"\r\n\r\n") {
         Some(position) => head[position + 4..].to_vec(),
@@ -223,16 +283,29 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
             Ok(0) => break,
             Ok(n) => {
                 body.extend_from_slice(&buf[..n]);
-                if body.len() > MAX_BODY {
-                    let _ = stream.write_all(closed(413, "Payload Too Large").as_bytes());
+                if body.len() > max_body {
+                    let response = if is_openai_audio {
+                        openai_error_response(&crate::openai_api::ApiError::too_large(format!(
+                            "audio request exceeds the {} MiB limit",
+                            crate::openai_api::MAX_AUDIO_FILE_BYTES / (1024 * 1024)
+                        )))
+                    } else {
+                        closed(413, "Payload Too Large")
+                    };
+                    let _ = stream.write_all(response.as_bytes());
                     return;
                 }
             }
             Err(_) => return,
         }
     }
-    let body = String::from_utf8_lossy(&body[..content_length.min(body.len())]).to_string();
+    let raw_body = body[..content_length.min(body.len())].to_vec();
+    let body = String::from_utf8_lossy(&raw_body).to_string();
     let response = match (method.as_str(), path.as_str()) {
+        ("POST", "/v1/audio/transcriptions") => {
+            let content_type = header_value(&text, "content-type").unwrap_or_default();
+            openai_transcription_response(app, &content_type, &raw_body)
+        }
         ("GET", "/status") => {
             let (recording, streaming) = app
                 .state::<crate::hotkey_manager::HotkeyManager>()

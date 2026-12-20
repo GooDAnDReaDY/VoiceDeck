@@ -4,6 +4,7 @@
 pub mod levels;
 pub mod resample;
 pub mod ringbuf;
+pub mod utterance;
 pub mod vad;
 
 pub const TARGET_SAMPLE_RATE: u32 = 16_000;

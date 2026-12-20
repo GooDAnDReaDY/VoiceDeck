@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 const SAMPLE_RATE: usize = 16_000;
-const MIN_SEGMENT_SAMPLES: usize = SAMPLE_RATE / 3; // 0.33 s
 const MAX_SEGMENT_SAMPLES: usize = SAMPLE_RATE * 3;
 const SILENCE_SAMPLES: usize = SAMPLE_RATE * 35 / 100; // 350 ms
 /// History WAV is capped at 10 minutes so a forgotten streaming session
@@ -255,20 +254,26 @@ fn finalize_segment(
     truncated: &mut bool,
     source_all: &mut String,
     translation_all: &mut String,
+    short_warning: &mut Option<String>,
     settings: &crate::settings::Settings,
     target: &str,
 ) -> bool {
-    if pending.len() < MIN_SEGMENT_SAMPLES {
+    let policy = settings.utterance_policy();
+    let analysis = vd_core::audio::utterance::analyze_utterance(pending, policy);
+    // Silence/noise is dropped; a short audible reply ("да", "ок") is sent
+    // to the ASR and marked with a warning instead of being discarded.
+    if analysis.class == vd_core::audio::utterance::UtteranceClass::Silence {
         pending.clear();
         return true;
     }
-    let mut samples = std::mem::take(pending);
-    // A short silent tail (for example after the last word) must not be sent
-    // to the ASR: Whisper-family models hallucinate phrases like "Mm-hmm".
-    let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-    if !has_speech && peak < 0.01 {
-        return true;
+    let _ = has_speech;
+    if analysis.class == vd_core::audio::utterance::UtteranceClass::ShortSpeech {
+        *short_warning = Some(format!(
+            "short_utterance: active_ms={} min_speech_ms={}",
+            analysis.active_ms, policy.min_speech_ms
+        ));
     }
+    let mut samples = std::mem::take(pending);
     normalize_segment(&mut samples);
     let segment_len = samples.len();
     if extend_history_audio(all_samples, &samples, total_samples, truncated) {
@@ -347,15 +352,6 @@ fn finalize_segment(
             punct_rules: &punct_rules,
         },
     );
-    if is_short_hallucination(&cleaned, segment_len) {
-        log::info!(
-            "streaming: dropped short hallucination ({} chars, {} samples)",
-            cleaned.chars().count(),
-            segment_len
-        );
-        return true;
-    }
-
     let mut translated: Option<String> = None;
     if settings.translate_to_english.unwrap_or(false) {
         let source_lang = settings
@@ -990,6 +986,18 @@ fn run_stream(
                             log::warn!("streaming: stop reason update failed: {e}");
                         }
                     }
+                    let policy = settings.utterance_policy();
+                    let analysis =
+                        vd_core::audio::utterance::analyze_utterance(&all_samples, policy);
+                    if analysis.class == vd_core::audio::utterance::UtteranceClass::ShortSpeech {
+                        let warning = format!(
+                            "short_utterance: active_ms={} min_speech_ms={}",
+                            analysis.active_ms, policy.min_speech_ms
+                        );
+                        if let Err(e) = crate::history::add_warning(app, &entry.id, &warning) {
+                            log::warn!("streaming: warning update failed: {e}");
+                        }
+                    }
                     let _ = app.emit("history-updated", ());
                     Some(entry)
                 }
@@ -1096,6 +1104,7 @@ fn run_phrases(
     let mut truncated = false;
     let mut source_all = String::new();
     let mut translation_all = String::new();
+    let mut short_warning: Option<String> = None;
     let mut speech_seen = false;
     let mut silence = 0usize;
     let mut insertion_failed = false;
@@ -1127,6 +1136,7 @@ fn run_phrases(
                 &mut truncated,
                 &mut source_all,
                 &mut translation_all,
+                &mut short_warning,
                 &settings,
                 &target,
             );
@@ -1163,6 +1173,7 @@ fn run_phrases(
         &mut truncated,
         &mut source_all,
         &mut translation_all,
+        &mut short_warning,
         &settings,
         &target,
     );
@@ -1206,6 +1217,11 @@ fn run_phrases(
                     }
                     if let Err(e) = crate::history::set_stop_reason(&app, &entry.id, stop_reason) {
                         log::warn!("streaming: stop reason update failed: {e}");
+                    }
+                    if let Some(warning) = short_warning.as_deref() {
+                        if let Err(e) = crate::history::add_warning(&app, &entry.id, warning) {
+                            log::warn!("streaming: warning update failed: {e}");
+                        }
                     }
                     let _ = app.emit("history-updated", ());
                 }

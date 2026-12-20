@@ -52,6 +52,7 @@ mod models;
 #[cfg(windows)]
 mod mouse_hook;
 mod notices;
+mod openai_api;
 mod overlay;
 mod paste;
 mod paths;

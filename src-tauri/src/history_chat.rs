@@ -271,6 +271,7 @@ mod tests {
             audio_file: format!("{id}.wav"),
             favorite: false,
             tags: Vec::new(),
+            warnings: Vec::new(),
             original_text: None,
             raw_text: None,
             assistant_action: None,

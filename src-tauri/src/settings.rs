@@ -164,6 +164,9 @@ pub struct Settings {
     pub loopback_api_enabled: Option<bool>,
     /// Loopback API port (default 47893).
     pub loopback_api_port: Option<u16>,
+    /// Save loopback API audio transcriptions in History as source=api.
+    /// Off by default: API callers may not expect files in the transcript list.
+    pub loopback_api_save_history: Option<bool>,
     /// Expose the MCP endpoint on the loopback API (#317).
     pub mcp_enabled: Option<bool>,
     /// Allow MCP tools to start/stop dictation, not just read status.
@@ -182,6 +185,11 @@ pub struct Settings {
     pub input_gain: Option<f32>,
     /// VAD sensitivity: "low" | "normal" | "high" (#44).
     pub vad_sensitivity: Option<String>,
+    /// Active-speech duration below this is kept with a `short_utterance`
+    /// warning instead of being dropped (ms, default 300).
+    pub min_speech_ms: Option<u32>,
+    /// Per-frame RMS energy threshold that counts as speech (default 0.01).
+    pub speech_energy_threshold: Option<f32>,
     /// Play a system beep on capture start/stop (#44).
     pub audio_feedback: Option<bool>,
     /// Cue volume in percent (0..100) (#136).
@@ -304,6 +312,18 @@ impl Settings {
 
     pub fn cleanup_warmup_enabled(&self) -> bool {
         self.cleanup_warmup.unwrap_or(true)
+    }
+
+    /// Validated short-utterance policy shared by dictation and streaming.
+    pub fn utterance_policy(&self) -> vd_core::audio::utterance::UtterancePolicy {
+        vd_core::audio::utterance::UtterancePolicy {
+            min_speech_ms: self.min_speech_ms.unwrap_or(300).clamp(50, 2_000),
+            speech_rms: self
+                .speech_energy_threshold
+                .filter(|value| value.is_finite())
+                .map(|value| value.clamp(0.001, 0.2))
+                .unwrap_or(0.01),
+        }
     }
 }
 
@@ -665,6 +685,17 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
     }
     if let Some(limit) = next.cleanup_skip_max_chars {
         next.cleanup_skip_max_chars = Some(limit.clamp(10, 2000));
+    }
+    if let Some(limit) = next.min_speech_ms {
+        next.min_speech_ms = Some(limit.clamp(50, 2_000));
+    }
+    if let Some(energy) = next.speech_energy_threshold {
+        if energy.is_finite() {
+            next.speech_energy_threshold = Some(energy.clamp(0.001, 0.2));
+        } else {
+            next.speech_energy_threshold = current.speech_energy_threshold;
+            refused += 1;
+        }
     }
     for slot in [
         &mut next.cleanup_budget_dictation_ms,

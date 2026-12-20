@@ -34,6 +34,9 @@ pub struct HistoryEntry {
     pub favorite: bool,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Non-fatal processing warnings such as `short_utterance: ...`.
+    #[serde(default)]
+    pub warnings: Vec<String>,
     #[serde(default)]
     pub original_text: Option<String>,
     /// Raw ASR text before cleanup, when it differs from `text` (#324).
@@ -381,6 +384,7 @@ pub fn record_with_duration(
         audio_file: file,
         favorite: false,
         tags: tags.to_vec(),
+        warnings: Vec::new(),
         original_text: None,
         raw_text: None,
         assistant_action: None,
@@ -480,6 +484,7 @@ pub fn record_from_wav_with(
         audio_file: file,
         favorite: false,
         tags: tags.to_vec(),
+        warnings: Vec::new(),
         original_text: None,
         raw_text: None,
         assistant_action: None,
@@ -680,6 +685,22 @@ pub fn set_cleanup_meta(
     entry.cleanup_skip_reason = reason.map(str::to_string);
     entry.cleanup_skip_warning = warning.map(str::to_string);
     write_entries(&path, &entries)
+}
+
+/// Append a non-fatal processing warning to a history entry.
+pub fn add_warning(app: &tauri::AppHandle, id: &str, warning: &str) -> Result<(), String> {
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    let warning = warning.trim();
+    if !warning.is_empty() && !entry.warnings.iter().any(|existing| existing == warning) {
+        entry.warnings.push(warning.to_string());
+        write_entries(&path, &entries)?;
+    }
+    Ok(())
 }
 
 /// Store the live-session stop reason on a history entry (#348).
@@ -1697,6 +1718,7 @@ mod tests {
                 audio_file: format!("vd-{i}.wav"),
                 favorite: i == 2,
                 tags: Vec::new(),
+                warnings: Vec::new(),
                 original_text: None,
                 raw_text: None,
                 assistant_action: None,
@@ -1738,6 +1760,7 @@ mod tests {
             audio_file: audio.into(),
             favorite,
             tags: Vec::new(),
+            warnings: Vec::new(),
             original_text: None,
             raw_text: None,
             assistant_action: None,
@@ -1925,6 +1948,7 @@ mod recovery_buffer_tests {
             audio_file: format!("{id}.wav"),
             favorite: false,
             tags: tags.iter().map(|t| t.to_string()).collect(),
+            warnings: Vec::new(),
             original_text: None,
             raw_text: None,
             assistant_action: None,

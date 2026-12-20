@@ -54,6 +54,7 @@ pub struct FileJobOutcome {
     pub history: Option<crate::history::HistoryEntry>,
     pub cancelled: bool,
     pub duration_ms: u64,
+    pub text: String,
 }
 
 /// WAV writer that patches the header on finish and streams PCM as it arrives.
@@ -197,6 +198,7 @@ fn drain_chunks(
     vad: &mut Option<transcribe_cpp::VadSession>,
     eof: bool,
     cancel: Option<&AtomicBool>,
+    language: Option<&str>,
     live_priority: bool,
 ) -> Result<bool, String> {
     let mgr = app.state::<crate::engine_manager::EngineManager>();
@@ -218,7 +220,8 @@ fn drain_chunks(
         let Some((a, b)) = plan.first().copied() else {
             break;
         };
-        let part = crate::engine_manager::transcribe_chunk_only(&mgr, &pending[a..b])?;
+        let part =
+            crate::engine_manager::transcribe_chunk_with_language(&mgr, &pending[a..b], language)?;
         if !part.trim().is_empty() {
             crate::chunking::append_part(text, part.trim(), overlap > 0);
         }
@@ -254,6 +257,7 @@ fn model_name(app: &tauri::AppHandle) -> String {
 /// overlap) is held in memory; the WAV is written directly to a temp file.
 /// `cancel` is polled between packets and chunks: inference is never aborted
 /// in the middle of a chunk, so the worker/model stays in a clean state.
+#[allow(clippy::too_many_arguments)]
 fn transcribe_stream(
     app: &tauri::AppHandle,
     ext: Option<&str>,
@@ -262,6 +266,9 @@ fn transcribe_stream(
     cancel: Option<&AtomicBool>,
     mut progress: Option<&mut dyn FnMut(u64, u64)>,
     live_priority: bool,
+    source: &str,
+    record_history: bool,
+    language: Option<&str>,
 ) -> Result<FileJobOutcome, String> {
     let mut hint = Hint::new();
     if let Some(ext) = ext {
@@ -387,6 +394,7 @@ fn transcribe_stream(
             &mut vad,
             false,
             cancel,
+            language,
             live_priority,
         )? {
             cancelled = true;
@@ -402,6 +410,7 @@ fn transcribe_stream(
             &mut vad,
             true,
             cancel,
+            language,
             live_priority,
         )?;
     }
@@ -415,9 +424,21 @@ fn transcribe_stream(
                 history: None,
                 cancelled: true,
                 duration_ms: decoded_ms,
+                text: String::new(),
             });
         }
         return Err("empty transcript".into());
+    }
+    let text = text.trim().to_string();
+    if !record_history {
+        let duration_ms = wav.samples * 1000 / SR as u64;
+        drop(wav);
+        return Ok(FileJobOutcome {
+            history: None,
+            cancelled: false,
+            duration_ms,
+            text,
+        });
     }
     let (path, samples) = wav.finish()?;
     let duration_ms = samples * 1000 / SR as u64;
@@ -433,12 +454,12 @@ fn transcribe_stream(
         app,
         &path,
         duration_ms,
-        text.trim(),
-        "file",
+        &text,
+        source,
         &model_name(app),
         &tags,
         original_filename,
-        Some(status),
+        if source == "file" { Some(status) } else { None },
     ) {
         Ok(entry) => entry,
         Err(error) => {
@@ -450,6 +471,7 @@ fn transcribe_stream(
         history: Some(history),
         cancelled,
         duration_ms,
+        text,
     })
 }
 
@@ -476,6 +498,9 @@ pub fn transcribe_job(
         Some(cancel),
         Some(progress),
         true,
+        "file",
+        true,
+        None,
     )
 }
 
@@ -516,6 +541,9 @@ pub async fn transcribe_file(
             None,
             None,
             false,
+            "file",
+            true,
+            None,
         )?
         .history
         .ok_or_else(|| "empty transcript".to_string())
@@ -561,12 +589,62 @@ pub async fn transcribe_file_bytes(
             None,
             None,
             false,
+            "file",
+            true,
+            None,
         )?
         .history
         .ok_or_else(|| "empty transcript".to_string())
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// OpenAI-compatible loopback transcription: decode uploaded bytes through the
+/// same streaming ASR path as file transcription. Used by the HTTP endpoint;
+/// history is recorded with source="api" only when requested.
+pub fn transcribe_api_request(
+    app: &tauri::AppHandle,
+    request: crate::openai_api::AudioRequest,
+    save_history: bool,
+) -> Result<crate::openai_api::TranscriptionResult, String> {
+    let handle = app.clone();
+    let manager = app.state::<crate::engine_manager::EngineManager>();
+    let _worker = manager.hold_worker_shared();
+    crate::engine_manager::ensure_active_model(app, &manager)?;
+    let crate::openai_api::AudioRequest {
+        filename,
+        extension,
+        bytes,
+        model,
+        language,
+        prompt,
+        ..
+    } = request;
+    log::info!(
+        "api transcribe: model={model:?} prompt_chars={} save_history={save_history}",
+        prompt.as_deref().map(|value| value.chars().count()).unwrap_or(0)
+    );
+    let filename = filename.unwrap_or_else(|| format!("audio.{extension}"));
+    let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
+    let outcome = transcribe_stream(
+        &handle,
+        Some(extension.as_str()),
+        mss,
+        Some(&filename),
+        None,
+        None,
+        false,
+        "api",
+        save_history,
+        language.as_deref(),
+    )?;
+    Ok(crate::openai_api::TranscriptionResult {
+        text: outcome.text,
+        duration_ms: outcome.duration_ms,
+        language,
+        model: model_name(app),
+    })
 }
 
 #[cfg(test)]
