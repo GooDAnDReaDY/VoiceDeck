@@ -2786,6 +2786,18 @@ pub(crate) fn postprocess_with_edits(
     text: &str,
     opts: &CleanupOptions<'_>,
 ) -> (String, Vec<crate::dictionary::DictionaryEdit>) {
+    let mut model = crate::cleanup_engine::cleanup_text;
+    postprocess_with_model(text, opts, &mut model)
+}
+
+/// `model` cleans one prepared transcript with the built-in model and
+/// returns `None` when the model is unavailable; the pipeline then keeps the
+/// rule-based cleanup.
+pub(crate) fn postprocess_with_model(
+    text: &str,
+    opts: &CleanupOptions<'_>,
+    model: &mut dyn FnMut(&str) -> Option<String>,
+) -> (String, Vec<crate::dictionary::DictionaryEdit>) {
     let snipped = crate::snippets::apply_with(text, opts.snippets, opts.snippet_vars);
     let commanded = if opts.voice_commands {
         apply_voice_commands_with(&snipped, opts.punct_rules)
@@ -2800,7 +2812,7 @@ pub(crate) fn postprocess_with_edits(
         // model preserves already-normalized phones, dates, times and
         // identifiers; normalize again after it for its own output.
         let prepared = cleanup_core::itn::normalize(&commanded);
-        let base = match crate::cleanup_engine::cleanup_text(&prepared) {
+        let base = match model(&prepared) {
             Some(model_text) => {
                 let guarded =
                     cleanup_core::itn::preserve_terminal_question(&prepared, model_text.trim());
@@ -4073,6 +4085,69 @@ mod cleanup_tests {
         // Two edits in nine characters: 0.22 needs a raised threshold.
         assert_eq!(apply_vocabulary("voicepack", &words, 0.18), "voicepack");
         assert_eq!(apply_vocabulary("voicepack", &words, 0.30), "Voicedeck");
+    }
+
+    /// Opt-in run over the real pipeline with a real model. `VD_EVAL_MODEL_DIR`
+    /// holds `cleanup_int8.onnx`, `tokenizer.json` and the ONNX Runtime
+    /// library; `VD_EVAL_CASES` is a JSONL file of `{"id", "raw"}` objects;
+    /// `VD_EVAL_OUT` receives one `{"id", "final", "again"}` line per case,
+    /// where `again` is the output cleaned a second time.
+    #[test]
+    #[ignore = "needs a real cleanup model; set VD_EVAL_* to run"]
+    fn pipeline_regression_run() {
+        let (Some(model_dir), Ok(cases_path), Ok(out_path)) = (
+            std::env::var_os("VD_EVAL_MODEL_DIR"),
+            std::env::var("VD_EVAL_CASES"),
+            std::env::var("VD_EVAL_OUT"),
+        ) else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(model_dir);
+        let lib = std::fs::read_dir(&dir)
+            .expect("model dir")
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| {
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("");
+                name.starts_with("libonnxruntime") || name.starts_with("onnxruntime")
+            })
+            .expect("ONNX Runtime library");
+        let mut runtime = cleanup_core::onnx::CleanupRuntime::load(
+            &dir.join("cleanup_int8.onnx"),
+            &dir.join("tokenizer.json"),
+            Some(&lib),
+            2,
+        )
+        .expect("cleanup runtime");
+        let punct_rules = crate::punct_rules::default_rules_for_tests(None);
+        let opts = CleanupOptions {
+            custom_words: &[],
+            custom_filler_words: &[],
+            word_correction_threshold: DEFAULT_WORD_CORRECTION_THRESHOLD,
+            remove_fillers: true,
+            trailing_space: false,
+            voice_commands: true,
+            snippets: &[],
+            snippet_vars: &crate::snippets::Variables::default(),
+            punct_rules: &punct_rules,
+        };
+        let mut out = String::new();
+        let cases = std::fs::read_to_string(&cases_path).expect("cases file");
+        for line in cases.lines().filter(|line| !line.trim().is_empty()) {
+            let case: serde_json::Value = serde_json::from_str(line).expect("case");
+            let raw = case["raw"].as_str().expect("raw");
+            let (final_text, _) =
+                postprocess_with_model(raw, &opts, &mut |text| runtime.cleanup(text).ok());
+            let (again, _) =
+                postprocess_with_model(&final_text, &opts, &mut |text| runtime.cleanup(text).ok());
+            let row = serde_json::json!({"id": case["id"], "final": final_text, "again": again});
+            out.push_str(&row.to_string());
+            out.push('\n');
+        }
+        std::fs::write(&out_path, out).expect("write results");
     }
 
     #[test]
