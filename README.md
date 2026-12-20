@@ -42,7 +42,7 @@
   </td></tr>
 </table>
 
-**VoiceDeck — an open-source, offline alternative to Wispr Flow for Windows and Linux.** Dictate into any app, transcribe system audio, translate and refine text with local AI. No subscription. No mandatory account. Your hardware, your data.
+**VoiceDeck — open-source offline voice typing for Windows and Linux.** Dictate into any app, transcribe system audio, translate and refine text with local AI. No subscription. No mandatory account. Your hardware, your data.
 
 Press or hold a global shortcut and speak — the finished text lands at the cursor in Codex, Claude Code, Cursor, Telegram, or any text editor. Recognition, translation and text refinement run on your machine: audio and transcripts never leave it, and there are no accounts or telemetry.
 
