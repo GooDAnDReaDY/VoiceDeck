@@ -88,7 +88,6 @@ const DISCOURSE_SINGLE: &[&str] = &[
     "like",
     "well",
     "вот",
-    "вроде",
     "короче",
     "ну",
     "типа",
@@ -2942,6 +2941,23 @@ mod tests {
         )
         .expect("cleanup");
         assert_eq!(result, "Кот сидит.");
+    }
+
+    #[test]
+    fn meaningful_word_vrode_survives_a_filler_label() {
+        // The model was trained to delete "вроде"; the decoder keeps it because
+        // it often carries meaning ("вроде этого", "вроде бы").
+        let raw = "завтра вроде идём";
+        let result = cleanup_from_labels(
+            raw,
+            &labels(&[
+                ("KEEP", "none", "keep"),
+                ("FILLER_DISCOURSE", "none", "keep"),
+                ("KEEP", ".", "keep"),
+            ]),
+        )
+        .expect("cleanup");
+        assert_eq!(result, "Завтра вроде идём.");
     }
 
     #[test]

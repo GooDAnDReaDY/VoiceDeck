@@ -27,7 +27,7 @@ DISCOURSE_PHRASES = (
     ("sort", "of"),
 )
 DISCOURSE_SINGLE = {
-    "ну", "типа", "вот", "короче", "вроде",
+    "ну", "типа", "вот", "короче",
     "like", "well", "actually", "kinda",
 }
 

@@ -114,6 +114,16 @@ class AsrProfileTests(unittest.TestCase):
         cleaned = align.cleanup_from_labels(raw, labels)
         self.assertEqual(cleaned, target)
 
+    def test_vrode_is_not_a_filler(self):
+        import align_labels as align
+
+        raw = "завтра вроде идём"
+        labels = [
+            {"delete": "FILLER_DISCOURSE", "punct_after": "none", "case": "keep", "quote": "O"}
+            for _ in align.extract_units(raw)
+        ]
+        self.assertEqual(align.cleanup_from_labels(raw, labels), "Завтра вроде идём.")
+
     def test_decoder_preserves_paired_quotes(self):
         import align_labels as align
 

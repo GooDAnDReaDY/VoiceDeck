@@ -78,7 +78,7 @@ ATOM_RE = re.compile(r"\w+(?:['’\-]\w+)*|[^\w\s]+|\s+", re.UNICODE)
 
 # Mixing Latin words from these roles into Russian must not look like a filler.
 ENGLISH_FILLERS = {"um", "uh", "like", "well", "you", "know", "mean", "sort", "actually", "kinda"}
-RUSSIAN_FILLERS = {"ну", "эм", "ээ", "э-э", "типа", "как", "бы", "вот", "короче", "вроде"}
+RUSSIAN_FILLERS = {"ну", "эм", "ээ", "э-э", "типа", "как", "бы", "вот", "короче"}
 
 
 @dataclass(frozen=True)
