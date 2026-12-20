@@ -261,13 +261,24 @@ fn spawn_worker_locked(
         // Hold the engine lock while draining so a new generation cannot
         // insert fresh requests between the generation check and the drain.
         let worker_log = crate::paths::logs_dir().join("engine-worker.log");
-        log::warn!("inference worker exited; details: {}", worker_log.display());
+        // An exit we asked for (app shutdown, recycling a wedged worker) is
+        // routine: log it quietly without dumping the worker log.
+        let expected = EXPECTED_EXIT.swap(false, std::sync::atomic::Ordering::SeqCst);
+        if expected {
+            log::info!("inference worker exited as requested");
+        } else {
+            log::warn!("inference worker exited; details: {}", worker_log.display());
+        }
         if let Ok(mut g) = mgr_arc.lock() {
             if g.generation != generation {
                 log::info!("stale worker reader {generation} ignored");
                 return;
             }
-            let tail = read_log_tail(&worker_log, 8 * 1024);
+            let tail = if expected {
+                String::new()
+            } else {
+                read_log_tail(&worker_log, 8 * 1024)
+            };
             if !tail.is_empty() {
                 log::error!("engine worker log tail: {tail}");
             }
@@ -1332,11 +1343,26 @@ pub(crate) fn transcribe_samples(
             // the selected text is the document. The edited text replaces
             // the selection; a failure leaves the selection untouched.
             if let Some(selection) = edit_selection {
-                match crate::postprocess::run_edit(selection, &final_text, &settings) {
-                    Some(res) if !res.trim().is_empty() => {
+                match crate::postprocess::run_edit_checked(selection, &final_text, &settings) {
+                    crate::postprocess::EditOutcome {
+                        text: Some(res), ..
+                    } if !res.trim().is_empty() => {
                         log::info!("edit: instruction applied to the selection");
                         final_text = res;
                         assistant_applied = true;
+                    }
+                    crate::postprocess::EditOutcome {
+                        rejected: Some(reason),
+                        ..
+                    } => {
+                        log::warn!("edit: rejected ({reason}); selection left untouched");
+                        let msg = crate::overlay::localized_message(
+                            app,
+                            "ИИ изменил цифры в тексте. Правка отменена, текст не тронут",
+                            "The AI changed the numbers. The edit was cancelled and the text left untouched",
+                        );
+                        crate::overlay::set_state(app, "error", Some(0), Some(&msg));
+                        return Err("edit changed numbers".into());
                     }
                     _ => {
                         let msg = crate::overlay::localized_message(
@@ -2438,9 +2464,21 @@ pub(crate) fn transcribe_last_core(
     )
 }
 
+/// Set when the worker is about to be stopped on purpose (app shutdown or
+/// recycling a wedged worker) so the reader thread can tell a routine exit
+/// from a crash.
+pub(crate) static EXPECTED_EXIT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Mark the next worker exit as intentional.
+pub(crate) fn expect_worker_exit() {
+    EXPECTED_EXIT.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Kill the current worker so an in-flight request fails immediately.
 /// Used by streaming stop/cancel when the worker is wedged.
 pub(crate) fn kill_worker(mgr: &EngineManager) {
+    expect_worker_exit();
     if let Ok(mut guard) = mgr.inner.lock() {
         guard.io_tx = None;
         if let Some(mut child) = guard.child.take() {
@@ -2754,11 +2792,21 @@ pub(crate) fn postprocess_with_edits(
             Some(model_text) => {
                 let guarded =
                     cleanup_core::itn::preserve_terminal_question(&prepared, model_text.trim());
+                // The model may fix punctuation, but it must not downgrade
+                // what the ASR already got right: colons, question marks and
+                // sentence boundaries survive.
+                let guarded = cleanup_core::guards::enforce_invariants(&prepared, &guarded);
                 strip_fillers(&guarded, opts.custom_filler_words)
             }
-            None => strip_fillers(&strip_repetitions(&prepared), opts.custom_filler_words),
+            None => {
+                let fallback =
+                    strip_fillers(&strip_repetitions(&prepared), opts.custom_filler_words);
+                cleanup_core::guards::enforce_invariants(&prepared, &fallback)
+            }
         };
-        cleanup_core::itn::normalize(&base)
+        // One quote style per Russian text: ASR straight quotes and the
+        // model's guillemets must not mix.
+        cleanup_core::guards::unify_quotes(&cleanup_core::itn::normalize(&base))
     } else {
         strip_repetitions(&commanded).trim().to_string()
     };
@@ -2889,6 +2937,48 @@ fn strip_stop_word(text: &str, word: Option<&str>) -> String {
     body[..cut].trim_end().to_string()
 }
 
+/// Spoken punctuation words that are also ordinary nouns. On punctuated ASR
+/// output "точка" is a command only where a sentence can end ("точка входа"
+/// stays a word); "вопрос" is too common as a noun ("такой вопрос:") and
+/// needs the unambiguous "вопросительный знак" instead.
+const NOUN_LIKE_END_ONLY: &[&str] = &["точка", "period"];
+const NOUN_LIKE_NEVER: &[&str] = &["вопрос"];
+
+fn leading_letter(word: &str) -> Option<char> {
+    word.chars().find(|ch| ch.is_alphabetic())
+}
+
+/// Whether the ASR already punctuates and capitalises sentences. Only then
+/// can a noun-like word be told apart from a spoken command by its position.
+fn asr_punctuates(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    let first_capital = words
+        .next()
+        .is_some_and(|word| leading_letter(word).is_some_and(char::is_uppercase));
+    text.chars().any(|ch| ".,!?;:".contains(ch))
+        || (first_capital && words.any(|word| leading_letter(word).is_some_and(char::is_uppercase)))
+}
+
+/// Whether the token at `index` can take sentence-final punctuation: it is
+/// the last token or the next one starts a new sentence.
+fn at_sentence_end(tokens: &[&str], index: usize) -> bool {
+    tokens
+        .get(index + 1)
+        .is_none_or(|next| leading_letter(next).is_some_and(char::is_uppercase))
+}
+
+/// A noun-like spoken punctuation word is a command only where a punctuation
+/// mark could legitimately stand.
+fn spoken_punct_is_command(core: &str, tokens: &[&str], index: usize, punctuated: bool) -> bool {
+    if !punctuated {
+        return true;
+    }
+    if NOUN_LIKE_NEVER.contains(&core) {
+        return false;
+    }
+    !NOUN_LIKE_END_ONLY.contains(&core) || at_sentence_end(tokens, index)
+}
+
 /// Test wrapper: the built-in table only.
 #[cfg(test)]
 fn apply_voice_commands(text: &str) -> String {
@@ -2965,6 +3055,7 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
         }
     }
     let tokens: Vec<&str> = s.split_whitespace().collect();
+    let punctuated = asr_punctuates(&s);
     let mut out = String::new();
     let mut pending_space = false;
     let mut i = 0usize;
@@ -3010,16 +3101,18 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
             .iter()
             .find(|rule| !rule.from.trim().contains(' ') && rule.from.trim().to_lowercase() == core)
             .map(|rule| rule.to.as_str());
-        let punct = custom.or(match core.as_str() {
-            "запятая" | "comma" => Some(","),
-            "точка" | "period" => Some("."),
-            "вопрос" => Some("?"),
-            "восклицание" => Some("!"),
-            "двоеточие" | "colon" => Some(":"),
-            "тире" => Some("—"),
-            "дефис" | "hyphen" => Some("-"),
-            _ => None,
-        });
+        let punct = custom
+            .or(match core.as_str() {
+                "запятая" | "comma" => Some(","),
+                "точка" | "period" => Some("."),
+                "вопрос" => Some("?"),
+                "восклицание" => Some("!"),
+                "двоеточие" | "colon" => Some(":"),
+                "тире" => Some("—"),
+                "дефис" | "hyphen" => Some("-"),
+                _ => None,
+            })
+            .filter(|_| spoken_punct_is_command(&core, &tokens, i, punctuated));
         if let Some(p) = punct {
             if p.contains('\n') {
                 while out.ends_with(' ') {
@@ -3211,6 +3304,63 @@ mod replace_tests {
         assert_eq!(apply_voice_commands("twenty five"), "25");
         assert_eq!(apply_voice_commands("one hundred twenty three"), "123");
         assert_eq!(apply_voice_commands("пять причин"), "пять причин");
+    }
+
+    #[test]
+    fn noun_like_punctuation_words_are_not_commands_inside_a_sentence() {
+        // The ASR already punctuates, so "вопрос" is an ordinary noun here.
+        assert_eq!(
+            apply_voice_commands("Такой вопрос: а может ли один чат передавать задачи или нет?"),
+            "Такой вопрос: а может ли один чат передавать задачи или нет?"
+        );
+        assert_eq!(
+            apply_voice_commands("Так, теперь вопрос такой: как ещё подключить трекеры сюда?"),
+            "Так, теперь вопрос такой: как ещё подключить трекеры сюда?"
+        );
+        assert_eq!(
+            apply_voice_commands("Точка входа открыта. Проверь."),
+            "Точка входа открыта. Проверь."
+        );
+        assert_eq!(
+            apply_voice_commands("The grace period ends tomorrow."),
+            "The grace period ends tomorrow."
+        );
+        // A custom rule with the same trigger word gets the same guard.
+        let rules = [crate::punct_rules::PunctRule {
+            from: "вопрос".into(),
+            to: "?".into(),
+        }];
+        assert_eq!(
+            apply_voice_commands_with("Второй момент, вопрос такой: можно ли сделать?", &rules),
+            "Второй момент, вопрос такой: можно ли сделать?"
+        );
+    }
+
+    #[test]
+    fn unambiguous_punctuation_words_still_apply_on_punctuated_text() {
+        assert_eq!(
+            apply_voice_commands("Смотри запятая а дальше точка Потом проверим."),
+            "Смотри, а дальше. Потом проверим."
+        );
+        assert_eq!(
+            apply_voice_commands("Конец точка Следующий шаг"),
+            "Конец. Следующий шаг"
+        );
+        // At the very end of the dictation the word is a command too.
+        assert_eq!(apply_voice_commands("Конец точка"), "Конец.");
+    }
+
+    #[test]
+    fn noun_like_punctuation_words_stay_commands_on_unpunctuated_text() {
+        // Without ASR punctuation the spoken word is the only way to set it.
+        assert_eq!(
+            apply_voice_commands("привет точка как дела вопрос"),
+            "привет. как дела?"
+        );
+        assert_eq!(
+            apply_voice_commands("Привет точка как дела"),
+            "Привет. как дела"
+        );
     }
 
     #[test]
@@ -3759,6 +3909,33 @@ mod cleanup_tests {
     fn builtin_and_custom_fillers_are_removed() {
         let out = cleanup("э, привет как бы мир uh", &[], &["как бы"], 0.18);
         assert_eq!(out, "привет мир");
+    }
+
+    #[test]
+    fn cleanup_keeps_sentence_boundaries_and_one_quote_style() {
+        // Removing a filler must not glue the next sentence onto the
+        // previous one.
+        let out = cleanup(
+            "Он сказал, что придёт. Короче, потом проверим.",
+            &[],
+            &["короче"],
+            0.18,
+        );
+        assert_eq!(out, "Он сказал, что придёт. Потом проверим.");
+        // A comma join is a deliberate cleanup decision and survives.
+        let out = cleanup("Ну. Короче, давай дальше.", &[], &["короче"], 0.18);
+        assert_eq!(out, "Ну. Давай дальше.");
+        // ASR straight quotes and model guillemets must not mix.
+        let out = cleanup(
+            "Компания Яндекс представила проект \"Северный поток\".",
+            &[],
+            &[],
+            0.18,
+        );
+        assert_eq!(out, "Компания Яндекс представила проект «Северный поток».");
+        // Identifiers keep their straight quotes for copy-paste.
+        let out = cleanup("Проверь файл \"cleanup_int8\".", &[], &[], 0.18);
+        assert_eq!(out, "Проверь файл \"cleanup_int8\".");
     }
 
     #[test]
