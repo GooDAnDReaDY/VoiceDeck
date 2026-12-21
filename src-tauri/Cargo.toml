@@ -68,7 +68,7 @@ sys-locale = "0.3"
 [target.'cfg(target_os = "linux")'.dependencies]
 signal-hook = "0.4"
 zbus = "6"
-alsa = "0.9"
+alsa = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
