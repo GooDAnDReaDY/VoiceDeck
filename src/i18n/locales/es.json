@@ -313,6 +313,8 @@
     "paste_delay_after": "Retardo tras pegar, ms",
     "terminal_direct": "Escribir en terminales",
     "input_gain": "Ganancia de entrada",
+    "input_gain_auto": "Ajustar la ganancia de entrada automáticamente",
+    "hint_input_gain_auto": "Tras cada dictado se mide el nivel del micrófono y la ganancia de entrada se ajusta en pequeños pasos hacia un nivel cómodo. Desactívelo para fijar el valor.",
     "vad_sensitivity": "Sensibilidad VAD",
     "vad_low": "Baja",
     "vad_normal": "Normal",

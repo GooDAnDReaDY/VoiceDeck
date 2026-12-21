@@ -313,6 +313,8 @@
     "paste_delay_after": "貼り付け後の遅延, ms",
     "terminal_direct": "ターミナルでは文字入力",
     "input_gain": "入力ゲイン",
+    "input_gain_auto": "入力ゲインを自動調整",
+    "hint_input_gain_auto": "ディクテーションのたびにマイクのレベルを測定し、入力ゲインを小さな刻みで快適なレベルに調整します。オフにすると値を固定できます。",
     "vad_sensitivity": "VAD 感度",
     "vad_low": "低",
     "vad_normal": "普通",

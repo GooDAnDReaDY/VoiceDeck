@@ -313,6 +313,8 @@
     "paste_delay_after": "Verzögerung nach Einfügen, ms",
     "terminal_direct": "In Terminals tippen",
     "input_gain": "Eingangsverstärkung",
+    "input_gain_auto": "Eingangsverstärkung automatisch anpassen",
+    "hint_input_gain_auto": "Nach jedem Diktat wird der Mikrofonpegel gemessen und die Eingangsverstärkung in kleinen Schritten an einen angenehmen Pegel angepasst. Ausschalten, um den Wert fest zu halten.",
     "vad_sensitivity": "VAD-Empfindlichkeit",
     "vad_low": "Niedrig",
     "vad_normal": "Normal",

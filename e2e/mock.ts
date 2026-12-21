@@ -109,6 +109,7 @@ export const fixtures: Record<string, unknown> = {
     channel: null,
     source: "mic",
     input_gain: 1,
+    input_gain_auto: true,
     vad_sensitivity: "normal",
     audio_feedback: false,
     audio_feedback_volume: 60,
