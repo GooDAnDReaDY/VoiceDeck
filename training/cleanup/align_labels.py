@@ -1522,6 +1522,11 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 punct = "none"
             if index in proverb_punct:
                 punct = proverb_punct[index]
+        # A model-inserted quote span is a name, title or password: it never
+        # contains sentence punctuation. The span's last unit keeps its mark,
+        # because it renders after the closing quote as the sentence's mark.
+        if index in quote_member and index not in predicted_closes and punct in (".", "!", "?"):
+            punct = "none"
         open_mark = quote_opens.get(index, "") or ("«" if index in predicted_opens else "")
         close_mark = quote_closes.get(index, "") or ("»" if index in predicted_closes else "")
         quote_title_context = (

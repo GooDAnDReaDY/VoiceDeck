@@ -2643,6 +2643,16 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             }
         }
 
+        // A model-inserted quote span is a name, title or password: it never
+        // contains sentence punctuation. The span's last unit keeps its mark,
+        // because it renders after the closing quote as the sentence's mark.
+        if quote_member.contains(&index)
+            && !predicted_closes.contains(&index)
+            && matches!(punct.as_str(), "." | "!" | "?")
+        {
+            punct = "none".to_string();
+        }
+
         let mut open_mark = quote_opens.get(&index).cloned().unwrap_or_default();
         if open_mark.is_empty() && predicted_opens.contains(&index) {
             open_mark = "«".to_string();
@@ -2944,6 +2954,28 @@ mod tests {
         )
         .expect("cleanup");
         assert_eq!(result, "Кот сидит.");
+    }
+
+    #[test]
+    fn no_sentence_mark_inside_a_predicted_quote_span() {
+        // Real benchmark case: the model opened a password quote and slipped
+        // a period between the password tokens ("сосна. 42").
+        let raw = "напомни что пароль от Wi-Fi сосна 42";
+        let mut rows = labels(&[
+            ("KEEP", "none", "capitalize"),
+            ("KEEP", ",", "keep"),
+            ("KEEP", "none", "keep"),
+            ("KEEP", "none", "keep"),
+            ("KEEP", "none", "keep"),
+            ("KEEP", ".", "keep"),
+            ("KEEP", ".", "keep"),
+        ]);
+        rows[5].quote = "B-QUOTE".to_string();
+        rows[6].quote = "I-QUOTE".to_string();
+        let result = cleanup_from_labels(raw, &rows).expect("cleanup");
+        assert!(result.contains("«сосна 42»"), "unexpected: {result}");
+        assert!(!result.contains("сосна."), "unexpected: {result}");
+        assert!(result.ends_with('.'), "unexpected: {result}");
     }
 
     #[test]

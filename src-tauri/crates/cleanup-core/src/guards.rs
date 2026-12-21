@@ -285,6 +285,22 @@ fn spaced_dash(gap: &str) -> bool {
     gap.contains(" — ") || gap.contains(" – ")
 }
 
+/// Words whose deletion may leave commas behind; a gap made only of these
+/// is a filler chain, not a place for the model to invent a colon.
+const CHAIN_FILLER_WORDS: &[&str] = &["ну", "типа", "короче", "вот", "как", "бы"];
+
+fn filler_chain_gap(gap: &str) -> bool {
+    for word in gap.split(|ch: char| !ch.is_alphabetic()) {
+        if word.is_empty() {
+            continue;
+        }
+        if !CHAIN_FILLER_WORDS.contains(&word.to_lowercase().as_str()) {
+            return false;
+        }
+    }
+    gap.contains(',')
+}
+
 /// Restore input punctuation that the cleanup model dropped or downgraded.
 ///
 /// Guaranteed when the input already had it: an explanatory colon before a
@@ -359,6 +375,34 @@ pub fn enforce_invariants(raw: &str, cleaned: &str) -> String {
             }
         }
 
+        // The input carried commas around fillers at this boundary ("Так, ну,
+        // короче, побольше"): the model's invented colon contradicts it, and
+        // the comma is what was actually dictated.
+        if out_gap.contains(':')
+            && !raw_gap.contains(':')
+            && raw_gap.contains(',')
+            && filler_chain_gap(raw_gap)
+        {
+            if let Some(offset) = first_byte_of(out_gap, ":") {
+                edits.push(Edit::Replace(anchor + offset, ','));
+            }
+        }
+
+        // A statement the model turned into a question: the raw mark here
+        // was a full stop and the raw sentence carries no interrogative
+        // marker, so the model's "?" contradicts what was dictated.
+        let raw_is_question =
+            raw_gap.contains('?') || is_question_sentence(&raw_words, &sentences, i);
+        if raw_gap.chars().any(|ch| TERMINALS.contains(ch))
+            && !raw_gap.contains('?')
+            && !raw_is_question
+            && has_any(out_gap, "?")
+        {
+            if let Some(offset) = last_byte_of(out_gap, "?") {
+                edits.push(Edit::Replace(anchor + offset, '.'));
+            }
+        }
+
         let mut inserted = false;
         if raw_gap.contains('?')
             && !out_gap.contains('?')
@@ -410,6 +454,19 @@ pub fn enforce_invariants(raw: &str, cleaned: &str) -> String {
         let last_out = align[last_raw].unwrap_or_default();
         let raw_tail = &raw[raw_spans[last_raw].1..];
         let out_tail = &cleaned[out_spans[last_out].1..];
+        let tail_is_question =
+            raw_tail.contains('?') || is_question_sentence(&raw_words, &sentences, last_raw);
+        if !tail_is_question
+            && raw_tail.chars().any(|ch| TERMINALS.contains(ch))
+            && !raw_tail.contains('?')
+            && has_any(out_tail, "?")
+        {
+            let base = out_spans[last_out].1;
+            let trimmed = out_tail.trim_end();
+            if let Some(offset) = last_byte_of(trimmed, "?") {
+                edits.push(Edit::Replace(base + offset, '.'));
+            }
+        }
         if (raw_tail.contains('?') || open_question)
             && !out_tail.contains('?')
             && !out_tail.contains('!')
@@ -831,6 +888,24 @@ mod tests {
     }
 
     #[test]
+    fn a_colon_never_replaces_commas_around_deleted_fillers() {
+        let once = restored(
+            "Вот так, ну, короче, побольше инфы, потому что сейчас это не очень.",
+            "Так: побольше инфы, потому что сейчас это не очень.",
+        );
+        assert_eq!(once, "Так, побольше инфы, потому что сейчас это не очень.");
+        assert_eq!(restored(&once, &once), once);
+        // A colon the input itself dictated stays.
+        assert_eq!(
+            restored(
+                "Такой вопрос: как ещё подключить трекеры?",
+                "Такой вопрос: как ещё подключить трекеры?"
+            ),
+            "Такой вопрос: как ещё подключить трекеры?"
+        );
+    }
+
+    #[test]
     fn spaced_dash_from_the_input_is_kept() {
         // The model dropped the dash of direct speech.
         assert_eq!(
@@ -848,6 +923,30 @@ mod tests {
         assert_eq!(
             restored("Сказал — и ушёл.", "Сказал. И ушёл."),
             "Сказал. И ушёл."
+        );
+    }
+
+    #[test]
+    fn a_statement_is_never_turned_into_a_question() {
+        // Real dictation: the model upgraded a full stop to "?" on a plain
+        // statement after deleting the filler "вот".
+        let once = restored(
+            "И постер у тебя не тот стоит, то есть явно что-то не то ты выцепил в качестве постера вот. Ну, пока такие идеи.",
+            "И постер у тебя не тот стоит, то есть явно что-то не то ты выцепил в качестве постера? пока такие идеи.",
+        );
+        assert_eq!(
+            once,
+            "И постер у тебя не тот стоит, то есть явно что-то не то ты выцепил в качестве постера. Пока такие идеи."
+        );
+        assert_eq!(restored(&once, &once), once);
+        // A real question keeps its mark even when ASR wrote a full stop.
+        assert_eq!(
+            restored("Ты правильно понял.", "Ты правильно понял?"),
+            "Ты правильно понял?"
+        );
+        assert_eq!(
+            restored("Куда ты поставил постер.", "Куда ты поставил постер?"),
+            "Куда ты поставил постер?"
         );
     }
 

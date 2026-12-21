@@ -135,6 +135,24 @@ class AsrProfileTests(unittest.TestCase):
             "Лежит то-то так-то так-то. Так побольше инфы.",
         )
 
+    def test_no_sentence_mark_inside_a_predicted_quote_span(self):
+        import align_labels as align
+
+        raw = "напомни что пароль от Wi-Fi сосна 42"
+        rows = [
+            {"delete": "KEEP", "punct_after": "none", "case": "capitalize", "quote": "O"},
+            {"delete": "KEEP", "punct_after": ",", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": ".", "case": "keep", "quote": "B-QUOTE"},
+            {"delete": "KEEP", "punct_after": ".", "case": "keep", "quote": "I-QUOTE"},
+        ]
+        cleaned = align.cleanup_from_labels(raw, rows)
+        self.assertIn("«сосна 42»", cleaned)
+        self.assertNotIn("сосна.", cleaned)
+        self.assertTrue(cleaned.endswith("."))
+
     def test_vrode_is_not_a_filler(self):
         import align_labels as align
 
