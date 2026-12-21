@@ -781,7 +781,7 @@ pub(crate) fn transcribe_samples(
         language_hint.as_ref().map(|_| "explicit".to_string());
     let long_form = settings.long_form_chunking.unwrap_or(true);
     let overlap_secs = if long_form {
-        settings.chunk_overlap_secs.unwrap_or(1).min(5)
+        settings.chunk_overlap_secs.unwrap_or(2).min(5)
     } else {
         0
     };

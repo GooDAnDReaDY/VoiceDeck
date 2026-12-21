@@ -10,6 +10,10 @@ const TARGET: usize = 20 * SAMPLE_RATE;
 const BACK: usize = 2 * SAMPLE_RATE;
 const FWD: usize = SAMPLE_RATE;
 const MIN: usize = 5 * SAMPLE_RATE;
+/// A trailing chunk shorter than this is extended backwards so its first
+/// words keep their context; a 4–5 s tail that starts mid-phrase loses words
+/// in the middle (observed on a real 81 s dictation).
+const MIN_TAIL: usize = 8 * SAMPLE_RATE;
 
 /// Plan contiguous/overlapping `(start, end)` sample ranges.
 pub(crate) fn split_chunks(
@@ -29,19 +33,28 @@ pub(crate) fn split_chunks(
     let mut start = 0usize;
     while start < len {
         let target = (start + TARGET).min(len);
+        // The final chunk may start only `overlap` before the end when the
+        // audio length lands just right. Extend it backwards to MIN_TAIL so
+        // the tail keeps whole phrases; append_part removes the repeated
+        // prefix afterwards.
+        let chunk_start = if target == len && len - start < MIN_TAIL {
+            start.min(len.saturating_sub(MIN_TAIL))
+        } else {
+            start
+        };
         let end = if target < len {
-            boundary(samples, start, target, vad_segments)
-                .max(start + MIN)
+            boundary(samples, chunk_start, target, vad_segments)
+                .max(chunk_start + MIN)
                 .min(len)
         } else {
             len
         };
-        out.push((start, end));
+        out.push((chunk_start, end));
         if end >= len {
             break;
         }
         // Keep progress even with the maximum overlap.
-        start = end.saturating_sub(overlap).max(start + SAMPLE_RATE);
+        start = end.saturating_sub(overlap).max(chunk_start + SAMPLE_RATE);
     }
     out
 }
@@ -193,6 +206,30 @@ mod tests {
             (19 * SAMPLE_RATE..22 * SAMPLE_RATE).contains(&end),
             "boundary {end} must fall in the VAD gap"
         );
+    }
+
+    #[test]
+    #[test]
+    fn a_short_tail_is_extended_to_keep_whole_phrases() {
+        // 80.89 s is the real dictation where the 4.6 s tail lost words.
+        let total = 80 * SAMPLE_RATE + 14_240;
+        let samples = vec![0.1f32; total];
+        let chunks = split_chunks(&samples, 1, None);
+        let last = *chunks.last().expect("chunks");
+        assert!(
+            last.1 - last.0 >= MIN_TAIL,
+            "tail {} samples is shorter than MIN_TAIL",
+            last.1 - last.0
+        );
+        assert_eq!(last.1, total);
+    }
+
+    #[test]
+    fn a_short_tail_of_a_short_audio_is_kept_whole() {
+        let total = 6 * SAMPLE_RATE;
+        let samples = vec![0.1f32; total];
+        let chunks = split_chunks(&samples, 2, None);
+        assert_eq!(chunks, vec![(0, total)]);
     }
 
     #[test]
