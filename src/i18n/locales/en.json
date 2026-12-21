@@ -313,6 +313,8 @@
     "paste_delay_after": "Delay after paste, ms",
     "terminal_direct": "Type in terminals",
     "input_gain": "Input gain",
+    "input_gain_auto": "Adjust input gain automatically",
+    "hint_input_gain_auto": "After each dictation the microphone level is measured and the input gain moves toward a comfortable level in small steps. Turn it off to keep the value fixed.",
     "vad_sensitivity": "VAD sensitivity",
     "vad_low": "Low",
     "vad_normal": "Normal",

@@ -193,6 +193,9 @@ pub struct Settings {
     pub terminal_direct: Option<bool>,
     /// Linear input gain (#44).
     pub input_gain: Option<f32>,
+    /// Tune `input_gain` automatically after each dictation (default on).
+    /// Device-local: it describes this machine's microphone.
+    pub input_gain_auto: Option<bool>,
     /// VAD sensitivity: "low" | "normal" | "high" (#44).
     pub vad_sensitivity: Option<String>,
     /// Active-speech duration below this is kept with a `short_utterance`

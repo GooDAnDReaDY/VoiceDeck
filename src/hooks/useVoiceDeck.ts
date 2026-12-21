@@ -416,6 +416,10 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         channel: patch.channel !== undefined ? patch.channel : audio?.channel ?? "Mix",
         source: patch.source !== undefined ? patch.source : audio?.source ?? "mic",
         input_gain: patch.input_gain !== undefined ? patch.input_gain : audio?.input_gain ?? 1,
+        input_gain_auto:
+          patch.input_gain_auto !== undefined
+            ? patch.input_gain_auto
+            : audio?.input_gain_auto ?? true,
         vad_sensitivity:
           patch.vad_sensitivity !== undefined ? patch.vad_sensitivity : audio?.vad_sensitivity ?? "normal",
         audio_feedback:
@@ -486,6 +490,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         channel: next.channel,
         source: next.source,
         input_gain: next.input_gain,
+        input_gain_auto: next.input_gain_auto,
         vad_sensitivity: next.vad_sensitivity,
         audio_feedback: next.audio_feedback,
         audio_feedback_volume: next.audio_feedback_volume,

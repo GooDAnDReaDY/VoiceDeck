@@ -95,6 +95,7 @@ export interface AudioPrefs {
   channel: string | null;
   source: string | null;
   input_gain: number;
+  input_gain_auto: boolean;
   vad_sensitivity: string;
   audio_feedback: boolean;
   audio_feedback_volume: number;

@@ -569,11 +569,25 @@ export function InputOutputTab({
           <SettingRow label={t("general.input_gain")} hidden={simple} hint={t("general.hint_input_gain")}>
             <NumberInput
               min={0.5}
-              max={4}
+              max={8}
               step={0.1}
               className="vd-input mono w-24 text-right"
               value={audio?.input_gain ?? 1}
+              disabled={audio?.input_gain_auto ?? true}
+              aria-label={t("general.input_gain")}
               onCommit={(input_gain) => saveAudio({ input_gain })}
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={t("general.input_gain_auto")}
+            hidden={simple}
+            hint={t("general.hint_input_gain_auto")}
+          >
+            <Switch
+              checked={audio?.input_gain_auto ?? true}
+              aria-label={t("general.input_gain_auto")}
+              onToggle={() => saveAudio({ input_gain_auto: !(audio?.input_gain_auto ?? true) })}
             />
           </SettingRow>
 

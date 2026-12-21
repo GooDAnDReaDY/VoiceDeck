@@ -12,6 +12,8 @@ pub struct AudioPrefs {
     pub channel: Option<String>,
     pub source: Option<String>,
     pub input_gain: f32,
+    /// Auto-tune the input gain after each dictation.
+    pub input_gain_auto: bool,
     pub vad_sensitivity: String,
     pub audio_feedback: bool,
     pub audio_feedback_volume: u8,
@@ -45,6 +47,7 @@ pub fn get_audio_prefs(app: tauri::AppHandle) -> AudioPrefs {
         channel: s.channel,
         source: s.source,
         input_gain: s.input_gain.unwrap_or(1.0),
+        input_gain_auto: s.input_gain_auto.unwrap_or(true),
         vad_sensitivity: s.vad_sensitivity.unwrap_or_else(|| "normal".into()),
         audio_feedback: s.audio_feedback.unwrap_or(false),
         audio_feedback_volume: s.audio_feedback_volume.unwrap_or(60).min(100),
@@ -76,6 +79,7 @@ pub fn set_audio_prefs(
     channel: Option<String>,
     source: Option<String>,
     input_gain: Option<f32>,
+    input_gain_auto: Option<bool>,
     vad_sensitivity: Option<String>,
     audio_feedback: Option<bool>,
     audio_feedback_volume: Option<u8>,
@@ -105,6 +109,9 @@ pub fn set_audio_prefs(
         s.source = source;
         if let Some(v) = input_gain {
             s.input_gain = Some(v.clamp(0.1, 8.0));
+        }
+        if let Some(v) = input_gain_auto {
+            s.input_gain_auto = Some(v);
         }
         if let Some(v) = vad_sensitivity {
             s.vad_sensitivity = Some(v);

@@ -1118,6 +1118,7 @@ fn finish_capture(
         if keep_clip {
             // Quiet mics starve ASR: peak-normalize the finished clip.
             let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            maybe_tune_input_gain(app, peak);
             if peak > 0.0005 && peak < 0.7 {
                 let gain = (0.7 / peak).min(10.0);
                 for s in samples.iter_mut() {
@@ -1563,6 +1564,41 @@ pub async fn capture_cancel(app: AppHandle) -> Result<usize, String> {
     .map_err(|e| format!("join: {e}"))?
 }
 
+/// Next input gain so a raw capture lands near the target peak.
+///
+/// The step is capped at ×2 / ÷2 per dictation so the level never jumps, and
+/// the result stays inside the slider range (0.5..8, 0.1 steps). Returns
+/// `None` for silence and when the current value is close enough.
+pub(crate) fn auto_gain_step(current: f32, peak: f32) -> Option<f32> {
+    const TARGET_PEAK: f32 = 0.5;
+    if !peak.is_finite() || peak <= 0.0005 {
+        return None;
+    }
+    let factor = (TARGET_PEAK / peak).clamp(0.5, 2.0);
+    let next = (current * factor).clamp(0.5, 8.0);
+    let next = (next * 10.0).round() / 10.0;
+    if (next - current).abs() < 0.05 {
+        return None;
+    }
+    Some(next)
+}
+
+/// Persist a tuned input gain after a capture unless the owner switched the
+/// auto mode off. Failures are logged and never break the dictation.
+fn maybe_tune_input_gain(app: &tauri::AppHandle, peak: f32) {
+    let settings = crate::settings::load(app);
+    if settings.input_gain_auto == Some(false) {
+        return;
+    }
+    let current = settings.input_gain.unwrap_or(1.0).clamp(0.5, 8.0);
+    if let Some(next) = auto_gain_step(current, peak) {
+        if crate::settings::update(app, |s| s.input_gain = Some(next)).is_ok() {
+            log::info!("input gain auto-tuned: peak {peak:.4} {current:.1} -> {next:.1}");
+            let _ = tauri::Emitter::emit(app, "settings-changed", ());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1572,6 +1608,22 @@ mod tests {
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn auto_gain_moves_toward_the_target_in_small_steps() {
+        use super::auto_gain_step;
+        // The real quiet microphone: peak 0.078 while the gain is 1.0.
+        assert_eq!(auto_gain_step(1.0, 0.078), Some(2.0));
+        assert_eq!(auto_gain_step(2.0, 0.078), Some(4.0));
+        // The step is capped at x2 per dictation and at the slider ceiling.
+        assert_eq!(auto_gain_step(8.0, 0.02), None);
+        assert_eq!(auto_gain_step(4.0, 0.01), Some(8.0));
+        // A loud capture moves the gain down.
+        assert_eq!(auto_gain_step(2.0, 0.9), Some(1.1));
+        // Close enough: no change. Silence: no change.
+        assert_eq!(auto_gain_step(1.0, 0.52), None);
+        assert_eq!(auto_gain_step(1.0, 0.0), None);
     }
 
     #[test]

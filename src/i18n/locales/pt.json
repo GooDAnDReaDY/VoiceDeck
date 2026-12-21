@@ -313,6 +313,8 @@
     "paste_delay_after": "Atraso após a colagem, ms",
     "terminal_direct": "Digitar em terminais",
     "input_gain": "Ganho de entrada",
+    "input_gain_auto": "Ajustar o ganho de entrada automaticamente",
+    "hint_input_gain_auto": "Após cada ditado, o nível do microfone é medido e o ganho de entrada se ajusta em pequenos passos para um nível confortável. Desative para fixar o valor.",
     "vad_sensitivity": "Sensibilidade do VAD",
     "vad_low": "Baixa",
     "vad_normal": "Normal",

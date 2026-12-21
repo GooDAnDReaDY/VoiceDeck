@@ -313,6 +313,8 @@
     "paste_delay_after": "粘贴后延迟，毫秒",
     "terminal_direct": "在终端中逐字输入",
     "input_gain": "输入增益",
+    "input_gain_auto": "自动调整输入增益",
+    "hint_input_gain_auto": "每次听写后会测量麦克风电平，并以小步幅把输入增益调整到舒适水平。关闭后可固定数值。",
     "vad_sensitivity": "VAD 灵敏度",
     "vad_low": "低",
     "vad_normal": "普通",

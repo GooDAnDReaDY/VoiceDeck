@@ -313,6 +313,8 @@
     "paste_delay_after": "Délai après collage, ms",
     "terminal_direct": "Saisir dans les terminaux",
     "input_gain": "Gain d’entrée",
+    "input_gain_auto": "Ajuster le gain d’entrée automatiquement",
+    "hint_input_gain_auto": "Après chaque dictée, le niveau du microphone est mesuré et le gain d’entrée s’ajuste par petits pas vers un niveau confortable. Désactivez pour figer la valeur.",
     "vad_sensitivity": "Sensibilité VAD",
     "vad_low": "Faible",
     "vad_normal": "Normale",
