@@ -1324,21 +1324,27 @@ fn filter_appimage_gtk_modules(value: &str) -> Option<String> {
     }
 }
 
-/// Linux Mint/Cinnamon exports `GTK_MODULES=xapp-gtk3-module` for system GTK
-/// apps. The AppImage bundles its own GTK and cannot load the host xapp
-/// module, which only produces harmless but confusing startup warnings.
+/// Linux Mint/Cinnamon exports `GTK_MODULES=xapp-gtk3-module` (and the same
+/// list through `GTK3_MODULES`) for system GTK apps. The AppImage bundles its
+/// own GTK and cannot load the host xapp module, which only produces harmless
+/// but confusing startup warnings.
 #[cfg(target_os = "linux")]
 fn sanitize_appimage_gtk_environment() {
     if std::env::var_os("APPIMAGE").is_none() && std::env::var_os("APPDIR").is_none() {
         return;
     }
-    let Some(value) = std::env::var_os("GTK_MODULES") else {
-        return;
-    };
-    let value = value.to_string_lossy();
-    match filter_appimage_gtk_modules(&value) {
-        Some(filtered) => std::env::set_var("GTK_MODULES", filtered),
-        None => std::env::remove_var("GTK_MODULES"),
+    // GTK 3 reads the module list from both `GTK_MODULES` and (since GTK
+    // 3.16) `GTK3_MODULES`; Mint exports the xapp module through either of
+    // them, so both variables need the same treatment.
+    for variable in ["GTK_MODULES", "GTK3_MODULES"] {
+        let Some(value) = std::env::var_os(variable) else {
+            continue;
+        };
+        let value = value.to_string_lossy();
+        match filter_appimage_gtk_modules(&value) {
+            Some(filtered) => std::env::set_var(variable, filtered),
+            None => std::env::remove_var(variable),
+        }
     }
 }
 
@@ -2022,6 +2028,34 @@ mod gtk_env_tests {
         assert_eq!(
             filter_appimage_gtk_modules("other-module"),
             Some("other-module".to_string())
+        );
+    }
+
+    #[test]
+    fn sanitizes_both_gtk_module_variables() {
+        // GTK reads the module list from GTK_MODULES and GTK3_MODULES, and
+        // Mint fills either of them with the xapp module.
+        let saved: Vec<(&str, Option<std::ffi::OsString>)> =
+            ["APPDIR", "GTK_MODULES", "GTK3_MODULES"]
+                .into_iter()
+                .map(|name| (name, std::env::var_os(name)))
+                .collect();
+        std::env::set_var("APPDIR", "/tmp/appdir");
+        std::env::set_var("GTK_MODULES", "xapp-gtk3-module");
+        std::env::set_var("GTK3_MODULES", "xapp-gtk3-module:mesh-module");
+        super::sanitize_appimage_gtk_environment();
+        let gtk_modules = std::env::var_os("GTK_MODULES");
+        let gtk3_modules = std::env::var_os("GTK3_MODULES");
+        for (name, value) in saved {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+        assert_eq!(gtk_modules, None);
+        assert_eq!(
+            gtk3_modules.as_deref(),
+            Some(std::ffi::OsStr::new("mesh-module"))
         );
     }
 }
