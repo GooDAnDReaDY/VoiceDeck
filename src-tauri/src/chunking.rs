@@ -148,11 +148,8 @@ pub(crate) fn append_part(acc: &mut String, part: &str, dedup_overlap: bool) {
     let max = prev.len().min(next.len()).min(12);
     let mut overlap = 0usize;
     for n in (1..=max).rev() {
-        // One shared word can be a genuine repetition; only treat a single
-        // word as overlap when the whole next window is that word.
-        if n == 1 && next.len() > 1 {
-            continue;
-        }
+        // Overlapping audio repeats the seam word itself, so a single shared
+        // word is the echo, not a deliberate repetition.
         if (0..n).all(|i| normalized(prev[prev.len() - n + i]) == normalized(next[i])) {
             overlap = n;
             break;
@@ -162,12 +159,48 @@ pub(crate) fn append_part(acc: &mut String, part: &str, dedup_overlap: bool) {
         return;
     }
     if overlap > 0 {
-        acc.push(' ');
-        acc.push_str(&next[overlap..].join(" "));
+        let mut rest = overlap;
+        // The engine prompt can echo the accepted tail plus one extra word
+        // ("…прочую херню" + "прочую херню. Херню и третье"): after removing
+        // the true overlap that word still repeats the last accepted one.
+        if rest < next.len() && normalized(next[rest]) == normalized(prev[prev.len() - 1]) {
+            rest += 1;
+        }
+        // The seam token of the next chunk owns the sentence punctuation that
+        // the accepted text has not seen yet ("херню." after a mid-sentence
+        // boundary): keep it before joining the rest.
+        let seam_punct = (0..rest)
+            .rev()
+            .map(|index| trailing_punct(next[index]))
+            .find(|punct| !punct.is_empty())
+            .unwrap_or("");
+        let ends_with_sentence_punct = acc
+            .trim_end()
+            .chars()
+            .last()
+            .is_some_and(|ch| matches!(ch, '.' | '!' | '?' | '…'));
+        if !seam_punct.is_empty() && !ends_with_sentence_punct {
+            acc.push_str(seam_punct);
+        }
+        if rest < next.len() {
+            acc.push(' ');
+            acc.push_str(&next[rest..].join(" "));
+        }
     } else {
         acc.push(' ');
         acc.push_str(part);
     }
+}
+
+/// Trailing punctuation of a word token ("херню." -> ".").
+fn trailing_punct(word: &str) -> &str {
+    let start = word
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| ch.is_alphanumeric())
+        .map(|(index, ch)| index + ch.len_utf8())
+        .unwrap_or(0);
+    &word[start..]
 }
 
 /// Previous transcript tail used as a conditioning prompt across chunks.
@@ -251,6 +284,25 @@ mod tests {
         assert_eq!(acc, "привет мир как дела сегодня хорошо");
         append_part(&mut acc, "совсем другое", true);
         assert_eq!(acc, "привет мир как дела сегодня хорошо совсем другое");
+    }
+
+    #[test]
+    fn a_single_shared_word_at_the_seam_is_not_duplicated() {
+        let mut acc = String::from("привет мир как дела");
+        append_part(&mut acc, "дела сегодня хорошо", true);
+        assert_eq!(acc, "привет мир как дела сегодня хорошо");
+    }
+
+    #[test]
+    fn the_prompt_echo_word_after_the_overlap_is_dropped() {
+        // Real 60 s dictation: the model repeated the prompt tail and then the
+        // last accepted word again, leaving "херню. Херню и третье".
+        let mut acc = String::from("модель полировки убирает мусор и прочую херню");
+        append_part(&mut acc, "прочую херню. Херню и третье если нужно", true);
+        assert_eq!(
+            acc,
+            "модель полировки убирает мусор и прочую херню. и третье если нужно"
+        );
     }
 
     #[test]
