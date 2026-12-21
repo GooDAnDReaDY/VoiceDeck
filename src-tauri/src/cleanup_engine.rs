@@ -15,7 +15,16 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use ureq::ResponseExt;
 
-const MANIFEST_JSON: &str = include_str!("../resources/cleanup/ru-v19/manifest.json");
+/// The built-in cleanup model version this binary expects. Upgrading it
+/// means a new manifest, new R2 assets, and the previous version being
+/// listed in [`STALE_MODEL_VERSIONS`] so old caches are reclaimed.
+const CLEANUP_MODEL_VERSION: &str = "ru-v20";
+/// Cached model versions the auto-download may replace with
+/// [`CLEANUP_MODEL_VERSION`]; their directories are removed once the
+/// current version is in place.
+const STALE_MODEL_VERSIONS: &[&str] = &["ru-v19", "ru-v18", "ru-v17"];
+
+const MANIFEST_JSON: &str = include_str!("../resources/cleanup/ru-v20/manifest.json");
 
 static RUNTIME: OnceLock<Mutex<Option<CleanupRuntime>>> = OnceLock::new();
 static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -59,15 +68,20 @@ pub(crate) fn model_dir() -> Option<PathBuf> {
         }
     }
     if let Some(resource_dir) = RESOURCE_DIR.get() {
-        candidates.push(resource_dir.join("cleanup").join("ru-v19"));
+        candidates.push(resource_dir.join("cleanup").join(CLEANUP_MODEL_VERSION));
     }
     if let Some(dir) = crate::paths::runtime_dir() {
-        candidates.push(dir.join("cleanup").join("ru-v19"));
+        candidates.push(dir.join("cleanup").join(CLEANUP_MODEL_VERSION));
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
-            candidates.push(parent.join("resources").join("cleanup").join("ru-v19"));
-            candidates.push(parent.join("cleanup").join("ru-v19"));
+            candidates.push(
+                parent
+                    .join("resources")
+                    .join("cleanup")
+                    .join(CLEANUP_MODEL_VERSION),
+            );
+            candidates.push(parent.join("cleanup").join(CLEANUP_MODEL_VERSION));
         }
     }
     candidates.into_iter().find(|dir| has_model_files(dir))
@@ -111,11 +125,39 @@ fn download_file(url: &str, dest: &Path, max_size: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Delete cached model directories of versions replaced by the current
+/// build, so an upgrade does not leave ~30 MB of dead weights per version.
+/// Only exact known version names and their staging leftovers are removed.
+fn remove_stale_model_versions(cleanup_root: &Path, keep: &str) {
+    let Ok(entries) = fs::read_dir(cleanup_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let stale = STALE_MODEL_VERSIONS.contains(&name)
+            || STALE_MODEL_VERSIONS
+                .iter()
+                .any(|version| name.starts_with(&format!("{version}-staging")));
+        if stale && name != keep && entry.path().is_dir() {
+            match fs::remove_dir_all(entry.path()) {
+                Ok(()) => log::info!("removed stale cleanup cache {}", name),
+                Err(error) => log::warn!("keep stale cleanup cache {}: {error}", name),
+            }
+        }
+    }
+}
+
 fn install_model() -> Result<PathBuf, String> {
     let runtime_dir = crate::paths::runtime_dir()
         .ok_or_else(|| "application runtime directory is unavailable".to_string())?;
-    let target = runtime_dir.join("cleanup").join("ru-v19");
+    let target = runtime_dir.join("cleanup").join(CLEANUP_MODEL_VERSION);
     if has_model_files(&target) {
+        if let Some(parent) = target.parent() {
+            remove_stale_model_versions(parent, CLEANUP_MODEL_VERSION);
+        }
         return Ok(target);
     }
     let runtime_name = runtime_lib_name()?;
@@ -143,7 +185,10 @@ fn install_model() -> Result<PathBuf, String> {
         .parent()
         .ok_or_else(|| "cleanup runtime directory has no parent".to_string())?;
     fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
-    let staging = parent.join(format!("ru-v19-staging-{}", std::process::id()));
+    let staging = parent.join(format!(
+        "{CLEANUP_MODEL_VERSION}-staging-{}",
+        std::process::id()
+    ));
     if staging.exists() {
         fs::remove_dir_all(&staging)
             .map_err(|error| format!("reset {}: {error}", staging.display()))?;
@@ -391,6 +436,29 @@ pub(crate) fn cleanup_text(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn stale_model_cache_is_removed_but_current_kept() {
+        let root = std::env::temp_dir().join(format!("vd-cleanup-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let keep = root.join("ru-v20");
+        let stale = root.join("ru-v19");
+        let staging = root.join("ru-v19-staging-42");
+        let foreign = root.join("custom-models");
+        for dir in [&keep, &stale, &staging, &foreign] {
+            std::fs::create_dir_all(dir).expect("create dir");
+        }
+        std::fs::write(keep.join("cleanup_int8.onnx"), b"current").expect("write");
+        std::fs::write(stale.join("cleanup_int8.onnx"), b"stale").expect("write");
+        std::fs::write(staging.join("part"), b"staging").expect("write");
+        std::fs::write(foreign.join("notes.txt"), b"keep").expect("write");
+        super::remove_stale_model_versions(&root, "ru-v20");
+        assert!(keep.join("cleanup_int8.onnx").is_file());
+        assert!(!stale.exists());
+        assert!(!staging.exists());
+        assert!(foreign.join("notes.txt").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn cleanup_model_runs_only_for_russian_or_mixed_text() {
         assert!(!super::has_russian_text("hello world this is English"));
         assert!(!super::has_russian_text("12345"));
@@ -416,7 +484,7 @@ mod tests {
         let cleaned = super::cleanup_text(raw).expect("downloaded cleanup model");
         assert_eq!(cleaned, expected);
         assert!(root
-            .join("VoiceDeck/runtime/cleanup/ru-v19/cleanup_int8.onnx")
+            .join("VoiceDeck/runtime/cleanup/ru-v20/cleanup_int8.onnx")
             .is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
