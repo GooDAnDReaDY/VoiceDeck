@@ -785,10 +785,56 @@ pub fn normalize_times(text: &str) -> String {
     apply_replacements(text, replacements)
 }
 
+/// Fix stable ASR confusions that belong to the cleanup layer, not the model.
+///
+/// Only word replacements with a narrow, provable context are applied so the
+/// pass never rewrites normal speech: the spoken "элэм"/"эл эм" becomes the
+/// abbreviation `LLM`, and "полюс" becomes "плюс" only in the recognised
+/// "распознавание … полировка/обработка" wording. Idempotent.
+pub fn normalize_recognized_terms(text: &str) -> String {
+    let tokens = word_tokens(text);
+    let mut replacements: Vec<(usize, usize, String)> = Vec::new();
+    let mut index = 0usize;
+    while index < tokens.len() {
+        let lower = tokens[index].lower.as_str();
+        if matches!(lower, "элэм" | "эл-эм") {
+            replacements.push((tokens[index].start, tokens[index].end, "LLM".to_string()));
+            index += 1;
+            continue;
+        }
+        if lower == "эл"
+            && index + 1 < tokens.len()
+            && matches!(tokens[index + 1].lower.as_str(), "эм" | "эм.")
+            && gap_is_whitespace(text, tokens[index].end, tokens[index + 1].start)
+        {
+            replacements.push((
+                tokens[index].start,
+                tokens[index + 1].end,
+                "LLM".to_string(),
+            ));
+            index += 2;
+            continue;
+        }
+        if lower == "полюс" {
+            let next = tokens
+                .get(index + 1)
+                .map(|item| item.lower.as_str())
+                .unwrap_or("");
+            if next.starts_with("полировк") || next.starts_with("обработк") {
+                replacements.push((tokens[index].start, tokens[index].end, "плюс".to_string()));
+            }
+        }
+        index += 1;
+    }
+    apply_replacements(text, replacements)
+}
+
 /// Apply all deterministic ITN passes in pipeline order.
 pub fn normalize(text: &str) -> String {
-    normalize_phones(&normalize_technical_symbols(&normalize_wifi_terms(
-        &normalize_times(&normalize_dates(&join_comma_phone_lists(text))),
+    normalize_recognized_terms(&normalize_phones(&normalize_technical_symbols(
+        &normalize_wifi_terms(&normalize_times(&normalize_dates(&join_comma_phone_lists(
+            text,
+        )))),
     )))
 }
 
@@ -826,8 +872,9 @@ pub fn preserve_terminal_question(raw: &str, cleaned: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        normalize, normalize_dates, normalize_phones, normalize_technical_symbols, normalize_times,
-        normalize_wifi_terms, preserve_terminal_question,
+        normalize, normalize_dates, normalize_phones, normalize_recognized_terms,
+        normalize_technical_symbols, normalize_times, normalize_wifi_terms,
+        preserve_terminal_question,
     };
 
     #[test]
@@ -883,6 +930,40 @@ mod tests {
         ] {
             assert_eq!(normalize(text), text);
         }
+    }
+
+    #[test]
+    fn fixes_recognized_llm_and_plus() {
+        assert_eq!(
+            normalize_recognized_terms("которая обработки элэм, которая превращает"),
+            "которая обработки LLM, которая превращает"
+        );
+        assert_eq!(
+            normalize_recognized_terms("которая обработки эл эм превращает"),
+            "которая обработки LLM превращает"
+        );
+        assert_eq!(
+            normalize_recognized_terms("распознавание полюс полировка плюс обработка"),
+            "распознавание плюс полировка плюс обработка"
+        );
+        assert_eq!(
+            normalize_recognized_terms("уровень полюс обработка"),
+            "уровень плюс обработка"
+        );
+    }
+
+    #[test]
+    fn keeps_meaningful_polyus_and_normal_speech() {
+        assert_eq!(
+            normalize_recognized_terms("на северный полюс мы не поедем"),
+            "на северный полюс мы не поедем"
+        );
+        assert_eq!(
+            normalize_recognized_terms("электричка и эмодзи"),
+            "электричка и эмодзи"
+        );
+        let once = normalize_recognized_terms("распознавание полюс полировка");
+        assert_eq!(normalize_recognized_terms(&once), once);
     }
 
     #[test]
