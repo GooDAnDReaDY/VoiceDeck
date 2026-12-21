@@ -1286,6 +1286,7 @@ fn print_cli_help() {
 
 /// Cancel an active session and release paused media before a process exit.
 pub(crate) fn shutdown_cleanup(app: &tauri::AppHandle) {
+    crate::engine_manager::expect_worker_exit();
     crate::recovery::discard();
     if !crate::hotkey_manager::abort_session(app) {
         let am = app.state::<audio_manager::AudioManager>();

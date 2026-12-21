@@ -75,6 +75,11 @@ pub struct Settings {
     pub vad_backend: Option<String>,
     /// Worker model unload timeout, seconds (#136).
     pub model_unload_timeout_secs: Option<u64>,
+    /// Never unload the worker model after idle time. The next dictation
+    /// then starts without a reload delay, at the cost of the model's RAM or
+    /// VRAM staying reserved. Unset follows the machine's RAM (on from
+    /// 8 GB). Device-local: not part of a settings bundle.
+    pub model_keep_loaded: Option<bool>,
     /// Split long audio on VAD pauses instead of only energy (#142).
     pub long_form_chunking: Option<bool>,
     /// Audio overlap between long-form chunks, seconds 0..5 (#142).
@@ -1284,6 +1289,20 @@ mod ai_migration_tests {
         let mut s = Settings::default();
         assert!(migrate_settings(&mut s));
         assert_eq!(s.ai_processing_enabled, Some(false));
+    }
+
+    #[test]
+    fn keep_model_loaded_is_unset_by_default_and_stored_as_chosen() {
+        let mut s = Settings::default();
+        assert_eq!(s.model_keep_loaded, None);
+        assert!(migrate_settings(&mut s));
+        assert_eq!(s.model_keep_loaded, None);
+        s.model_keep_loaded = Some(true);
+        let stored: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(stored.model_keep_loaded, Some(true));
+        // Older settings files leave the switch to the RAM-based default.
+        let legacy: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.model_keep_loaded, None);
     }
 
     #[test]

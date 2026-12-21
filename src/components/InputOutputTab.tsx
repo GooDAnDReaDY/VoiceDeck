@@ -37,6 +37,8 @@ function NumberInput({
   max,
   step,
   className,
+  disabled,
+  "aria-label": ariaLabel,
   onCommit,
 }: {
   value: number;
@@ -44,6 +46,8 @@ function NumberInput({
   max: number;
   step?: number;
   className?: string;
+  disabled?: boolean;
+  "aria-label"?: string;
   onCommit: (value: number) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -54,6 +58,8 @@ function NumberInput({
       max={max}
       step={step}
       className={className}
+      disabled={disabled}
+      aria-label={ariaLabel}
       value={draft ?? String(value)}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={(e) => {
@@ -1055,11 +1061,26 @@ export function InputOutputTab({
           />
         </SettingRow>
 
+        <SettingRow
+          label={t("general.model_keep_loaded")}
+          hint={t("general.hint_model_keep_loaded")}
+        >
+          <Switch
+            checked={audio?.model_keep_loaded ?? false}
+            aria-label={t("general.model_keep_loaded")}
+            onToggle={() =>
+              saveAudio({ model_keep_loaded: !(audio?.model_keep_loaded ?? false) })
+            }
+          />
+        </SettingRow>
+
         <SettingRow label={t("general.model_unload")} hint={t("general.hint_model_unload")}>
           <NumberInput
             min={30}
             max={3600}
             step={30}
+            aria-label={t("general.model_unload")}
+            disabled={audio?.model_keep_loaded ?? false}
             className="vd-input mono w-24 text-right"
             value={audio?.model_unload_timeout_secs ?? 300}
             onCommit={(model_unload_timeout_secs) =>

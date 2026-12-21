@@ -146,6 +146,15 @@ fn parse_rules(raw: &str) -> Vec<PunctRule> {
     parse_rule_file(raw).rules
 }
 
+/// In-code defaults for tests that have no app data folder to read.
+#[cfg(test)]
+pub(crate) fn default_rules_for_tests(requested: Option<&str>) -> Vec<PunctRule> {
+    match requested.and_then(normalize_language).as_deref() {
+        Some("en") => parse_rules(DEFAULT_EN),
+        _ => parse_rules(DEFAULT_RU),
+    }
+}
+
 fn file_stamp(path: &Path) -> Option<(u64, u64)> {
     let meta = std::fs::metadata(path).ok()?;
     let mtime = meta

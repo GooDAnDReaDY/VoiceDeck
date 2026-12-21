@@ -114,6 +114,55 @@ class AsrProfileTests(unittest.TestCase):
         cleaned = align.cleanup_from_labels(raw, labels)
         self.assertEqual(cleaned, target)
 
+    def test_hyphenated_words_are_never_collapsed_as_a_repeat(self):
+        import align_labels as align
+
+        raw = "лежит то-то так-то так-то так побольше инфы"
+        rows = [
+            ("KEEP", "none", "keep"),
+            ("KEEP", "none", "keep"),
+            ("KEEP", "none", "keep"),
+            ("REPEAT", ".", "keep"),
+            ("KEEP", "none", "capitalize"),
+            ("KEEP", "none", "keep"),
+            ("KEEP", "none", "keep"),
+        ]
+        labels = [
+            dict(zip(("delete", "punct_after", "case"), row), quote="O") for row in rows
+        ]
+        self.assertEqual(
+            align.cleanup_from_labels(raw, labels),
+            "Лежит то-то так-то так-то. Так побольше инфы.",
+        )
+
+    def test_no_sentence_mark_inside_a_predicted_quote_span(self):
+        import align_labels as align
+
+        raw = "напомни что пароль от Wi-Fi сосна 42"
+        rows = [
+            {"delete": "KEEP", "punct_after": "none", "case": "capitalize", "quote": "O"},
+            {"delete": "KEEP", "punct_after": ",", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": "none", "case": "keep", "quote": "O"},
+            {"delete": "KEEP", "punct_after": ".", "case": "keep", "quote": "B-QUOTE"},
+            {"delete": "KEEP", "punct_after": ".", "case": "keep", "quote": "I-QUOTE"},
+        ]
+        cleaned = align.cleanup_from_labels(raw, rows)
+        self.assertIn("«сосна 42»", cleaned)
+        self.assertNotIn("сосна.", cleaned)
+        self.assertTrue(cleaned.endswith("."))
+
+    def test_vrode_is_not_a_filler(self):
+        import align_labels as align
+
+        raw = "завтра вроде идём"
+        labels = [
+            {"delete": "FILLER_DISCOURSE", "punct_after": "none", "case": "keep", "quote": "O"}
+            for _ in align.extract_units(raw)
+        ]
+        self.assertEqual(align.cleanup_from_labels(raw, labels), "Завтра вроде идём.")
+
     def test_decoder_preserves_paired_quotes(self):
         import align_labels as align
 

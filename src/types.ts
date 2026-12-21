@@ -111,6 +111,7 @@ export interface AudioPrefs {
   vad_enabled: boolean;
   vad_backend: string;
   model_unload_timeout_secs: number;
+  model_keep_loaded: boolean;
   overlay_enabled: boolean;
 }
 

@@ -30,6 +30,9 @@ pub struct AudioPrefs {
     pub vad_enabled: bool,
     pub vad_backend: String,
     pub model_unload_timeout_secs: u64,
+    /// Never unload the speech model after idle time. Unset follows the
+    /// machine's RAM.
+    pub model_keep_loaded: bool,
     pub overlay_enabled: bool,
 }
 
@@ -58,6 +61,9 @@ pub fn get_audio_prefs(app: tauri::AppHandle) -> AudioPrefs {
         vad_enabled: s.vad_enabled.unwrap_or(true),
         vad_backend: s.vad_backend.unwrap_or_else(|| "auto".into()),
         model_unload_timeout_secs: s.model_unload_timeout_secs.unwrap_or(300).clamp(30, 3600),
+        model_keep_loaded: s
+            .model_keep_loaded
+            .unwrap_or_else(keep_model_loaded_default),
         overlay_enabled: s.overlay_enabled.unwrap_or(true),
     }
 }
@@ -86,6 +92,7 @@ pub fn set_audio_prefs(
     vad_enabled: Option<bool>,
     vad_backend: Option<String>,
     model_unload_timeout_secs: Option<u64>,
+    model_keep_loaded: Option<bool>,
     overlay_enabled: Option<bool>,
 ) -> Result<(), String> {
     crate::settings::update(&app, |s| {
@@ -146,6 +153,9 @@ pub fn set_audio_prefs(
         }
         if let Some(v) = model_unload_timeout_secs {
             s.model_unload_timeout_secs = Some(v.clamp(30, 3600));
+        }
+        if let Some(v) = model_keep_loaded {
+            s.model_keep_loaded = Some(v);
         }
         if let Some(v) = overlay_enabled {
             s.overlay_enabled = Some(v);
@@ -1020,9 +1030,10 @@ fn read_log_tail(path: &std::path::Path, max_bytes: u64) -> Result<String, Strin
 }
 
 /// Total physical RAM, when the OS reports it. Used by the model
-/// recommendation heuristics in the Studio model list.
+/// recommendation heuristics in the Studio model list and by the
+/// keep-model-loaded default.
 #[cfg(windows)]
-fn total_ram_bytes() -> Option<u64> {
+pub(crate) fn total_ram_bytes() -> Option<u64> {
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     unsafe {
         let mut ms = MEMORYSTATUSEX::default();
@@ -1035,7 +1046,7 @@ fn total_ram_bytes() -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-fn total_ram_bytes() -> Option<u64> {
+pub(crate) fn total_ram_bytes() -> Option<u64> {
     let s = std::fs::read_to_string("/proc/meminfo").ok()?;
     let line = s.lines().find(|l| l.starts_with("MemTotal:"))?;
     let kb: u64 = line["MemTotal:".len()..]
@@ -1045,6 +1056,21 @@ fn total_ram_bytes() -> Option<u64> {
         .parse()
         .ok()?;
     Some(kb * 1024)
+}
+
+/// Machines with at least this much RAM keep the speech model loaded by
+/// default; smaller machines free the memory after idle time.
+pub(crate) const KEEP_MODEL_LOADED_MIN_RAM_BYTES: u64 = 8 << 30;
+
+pub(crate) fn keep_model_loaded_default_for(total_ram_bytes: Option<u64>) -> bool {
+    total_ram_bytes.is_some_and(|bytes| bytes >= KEEP_MODEL_LOADED_MIN_RAM_BYTES)
+}
+
+/// Unset `model_keep_loaded` follows the machine's RAM. The total never
+/// changes at runtime, so it is read once.
+pub(crate) fn keep_model_loaded_default() -> bool {
+    static DEFAULT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DEFAULT.get_or_init(|| keep_model_loaded_default_for(total_ram_bytes()))
 }
 
 #[derive(serde::Serialize)]
@@ -2200,4 +2226,21 @@ pub fn set_compute_device(app: tauri::AppHandle, device: Option<String>) -> Resu
     }
     let _ = app.emit("settings-changed", ());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{keep_model_loaded_default_for, KEEP_MODEL_LOADED_MIN_RAM_BYTES};
+
+    #[test]
+    fn keep_model_loaded_default_follows_ram() {
+        let gib = 1u64 << 30;
+        assert!(keep_model_loaded_default_for(Some(8 * gib)));
+        assert!(keep_model_loaded_default_for(Some(64 * gib)));
+        assert!(!keep_model_loaded_default_for(Some(8 * gib - 1)));
+        assert!(!keep_model_loaded_default_for(Some(4 * gib)));
+        // Unknown RAM falls back to freeing the memory after idle time.
+        assert!(!keep_model_loaded_default_for(None));
+        assert_eq!(KEEP_MODEL_LOADED_MIN_RAM_BYTES, 8 << 30);
+    }
 }

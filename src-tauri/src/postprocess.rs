@@ -359,9 +359,15 @@ pub fn validate_llm_output(
     if language_switched(input, output) {
         return Err("language_changed");
     }
+    let clean = style.trim().is_empty() || style.trim().eq_ignore_ascii_case("clean");
+    // The clean style fixes language only. It may spell a number word as
+    // digits, but it must never lose or reorder a dictated digit (a password,
+    // a phone number, an amount).
+    if clean && !numbers_preserved(input, trimmed) {
+        return Err("numbers_changed");
+    }
     let in_chars = input.chars().filter(|ch| !ch.is_whitespace()).count();
     let out_chars = trimmed.chars().filter(|ch| !ch.is_whitespace()).count();
-    let clean = style.trim().is_empty() || style.trim().eq_ignore_ascii_case("clean");
     if clean {
         if out_chars > in_chars.saturating_mul(3).saturating_add(120) {
             return Err("length_too_long");
@@ -373,6 +379,17 @@ pub fn validate_llm_output(
         return Err("length_too_long");
     }
     Ok(())
+}
+
+/// Every digit of the input, in order, must still be present in the output.
+/// The model may spell a number word as digits ("сто" -> "100"), so extra
+/// digits are allowed; a lost or reordered digit is not.
+fn numbers_preserved(input: &str, output: &str) -> bool {
+    let mut remaining = output.chars().filter(|ch| ch.is_ascii_digit());
+    input
+        .chars()
+        .filter(|ch| ch.is_ascii_digit())
+        .all(|digit| remaining.by_ref().any(|out| out == digit))
 }
 
 fn normalize_prefix(text: &str) -> String {
@@ -580,21 +597,86 @@ pub fn run_forced_outcome(text: &str, style: &str, s: &Settings) -> PostprocessO
     }
 }
 
+/// Outcome of a voice edit ([`run_edit_checked`]).
+#[derive(Debug, Default)]
+pub struct EditOutcome {
+    pub text: Option<String>,
+    /// Deterministic rejection reason; `text` is `None` and the selection
+    /// must stay untouched.
+    pub rejected: Option<&'static str>,
+}
+
+/// Words of an instruction that ask for a language fix, and words that ask
+/// for a content change. An edit is number-checked only when it has a fix
+/// word and no change word.
+const EDIT_FIX_WORDS: &[&str] = &[
+    "исправ",
+    "почин",
+    "опечат",
+    "граммат",
+    "пунктуа",
+    "орфограф",
+    "очист",
+    "оформи",
+    "fix",
+    "correct",
+    "cleanup",
+    "clean up",
+    "punctuat",
+    "typo",
+    "grammar",
+    "spelling",
+    "proofread",
+];
+const EDIT_CHANGE_WORDS: &[&str] = &[
+    "короче",
+    "сократ",
+    "суммар",
+    "конспект",
+    "подробн",
+    "длинн",
+    "переведи",
+    "перевед",
+    "замени",
+    "удали",
+    "убери",
+    "добавь",
+    "расширь",
+    "shorter",
+    "shorten",
+    "summar",
+    "expand",
+    "longer",
+    "translate",
+    "replace",
+    "remove",
+    "delete",
+    "rewrite",
+];
+
+fn is_language_fix(instruction: &str) -> bool {
+    let instruction = instruction.trim().to_lowercase();
+    EDIT_FIX_WORDS.iter().any(|word| instruction.contains(word))
+        && !EDIT_CHANGE_WORDS
+            .iter()
+            .any(|word| instruction.contains(word))
+}
+
 /// Voice editing (#296): apply a spoken instruction to the selected text.
 /// The model answers with the edited text only.
-pub fn run_edit(selection: &str, instruction: &str, s: &Settings) -> Option<String> {
+pub fn run_edit_checked(selection: &str, instruction: &str, s: &Settings) -> EditOutcome {
     if selection.trim().is_empty() || instruction.trim().is_empty() {
-        return None;
+        return EditOutcome::default();
     }
     // A selection is arbitrary text from any app; do not turn an accidental
     // select-all into a multi-megabyte model request.
     if selection.chars().count() > 20_000 {
         log::warn!("voice edit: selection is too large; not sending it");
-        return None;
+        return EditOutcome::default();
     }
     if instruction.chars().count() > 4_000 {
         log::warn!("voice edit: instruction is too large; not sending it");
-        return None;
+        return EditOutcome::default();
     }
     let system = "You are a precise text editor. Apply the user's instruction to the text. \
                   Reply with the edited text only: no quotes, no explanations, no preamble. \
@@ -605,19 +687,37 @@ pub fn run_edit(selection: &str, instruction: &str, s: &Settings) -> Option<Stri
         instruction.trim(),
         selection
     );
-    let reply = crate::llm::complete(
+    let Some(reply) = crate::llm::complete(
         system,
         &user,
         s,
         crate::budgets::OpKind::timeout(crate::budgets::OpKind::Long, s),
         0.2,
     )
-    .ok()?;
-    let text = reply.text.trim().to_string();
+    .ok() else {
+        return EditOutcome::default();
+    };
+    check_edit(selection, instruction, &reply.text)
+}
+
+/// Deterministic check of a voice-edit answer. An instruction that only asks
+/// for a language fix must keep every number of the text; instructions that
+/// change content (shorten, translate, replace, remove) are not checked.
+fn check_edit(selection: &str, instruction: &str, reply: &str) -> EditOutcome {
+    let text = reply.trim().to_string();
     if text.is_empty() {
-        None
-    } else {
-        Some(text)
+        return EditOutcome::default();
+    }
+    if is_language_fix(instruction) && !numbers_preserved(selection, &text) {
+        log::warn!("voice edit: the model changed numbers; keeping the selection untouched");
+        return EditOutcome {
+            text: None,
+            rejected: Some("numbers_changed"),
+        };
+    }
+    EditOutcome {
+        text: Some(text),
+        rejected: None,
     }
 }
 
@@ -877,5 +977,75 @@ mod tests {
         }]);
         let long = "This is a deliberately expanded English version. ".repeat(40);
         assert!(validate_llm_output("Привет", &long, "translate-en", &s).is_ok());
+    }
+
+    #[test]
+    fn clean_style_keeps_every_number() {
+        let s = Settings::default();
+        assert_eq!(
+            validate_llm_output(
+                "Пароль: ель 5 5 5, телефон +7 495 123-45-67.",
+                "Пароль: «ель 5 5», телефон +7 495 123-45-67.",
+                "clean",
+                &s
+            ),
+            Err("numbers_changed")
+        );
+        // Spelling a number word as digits is what the style asks for.
+        assert!(validate_llm_output(
+            "Лучше один раз увидеть, чем сто раз услышать.",
+            "Лучше один раз увидеть, чем 100 раз услышать.",
+            "clean",
+            &s
+        )
+        .is_ok());
+        // A phone number may be reformatted, not shortened.
+        assert!(validate_llm_output(
+            "Позвони +7 495 123-45-67.",
+            "Позвони по номеру +7 (495) 123-45-67.",
+            "clean",
+            &s
+        )
+        .is_ok());
+        // Reordered digits are a change too.
+        assert_eq!(
+            validate_llm_output("Код 12 и 34.", "Код 34 и 12.", "clean", &s),
+            Err("numbers_changed")
+        );
+        // Summarising styles may drop content along with its numbers.
+        assert!(validate_llm_output(
+            "Пароль: ель 5 5 5. Остальное неважно.",
+            "Пароль: ель 5 5.",
+            "short",
+            &s
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn voice_edit_checks_numbers_only_for_language_fixes() {
+        assert!(is_language_fix("исправь ошибки"));
+        assert!(is_language_fix("Fix the typos"));
+        assert!(!is_language_fix("сократи текст"));
+        assert!(!is_language_fix("исправь и сократи"));
+        assert!(!is_language_fix("замени пароль на новый"));
+        assert!(!is_language_fix("переведи на английский"));
+
+        let outcome = check_edit("Пароль: ель 5 5 5", "исправь", "Пароль: «ель 5 5»");
+        assert_eq!(outcome.rejected, Some("numbers_changed"));
+        assert!(outcome.text.is_none());
+
+        // A content-changing instruction is not number-checked.
+        let outcome = check_edit("Пароль: ель 5 5 5", "сократи", "Пароль: ель 5");
+        assert_eq!(outcome.rejected, None);
+        assert_eq!(outcome.text.as_deref(), Some("Пароль: ель 5"));
+
+        // A language fix that keeps the numbers passes.
+        let outcome = check_edit("Пароль: ель 5 5 5", "исправь", "Пароль: «ель 5 5 5».");
+        assert_eq!(outcome.rejected, None);
+
+        let outcome = check_edit("", "исправь", "  ");
+        assert!(outcome.text.is_none());
+        assert_eq!(outcome.rejected, None);
     }
 }

@@ -88,7 +88,6 @@ const DISCOURSE_SINGLE: &[&str] = &[
     "like",
     "well",
     "вот",
-    "вроде",
     "короче",
     "ну",
     "типа",
@@ -1868,8 +1867,11 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
         let mut delete = label.delete.as_str();
         if delete != "KEEP" && !unit.protected {
             let normalized = normalize_unit(&unit.text);
-            let allowed_repeat =
-                delete == "REPEAT" && previous_kept.as_deref() == Some(normalized.as_str());
+            // Hyphenated words repeat on purpose in speech ("так-то, так-то"):
+            // the model's repeat label does not collapse them.
+            let allowed_repeat = delete == "REPEAT"
+                && previous_kept.as_deref() == Some(normalized.as_str())
+                && !unit.text.contains('-');
             let allowed_filler = matches!(delete, "FILLER_VOCAL" | "FILLER_DISCOURSE")
                 && allowed_fillers.contains_key(&index);
             let allowed_repair =
@@ -2641,6 +2643,16 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             }
         }
 
+        // A model-inserted quote span is a name, title or password: it never
+        // contains sentence punctuation. The span's last unit keeps its mark,
+        // because it renders after the closing quote as the sentence's mark.
+        if quote_member.contains(&index)
+            && !predicted_closes.contains(&index)
+            && matches!(punct.as_str(), "." | "!" | "?")
+        {
+            punct = "none".to_string();
+        }
+
         let mut open_mark = quote_opens.get(&index).cloned().unwrap_or_default();
         if open_mark.is_empty() && predicted_opens.contains(&index) {
             open_mark = "«".to_string();
@@ -2942,6 +2954,64 @@ mod tests {
         )
         .expect("cleanup");
         assert_eq!(result, "Кот сидит.");
+    }
+
+    #[test]
+    fn no_sentence_mark_inside_a_predicted_quote_span() {
+        // Real benchmark case: the model opened a password quote and slipped
+        // a period between the password tokens ("сосна. 42").
+        let raw = "напомни что пароль от Wi-Fi сосна 42";
+        let mut rows = labels(&[
+            ("KEEP", "none", "capitalize"),
+            ("KEEP", ",", "keep"),
+            ("KEEP", "none", "keep"),
+            ("KEEP", "none", "keep"),
+            ("KEEP", "none", "keep"),
+            ("KEEP", ".", "keep"),
+            ("KEEP", ".", "keep"),
+        ]);
+        rows[5].quote = "B-QUOTE".to_string();
+        rows[6].quote = "I-QUOTE".to_string();
+        let result = cleanup_from_labels(raw, &rows).expect("cleanup");
+        assert!(result.contains("«сосна 42»"), "unexpected: {result}");
+        assert!(!result.contains("сосна."), "unexpected: {result}");
+        assert!(result.ends_with('.'), "unexpected: {result}");
+    }
+
+    #[test]
+    fn hyphenated_words_are_never_collapsed_as_a_repeat() {
+        let raw = "лежит то-то так-то так-то так побольше инфы";
+        let result = cleanup_from_labels(
+            raw,
+            &labels(&[
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("REPEAT", ".", "keep"),
+                ("KEEP", "none", "capitalize"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+            ]),
+        )
+        .expect("cleanup");
+        assert_eq!(result, "Лежит то-то так-то так-то. Так побольше инфы.");
+    }
+
+    #[test]
+    fn meaningful_word_vrode_survives_a_filler_label() {
+        // The model was trained to delete "вроде"; the decoder keeps it because
+        // it often carries meaning ("вроде этого", "вроде бы").
+        let raw = "завтра вроде идём";
+        let result = cleanup_from_labels(
+            raw,
+            &labels(&[
+                ("KEEP", "none", "keep"),
+                ("FILLER_DISCOURSE", "none", "keep"),
+                ("KEEP", ".", "keep"),
+            ]),
+        )
+        .expect("cleanup");
+        assert_eq!(result, "Завтра вроде идём.");
     }
 
     #[test]
