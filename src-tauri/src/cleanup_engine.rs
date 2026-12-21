@@ -155,9 +155,6 @@ fn install_model() -> Result<PathBuf, String> {
         .ok_or_else(|| "application runtime directory is unavailable".to_string())?;
     let target = runtime_dir.join("cleanup").join(CLEANUP_MODEL_VERSION);
     if has_model_files(&target) {
-        if let Some(parent) = target.parent() {
-            remove_stale_model_versions(parent, CLEANUP_MODEL_VERSION);
-        }
         return Ok(target);
     }
     let runtime_name = runtime_lib_name()?;
@@ -288,6 +285,12 @@ fn auto_install_allowed() -> bool {
 
 fn ensure_model_dir() -> Option<PathBuf> {
     if let Some(dir) = model_dir() {
+        // The model is already cached (or bundled): reclaim the caches of
+        // versions this build replaced. install_model is not called in this
+        // path, so the sweep has to happen here.
+        if let Some(parent) = dir.parent() {
+            remove_stale_model_versions(parent, CLEANUP_MODEL_VERSION);
+        }
         return Some(dir);
     }
     if !auto_install_allowed() {
