@@ -21,6 +21,90 @@ fn is_phone_separator(ch: char) -> bool {
     )
 }
 
+/// Join a phone-like digit list dictated with commas ("8, 4, 9, 5, 2, 3, 1,
+/// 20, 02") into one space-separated run so [`normalize_phones`] can format
+/// it. Only the phone shape matches: a lone leading `7`/`8`, at least four
+/// groups of at most three digits and exactly eleven digits in total; the run
+/// must end before a letter. Everything else is kept verbatim. Idempotent.
+fn join_comma_phone_lists(text: &str) -> String {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut copied_until = 0usize;
+    let mut i = 0usize;
+    while i < chars.len() {
+        let (start_byte, ch) = chars[i];
+        let prev = if i == 0 { None } else { Some(chars[i - 1].1) };
+        if !matches!(ch, '7' | '8') || !is_phone_boundary_before(prev) {
+            i += 1;
+            continue;
+        }
+        // The leading group must be the lone 7/8, the way people read a
+        // number aloud ("восемь, четыре, девять, ...").
+        if chars
+            .get(i + 1)
+            .is_some_and(|(_, next)| next.is_ascii_digit())
+        {
+            i += 1;
+            continue;
+        }
+        let mut groups: Vec<String> = vec![ch.to_string()];
+        let mut total = 1usize;
+        let mut j = i + 1;
+        loop {
+            let mut k = j;
+            while matches!(chars.get(k), Some((_, ' ' | '\t'))) {
+                k += 1;
+            }
+            if !matches!(chars.get(k), Some((_, ','))) {
+                break;
+            }
+            k += 1;
+            while matches!(chars.get(k), Some((_, ' ' | '\t'))) {
+                k += 1;
+            }
+            let digits_start = k;
+            while matches!(chars.get(k), Some((_, c)) if c.is_ascii_digit()) {
+                k += 1;
+            }
+            if k == digits_start {
+                break;
+            }
+            let group: String = chars[digits_start..k].iter().map(|(_, c)| *c).collect();
+            if group.len() > 3 {
+                break;
+            }
+            total += group.len();
+            groups.push(group);
+            j = k;
+            if total > 11 {
+                break;
+            }
+        }
+        // A word after the list turns it into an enumeration ("8, 4, 9, ...,
+        // 02 штуки"), so look past spaces for the first significant char.
+        let mut k = j;
+        while matches!(chars.get(k), Some((_, ' ' | '\t'))) {
+            k += 1;
+        }
+        let next = chars.get(k).map(|(_, c)| *c);
+        let boundary_after = next.is_none_or(|c| !c.is_alphanumeric());
+        if groups.len() >= 4 && total == 11 && boundary_after {
+            out.push_str(&text[copied_until..start_byte]);
+            out.push_str(&groups.join(" "));
+            copied_until = if j < chars.len() {
+                chars[j].0
+            } else {
+                text.len()
+            };
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&text[copied_until..]);
+    out
+}
+
 /// Format Russian phone-like digit runs as `+7 XXX XXX-XX-XX`.
 ///
 /// Runs with anything other than exactly 11 digits (or with a leading digit
@@ -704,7 +788,7 @@ pub fn normalize_times(text: &str) -> String {
 /// Apply all deterministic ITN passes in pipeline order.
 pub fn normalize(text: &str) -> String {
     normalize_phones(&normalize_technical_symbols(&normalize_wifi_terms(
-        &normalize_times(&normalize_dates(text)),
+        &normalize_times(&normalize_dates(&join_comma_phone_lists(text))),
     )))
 }
 
@@ -769,6 +853,35 @@ mod tests {
             "Обычный текст без номера.",
         ] {
             assert_eq!(normalize_phones(text), text);
+        }
+    }
+
+    #[test]
+    fn formats_a_phone_read_as_a_comma_separated_list() {
+        // Real dictation: the ASR writes the digits as an enumeration.
+        assert_eq!(
+            normalize("Номер телефона: 8, 4, 9, 5, 2, 3, 1, 20, 02."),
+            "Номер телефона: +7 495 231-20-02."
+        );
+        assert_eq!(
+            normalize("8, 4, 9, 5, 2, 3, 1, 20, 02."),
+            "+7 495 231-20-02."
+        );
+        let once = normalize("8, 4, 9, 5, 2, 3, 1, 20, 02.");
+        assert_eq!(normalize(&once), once);
+    }
+
+    #[test]
+    fn comma_lists_that_are_not_phones_are_untouched() {
+        for text in [
+            // Six digits: not a phone.
+            "Цены: 8, 4, 9, 5, 2, 3.",
+            // Eleven digits but the leading group is not a lone 7/8.
+            "Коды: 89, 4, 9, 5, 2, 3, 1, 20.",
+            // A letter follows the list: a genuine enumeration.
+            "Купи 8, 4, 9, 5, 2, 3, 1, 20, 02 штуки.",
+        ] {
+            assert_eq!(normalize(text), text);
         }
     }
 
