@@ -415,7 +415,12 @@ const LOADER_BACKEND_NAMES: &[&str] = &[
 ];
 
 #[cfg(windows)]
+// Keep in sync with the CPU module list in installer/voicedeck.nsi: a module
+// the installer ships but this list omits is quarantined on the next launch.
+// The dynamic build with GGML_CPU_ALL_VARIANTS=OFF emits the generic
+// ggml-cpu.dll, so it must be listed next to the per-architecture variants.
 const BUNDLED_CPU_MODULES: &[&str] = &[
+    "ggml-cpu.dll",
     "ggml-cpu-alderlake.dll",
     "ggml-cpu-cannonlake.dll",
     "ggml-cpu-cascadelake.dll",
@@ -2099,5 +2104,23 @@ mod backend_sanitize_tests {
         assert!(dir.join(allowed).exists(), "allowed CPU module removed");
         assert!(dir.join(benign).exists(), "unrelated core library removed");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn generic_cpu_module_is_treated_as_bundled() {
+        // GGML_CPU_ALL_VARIANTS=OFF produces ggml-cpu.dll instead of the
+        // per-architecture variants; missing it here quarantines the CPU
+        // backend of every clean dynamic install (found on 0.2.8 r6).
+        assert!(
+            super::BUNDLED_CPU_MODULES.contains(&"ggml-cpu.dll"),
+            "the generic CPU module must never be quarantined"
+        );
+        for name in super::BUNDLED_CPU_MODULES {
+            assert!(
+                super::backend_loader_candidate(name),
+                "{name} is not a module the ggml loader would pick up"
+            );
+        }
     }
 }
