@@ -815,6 +815,25 @@ pub fn normalize_recognized_terms(text: &str) -> String {
             index += 2;
             continue;
         }
+        if lower == "агрн" {
+            // The stressed "о" of ОГРН is often heard as "а"; АГРН is not a
+            // Russian word, so the replacement is unambiguous.
+            replacements.push((tokens[index].start, tokens[index].end, "ОГРН".to_string()));
+            index += 1;
+            continue;
+        }
+        if matches!(lower, "войсдек" | "войсдик" | "войс-дек" | "войс-дик")
+        {
+            // The app name is dictated as "войсдек"; ASR sometimes writes
+            // "войсдик". Both map to the canonical product spelling.
+            replacements.push((
+                tokens[index].start,
+                tokens[index].end,
+                "VoiceDeck".to_string(),
+            ));
+            index += 1;
+            continue;
+        }
         if lower == "полюс" {
             let next = tokens
                 .get(index + 1)
@@ -950,6 +969,39 @@ mod tests {
             normalize_recognized_terms("уровень полюс обработка"),
             "уровень плюс обработка"
         );
+    }
+
+    #[test]
+    fn fixes_recognized_ogrn_and_product_name() {
+        assert_eq!(
+            normalize_recognized_terms("Проверь АГРН поставщика в карточке."),
+            "Проверь ОГРН поставщика в карточке."
+        );
+        assert_eq!(
+            normalize_recognized_terms("Сверь агрн с выпиской."),
+            "Сверь ОГРН с выпиской."
+        );
+        assert_eq!(
+            normalize_recognized_terms("Запусти войсдик и проверь логи."),
+            "Запусти VoiceDeck и проверь логи."
+        );
+        assert_eq!(
+            normalize_recognized_terms("Сравни настройки войсдек."),
+            "Сравни настройки VoiceDeck."
+        );
+        let once = normalize_recognized_terms("Проверь АГРН и войсдик.");
+        assert_eq!(normalize_recognized_terms(&once), once);
+    }
+
+    #[test]
+    fn leaves_non_term_words_untouched() {
+        for text in [
+            "агра и агроном приехали",
+            "войс декларирует правила",
+            "обычный текст без терминов.",
+        ] {
+            assert_eq!(normalize_recognized_terms(text), text);
+        }
     }
 
     #[test]
