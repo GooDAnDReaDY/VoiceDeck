@@ -2790,6 +2790,32 @@ pub(crate) fn postprocess_with_edits(
     postprocess_with_model(text, opts, &mut model)
 }
 
+/// The cleanup model owns punctuation: hand it words only, lowercase, so it
+/// restores marks from scratch instead of copying whatever the ASR guessed.
+fn strip_for_cleanup(text: &str) -> String {
+    let mut tokens: Vec<String> = Vec::new();
+    for token in text.split_whitespace() {
+        if token.chars().any(|ch| ch.is_ascii_digit()) {
+            let trimmed = token
+                .trim_matches(|ch: char| matches!(ch, ',' | ';' | '!' | '?'))
+                .trim_end_matches('.');
+            if !trimmed.is_empty() {
+                tokens.push(trimmed.to_string());
+            }
+            continue;
+        }
+        let cleaned: String = token
+            .chars()
+            .filter(|ch| ch.is_alphanumeric() || *ch == '-')
+            .flat_map(char::to_lowercase)
+            .collect();
+        if !cleaned.is_empty() {
+            tokens.push(cleaned);
+        }
+    }
+    tokens.join(" ")
+}
+
 /// `model` cleans one prepared transcript with the built-in model and
 /// returns `None` when the model is unavailable; the pipeline then keeps the
 /// rule-based cleanup.
@@ -2812,14 +2838,15 @@ pub(crate) fn postprocess_with_model(
         // model preserves already-normalized phones, dates, times and
         // identifiers; normalize again after it for its own output.
         let prepared = cleanup_core::itn::normalize(&commanded);
-        let base = match model(&prepared) {
+        let model_input = strip_for_cleanup(&prepared);
+        let base = match model(&model_input) {
             Some(model_text) => {
                 let guarded =
-                    cleanup_core::itn::preserve_terminal_question(&prepared, model_text.trim());
+                    cleanup_core::itn::preserve_terminal_question(&model_input, model_text.trim());
                 // The model may fix punctuation, but it must not downgrade
                 // what the ASR already got right: colons, question marks and
                 // sentence boundaries survive.
-                let guarded = cleanup_core::guards::enforce_invariants(&prepared, &guarded);
+                let guarded = cleanup_core::guards::enforce_invariants(&model_input, &guarded);
                 strip_fillers(&guarded, opts.custom_filler_words)
             }
             None => {
@@ -2831,6 +2858,8 @@ pub(crate) fn postprocess_with_model(
         // One quote style per Russian text: ASR straight quotes and the
         // model's guillemets must not mix. Compound conjunctions stay whole.
         let unified = cleanup_core::guards::unify_quotes(&cleanup_core::itn::normalize(&base));
+        let unified = cleanup_core::guards::restore_mid_sentence_caps(&prepared, &unified);
+        let unified = cleanup_core::guards::collapse_repeated_sentences(&unified);
         cleanup_core::guards::fix_conjunction_commas(&unified)
     } else {
         strip_repetitions(&commanded).trim().to_string()
@@ -4021,6 +4050,19 @@ mod cleanup_tests {
         assert_eq!(
             cleanup("файл cleanup нижнее подчёркивание int 8", &[], &[], 0.18),
             "файл cleanup_int8"
+        );
+    }
+
+    #[test]
+    fn cleanup_input_keeps_numeric_punctuation() {
+        assert_eq!(
+            super::strip_for_cleanup("Встреча 19–21 января в 15:30, файл 3.14!"),
+            "встреча 19–21 января в 15:30 файл 3.14"
+        );
+        assert_eq!(super::strip_for_cleanup("Привет, мир."), "привет мир");
+        assert_eq!(
+            super::strip_for_cleanup("Позвони +7 999 123-45-67, проверь 1С."),
+            "позвони +7 999 123-45-67 проверь 1С"
         );
     }
 
