@@ -907,11 +907,42 @@ pub fn normalize_recognized_terms(text: &str) -> String {
         index += 1;
     }
     let result = apply_replacements(text, replacements);
-    // The cleanup model occasionally inserts a comma in the particle
-    // "только что"; the phrase never takes one.
-    result
-        .replace("только, что", "только что")
-        .replace("Только, что", "Только что")
+    strip_initial_only_that_comma(&result)
+}
+
+/// Drop a comma in the particle "только что" only at the start of a sentence.
+///
+/// Mid-sentence "только" is the focus particle before a subordinate clause
+/// ("Жаль только, что встречу отменили") and the comma must stay. Restricting
+/// the rewrite to a sentence boundary keeps the model's filler fix without
+/// touching correct punctuation.
+fn strip_initial_only_that_comma(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+    while let Some(relative) = text[cursor..].find(", что") {
+        let position = cursor + relative;
+        let before = &text[..position];
+        let sentence_initial = before
+            .strip_suffix("только")
+            .or_else(|| before.strip_suffix("Только"))
+            .is_some_and(|prefix| {
+                let trimmed = prefix.trim_end();
+                trimmed.is_empty()
+                    || trimmed
+                        .chars()
+                        .last()
+                        .is_some_and(|ch| matches!(ch, '.' | '!' | '?' | '…'))
+            });
+        if sentence_initial {
+            out.push_str(&text[cursor..position]);
+            cursor = position + 1;
+        } else {
+            out.push_str(&text[cursor..position + 1]);
+            cursor = position + 1;
+        }
+    }
+    out.push_str(&text[cursor..]);
+    out
 }
 
 /// Apply all deterministic ITN passes in pipeline order.
@@ -1042,6 +1073,18 @@ mod tests {
         assert_eq!(
             normalize_recognized_terms("только, что пришёл"),
             "только что пришёл"
+        );
+        assert_eq!(
+            normalize_recognized_terms("Привет. Только, что пришёл."),
+            "Привет. Только что пришёл."
+        );
+        assert_eq!(
+            normalize_recognized_terms("Жаль только, что встречу отменили."),
+            "Жаль только, что встречу отменили."
+        );
+        assert_eq!(
+            normalize_recognized_terms("Я только, что пришёл."),
+            "Я только, что пришёл."
         );
     }
 
