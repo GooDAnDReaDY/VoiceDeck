@@ -876,6 +876,29 @@ pub fn normalize_recognized_terms(text: &str) -> String {
             index += 2;
             continue;
         }
+        if matches!(lower, "сирм" | "срм" | "си-ар-эм" | "сиарэм") {
+            // CRM is dictated as "си ар эм"; live speech comes back as
+            // "СиРМ" or "СРМ", none of which are Russian words, so the
+            // replacement is unambiguous.
+            replacements.push((tokens[index].start, tokens[index].end, "CRM".to_string()));
+            index += 1;
+            continue;
+        }
+        if lower == "си"
+            && index + 2 < tokens.len()
+            && matches!(tokens[index + 1].lower.as_str(), "ар" | "ар.")
+            && matches!(tokens[index + 2].lower.as_str(), "эм" | "эм.")
+            && gap_is_whitespace(text, tokens[index].end, tokens[index + 1].start)
+            && gap_is_whitespace(text, tokens[index + 1].end, tokens[index + 2].start)
+        {
+            replacements.push((
+                tokens[index].start,
+                tokens[index + 2].end,
+                "CRM".to_string(),
+            ));
+            index += 3;
+            continue;
+        }
         if lower == "агрн" {
             // The stressed "о" of ОГРН is often heard as "а"; АГРН is not a
             // Russian word, so the replacement is unambiguous.
@@ -1139,6 +1162,29 @@ mod tests {
             "перенеси один, эс отдельно"
         );
         let once = normalize_recognized_terms("Сверь один эс и 1 эс.");
+        assert_eq!(normalize_recognized_terms(&once), once);
+    }
+
+    #[test]
+    fn fixes_spelled_out_crm() {
+        assert_eq!(
+            normalize_recognized_terms("оставляют СиРМ в Битриксе"),
+            "оставляют CRM в Битриксе"
+        );
+        assert_eq!(
+            normalize_recognized_terms("СРМ из Битрикса перенесли"),
+            "CRM из Битрикса перенесли"
+        );
+        assert_eq!(
+            normalize_recognized_terms("проверь си ар эм и си-ар-эм"),
+            "проверь CRM и CRM"
+        );
+        assert_eq!(normalize_recognized_terms("уже в CRM"), "уже в CRM");
+        assert_eq!(
+            normalize_recognized_terms("си, ар, эм по отдельности"),
+            "си, ар, эм по отдельности"
+        );
+        let once = normalize_recognized_terms("СиРМ и CRM в одном отчёте");
         assert_eq!(normalize_recognized_terms(&once), once);
     }
 
