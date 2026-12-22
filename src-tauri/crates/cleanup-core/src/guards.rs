@@ -640,6 +640,147 @@ fn unify_segment(segment: &str) -> String {
     out
 }
 
+/// Restore a capital the ASR had on a mid-sentence word, usually a name or a
+/// place, that the cleanup model lowercased. Sentence-initial words stay with
+/// the model so its boundary decisions remain authoritative.
+pub fn restore_mid_sentence_caps(raw: &str, cleaned: &str) -> String {
+    let raw_spans = word_spans(raw);
+    let out_spans = word_spans(cleaned);
+    if raw_spans.is_empty() || out_spans.is_empty() {
+        return cleaned.to_string();
+    }
+    let raw_words: Vec<String> = raw_spans
+        .iter()
+        .map(|&(start, end)| word_core(&raw[start..end]))
+        .collect();
+    let out_words: Vec<String> = out_spans
+        .iter()
+        .map(|&(start, end)| word_core(&cleaned[start..end]))
+        .collect();
+    let sentences = sentence_ids(raw, &raw_spans);
+    let align = align_words(&raw_words, &out_words);
+    let mut edits: Vec<Edit> = Vec::new();
+    for index in 1..raw_spans.len() {
+        let Some(out_index) = align[index] else {
+            continue;
+        };
+        if sentences[index] != sentences[index - 1] {
+            continue;
+        }
+        let raw_word = &raw[raw_spans[index].0..raw_spans[index].1];
+        let out_word = &cleaned[out_spans[out_index].0..out_spans[out_index].1];
+        if !is_cyrillic_word(raw_word) {
+            continue;
+        }
+        if first_letter(raw_word).is_some_and(char::is_uppercase)
+            && first_letter(out_word).is_some_and(char::is_lowercase)
+        {
+            edits.push(Edit::Upper(out_spans[out_index].0));
+        }
+    }
+    let mut out = cleaned.to_string();
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit_position(edit)));
+    for edit in edits {
+        if let Edit::Upper(pos) = edit {
+            let ch = out[pos..].chars().next().unwrap_or_default();
+            let upper: String = ch.to_uppercase().collect();
+            out.replace_range(pos..pos + ch.len_utf8(), &upper);
+        }
+    }
+    out
+}
+
+fn sentence_key(sentence: &str) -> Vec<String> {
+    sentence
+        .split(|ch: char| !ch.is_alphanumeric() && ch != '-')
+        .filter(|word| !word.is_empty() && word.len() > 1)
+        .map(|word| word.to_lowercase())
+        .collect()
+}
+
+/// Split text into sentences, treating `.`, `!` and `?` as boundaries only
+/// when whitespace follows and the sentence already has a word of two or more
+/// letters, so "т.д." and numbers stay intact.
+fn split_sentences(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut sentences: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut last_word_len = 0usize;
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        current.push(ch);
+        let boundary = matches!(ch, '.' | '!' | '?')
+            && last_word_len >= 2
+            && chars
+                .get(index + 1)
+                .map(|next| next.is_whitespace())
+                .unwrap_or(true);
+        if boundary {
+            sentences.push(current.trim().to_string());
+            current.clear();
+        }
+        if ch.is_alphanumeric() {
+            last_word_len += 1;
+        } else {
+            last_word_len = 0;
+        }
+        index += 1;
+    }
+    if !current.trim().is_empty() {
+        sentences.push(current.trim().to_string());
+    }
+    sentences
+}
+
+/// Drop a sentence that repeats the previous one word for word. The dictation
+/// often doubles a phrase; only exact repeats of three or more words are
+/// removed, and the first copy keeps its own punctuation.
+pub fn collapse_repeated_sentences(text: &str) -> String {
+    let sentences = split_sentences(text);
+    let mut kept: Vec<String> = Vec::new();
+    let mut previous: Vec<String> = Vec::new();
+    for sentence in sentences {
+        let key = sentence_key(&sentence);
+        let repeat = key.len() >= 3 && key == previous;
+        if !repeat {
+            kept.push(sentence);
+            previous = key;
+        }
+    }
+    let joined = kept.join(" ");
+    collapse_dash_doubled(&joined).unwrap_or(joined)
+}
+
+/// Collapse text whose two halves repeat each other and are joined by spaced
+/// dashes, which is how the model renders a phrase dictated twice.
+fn collapse_dash_doubled(text: &str) -> Option<String> {
+    let parts: Vec<&str> = text.split(" — ").collect();
+    if parts.len() < 4 || parts.len() % 2 != 0 {
+        return None;
+    }
+    let half = parts.len() / 2;
+    let left: Vec<Vec<String>> = parts[..half]
+        .iter()
+        .map(|part| sentence_key(part))
+        .collect();
+    let right: Vec<Vec<String>> = parts[half..]
+        .iter()
+        .map(|part| sentence_key(part))
+        .collect();
+    if left != right {
+        return None;
+    }
+    let terminal = text
+        .chars()
+        .rev()
+        .find(|ch| matches!(ch, '.' | '!' | '?'))
+        .unwrap_or('.');
+    let mut out = parts[..half].join(" — ");
+    out.push(terminal);
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1051,5 +1192,41 @@ mod tests {
         assert_eq!(unify_quotes(text), text);
         assert!(!is_russian(text));
         assert!(is_russian("Открой файл cleanup int 8"));
+    }
+
+    #[test]
+    fn keeps_proper_noun_caps_from_asr() {
+        assert_eq!(
+            restore_mid_sentence_caps("Ехал Грек через реку", "Ехал грек через реку"),
+            "Ехал Грек через реку"
+        );
+        assert_eq!(
+            restore_mid_sentence_caps("ехал грек через реку", "Ехал грек через реку"),
+            "Ехал грек через реку"
+        );
+    }
+
+    #[test]
+    fn collapses_exact_repeated_sentences() {
+        assert_eq!(
+            collapse_repeated_sentences(
+                "Это не отчёт — это черновик. Это не отчёт — это черновик."
+            ),
+            "Это не отчёт — это черновик."
+        );
+        assert_eq!(
+            collapse_repeated_sentences("Купи хлеб. Купи молоко."),
+            "Купи хлеб. Купи молоко."
+        );
+        assert_eq!(
+            collapse_repeated_sentences(
+                "Это не отчёт — это черновик — это не отчёт — это черновик."
+            ),
+            "Это не отчёт — это черновик."
+        );
+        assert_eq!(
+            collapse_repeated_sentences("и т.д. и т.п."),
+            "и т.д. и т.п."
+        );
     }
 }
