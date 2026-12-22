@@ -11,13 +11,6 @@ Unicode true
 !ifndef BINARY
 !define BINARY "..\target\x86_64-pc-windows-msvc\release\voicedeck.exe"
 !endif
-; Runtime path used to enumerate CPU modules for the install manifest.
-; Production builds use DLL_DIR; the Wine smoke test passes a Z: path.
-!ifdef DLL_DIR
-!ifndef DLL_MANIFEST_DIR
-!define DLL_MANIFEST_DIR "${DLL_DIR}"
-!endif
-!endif
 Name "${APPNAME}"
 OutFile "VoiceDeck_${VERSION}_x64-setup.exe"
 ; Windows version resource: required by SignPath metadata restrictions and
@@ -45,6 +38,18 @@ UninstPage instfiles
   IntOp $R0 $R0 + 1
 !macroend
 
+; Install a CPU module only when the build produced it, and record it for the
+; uninstaller in the same step. Enumerating ${DLL_DIR} at install time cannot
+; work: on a user machine that path is the build host directory and does not
+; exist, so no CPU module ever reached the manifest. A compile-time check also
+; keeps the payload independent of how the host makensis expands wildcards.
+!macro INSTALL_CPU_MODULE NAME
+  !if /FileExists "${DLL_DIR}/${NAME}"
+    File "${DLL_DIR}/${NAME}"
+    !insertmacro RECORD_INSTALLED "${NAME}"
+  !endif
+!macroend
+
 Section "Install"
   SetOutPath "$INSTDIR"
   StrCpy $R0 1
@@ -62,17 +67,19 @@ Section "Install"
   !insertmacro RECORD_INSTALLED "ggml.dll"
   File "${DLL_DIR}\ggml-base.dll"
   !insertmacro RECORD_INSTALLED "ggml-base.dll"
-  ; Record only files from our source directory, never unrelated files that
-  ; may already exist in a user-selected install folder.
-  FindFirst $1 $2 "${DLL_MANIFEST_DIR}\ggml-cpu*.dll"
-  cpu_manifest_loop:
-    StrCmp $2 "" cpu_manifest_done
-    !insertmacro RECORD_INSTALLED "$2"
-    FindNext $1 $2
-    Goto cpu_manifest_loop
-  cpu_manifest_done:
-  FindClose $1
-  File "${DLL_DIR}\ggml-cpu*.dll"
+  ; Only our own CPU modules are installed and recorded; a new ggml variant
+  ; name has to be added to this list. Unknown user files in the install
+  ; folder are never touched.
+  !insertmacro INSTALL_CPU_MODULE "ggml-cpu.dll"
+  !insertmacro INSTALL_CPU_MODULE "ggml-cpu-alderlake.dll"
+  !insertmacro INSTALL_CPU_MODULE "ggml-cpu-cannonlake.dll"
+  !insertmacro INSTALL_CPU_MODULE "ggml-cpu-cascadelake.dll"
+  !insertmacro INSTALL_CPU_MODULE "ggml-cpu-haswell.dll"
+  !insertmacro INSTALL_CPU_MODULE "ggml-cpu-icelake.dll"
+  !insertmacro INSTALL_CPU_MODULE "ggml-cpu-sandybridge.dll"
+  !insertmacro INSTALL_CPU_MODULE "ggml-cpu-skylakex.dll"
+  !insertmacro INSTALL_CPU_MODULE "ggml-cpu-sse42.dll"
+  !insertmacro INSTALL_CPU_MODULE "ggml-cpu-x64.dll"
   File "${DLL_DIR}\msvcp140.dll"
   !insertmacro RECORD_INSTALLED "msvcp140.dll"
   File "${DLL_DIR}\vcruntime140.dll"
