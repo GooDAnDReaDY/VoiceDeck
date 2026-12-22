@@ -883,6 +883,18 @@ pub fn normalize_recognized_terms(text: &str) -> String {
             index += 1;
             continue;
         }
+        if matches!(lower, "один" | "1")
+            && index + 1 < tokens.len()
+            && matches!(tokens[index + 1].lower.as_str(), "эс" | "эс.")
+            && gap_is_whitespace(text, tokens[index].end, tokens[index + 1].start)
+        {
+            // "1С" is dictated as "один эс"; the ASR writes the spelled-out
+            // form instead of the product name ("один ЭС"). A comma between
+            // the words ("один, эс") keeps them separate on purpose.
+            replacements.push((tokens[index].start, tokens[index + 1].end, "1С".to_string()));
+            index += 2;
+            continue;
+        }
         if matches!(lower, "войсдек" | "войсдик" | "войс-дек" | "войс-дик")
         {
             // The app name is dictated as "войсдек"; ASR sometimes writes
@@ -1107,6 +1119,26 @@ mod tests {
             "Сравни настройки VoiceDeck."
         );
         let once = normalize_recognized_terms("Проверь АГРН и войсдик.");
+        assert_eq!(normalize_recognized_terms(&once), once);
+    }
+
+    #[test]
+    fn fixes_spelled_out_one_c() {
+        assert_eq!(
+            normalize_recognized_terms("Создай отчёт в один ЭС."),
+            "Создай отчёт в 1С."
+        );
+        assert_eq!(
+            normalize_recognized_terms("работаю с один эс и CRM"),
+            "работаю с 1С и CRM"
+        );
+        assert_eq!(normalize_recognized_terms("в 1 эс"), "в 1С");
+        assert_eq!(normalize_recognized_terms("уже в 1С"), "уже в 1С");
+        assert_eq!(
+            normalize_recognized_terms("перенеси один, эс отдельно"),
+            "перенеси один, эс отдельно"
+        );
+        let once = normalize_recognized_terms("Сверь один эс и 1 эс.");
         assert_eq!(normalize_recognized_terms(&once), once);
     }
 
