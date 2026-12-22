@@ -72,7 +72,20 @@ Section "Install"
     Goto cpu_manifest_loop
   cpu_manifest_done:
   FindClose $1
-  File "${DLL_DIR}\ggml-cpu*.dll"
+  ; A wildcard here does not expand under a POSIX makensis (the backslash is
+  ; not a path separator for globbing), which silently dropped ggml-cpu.dll
+  ; from the 0.2.8 test installers. List every CPU module explicitly and let
+  ; /nonfatal skip the variants this build does not produce.
+  File /nonfatal "${DLL_DIR}\ggml-cpu.dll"
+  File /nonfatal "${DLL_DIR}\ggml-cpu-alderlake.dll"
+  File /nonfatal "${DLL_DIR}\ggml-cpu-cannonlake.dll"
+  File /nonfatal "${DLL_DIR}\ggml-cpu-cascadelake.dll"
+  File /nonfatal "${DLL_DIR}\ggml-cpu-haswell.dll"
+  File /nonfatal "${DLL_DIR}\ggml-cpu-icelake.dll"
+  File /nonfatal "${DLL_DIR}\ggml-cpu-sandybridge.dll"
+  File /nonfatal "${DLL_DIR}\ggml-cpu-skylakex.dll"
+  File /nonfatal "${DLL_DIR}\ggml-cpu-sse42.dll"
+  File /nonfatal "${DLL_DIR}\ggml-cpu-x64.dll"
   File "${DLL_DIR}\msvcp140.dll"
   !insertmacro RECORD_INSTALLED "msvcp140.dll"
   File "${DLL_DIR}\vcruntime140.dll"
