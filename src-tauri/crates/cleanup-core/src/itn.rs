@@ -517,15 +517,76 @@ fn month_genitive(word: &str) -> Option<&'static str> {
 }
 
 /// Convert spoken Russian calendar dates such as `пятнадцатое марта` into
+/// Tens value of a dictated range connector: "тире-двадцать" or "двадцать".
+fn range_tens(word: &str) -> Option<u32> {
+    let rest = word.strip_prefix("тире").unwrap_or(word);
+    let rest = rest.strip_prefix('-').unwrap_or(rest);
+    match rest {
+        "двадцать" => Some(20),
+        "тридцать" => Some(30),
+        _ => None,
+    }
+}
+
 /// `15 марта`. Only a day ordinal directly followed (separated by whitespace)
 /// by a genitive month name is rewritten, so ordinary ordinal phrases stay
-/// untouched.
+/// untouched. A dictated range ("девятнадцатого тире-двадцать первого января")
+/// becomes "19–21 января".
 pub fn normalize_dates(text: &str) -> String {
     let tokens = word_tokens(text);
     let mut replacements = Vec::new();
     let mut i = 0usize;
     while i < tokens.len() {
         let word = tokens[i].lower.as_str();
+        if let Some(day1) = day_ordinal_value(word) {
+            let mut unit_index = i + 1;
+            let mut tens = None;
+            if unit_index < tokens.len() {
+                let connector = tokens[unit_index].lower.as_str();
+                if connector.starts_with("тире") {
+                    let rest = connector.strip_prefix("тире").unwrap_or(connector);
+                    let rest = rest.strip_prefix('-').unwrap_or(rest);
+                    if rest.is_empty() {
+                        // "тире двадцать первого": tens is the next token.
+                        if unit_index + 1 < tokens.len() {
+                            tens = range_tens(&tokens[unit_index + 1].lower);
+                            unit_index += 2;
+                        }
+                    } else {
+                        tens = range_tens(connector);
+                        unit_index += 1;
+                    }
+                }
+            }
+            if let Some(tens) = tens {
+                if unit_index < tokens.len()
+                    && gap_is_whitespace(text, tokens[unit_index - 1].end, tokens[unit_index].start)
+                {
+                    if let Some(unit) = unit_ordinal_value(&tokens[unit_index].lower) {
+                        let day2 = tens + unit;
+                        let month_index = unit_index + 1;
+                        if day2 <= 31
+                            && month_index < tokens.len()
+                            && gap_is_whitespace(
+                                text,
+                                tokens[unit_index].end,
+                                tokens[month_index].start,
+                            )
+                        {
+                            if let Some(month) = month_genitive(&tokens[month_index].lower) {
+                                replacements.push((
+                                    tokens[i].start,
+                                    tokens[month_index].end,
+                                    format!("{day1}–{day2} {month}"),
+                                ));
+                                i = month_index + 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if matches!(word, "двадцать" | "тридцать")
             && i + 1 < tokens.len()
             && gap_is_whitespace(text, tokens[i].end, tokens[i + 1].start)
@@ -845,7 +906,12 @@ pub fn normalize_recognized_terms(text: &str) -> String {
         }
         index += 1;
     }
-    apply_replacements(text, replacements)
+    let result = apply_replacements(text, replacements);
+    // The cleanup model occasionally inserts a comma in the particle
+    // "только что"; the phrase never takes one.
+    result
+        .replace("только, что", "только что")
+        .replace("Только, что", "Только что")
 }
 
 /// Apply all deterministic ITN passes in pipeline order.
@@ -968,6 +1034,14 @@ mod tests {
         assert_eq!(
             normalize_recognized_terms("уровень полюс обработка"),
             "уровень плюс обработка"
+        );
+        assert_eq!(
+            normalize_recognized_terms("Только, что общался с клиентом"),
+            "Только что общался с клиентом"
+        );
+        assert_eq!(
+            normalize_recognized_terms("только, что пришёл"),
+            "только что пришёл"
         );
     }
 
@@ -1111,6 +1185,28 @@ mod tests {
             ("двадцать третье февраля", "23 февраля"),
             ("тридцать первого декабря", "31 декабря"),
             ("двадцать девятое февраля", "29 февраля"),
+        ] {
+            assert_eq!(normalize_dates(input), expected, "{input}");
+            let once = normalize_dates(input);
+            assert_eq!(normalize_dates(&once), once, "not idempotent: {input}");
+        }
+    }
+
+    #[test]
+    fn formats_spoken_date_ranges() {
+        for (input, expected) in [
+            (
+                "вернемся девятнадцатого тире-двадцать первого января",
+                "вернемся 19–21 января",
+            ),
+            (
+                "девятнадцатого тире двадцать первого января",
+                "19–21 января",
+            ),
+            (
+                "с тридцатого тире-тридцать первого декабря",
+                "с 30–31 декабря",
+            ),
         ] {
             assert_eq!(normalize_dates(input), expected, "{input}");
             let once = normalize_dates(input);
