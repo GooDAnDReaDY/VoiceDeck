@@ -2793,17 +2793,27 @@ pub(crate) fn postprocess_with_edits(
 /// The cleanup model owns punctuation: hand it words only, lowercase, so it
 /// restores marks from scratch instead of copying whatever the ASR guessed.
 fn strip_for_cleanup(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for token in text.split(|c: char| !(c.is_alphanumeric() || c == '-')) {
-        if token.is_empty() {
+    let mut tokens: Vec<String> = Vec::new();
+    for token in text.split_whitespace() {
+        if token.chars().any(|ch| ch.is_ascii_digit()) {
+            let trimmed = token
+                .trim_matches(|ch: char| matches!(ch, ',' | ';' | '!' | '?'))
+                .trim_end_matches('.');
+            if !trimmed.is_empty() {
+                tokens.push(trimmed.to_string());
+            }
             continue;
         }
-        if !out.is_empty() {
-            out.push(' ');
+        let cleaned: String = token
+            .chars()
+            .filter(|ch| ch.is_alphanumeric() || *ch == '-')
+            .flat_map(char::to_lowercase)
+            .collect();
+        if !cleaned.is_empty() {
+            tokens.push(cleaned);
         }
-        out.extend(token.chars().flat_map(char::to_lowercase));
     }
-    out
+    tokens.join(" ")
 }
 
 /// `model` cleans one prepared transcript with the built-in model and
@@ -4040,6 +4050,19 @@ mod cleanup_tests {
         assert_eq!(
             cleanup("файл cleanup нижнее подчёркивание int 8", &[], &[], 0.18),
             "файл cleanup_int8"
+        );
+    }
+
+    #[test]
+    fn cleanup_input_keeps_numeric_punctuation() {
+        assert_eq!(
+            super::strip_for_cleanup("Встреча 19–21 января в 15:30, файл 3.14!"),
+            "встреча 19–21 января в 15:30 файл 3.14"
+        );
+        assert_eq!(super::strip_for_cleanup("Привет, мир."), "привет мир");
+        assert_eq!(
+            super::strip_for_cleanup("Позвони +7 999 123-45-67, проверь 1С."),
+            "позвони +7 999 123-45-67 проверь 1С"
         );
     }
 
