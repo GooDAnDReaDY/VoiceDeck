@@ -756,7 +756,7 @@ pub fn collapse_repeated_sentences(text: &str) -> String {
 /// dashes, which is how the model renders a phrase dictated twice.
 fn collapse_dash_doubled(text: &str) -> Option<String> {
     let parts: Vec<&str> = text.split(" — ").collect();
-    if parts.len() < 4 || parts.len() % 2 != 0 {
+    if parts.len() < 4 || !parts.len().is_multiple_of(2) {
         return None;
     }
     let half = parts.len() / 2;
