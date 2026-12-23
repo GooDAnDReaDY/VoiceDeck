@@ -242,7 +242,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn a_short_tail_is_extended_to_keep_whole_phrases() {
         // 80.89 s is the real dictation where the 4.6 s tail lost words.
         let total = 80 * SAMPLE_RATE + 14_240;

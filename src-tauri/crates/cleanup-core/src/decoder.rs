@@ -44,6 +44,8 @@ pub struct Label {
     pub punct_after: String,
     pub case: String,
     pub quote: String,
+    /// `none`, `newline` or `bullet`: what starts before this word.
+    pub line_before: String,
 }
 
 impl Label {
@@ -54,6 +56,7 @@ impl Label {
             punct_after: punct_after.to_string(),
             case: case.to_string(),
             quote: "O".to_string(),
+            line_before: "none".to_string(),
         }
     }
 
@@ -63,6 +66,7 @@ impl Label {
             punct_after: punct_after.to_string(),
             case: case.to_string(),
             quote: quote.to_string(),
+            line_before: "none".to_string(),
         }
     }
 }
@@ -1849,9 +1853,12 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
                 }
             }
             // A restart corrects a false start: the corrected phrase after the
-            // marker normally repeats at least one deleted content word. If it
-            // does not, the block is kept verbatim.
-            if content.is_empty() || repeated_after {
+            // marker normally repeats at least one deleted content word. Short
+            // corrections ("отправь ему, нет, ей") replace the whole phrase
+            // without repeating a word, so a block of three units or fewer is
+            // allowed as long as something follows the marker.
+            let short_repair = deletable.len() <= 3 && block_index < units.len();
+            if content.is_empty() || repeated_after || short_repair {
                 // Never delete meaningful words after the repair marker; a
                 // restart corrects the false start, it does not drop the suffix.
                 repair_allowed.extend(deletable);
@@ -1863,6 +1870,7 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
     // repeat, or a repair block that contains a repair marker.
     let mut kept = vec![false; units.len()];
     let mut previous_kept: Option<String> = None;
+    let mut sentence_open = true;
     for (index, (unit, label)) in units.iter().zip(labels.iter()).enumerate() {
         let mut delete = label.delete.as_str();
         if delete != "KEEP" && !unit.protected {
@@ -1876,7 +1884,9 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
                 && allowed_fillers.contains_key(&index);
             let allowed_repair =
                 matches!(delete, "B-REPAIR" | "I-REPAIR") && repair_allowed.contains(&index);
-            if !(allowed_repeat || allowed_filler || allowed_repair) {
+            // An opener is dropped only where a sentence can start.
+            let allowed_opener = delete == "OPENER" && sentence_open;
+            if !(allowed_repeat || allowed_filler || allowed_repair || allowed_opener) {
                 delete = "KEEP";
             }
         }
@@ -1885,6 +1895,30 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
         }
         kept[index] = true;
         previous_kept = Some(normalize_unit(&unit.text));
+        sentence_open = matches!(label.punct_after.as_str(), "." | "!" | "?" | "\n" | "•");
+    }
+
+    // A short repair can repeat the subject: "я хотел, вернее, я планировал".
+    // Deleting the false start then leaves "я я", so a word that starts a kept
+    // run and repeats the last kept word before the gap is dropped as well.
+    let mut index = 1usize;
+    while index < units.len() {
+        if kept[index] && !kept[index - 1] {
+            let previous = (0..index)
+                .rev()
+                .find(|&j| kept[j])
+                .map(|j| normalize_unit(&units[j].text));
+            if previous.is_some_and(|word| word == normalize_unit(&units[index].text)) {
+                kept[index] = false;
+            }
+        }
+        index += 1;
+    }
+
+    // A text where every unit is marked for deletion is a model failure, not
+    // an edit: keep the words the speaker said.
+    if kept.iter().all(|entry| !*entry) {
+        kept.fill(true);
     }
 
     let (quote_opens, quote_closes) = quote_wrappers(raw_text, &raw_spans, &units, &kept);
@@ -2675,6 +2709,13 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             surface = uppercase_first_alpha(&surface);
         }
         let mut rendered = String::new();
+        if !parts.is_empty() {
+            match label.line_before.as_str() {
+                "newline" => rendered.push('\n'),
+                "bullet" => rendered.push_str("\n• "),
+                _ => {}
+            }
+        }
         rendered.push_str(&open_mark);
         rendered.push_str(&surface);
         rendered.push_str(&close_mark);
@@ -2943,6 +2984,52 @@ mod tests {
         )
         .expect("cleanup");
         assert_eq!(result, "Я вчера пошёл.");
+    }
+
+    #[test]
+    fn a_text_with_every_word_deleted_is_restored() {
+        // An all-delete result is a model failure, so the words come back.
+        let raw = "ну";
+        let result =
+            cleanup_from_labels(raw, &labels(&[("FILLER_VOCAL", ".", "keep")])).expect("cleanup");
+        assert_eq!(result, "Ну.");
+    }
+
+    #[test]
+    fn short_repair_without_a_repeated_word_is_allowed() {
+        // "отправь ему, нет, ей" replaces the whole phrase, so no content
+        // word repeats after the marker; the short block is still deletable.
+        let raw = "отправь ему нет ей";
+        let result = cleanup_from_labels(
+            raw,
+            &labels(&[
+                ("KEEP", "none", "keep"),
+                ("B-REPAIR", "none", "keep"),
+                ("I-REPAIR", "none", "keep"),
+                ("KEEP", ".", "keep"),
+            ]),
+        )
+        .expect("cleanup");
+        assert_eq!(result, "Отправь ей.");
+    }
+
+    #[test]
+    fn long_repair_without_a_repeated_word_is_vetoed() {
+        // A four-unit block without a repeat keeps every word: "нет" alone
+        // must not license deleting a whole clause.
+        let raw = "я вчера дома нет был";
+        let result = cleanup_from_labels(
+            raw,
+            &labels(&[
+                ("B-REPAIR", "none", "keep"),
+                ("I-REPAIR", "none", "keep"),
+                ("I-REPAIR", "none", "keep"),
+                ("I-REPAIR", "none", "keep"),
+                ("KEEP", ".", "keep"),
+            ]),
+        )
+        .expect("cleanup");
+        assert_eq!(result, "Я вчера дома нет был.");
     }
 
     #[test]

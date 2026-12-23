@@ -980,11 +980,66 @@ fn strip_initial_only_that_comma(text: &str) -> String {
     out
 }
 
+/// Spoken measurement units that follow a digit ("5 килограммов" -> "5 кг").
+const UNIT_FORMS: &[(&str, &str)] = &[
+    ("процент", "%"),
+    ("процента", "%"),
+    ("процентов", "%"),
+    ("килограмм", "кг"),
+    ("килограмма", "кг"),
+    ("килограммов", "кг"),
+    ("грамм", "г"),
+    ("грамма", "г"),
+    ("граммов", "г"),
+    ("километр", "км"),
+    ("километра", "км"),
+    ("километров", "км"),
+    ("миллиметр", "мм"),
+    ("миллиметра", "мм"),
+    ("миллиметров", "мм"),
+    ("сантиметр", "см"),
+    ("сантиметра", "см"),
+    ("сантиметров", "см"),
+    ("метр", "м"),
+    ("метра", "м"),
+    ("метров", "м"),
+    ("миллилитр", "мл"),
+    ("миллилитра", "мл"),
+    ("миллилитров", "мл"),
+    ("литр", "л"),
+    ("литра", "л"),
+    ("литров", "л"),
+];
+
+/// Replace a spelled-out unit after a number with its short form.
+pub fn normalize_units(text: &str) -> String {
+    let tokens = word_tokens(text);
+    let mut replacements = Vec::new();
+    for pair in tokens.windows(2) {
+        let (number, unit) = (&pair[0], &pair[1]);
+        if number.lower.is_empty() || !number.lower.chars().all(|ch| ch.is_ascii_digit()) {
+            continue;
+        }
+        if !gap_is_whitespace(text, number.end, unit.start) {
+            continue;
+        }
+        if let Some((_, short)) = UNIT_FORMS.iter().find(|(form, _)| *form == unit.lower) {
+            if *short == "%" {
+                // A percent sign sticks to the number: "12%", not "12 %".
+                replacements.push((number.end, unit.end, (*short).to_string()));
+            } else {
+                replacements.push((unit.start, unit.end, (*short).to_string()));
+            }
+        }
+    }
+    apply_replacements(text, replacements)
+}
+
 /// Apply all deterministic ITN passes in pipeline order.
 pub fn normalize(text: &str) -> String {
-    normalize_recognized_terms(&normalize_phones(&normalize_technical_symbols(
-        &normalize_wifi_terms(&normalize_times(&normalize_dates(&join_comma_phone_lists(
-            text,
+    normalize_recognized_terms(&normalize_units(&normalize_phones(
+        &normalize_technical_symbols(&normalize_wifi_terms(&normalize_times(&normalize_dates(
+            &join_comma_phone_lists(text),
         )))),
     )))
 }
@@ -1024,9 +1079,25 @@ pub fn preserve_terminal_question(raw: &str, cleaned: &str) -> String {
 mod tests {
     use super::{
         normalize, normalize_dates, normalize_phones, normalize_recognized_terms,
-        normalize_technical_symbols, normalize_times, normalize_wifi_terms,
+        normalize_technical_symbols, normalize_times, normalize_units, normalize_wifi_terms,
         preserve_terminal_question,
     };
+
+    #[test]
+    fn spelled_units_after_a_number_become_short_forms() {
+        assert_eq!(
+            normalize_units("взяли 5 килограммов груза"),
+            "взяли 5 кг груза"
+        );
+        assert_eq!(normalize_units("выросло на 12 процентов"), "выросло на 12%");
+        assert_eq!(normalize_units("пробежал 10 километров"), "пробежал 10 км");
+        // A unit without a number and an existing short form stay untouched.
+        assert_eq!(
+            normalize_units("килограммов было много"),
+            "килограммов было много"
+        );
+        assert_eq!(normalize_units("ровно 5 кг"), "ровно 5 кг");
+    }
 
     #[test]
     fn formats_spaced_plus_seven_phone() {

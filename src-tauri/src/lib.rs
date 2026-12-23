@@ -79,6 +79,11 @@ mod update_worker;
 mod vocab;
 mod wasapi_loopback;
 mod wayland;
+// Wired into the word wizard UI in the next step (#393).
+#[allow(dead_code)]
+mod word_learning;
+#[allow(dead_code)]
+mod word_wizard;
 
 #[cfg(target_os = "linux")]
 use std::path::Path;
