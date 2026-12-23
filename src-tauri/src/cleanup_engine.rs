@@ -80,6 +80,17 @@ fn manifest_for(dir: &Path) -> Value {
     serde_json::from_str(MANIFEST_JSON).unwrap_or(Value::Null)
 }
 
+/// A model file name must stay inside its version directory: an update index
+/// is remote input and must never be able to write elsewhere.
+fn safe_local_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('/')
+        && !name.contains('\\')
+        && name != "."
+        && name != ".."
+        && !name.chars().any(char::is_control)
+}
+
 fn label_schema_of(manifest: &Value) -> u64 {
     manifest
         .get("label_schema")
@@ -209,13 +220,7 @@ fn download_file(url: &str, dest: &Path, max_size: u64) -> Result<(), String> {
 /// manifest is written next to the files so the version can be verified and
 /// compared later without the binary that installed it.
 fn install_version(version: &str, manifest: &Value) -> Result<PathBuf, String> {
-    if version_number(version).is_none()
-        || version.is_empty()
-        || version.contains('/')
-        || version.contains('\\')
-        || version == "."
-        || version == ".."
-    {
+    if version_number(version).is_none() || !safe_local_name(version) {
         return Err(format!("invalid cleanup model version: {version}"));
     }
     if label_schema_of(manifest) != LABEL_SCHEMA {
@@ -267,6 +272,9 @@ fn install_version(version: &str, manifest: &Value) -> Result<PathBuf, String> {
                 .get("local_name")
                 .and_then(Value::as_str)
                 .ok_or_else(|| "manifest entry missing local_name".to_string())?;
+            if !safe_local_name(local_name) {
+                return Err(format!("invalid cleanup file name: {local_name}"));
+            }
             if kind == "runtime" && local_name != runtime_name {
                 continue;
             }
@@ -452,12 +460,7 @@ fn verify_model_files(dir: &Path) -> Result<PathBuf, String> {
         if !matches!(kind, "model" | "tokenizer" | "runtime") {
             continue;
         }
-        if local_name.is_empty()
-            || local_name.contains('/')
-            || local_name.contains('\\')
-            || local_name == "."
-            || local_name == ".."
-        {
+        if !safe_local_name(local_name) {
             return Err(format!("invalid cleanup file name: {local_name}"));
         }
         let size = spec
@@ -748,6 +751,16 @@ mod tests {
         assert!(newer.join("cleanup_int8.onnx").is_file());
         assert!(foreign.join("notes.txt").is_file());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn model_file_names_cannot_escape_their_directory() {
+        assert!(super::safe_local_name("cleanup_int8.onnx"));
+        assert!(super::safe_local_name("tokenizer.json"));
+        assert!(!super::safe_local_name("../evil.onnx"));
+        assert!(!super::safe_local_name("sub/evil.onnx"));
+        assert!(!super::safe_local_name(".."));
+        assert!(!super::safe_local_name(""));
     }
 
     #[test]
