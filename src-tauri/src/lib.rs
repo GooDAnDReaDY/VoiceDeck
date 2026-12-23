@@ -79,6 +79,7 @@ mod update_worker;
 mod vocab;
 mod wasapi_loopback;
 mod wayland;
+mod word_learning;
 mod word_wizard;
 
 #[cfg(target_os = "linux")]
