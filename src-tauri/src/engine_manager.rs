@@ -1411,6 +1411,7 @@ pub(crate) fn transcribe_samples(
             } else {
                 let words = settings.custom_words.clone().unwrap_or_default();
                 let fillers = settings.custom_filler_words.clone().unwrap_or_default();
+                let learned_fixes = settings.learned_fixes.clone().unwrap_or_default();
                 let snippets = settings.snippets.clone().unwrap_or_default();
                 let needs_clipboard = snippets
                     .iter()
@@ -1444,6 +1445,7 @@ pub(crate) fn transcribe_samples(
                         punct_rules: &punct_rules,
                         keep_paragraphs: settings.keep_paragraphs(),
                         keep_bullets: settings.keep_bullets(),
+                        learned_fixes: &learned_fixes,
                     },
                 )
             };
@@ -1790,6 +1792,17 @@ pub(crate) fn transcribe_samples(
                         Some(out_text.chars().count() as u64),
                         None,
                     );
+                    // Passive learning: remember what landed where. A
+                    // private app, a translated or command result is not a
+                    // plain dictation and is never compared.
+                    let learning_app = session_app_exe(target_exe, target_window);
+                    let learning_private =
+                        crate::app_modes::is_private_app(&settings, &learning_app);
+                    if !learning_private && !assistant_applied && !translate_enabled {
+                        crate::corrections::remember(app, target_window, &out_text);
+                    } else {
+                        crate::corrections::forget();
+                    }
                 }
             }
             Ok(text)
@@ -2779,6 +2792,9 @@ pub(crate) struct CleanupOptions<'a> {
     pub keep_paragraphs: bool,
     /// Keep the bullet lists the cleanup model produced.
     pub keep_bullets: bool,
+    /// Corrections learned from the user's own edits; only the pairs whose
+    /// evidence is strong enough are applied.
+    pub learned_fixes: &'a [crate::word_learning::LearnedFix],
 }
 
 /// Optional output cleanup: vocabulary correction, filler removal, trailing space.
@@ -2878,8 +2894,9 @@ pub(crate) fn postprocess_with_model(
     };
     // Apply the dictionary after fillers/commands/snippets: the recorded edit
     // offsets must point into the final history text, not an intermediate one.
-    let applied =
-        crate::dictionary::apply(&cleaned, opts.custom_words, opts.word_correction_threshold);
+    let mut word_rules: Vec<String> = opts.custom_words.to_vec();
+    word_rules.extend(crate::word_learning::resolved_rules(opts.learned_fixes));
+    let applied = crate::dictionary::apply(&cleaned, &word_rules, opts.word_correction_threshold);
     let mut out = applied.text;
     if opts.trailing_space && !out.is_empty() && !out.ends_with(char::is_whitespace) {
         out.push(' ');
@@ -3984,6 +4001,7 @@ mod cleanup_tests {
                 punct_rules: &[],
                 keep_paragraphs: true,
                 keep_bullets: true,
+                learned_fixes: &[],
             },
         )
     }
@@ -4040,6 +4058,7 @@ mod cleanup_tests {
                 punct_rules: &[],
                 keep_paragraphs: true,
                 keep_bullets: true,
+                learned_fixes: &[],
             },
         );
         assert_eq!(off, "позвони +7 4 9 5 1 2 3 4 5 6 7 сегодня");
@@ -4064,6 +4083,7 @@ mod cleanup_tests {
                 punct_rules: &[],
                 keep_paragraphs: true,
                 keep_bullets: true,
+                learned_fixes: &[],
             },
         );
         assert_eq!(off, input);
@@ -4123,6 +4143,7 @@ mod cleanup_tests {
                 punct_rules: &[],
                 keep_paragraphs: true,
                 keep_bullets: true,
+                learned_fixes: &[],
             },
         );
         assert_eq!(out, "Voicedeck привет ");
@@ -4151,6 +4172,7 @@ mod cleanup_tests {
                 punct_rules: &[],
                 keep_paragraphs: true,
                 keep_bullets: true,
+                learned_fixes: &[],
             },
         );
         assert_eq!(out, "это как бы тест");
@@ -4171,6 +4193,7 @@ mod cleanup_tests {
             punct_rules: &[],
             keep_paragraphs,
             keep_bullets,
+            learned_fixes: &[],
         };
         let mut model =
             |_input: &str| Some("Купи продукты:\n• хлеб\n• молоко\n\nПотом позвони.".to_string());
@@ -4245,6 +4268,7 @@ mod cleanup_tests {
             punct_rules: &punct_rules,
             keep_paragraphs: true,
             keep_bullets: true,
+            learned_fixes: &[],
         };
         let mut out = String::new();
         let cases = std::fs::read_to_string(&cases_path).expect("cases file");

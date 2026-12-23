@@ -154,6 +154,19 @@ export interface WordMeta {
   last_seen: number;
 }
 
+/** One pair learned from the user's own corrections (#393). */
+export interface LearnedFix {
+  heard: string;
+  meant: string;
+  count: number;
+  contradictions: number;
+}
+
+export interface LearningStatus {
+  enabled: boolean;
+  fixes: LearnedFix[];
+}
+
 /** One wizard take: what was asked and what the recogniser heard. */
 export interface WizardTake {
   expected: string;

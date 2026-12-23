@@ -553,6 +553,14 @@
     "badge_voice": "Stimme",
     "badge_learned": "auto"
   },
+  "learning": {
+    "title": "Aus meinen Korrekturen lernen",
+    "consent": "Feld nach dem Diktat lesen",
+    "hint": "Nach einem Diktat liest VoiceDeck beim nächsten Diktat einmal dasselbe Textfeld und sieht, welche Wörter Sie korrigiert haben. Ersetzte Wörter werden zu Wörterbuchpaaren und erst nach Wiederholung angewendet. Der Text wird lokal gelesen und verlässt Ihr Gerät nicht.",
+    "empty": "Noch keine Korrekturen. Korrigieren Sie ein Wort nach dem Diktat — es erscheint hier.",
+    "clear": "Gelernte Paare vergessen",
+    "count": "{{n}}× gesehen"
+  },
   "punct": {
     "title": "Satzzeichenregeln",
     "hint": "{{n}} eigene Regel(n) aus dem Satzzeichen-Ordner geladen. Bearbeiten Sie die JSON-Dateien; sie gelten beim nächsten Diktat.",

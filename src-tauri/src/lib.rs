@@ -24,6 +24,7 @@ mod cleanup_engine;
 mod cleanup_policy;
 mod command_mode;
 mod compute;
+mod corrections;
 mod crash;
 mod dictionary;
 mod doctor;
@@ -80,8 +81,6 @@ mod update_worker;
 mod vocab;
 mod wasapi_loopback;
 mod wayland;
-// Passive learning is wired into the UI in the next step (#393).
-#[allow(dead_code)]
 mod word_learning;
 mod word_wizard;
 
@@ -1590,6 +1589,9 @@ pub fn run() {
             word_wizard::wizard_suggest_rules,
             word_wizard::wizard_apply_rules,
             word_wizard::get_word_meta,
+            word_learning::get_learning_status,
+            word_learning::set_learning_consent,
+            word_learning::clear_learned_fixes,
             tray::open_studio,
             app_commands::get_theme,
             app_commands::set_theme,

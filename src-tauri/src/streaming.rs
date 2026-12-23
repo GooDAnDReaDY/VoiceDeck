@@ -349,6 +349,7 @@ fn finalize_segment(
     };
     let words = settings.custom_words.clone().unwrap_or_default();
     let fillers = settings.custom_filler_words.clone().unwrap_or_default();
+    let learned_fixes = settings.learned_fixes.clone().unwrap_or_default();
     let date = crate::history::now_rfc3339();
     let date = date.get(..10).unwrap_or("").to_string();
     let snippets = settings.snippets.clone().unwrap_or_default();
@@ -388,6 +389,7 @@ fn finalize_segment(
             punct_rules: &punct_rules,
             keep_paragraphs: settings.keep_paragraphs(),
             keep_bullets: settings.keep_bullets(),
+            learned_fixes: &learned_fixes,
         },
     );
     if is_short_hallucination(&cleaned, segment_len)

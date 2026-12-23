@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-learned-fixes"
+description = "Enables the clear_learned_fixes command without any pre-configured scope."
+commands.allow = ["clear_learned_fixes"]
+
+[[permission]]
+identifier = "deny-clear-learned-fixes"
+description = "Denies the clear_learned_fixes command without any pre-configured scope."
+commands.deny = ["clear_learned_fixes"]

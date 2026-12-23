@@ -7,7 +7,7 @@
 //! never contradicted, and is the only meaning for those heard words.
 
 /// One learned pair with its evidence.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LearnedFix {
     pub heard: String,
     pub meant: String,
@@ -112,9 +112,184 @@ pub fn resolve(fixes: &[LearnedFix], heard: &str) -> Option<String> {
     Some(first.meant.clone())
 }
 
+/// Longest text the comparison walks word by word; a longer rewrite is not a
+/// correction the user made to our output.
+const MAX_DIFF_WORDS: usize = 200;
+
+/// One changed span: the words we inserted and the words that replaced them.
+fn diff_spans(inserted: &str, field: &str) -> (Vec<(String, String)>, Vec<String>) {
+    let left: Vec<&str> = inserted.split_whitespace().collect();
+    let right: Vec<&str> = field.split_whitespace().collect();
+    if left.len() > MAX_DIFF_WORDS || right.len() > MAX_DIFF_WORDS {
+        return (Vec::new(), Vec::new());
+    }
+    let left_keys: Vec<String> = left.iter().map(|word| key(word)).collect();
+    let right_keys: Vec<String> = right.iter().map(|word| key(word)).collect();
+    // Classic LCS table; the texts are short and capped above.
+    let mut table = vec![vec![0usize; right.len() + 1]; left.len() + 1];
+    for i in (0..left.len()).rev() {
+        for j in (0..right.len()).rev() {
+            table[i][j] = if left_keys[i].is_empty() && left_keys[i] == right_keys[j] {
+                // An empty key is punctuation only: treat as equal noise.
+                1 + table[i + 1][j + 1]
+            } else if left_keys[i] == right_keys[j] {
+                1 + table[i + 1][j + 1]
+            } else {
+                table[i + 1][j].max(table[i][j + 1])
+            };
+        }
+    }
+    let mut changes: Vec<(String, String)> = Vec::new();
+    let mut kept: Vec<String> = Vec::new();
+    let mut removed: Vec<String> = Vec::new();
+    let mut added: Vec<String> = Vec::new();
+    let flush = |removed: &mut Vec<String>,
+                 added: &mut Vec<String>,
+                 changes: &mut Vec<(String, String)>| {
+        if removed.is_empty() && added.is_empty() {
+            return;
+        }
+        if !removed.is_empty()
+            && !added.is_empty()
+            && removed.len() <= MAX_PAIR_WORDS
+            && added.len() <= MAX_PAIR_WORDS
+        {
+            changes.push((removed.join(" "), added.join(" ")));
+        }
+        removed.clear();
+        added.clear();
+    };
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < left.len() && j < right.len() {
+        if left_keys[i] == right_keys[j] {
+            flush(&mut removed, &mut added, &mut changes);
+            if !left_keys[i].is_empty() {
+                kept.push(left[i].to_string());
+            }
+            i += 1;
+            j += 1;
+        } else if table[i + 1][j] >= table[i][j + 1] {
+            removed.push(left[i].to_string());
+            i += 1;
+        } else {
+            added.push(right[j].to_string());
+            j += 1;
+        }
+    }
+    flush(&mut removed, &mut added, &mut changes);
+    (changes, kept)
+}
+
+/// Learn from what the user changed after insertion: every replaced span
+/// becomes evidence, and a candidate that the user left alone loses ground.
+pub fn learn_from_edits(fixes: &mut Vec<LearnedFix>, inserted: &str, field: &str) {
+    // An untouched insertion still matters: the words the user left alone are
+    // evidence against the candidate pairs that would have changed them.
+    let (changes, kept) = diff_spans(inserted, field);
+    // A field that shares almost nothing with what we inserted is not the
+    // field our text went into: the user cleared it, moved to another input
+    // or the window now shows something else. Learning from that would poison
+    // the dictionary.
+    let inserted_words = inserted.split_whitespace().count();
+    if inserted_words >= 2 && kept.len() * 2 < inserted_words {
+        return;
+    }
+    if inserted_words == 1 && kept.is_empty() && field.split_whitespace().count() > 1 {
+        return;
+    }
+    for (heard, meant) in changes {
+        record(fixes, &heard, &meant);
+    }
+    let kept_keys: Vec<String> = kept.iter().map(|word| key(word)).collect();
+    let candidates: Vec<String> = fixes
+        .iter()
+        .filter(|fix| fix.count < MIN_COUNT && kept_keys.contains(&key(&fix.heard)))
+        .map(|fix| fix.heard.clone())
+        .collect();
+    for heard in candidates {
+        contradict(fixes, &heard, &heard);
+    }
+}
+
+/// Dictionary rules the evidence allows to apply, deduped by the heard side.
+/// The rules use the same `искажение => Правильно` shape as the manual
+/// dictionary, so one code path applies both.
+pub fn resolved_rules(fixes: &[LearnedFix]) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut rules = Vec::new();
+    for fix in fixes {
+        let heard_key = key(&fix.heard);
+        if heard_key.is_empty() || seen.contains(&heard_key) {
+            continue;
+        }
+        seen.push(heard_key);
+        if let Some(meant) = resolve(fixes, &fix.heard) {
+            rules.push(format!("{} => {}", fix.heard.trim(), meant.trim()));
+        }
+    }
+    rules
+}
+
+/// What the Studio needs to show the passive-learning card.
+#[derive(serde::Serialize)]
+pub struct LearningStatus {
+    pub enabled: bool,
+    pub fixes: Vec<LearnedFix>,
+}
+
+/// Consent state and the pairs collected so far.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_learning_status(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+) -> Result<LearningStatus, String> {
+    crate::require_studio(&window)?;
+    let settings = crate::settings::load(&app);
+    Ok(LearningStatus {
+        enabled: settings.learn_from_corrections(),
+        fixes: settings.learned_fixes.unwrap_or_default(),
+    })
+}
+
+/// Passive learning is off by default: it reads the field the text was
+/// pasted into, so the user has to switch it on deliberately.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_learning_consent(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    enabled: bool,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    crate::settings::update(&app, |settings| {
+        settings.learn_from_corrections = Some(enabled);
+    })?;
+    if !enabled {
+        // Switching the feature off drops whatever was waiting to be read.
+        crate::corrections::forget();
+    }
+    use tauri::Emitter;
+    let _ = app.emit("settings-changed", ());
+    Ok(())
+}
+
+/// Forget every learned pair. Manual and voice rules are untouched.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn clear_learned_fixes(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    crate::settings::update(&app, |settings| {
+        settings.learned_fixes = None;
+    })?;
+    use tauri::Emitter;
+    let _ = app.emit("settings-changed", ());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{contradict, record, resolve, LearnedFix};
+    use super::{contradict, learn_from_edits, record, resolve, resolved_rules, LearnedFix};
 
     fn fix(heard: &str, meant: &str, count: u32, contradictions: u32) -> LearnedFix {
         LearnedFix {
@@ -145,6 +320,72 @@ mod tests {
     fn an_ambiguous_heard_side_is_not_applied() {
         let fixes = vec![fix("мкд", "МКД", 2, 0), fix("мкд", "МКД-дом", 2, 0)];
         assert_eq!(resolve(&fixes, "мкд"), None);
+    }
+
+    #[test]
+    fn a_corrected_word_becomes_a_pair_after_two_edits() {
+        let mut fixes = Vec::new();
+        learn_from_edits(&mut fixes, "купи казиноз сегодня", "купи Casinoz сегодня");
+        assert_eq!(fixes.len(), 1, "{fixes:?}");
+        assert_eq!(fixes[0].count, 1);
+        assert_eq!(resolve(&fixes, "казиноз"), None);
+        learn_from_edits(&mut fixes, "купи казиноз сегодня", "купи Casinoz сегодня");
+        assert_eq!(resolve(&fixes, "казиноз").as_deref(), Some("Casinoz"));
+    }
+
+    #[test]
+    fn an_untouched_insertion_learns_nothing() {
+        let mut fixes = Vec::new();
+        learn_from_edits(&mut fixes, "купи молоко.", "купи молоко.");
+        assert!(fixes.is_empty(), "{fixes:?}");
+    }
+
+    #[test]
+    fn a_field_with_other_text_is_not_a_correction() {
+        let mut fixes = Vec::new();
+        learn_from_edits(
+            &mut fixes,
+            "сегодня мы обсудим бюджет проекта",
+            "совсем другой текст без совпадений",
+        );
+        assert!(fixes.is_empty(), "{fixes:?}");
+    }
+
+    #[test]
+    fn a_long_rewrite_is_not_a_pair() {
+        let mut fixes = Vec::new();
+        learn_from_edits(
+            &mut fixes,
+            "первое второе третье четвёртое",
+            "совсем другой текст здесь целиком",
+        );
+        assert!(fixes.is_empty(), "{fixes:?}");
+    }
+
+    #[test]
+    fn keeping_a_candidate_word_counts_against_it() {
+        let mut fixes = vec![fix("казиноз", "Casinoz", 1, 0)];
+        learn_from_edits(&mut fixes, "купи казиноз", "купи казиноз");
+        assert_eq!(fixes[0].contradictions, 1, "{fixes:?}");
+        assert_eq!(resolve(&fixes, "казиноз"), None);
+    }
+
+    #[test]
+    fn only_resolved_pairs_become_rules() {
+        let fixes = vec![
+            fix("казиноз", "Casinoz", 2, 0),
+            fix("казиноз", "Casinoz", 1, 0),
+            fix("мкд", "МКД", 1, 0),
+            fix("эмка", "МКА", 2, 1),
+        ];
+        let rules = resolved_rules(&fixes);
+        assert_eq!(rules, vec!["казиноз => Casinoz"], "{rules:?}");
+    }
+
+    #[test]
+    fn an_ambiguous_heard_side_yields_no_rule() {
+        let fixes = vec![fix("мкд", "МКД", 2, 0), fix("мкд", "МКД-дом", 2, 0)];
+        assert!(resolved_rules(&fixes).is_empty());
     }
 
     #[test]

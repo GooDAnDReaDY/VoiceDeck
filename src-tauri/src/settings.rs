@@ -308,6 +308,11 @@ pub struct Settings {
     pub cleanup_keep_paragraphs: Option<bool>,
     /// Keep bullet lists the cleanup model produced (default on).
     pub cleanup_keep_bullets: Option<bool>,
+    /// Passive learning: read the field after insertion and learn from the
+    /// edits the user makes. Off until the user consents (#393).
+    pub learn_from_corrections: Option<bool>,
+    /// Pairs collected by passive learning with their evidence (#393).
+    pub learned_fixes: Option<Vec<crate::word_learning::LearnedFix>>,
     /// Cleanup LLM budget for automatic dictation polish (#282).
     pub cleanup_budget_dictation_ms: Option<u32>,
     /// Cleanup LLM budget for explicit voice commands/styles (#282).
@@ -419,6 +424,11 @@ impl Settings {
     /// have their own switch next to paragraphs.
     pub fn keep_bullets(&self) -> bool {
         self.cleanup_keep_bullets.unwrap_or(true)
+    }
+
+    /// Passive learning only runs after an explicit opt-in.
+    pub fn learn_from_corrections(&self) -> bool {
+        self.learn_from_corrections.unwrap_or(false)
     }
 
     pub fn cleanup_skip_max_chars(&self) -> usize {

@@ -6,7 +6,7 @@ import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Send, Sparkles, Trash2
 import { Segmented, Switch } from "./UiControls";
 import { BUILTIN_STYLES } from "../lib/styles";
 import { HintLabel } from "./SettingsPrimitives";
-import { WordWizard } from "./WordWizard";
+import { LearningCard, WordWizard } from "./WordWizard";
 import type {
   AiStatus,
   AppMode,
@@ -2637,6 +2637,7 @@ export function VocabTab({ deck }: { deck: DeckState }) {
         <p className="vd-io-subtitle">{t("vocab.subtitle")}</p>
       </div>
       <WordWizard deck={deck} />
+      <LearningCard />
       <div className="vd-card p-4 space-y-3 text-xs">
         <div className="flex flex-wrap gap-2">
           <button type="button" className="vd-btn" onClick={() => load(false)} disabled={busy}>

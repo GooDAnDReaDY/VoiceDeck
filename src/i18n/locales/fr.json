@@ -553,6 +553,14 @@
     "badge_voice": "voix",
     "badge_learned": "auto"
   },
+  "learning": {
+    "title": "Apprendre de mes corrections",
+    "consent": "Lire le champ après la dictée",
+    "hint": "Après une dictée, VoiceDeck lit une fois le même champ de texte à la dictée suivante pour voir quels mots vous avez corrigés. Les mots remplacés deviennent des paires de dictionnaire et ne s'appliquent qu'après répétition. Le texte est lu localement et ne quitte jamais votre machine.",
+    "empty": "Pas encore de corrections. Corrigez un mot après la dictée — il apparaîtra ici.",
+    "clear": "Oublier les paires apprises",
+    "count": "vu {{n}}×"
+  },
   "punct": {
     "title": "Règles de ponctuation",
     "hint": "{{n}} règle(s) personnalisée(s) chargée(s) depuis le dossier de ponctuation. Modifiez les fichiers JSON ; elles s’appliquent à la prochaine dictée.",

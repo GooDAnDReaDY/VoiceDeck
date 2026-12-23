@@ -553,6 +553,14 @@
     "badge_voice": "voice",
     "badge_learned": "auto"
   },
+  "learning": {
+    "title": "Learn from my corrections",
+    "consent": "Read the field after dictation",
+    "hint": "After you dictate, VoiceDeck reads the same text field once on your next dictation to see which words you fixed. Replaced words become dictionary pairs and are applied only after they repeat. The text is read locally and never leaves your machine.",
+    "empty": "No corrections yet. Fix a word after dictation and it will show up here.",
+    "clear": "Forget learned pairs",
+    "count": "seen {{n}}×"
+  },
   "punct": {
     "title": "Punctuation rules",
     "hint": "{{n}} custom rule(s) loaded from the punctuation folder. Edit the JSON files and they apply on the next dictation.",

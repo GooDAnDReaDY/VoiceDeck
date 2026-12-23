@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { Check, Mic, RefreshCw, RotateCw, Square } from "lucide-react";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
-import type { WizardTake, WordMeta } from "../types";
+import { Switch } from "./UiControls";
+import type { LearningStatus, WizardTake, WordMeta } from "../types";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
@@ -399,6 +400,124 @@ export function WordWizard({ deck }: { deck: DeckState }) {
             ))}
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Passive learning: the user's own corrections become dictionary pairs. It
+ * reads the field a dictation was pasted into, so it stays off until the user
+ * switches it on and understands what is read.
+ */
+export function LearningCard() {
+  const { t } = useTranslation();
+  const [status, setStatus] = useState<LearningStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(() => {
+    invoke<LearningStatus>("get_learning_status")
+      .then(setStatus)
+      .catch((e) => setError(String(e)));
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const toggle = async () => {
+    if (!status || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await invoke("set_learning_consent", { enabled: !status.enabled });
+      load();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clear = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await invoke("clear_learned_fixes");
+      load();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const fixes = status?.fixes ?? [];
+  return (
+    <div className="vd-card p-4 space-y-3 text-xs">
+      <div>
+        <div
+          className="text-[11px] font-bold uppercase tracking-wider"
+          style={{ color: "var(--vd-muted)" }}
+        >
+          {t("learning.title")}
+        </div>
+        <p className="text-[11px] m-0 mt-1" style={{ color: "var(--vd-muted)" }}>
+          {t("learning.hint")}
+        </p>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <span>{t("learning.consent")}</span>
+        <Switch
+          checked={status?.enabled ?? false}
+          aria-label={t("learning.consent")}
+          onToggle={() => void toggle()}
+        />
+      </div>
+      {error && (
+        <p className="text-[10.5px] m-0" style={{ color: "var(--vd-danger)" }}>
+          {t("wizard.error", { error })}
+        </p>
+      )}
+      {status?.enabled && (
+        <>
+          {fixes.length === 0 ? (
+            <p className="text-[11px] m-0" style={{ color: "var(--vd-muted)" }}>
+              {t("learning.empty")}
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              {fixes.map((fix) => (
+                <div
+                  key={`${fix.heard}=>${fix.meant}`}
+                  className="flex items-center justify-between gap-2 rounded-lg px-3 py-2"
+                  style={{ background: "var(--vd-surface-2)" }}
+                >
+                  <span className="mono text-[12px] truncate">
+                    {fix.heard} → {fix.meant}
+                  </span>
+                  <span
+                    className="text-[10px] shrink-0"
+                    style={{ color: "var(--vd-muted)" }}
+                  >
+                    {t("learning.count", { n: fix.count })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          {fixes.length > 0 && (
+            <button
+              type="button"
+              className="vd-btn"
+              onClick={() => void clear()}
+              disabled={busy}
+            >
+              {t("learning.clear")}
+            </button>
+          )}
+        </>
       )}
     </div>
   );

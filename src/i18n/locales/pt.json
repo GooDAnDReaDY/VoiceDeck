@@ -553,6 +553,14 @@
     "badge_voice": "voz",
     "badge_learned": "auto"
   },
+  "learning": {
+    "title": "Aprender com as minhas correções",
+    "consent": "Ler o campo após o ditado",
+    "hint": "Depois de um ditado, o VoiceDeck lê uma vez o mesmo campo de texto no ditado seguinte para ver que palavras corrigiste. As palavras substituídas tornam-se pares do dicionário e só se aplicam após repetição. O texto é lido localmente e nunca sai do teu equipamento.",
+    "empty": "Ainda não há correções. Corrige uma palavra após o ditado e ela aparecerá aqui.",
+    "clear": "Esquecer pares aprendidos",
+    "count": "visto {{n}}×"
+  },
   "punct": {
     "title": "Regras de pontuação",
     "hint": "{{n}} regra(s) personalizada(s) carregada(s) da pasta de pontuação. Edite os arquivos JSON e elas serão aplicadas no próximo ditado.",
