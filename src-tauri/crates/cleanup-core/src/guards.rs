@@ -805,6 +805,137 @@ pub fn drop_double_colons(text: &str) -> String {
     out.join(" ")
 }
 
+/// Head words that legitimately take a colon. A one- or two-word head outside
+/// this list is a decoder slip ("Контур: все с контуром работаем"), so the
+/// colon becomes a comma.
+const COLON_CUE_HEADS: &[&str] = &[
+    "итог",
+    "вывод",
+    "причина",
+    "проблема",
+    "вопрос",
+    "ответ",
+    "правило",
+    "план",
+    "задача",
+    "идея",
+    "важно",
+    "внимание",
+    "запомни",
+    "запомните",
+    "главное",
+    "суть",
+    "смысл",
+    "пример",
+    "вариант",
+    "плюс",
+    "минус",
+    "еще раз",
+    "ещё раз",
+    "давайте так",
+    "честно скажу",
+    "если честно",
+    "важный момент",
+    "причина простая",
+    "важно не забыть",
+    "нужно",
+    "осталось",
+    "уточни",
+    "проверь",
+    "сказал",
+    "сказала",
+    "спросил",
+    "спросила",
+    "ответил",
+    "ответила",
+    "написал",
+    "написала",
+    "крикнул",
+    "крикнула",
+    "повторил",
+    "повторила",
+];
+/// Nouns that count things in front of an enumeration ("три вещи: ...").
+const COLON_COUNT_HEADS: &[&str] = &[
+    "вещи",
+    "вещей",
+    "пункта",
+    "пунктов",
+    "параметра",
+    "параметров",
+    "документа",
+    "документов",
+    "правила",
+    "правил",
+    "шага",
+    "шагов",
+];
+
+/// Keep a colon only after a recognizable cue head, a counting noun or an
+/// opening quote clause; otherwise turn it into a comma. A head of three words
+/// or more is a full clause and keeps its colon.
+pub fn restrict_colons(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut head_start = 0usize;
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch == ':' && !colon_inside_digits(&chars, index) {
+            let mut look = index + 1;
+            while look < chars.len() && chars[look] == ' ' {
+                look += 1;
+            }
+            let next_is_quote = look < chars.len() && chars[look] == '«';
+            let head: String = chars[head_start..index].iter().collect();
+            if next_is_quote || colon_head_is_allowed(&head) {
+                out.push(':');
+            } else {
+                out.push(',');
+            }
+            index += 1;
+            continue;
+        }
+        if matches!(ch, '.' | '!' | '?' | ';' | '«') {
+            head_start = index + 1;
+        }
+        out.push(ch);
+        index += 1;
+    }
+    out
+}
+
+fn colon_inside_digits(chars: &[char], index: usize) -> bool {
+    let before = index
+        .checked_sub(1)
+        .and_then(|position| chars.get(position))
+        .is_some_and(|ch| ch.is_ascii_digit());
+    let after = chars.get(index + 1).is_some_and(|ch| ch.is_ascii_digit());
+    before && after
+}
+
+fn colon_head_is_allowed(head: &str) -> bool {
+    let words: Vec<String> = head
+        .split_whitespace()
+        .map(|word| {
+            word.trim_matches(|ch: char| !ch.is_alphanumeric() && ch != '-')
+                .to_lowercase()
+        })
+        .filter(|word| !word.is_empty())
+        .collect();
+    let Some(last) = words.last() else {
+        return false;
+    };
+    if COLON_CUE_HEADS.contains(&last.as_str()) || COLON_COUNT_HEADS.contains(&last.as_str()) {
+        return true;
+    }
+    if words.len() == 2 {
+        let joined = format!("{} {}", words[0], words[1]);
+        return COLON_CUE_HEADS.contains(&joined.as_str());
+    }
+    words.len() > 2
+}
+
 /// A comma never stands before a terminal mark: the decoder can produce
 /// "да,." or "готово, ?" when two heads disagree.
 pub fn drop_comma_before_terminal(text: &str) -> String {
@@ -1197,6 +1328,40 @@ mod tests {
         assert_eq!(drop_comma_before_terminal("Да,."), "Да.");
         assert_eq!(drop_comma_before_terminal("Готово, ?"), "Готово?");
         assert_eq!(drop_comma_before_terminal("Так, дальше."), "Так, дальше.");
+    }
+
+    #[test]
+    fn a_colon_after_a_bare_noun_becomes_a_comma() {
+        assert_eq!(
+            restrict_colons("Контур: все с контуром работаем."),
+            "Контур, все с контуром работаем."
+        );
+        assert_eq!(
+            restrict_colons("Склад: где-то что-то получает."),
+            "Склад, где-то что-то получает."
+        );
+        // Cue heads, counting nouns, a quote and a full clause keep the colon.
+        assert_eq!(
+            restrict_colons("Итог: мы закрыли квартал."),
+            "Итог: мы закрыли квартал."
+        );
+        assert_eq!(
+            restrict_colons("Нужно сделать три вещи: проверить и отправить."),
+            "Нужно сделать три вещи: проверить и отправить."
+        );
+        assert_eq!(
+            restrict_colons("Он сказал: «Подумаю»."),
+            "Он сказал: «Подумаю»."
+        );
+        assert_eq!(
+            restrict_colons("Сегодня передам коллеге: ответят по срокам."),
+            "Сегодня передам коллеге: ответят по срокам."
+        );
+        // A time keeps its colon.
+        assert_eq!(
+            restrict_colons("Встреча в 12:30, потом созвон."),
+            "Встреча в 12:30, потом созвон."
+        );
     }
 
     #[test]

@@ -2861,8 +2861,9 @@ pub(crate) fn postprocess_with_model(
         let unified = cleanup_core::guards::restore_mid_sentence_caps(&prepared, &unified);
         let unified = cleanup_core::guards::collapse_repeated_sentences(&unified);
         let unified = cleanup_core::guards::fix_conjunction_commas(&unified);
-        // A doubled colon and a comma in front of a period are decoder slips,
-        // not punctuation choices.
+        // A doubled colon, a colon after a bare noun and a comma in front of a
+        // period are decoder slips, not punctuation choices.
+        let unified = cleanup_core::guards::restrict_colons(&unified);
         let unified = cleanup_core::guards::drop_double_colons(&unified);
         cleanup_core::guards::drop_comma_before_terminal(&unified)
     } else {
