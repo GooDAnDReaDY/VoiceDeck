@@ -737,6 +737,14 @@ fn split_sentences(text: &str) -> Vec<String> {
 /// often doubles a phrase; only exact repeats of three or more words are
 /// removed, and the first copy keeps its own punctuation.
 pub fn collapse_repeated_sentences(text: &str) -> String {
+    // Paragraph and list breaks belong to the line head: keep them.
+    text.split('\n')
+        .map(collapse_repeated_line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn collapse_repeated_line(text: &str) -> String {
     let sentences = split_sentences(text);
     let mut kept: Vec<String> = Vec::new();
     let mut previous: Vec<String> = Vec::new();
@@ -784,6 +792,13 @@ fn collapse_dash_doubled(text: &str) -> Option<String> {
 /// A second colon within a few words means the decoder split one
 /// construction twice ("важный момент: еще: вам нужно"); keep the first.
 pub fn drop_double_colons(text: &str) -> String {
+    text.split('\n')
+        .map(drop_double_colons_line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn drop_double_colons_line(text: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut colon_word: Option<usize> = None;
     for (word_index, token) in text.split_whitespace().enumerate() {
@@ -883,12 +898,15 @@ pub fn restrict_colons(text: &str) -> String {
         let ch = chars[index];
         if ch == ':' && !colon_inside_digits(&chars, index) {
             let mut look = index + 1;
-            while look < chars.len() && chars[look] == ' ' {
+            while look < chars.len() && matches!(chars[look], ' ' | '\n') {
                 look += 1;
             }
             let next_is_quote = look < chars.len() && chars[look] == '«';
+            // A colon that opens a bullet list keeps its place whatever the
+            // head words are.
+            let next_is_bullet = look < chars.len() && chars[look] == '•';
             let head: String = chars[head_start..index].iter().collect();
-            if next_is_quote || colon_head_is_allowed(&head) {
+            if next_is_quote || next_is_bullet || colon_head_is_allowed(&head) {
                 out.push(':');
             } else {
                 out.push(',');
@@ -1328,6 +1346,16 @@ mod tests {
         assert_eq!(drop_comma_before_terminal("Да,."), "Да.");
         assert_eq!(drop_comma_before_terminal("Готово, ?"), "Готово?");
         assert_eq!(drop_comma_before_terminal("Так, дальше."), "Так, дальше.");
+    }
+
+    #[test]
+    fn paragraph_and_list_breaks_survive_the_guards() {
+        let list = "Список покупок:\n• хлеб\n• молоко\n• сыр.";
+        assert_eq!(collapse_repeated_sentences(list), list);
+        assert_eq!(drop_double_colons(list), list);
+        assert_eq!(restrict_colons(list), list);
+        let paragraphs = "Первый абзац закончился.\nВторой начался.";
+        assert_eq!(collapse_repeated_sentences(paragraphs), paragraphs);
     }
 
     #[test]

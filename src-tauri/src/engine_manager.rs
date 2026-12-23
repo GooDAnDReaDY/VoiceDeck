@@ -2884,6 +2884,14 @@ pub(crate) fn postprocess_with_model(
 /// Custom entries may be multi-word phrases; matching is case-insensitive and
 /// ignores surrounding punctuation.
 fn strip_fillers(text: &str, custom: &[String]) -> String {
+    // Newlines carry the paragraph and list breaks from the model.
+    text.split('\n')
+        .map(|line| strip_fillers_line(line, custom))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn strip_fillers_line(text: &str, custom: &[String]) -> String {
     const FILLERS: &[&str] = &[
         "э", "ээ", "эээ", "э-э", "э-э-э", "эм", "эмм", "um", "uh", "uhm", "erm", "hmm", "hm",
     ];
@@ -2933,6 +2941,13 @@ fn apply_vocabulary(text: &str, custom_words: &[String], threshold: f32) -> Stri
 /// Collapse immediate word/bigram repeats the ASR sometimes emits ("и и",
 /// "вот вот", "как бы как бы") while leaving intentional repeats untouched.
 fn strip_repetitions(text: &str) -> String {
+    text.split('\n')
+        .map(strip_repetitions_line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn strip_repetitions_line(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut out: Vec<&str> = Vec::new();
     let mut i = 0;
