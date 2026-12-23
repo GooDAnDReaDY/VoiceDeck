@@ -77,6 +77,8 @@
     "allow-wizard-apply-rules",
     "allow-get-word-meta",
     "allow-get-learning-status",
+    "allow-cleanup-model-status",
+    "allow-check-cleanup-update",
     "allow-set-learning-consent",
     "allow-clear-learned-fixes",
     "allow-open-studio",

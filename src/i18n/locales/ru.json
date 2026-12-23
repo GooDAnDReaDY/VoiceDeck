@@ -384,7 +384,12 @@
     "hint_auto_route": "Автоматически выбирает модель под язык диктовки (RU/EN).",
     "hint_autostart": "Добавляет VoiceDeck в автозапуск Windows. Если Windows удалит запись, приложение восстановит её при следующем запуске.",
     "cleanup_keep_paragraphs": "Сохранять абзацы",
-    "cleanup_keep_bullets": "Сохранять списки"
+    "cleanup_keep_bullets": "Сохранять списки",
+    "cleanup_model": "Модель полировки",
+    "cleanup_check": "Проверить обновление",
+    "cleanup_checking": "Проверяем…",
+    "cleanup_current": "актуальная",
+    "cleanup_updated": "обновлено до {{version}}"
   },
   "models": {
     "custom_no_sha_warn": "Внимание: без SHA-256 — целостность файла при загрузке не проверяется.",

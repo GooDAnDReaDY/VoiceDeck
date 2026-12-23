@@ -384,7 +384,12 @@
     "hint_auto_route": "Choisit automatiquement le modèle selon la langue dictée (RU/EN).",
     "hint_autostart": "Ajoute VoiceDeck au démarrage de Windows. Si Windows supprime l’entrée, VoiceDeck la restaure au prochain lancement.",
     "cleanup_keep_paragraphs": "Garder les paragraphes",
-    "cleanup_keep_bullets": "Garder les listes à puces"
+    "cleanup_keep_bullets": "Garder les listes à puces",
+    "cleanup_model": "Modèle de polissage",
+    "cleanup_check": "Rechercher une mise à jour",
+    "cleanup_checking": "Vérification…",
+    "cleanup_current": "à jour",
+    "cleanup_updated": "mis à jour vers {{version}}"
   },
   "models": {
     "custom_no_sha_warn": "Attention : aucune somme SHA-256 — l’intégrité du fichier n’est pas vérifiée pendant le téléchargement.",

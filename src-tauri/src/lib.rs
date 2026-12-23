@@ -1592,6 +1592,8 @@ pub fn run() {
             word_learning::get_learning_status,
             word_learning::set_learning_consent,
             word_learning::clear_learned_fixes,
+            cleanup_engine::cleanup_model_status,
+            cleanup_engine::check_cleanup_update,
             tray::open_studio,
             app_commands::get_theme,
             app_commands::set_theme,
@@ -1703,6 +1705,12 @@ pub fn run() {
             meeting::cleanup_stale_temp(app.handle());
             file_transcribe::cleanup_stale_stream_files(app.handle());
             mic_take::cleanup_stale_takes(app.handle());
+            // One cleanup-model update check per session, well after the
+            // window is up and only when a model is already installed.
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(25));
+                cleanup_engine::background_update_check();
+            });
             local_llm::autostart(app.handle().clone());
             #[cfg(target_os = "linux")]
             {

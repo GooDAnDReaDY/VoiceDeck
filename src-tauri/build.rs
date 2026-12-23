@@ -66,6 +66,8 @@ const APP_COMMANDS: &[&str] = &[
     "wizard_apply_rules",
     "get_word_meta",
     "get_learning_status",
+    "cleanup_model_status",
+    "check_cleanup_update",
     "set_learning_consent",
     "clear_learned_fixes",
     "open_studio",

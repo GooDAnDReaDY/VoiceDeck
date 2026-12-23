@@ -384,7 +384,12 @@
     "hint_auto_route": "Wählt automatisch das Modell passend zur Diktatsprache (RU/EN).",
     "hint_autostart": "Fügt VoiceDeck zum Windows-Autostart hinzu. Entfernt Windows den Eintrag, stellt VoiceDeck ihn beim nächsten Start wieder her.",
     "cleanup_keep_paragraphs": "Absätze beibehalten",
-    "cleanup_keep_bullets": "Aufzählungen beibehalten"
+    "cleanup_keep_bullets": "Aufzählungen beibehalten",
+    "cleanup_model": "Poliermodell",
+    "cleanup_check": "Nach Update suchen",
+    "cleanup_checking": "Prüfe…",
+    "cleanup_current": "aktuell",
+    "cleanup_updated": "aktualisiert auf {{version}}"
   },
   "models": {
     "custom_no_sha_warn": "Warnung: keine SHA-256-Prüfsumme — die Dateiintegrität wird beim Download nicht geprüft.",

@@ -37,6 +37,9 @@ export function RulesTab({ deck }: { deck: DeckState }) {
     deck;
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const [wordMeta, setWordMeta] = useState<Record<string, import("../types").WordMeta>>({});
+  const [cleanupModel, setCleanupModel] = useState<import("../types").CleanupModelStatus | null>(null);
+  const [cleanupCheck, setCleanupCheck] = useState<"idle" | "busy" | "current">("idle");
+  const [cleanupChecked, setCleanupChecked] = useState("");
   const [aiBlocked, setAiBlocked] = useState<{ reason?: string } | null>(null);
   const [cleanupLimit, setCleanupLimit] = useState("80");
   const refreshAi = () =>
@@ -256,6 +259,32 @@ export function RulesTab({ deck }: { deck: DeckState }) {
       prompts: prompts.filter((p) => p.id !== id),
       style: postprocess?.style === id ? "clean" : postprocess?.style ?? "clean",
     });
+  };
+
+  useEffect(() => {
+    invoke<import("../types").CleanupModelStatus>("cleanup_model_status")
+      .then(setCleanupModel)
+      .catch(() => {});
+  }, []);
+
+  const checkCleanupUpdate = async () => {
+    setCleanupCheck("busy");
+    setCleanupChecked("");
+    try {
+      const updated = await invoke<string | null>("check_cleanup_update");
+      setCleanupChecked(
+        updated
+          ? t("general.cleanup_updated", { version: updated })
+          : t("general.cleanup_current"),
+      );
+      setCleanupCheck("current");
+      invoke<import("../types").CleanupModelStatus>("cleanup_model_status")
+        .then(setCleanupModel)
+        .catch(() => {});
+    } catch (e) {
+      setCleanupCheck("idle");
+      setCleanupChecked(String(e));
+    }
   };
 
   useEffect(() => {
@@ -1053,6 +1082,36 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 }}
               />
             </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>
+                {t("general.cleanup_model")}
+                {cleanupModel?.installed ? ` · ${cleanupModel.installed}` : ""}
+              </span>
+              <button
+                type="button"
+                className="vd-btn text-[11px]"
+                disabled={cleanupCheck === "busy"}
+                onClick={() => void checkCleanupUpdate()}
+              >
+                <RefreshCw
+                  size={12}
+                  className={cleanupCheck === "busy" ? "animate-spin" : undefined}
+                />
+                <span>
+                  {cleanupCheck === "busy"
+                    ? t("general.cleanup_checking")
+                    : t("general.cleanup_check")}
+                </span>
+              </button>
+            </div>
+            {cleanupChecked && (
+              <p
+                className="text-[10.5px] m-0"
+                style={{ color: "var(--vd-muted)" }}
+              >
+                {cleanupChecked}
+              </p>
+            )}
             <div
               id="ai-commands"
               className="flex items-center justify-between gap-2"

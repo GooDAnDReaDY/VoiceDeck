@@ -384,7 +384,12 @@
     "hint_auto_route": "Automatically picks a model matching the dictation language (RU/EN).",
     "hint_autostart": "Adds VoiceDeck to Windows login startup. If Windows removes the registry entry, VoiceDeck restores it on the next launch.",
     "cleanup_keep_paragraphs": "Keep paragraphs",
-    "cleanup_keep_bullets": "Keep bullet lists"
+    "cleanup_keep_bullets": "Keep bullet lists",
+    "cleanup_model": "Polish model",
+    "cleanup_check": "Check for update",
+    "cleanup_checking": "Checking…",
+    "cleanup_current": "up to date",
+    "cleanup_updated": "updated to {{version}}"
   },
   "models": {
     "custom_no_sha_warn": "Warning: no SHA-256 checksum — file integrity is not verified during download.",

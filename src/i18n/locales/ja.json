@@ -384,7 +384,12 @@
     "hint_auto_route": "ディクテーション言語に合わせてモデルを自動選択します（RU/EN）。",
     "hint_autostart": "VoiceDeck を Windows のスタートアップに追加します。Windows がレジストリ項目を削除しても、次回起動時に復元します。",
     "cleanup_keep_paragraphs": "段落を保持",
-    "cleanup_keep_bullets": "箇条書きを保持"
+    "cleanup_keep_bullets": "箇条書きを保持",
+    "cleanup_model": "整形モデル",
+    "cleanup_check": "更新を確認",
+    "cleanup_checking": "確認中…",
+    "cleanup_current": "最新です",
+    "cleanup_updated": "{{version}} に更新しました"
   },
   "models": {
     "custom_no_sha_warn": "警告: SHA-256 チェックサムがありません — ダウンロード時のファイル整合性は検証されません。",

@@ -154,6 +154,14 @@ export interface WordMeta {
   last_seen: number;
 }
 
+/** Cleanup model that would load right now, and the bundled fallback. */
+export interface CleanupModelStatus {
+  installed: string | null;
+  bundled: string;
+  last_check: number | null;
+  error: string | null;
+}
+
 /** One pair learned from the user's own corrections (#393). */
 export interface LearnedFix {
   heard: string;

@@ -384,7 +384,12 @@
     "hint_auto_route": "डिक्टेशन भाषा (RU/EN) से मेल खाता मॉडल स्वतः चुनता है।",
     "hint_autostart": "VoiceDeck को Windows लॉगिन स्टार्टअप में जोड़ता है। अगर Windows रजिस्ट्री एंट्री हटा दे, तो VoiceDeck अगली बार शुरू होने पर उसे बहाल करता है।",
     "cleanup_keep_paragraphs": "पैराग्राफ़ रखें",
-    "cleanup_keep_bullets": "बुलेट सूचियाँ रखें"
+    "cleanup_keep_bullets": "बुलेट सूचियाँ रखें",
+    "cleanup_model": "पॉलिश मॉडल",
+    "cleanup_check": "अपडेट जाँचें",
+    "cleanup_checking": "जाँच रहे हैं…",
+    "cleanup_current": "नवीनतम",
+    "cleanup_updated": "{{version}} पर अपडेट हुआ"
   },
   "models": {
     "custom_no_sha_warn": "चेतावनी: SHA-256 चेकसम नहीं — डाउनलोड के दौरान फ़ाइल की अखंडता सत्यापित नहीं होती।",
