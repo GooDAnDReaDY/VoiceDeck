@@ -382,7 +382,9 @@
     "hint_voice_commands": "Reconoce «coma», «nueva línea» y «punto» como signos de puntuación.",
     "hint_assistant_voice": "Comandos de voz como «traduce el último dictado» o «haz una nota».",
     "hint_auto_route": "Elige automáticamente el modelo según el idioma del dictado (RU/EN).",
-    "hint_autostart": "Añade VoiceDeck al inicio de Windows. Si Windows elimina la entrada, VoiceDeck la restaura en el próximo inicio."
+    "hint_autostart": "Añade VoiceDeck al inicio de Windows. Si Windows elimina la entrada, VoiceDeck la restaura en el próximo inicio.",
+    "cleanup_keep_paragraphs": "Conservar párrafos",
+    "cleanup_keep_bullets": "Conservar listas"
   },
   "models": {
     "custom_no_sha_warn": "Aviso: sin suma de comprobación SHA-256 — la integridad del archivo no se verifica durante la descarga.",

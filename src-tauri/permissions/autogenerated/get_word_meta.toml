@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-word-meta"
+description = "Enables the get_word_meta command without any pre-configured scope."
+commands.allow = ["get_word_meta"]
+
+[[permission]]
+identifier = "deny-get-word-meta"
+description = "Denies the get_word_meta command without any pre-configured scope."
+commands.deny = ["get_word_meta"]

@@ -382,7 +382,9 @@
     "hint_voice_commands": "Reconnaît « virgule », « nouvelle ligne » et « point » comme ponctuation.",
     "hint_assistant_voice": "Commandes vocales comme « traduis la dernière dictée » ou « fais une note ».",
     "hint_auto_route": "Choisit automatiquement le modèle selon la langue dictée (RU/EN).",
-    "hint_autostart": "Ajoute VoiceDeck au démarrage de Windows. Si Windows supprime l’entrée, VoiceDeck la restaure au prochain lancement."
+    "hint_autostart": "Ajoute VoiceDeck au démarrage de Windows. Si Windows supprime l’entrée, VoiceDeck la restaure au prochain lancement.",
+    "cleanup_keep_paragraphs": "Garder les paragraphes",
+    "cleanup_keep_bullets": "Garder les listes à puces"
   },
   "models": {
     "custom_no_sha_warn": "Attention : aucune somme SHA-256 — l’intégrité du fichier n’est pas vérifiée pendant le téléchargement.",

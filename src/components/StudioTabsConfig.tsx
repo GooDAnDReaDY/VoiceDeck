@@ -1025,6 +1025,34 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 }}
               />
             </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>{t("general.cleanup_keep_paragraphs")}</span>
+              <Switch
+                checked={postprocess?.cleanup_keep_paragraphs ?? true}
+                aria-label={t("general.cleanup_keep_paragraphs")}
+                onToggle={() => {
+                  if (!postprocess) return;
+                  savePostprocess({
+                    cleanup_keep_paragraphs: !(
+                      postprocess.cleanup_keep_paragraphs ?? true
+                    ),
+                  });
+                }}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>{t("general.cleanup_keep_bullets")}</span>
+              <Switch
+                checked={postprocess?.cleanup_keep_bullets ?? true}
+                aria-label={t("general.cleanup_keep_bullets")}
+                onToggle={() => {
+                  if (!postprocess) return;
+                  savePostprocess({
+                    cleanup_keep_bullets: !(postprocess.cleanup_keep_bullets ?? true),
+                  });
+                }}
+              />
+            </div>
             <div
               id="ai-commands"
               className="flex items-center justify-between gap-2"

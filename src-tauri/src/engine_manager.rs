@@ -1442,6 +1442,8 @@ pub(crate) fn transcribe_samples(
                         snippets: &snippets,
                         snippet_vars: &snippet_vars,
                         punct_rules: &punct_rules,
+                        keep_paragraphs: settings.keep_paragraphs(),
+                        keep_bullets: settings.keep_bullets(),
                     },
                 )
             };
@@ -2773,6 +2775,10 @@ pub(crate) struct CleanupOptions<'a> {
     pub snippets: &'a [crate::snippets::Snippet],
     pub snippet_vars: &'a crate::snippets::Variables<'a>,
     pub punct_rules: &'a [crate::punct_rules::PunctRule],
+    /// Keep the paragraph breaks the cleanup model produced.
+    pub keep_paragraphs: bool,
+    /// Keep the bullet lists the cleanup model produced.
+    pub keep_bullets: bool,
 }
 
 /// Optional output cleanup: vocabulary correction, filler removal, trailing space.
@@ -2865,7 +2871,8 @@ pub(crate) fn postprocess_with_model(
         // period are decoder slips, not punctuation choices.
         let unified = cleanup_core::guards::restrict_colons(&unified);
         let unified = cleanup_core::guards::drop_double_colons(&unified);
-        cleanup_core::guards::drop_comma_before_terminal(&unified)
+        let unified = cleanup_core::guards::drop_comma_before_terminal(&unified);
+        cleanup_core::guards::shape_output(&unified, opts.keep_paragraphs, opts.keep_bullets)
     } else {
         strip_repetitions(&commanded).trim().to_string()
     };
@@ -3975,6 +3982,8 @@ mod cleanup_tests {
                 snippets: &[],
                 snippet_vars: &crate::snippets::Variables::default(),
                 punct_rules: &[],
+                keep_paragraphs: true,
+                keep_bullets: true,
             },
         )
     }
@@ -4029,6 +4038,8 @@ mod cleanup_tests {
                 snippets: &[],
                 snippet_vars: &crate::snippets::Variables::default(),
                 punct_rules: &[],
+                keep_paragraphs: true,
+                keep_bullets: true,
             },
         );
         assert_eq!(off, "позвони +7 4 9 5 1 2 3 4 5 6 7 сегодня");
@@ -4051,6 +4062,8 @@ mod cleanup_tests {
                 snippets: &[],
                 snippet_vars: &crate::snippets::Variables::default(),
                 punct_rules: &[],
+                keep_paragraphs: true,
+                keep_bullets: true,
             },
         );
         assert_eq!(off, input);
@@ -4108,6 +4121,8 @@ mod cleanup_tests {
                 snippets: &[],
                 snippet_vars: &crate::snippets::Variables::default(),
                 punct_rules: &[],
+                keep_paragraphs: true,
+                keep_bullets: true,
             },
         );
         assert_eq!(out, "Voicedeck привет ");
@@ -4134,9 +4149,41 @@ mod cleanup_tests {
                 snippets: &[],
                 snippet_vars: &crate::snippets::Variables::default(),
                 punct_rules: &[],
+                keep_paragraphs: true,
+                keep_bullets: true,
             },
         );
         assert_eq!(out, "это как бы тест");
+    }
+
+    #[test]
+    fn cleanup_shapes_paragraphs_and_bullets_by_settings() {
+        let vars = crate::snippets::Variables::default();
+        let options = |keep_paragraphs: bool, keep_bullets: bool| CleanupOptions {
+            custom_words: &[],
+            custom_filler_words: &[],
+            word_correction_threshold: DEFAULT_WORD_CORRECTION_THRESHOLD,
+            remove_fillers: true,
+            trailing_space: false,
+            voice_commands: false,
+            snippets: &[],
+            snippet_vars: &vars,
+            punct_rules: &[],
+            keep_paragraphs,
+            keep_bullets,
+        };
+        let mut model =
+            |_input: &str| Some("Купи продукты:\n• хлеб\n• молоко\n\nПотом позвони.".to_string());
+        let raw = "Купи продукты хлеб молоко. Потом позвони.";
+        let (kept, _) = postprocess_with_model(raw, &options(true, true), &mut model);
+        assert!(kept.contains("\n• "), "{kept:?}");
+        assert!(kept.contains("\n\n"), "{kept:?}");
+        let (flat, _) = postprocess_with_model(raw, &options(false, false), &mut model);
+        assert!(!flat.contains('\n'), "{flat:?}");
+        assert!(!flat.contains('•'), "{flat:?}");
+        let (bullets, _) = postprocess_with_model(raw, &options(false, true), &mut model);
+        assert!(bullets.contains("\n• "), "{bullets:?}");
+        assert!(!bullets.contains("\n\n"), "{bullets:?}");
     }
 
     #[test]
@@ -4196,6 +4243,8 @@ mod cleanup_tests {
             snippets: &[],
             snippet_vars: &crate::snippets::Variables::default(),
             punct_rules: &punct_rules,
+            keep_paragraphs: true,
+            keep_bullets: true,
         };
         let mut out = String::new();
         let cases = std::fs::read_to_string(&cases_path).expect("cases file");

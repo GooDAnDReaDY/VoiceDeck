@@ -304,6 +304,10 @@ pub struct Settings {
     pub cleanup_skip_enabled: Option<bool>,
     /// Character threshold for the cleanup skip (10..2000, default 80) (#323).
     pub cleanup_skip_max_chars: Option<u32>,
+    /// Keep paragraph breaks the cleanup model produced (default on).
+    pub cleanup_keep_paragraphs: Option<bool>,
+    /// Keep bullet lists the cleanup model produced (default on).
+    pub cleanup_keep_bullets: Option<bool>,
     /// Cleanup LLM budget for automatic dictation polish (#282).
     pub cleanup_budget_dictation_ms: Option<u32>,
     /// Cleanup LLM budget for explicit voice commands/styles (#282).
@@ -403,6 +407,18 @@ impl Settings {
 
     pub fn cleanup_skip_enabled(&self) -> bool {
         self.cleanup_skip_enabled.unwrap_or(true)
+    }
+
+    /// The model may split a dictation into paragraphs; the user can turn
+    /// that off and get one flowing text instead.
+    pub fn keep_paragraphs(&self) -> bool {
+        self.cleanup_keep_paragraphs.unwrap_or(true)
+    }
+
+    /// Bullet lists are the most opinionated output of the model, so they
+    /// have their own switch next to paragraphs.
+    pub fn keep_bullets(&self) -> bool {
+        self.cleanup_keep_bullets.unwrap_or(true)
     }
 
     pub fn cleanup_skip_max_chars(&self) -> usize {

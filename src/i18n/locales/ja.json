@@ -382,7 +382,9 @@
     "hint_voice_commands": "「カンマ」「改行」「句点」を句読点として認識します。",
     "hint_assistant_voice": "「最後のディクテーションを翻訳」「メモにして」などの音声コマンド。",
     "hint_auto_route": "ディクテーション言語に合わせてモデルを自動選択します（RU/EN）。",
-    "hint_autostart": "VoiceDeck を Windows のスタートアップに追加します。Windows がレジストリ項目を削除しても、次回起動時に復元します。"
+    "hint_autostart": "VoiceDeck を Windows のスタートアップに追加します。Windows がレジストリ項目を削除しても、次回起動時に復元します。",
+    "cleanup_keep_paragraphs": "段落を保持",
+    "cleanup_keep_bullets": "箇条書きを保持"
   },
   "models": {
     "custom_no_sha_warn": "警告: SHA-256 チェックサムがありません — ダウンロード時のファイル整合性は検証されません。",

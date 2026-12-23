@@ -321,6 +321,8 @@ export interface PostprocessPrefs {
   fallback_has_api_key: boolean;
   cleanup_skip_enabled?: boolean;
   cleanup_skip_max_chars?: number;
+  cleanup_keep_paragraphs?: boolean;
+  cleanup_keep_bullets?: boolean;
   cleanup_budget_dictation_ms?: number;
   cleanup_budget_command_ms?: number;
   cleanup_budget_long_ms?: number;

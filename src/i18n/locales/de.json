@@ -382,7 +382,9 @@
     "hint_voice_commands": "Erkennt gesprochene „Komma“, „neue Zeile“ und „Punkt“ als Satzzeichen.",
     "hint_assistant_voice": "Sprachbefehle wie „übersetze das letzte Diktat“ oder „mach eine Notiz“.",
     "hint_auto_route": "Wählt automatisch das Modell passend zur Diktatsprache (RU/EN).",
-    "hint_autostart": "Fügt VoiceDeck zum Windows-Autostart hinzu. Entfernt Windows den Eintrag, stellt VoiceDeck ihn beim nächsten Start wieder her."
+    "hint_autostart": "Fügt VoiceDeck zum Windows-Autostart hinzu. Entfernt Windows den Eintrag, stellt VoiceDeck ihn beim nächsten Start wieder her.",
+    "cleanup_keep_paragraphs": "Absätze beibehalten",
+    "cleanup_keep_bullets": "Aufzählungen beibehalten"
   },
   "models": {
     "custom_no_sha_warn": "Warnung: keine SHA-256-Prüfsumme — die Dateiintegrität wird beim Download nicht geprüft.",

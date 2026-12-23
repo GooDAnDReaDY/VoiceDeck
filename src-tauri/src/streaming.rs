@@ -386,6 +386,8 @@ fn finalize_segment(
             snippets: &snippets,
             snippet_vars: &snippet_vars,
             punct_rules: &punct_rules,
+            keep_paragraphs: settings.keep_paragraphs(),
+            keep_bullets: settings.keep_bullets(),
         },
     );
     if is_short_hallucination(&cleaned, segment_len)

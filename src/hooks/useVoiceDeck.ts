@@ -653,6 +653,8 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         fallback_has_api_key: false,
         cleanup_skip_enabled: true,
         cleanup_skip_max_chars: 80,
+        cleanup_keep_paragraphs: true,
+        cleanup_keep_bullets: true,
         cleanup_budget_dictation_ms: 20000,
         cleanup_budget_command_ms: 60000,
         cleanup_budget_long_ms: 180000,

@@ -382,7 +382,9 @@
     "hint_voice_commands": "将「逗号」「换行」「句号」识别为标点。",
     "hint_assistant_voice": "「翻译上一段听写」「做个笔记」等语音指令。",
     "hint_auto_route": "按听写语言自动选择模型（RU/EN）。",
-    "hint_autostart": "将 VoiceDeck 添加到 Windows 启动项。若 Windows 删除该注册表项，VoiceDeck 会在下次启动时恢复。"
+    "hint_autostart": "将 VoiceDeck 添加到 Windows 启动项。若 Windows 删除该注册表项，VoiceDeck 会在下次启动时恢复。",
+    "cleanup_keep_paragraphs": "保留段落",
+    "cleanup_keep_bullets": "保留项目符号列表"
   },
   "models": {
     "custom_no_sha_warn": "警告：没有 SHA-256 校验值 — 下载时不会验证文件完整性。",
