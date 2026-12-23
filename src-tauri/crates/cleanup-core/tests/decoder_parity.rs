@@ -30,6 +30,11 @@ fn parse_labels(case: &serde_json::Value) -> Vec<Label> {
                 .and_then(|value| value.as_str())
                 .unwrap_or("O")
                 .to_string(),
+            line_before: row
+                .get("line")
+                .and_then(|value| value.as_str())
+                .unwrap_or("none")
+                .to_string(),
         })
         .collect()
 }

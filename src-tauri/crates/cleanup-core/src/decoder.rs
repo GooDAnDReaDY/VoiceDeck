@@ -44,6 +44,8 @@ pub struct Label {
     pub punct_after: String,
     pub case: String,
     pub quote: String,
+    /// `none`, `newline` or `bullet`: what starts before this word.
+    pub line_before: String,
 }
 
 impl Label {
@@ -54,6 +56,7 @@ impl Label {
             punct_after: punct_after.to_string(),
             case: case.to_string(),
             quote: "O".to_string(),
+            line_before: "none".to_string(),
         }
     }
 
@@ -63,6 +66,7 @@ impl Label {
             punct_after: punct_after.to_string(),
             case: case.to_string(),
             quote: quote.to_string(),
+            line_before: "none".to_string(),
         }
     }
 }
@@ -1866,6 +1870,7 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
     // repeat, or a repair block that contains a repair marker.
     let mut kept = vec![false; units.len()];
     let mut previous_kept: Option<String> = None;
+    let mut sentence_open = true;
     for (index, (unit, label)) in units.iter().zip(labels.iter()).enumerate() {
         let mut delete = label.delete.as_str();
         if delete != "KEEP" && !unit.protected {
@@ -1879,7 +1884,9 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
                 && allowed_fillers.contains_key(&index);
             let allowed_repair =
                 matches!(delete, "B-REPAIR" | "I-REPAIR") && repair_allowed.contains(&index);
-            if !(allowed_repeat || allowed_filler || allowed_repair) {
+            // An opener is dropped only where a sentence can start.
+            let allowed_opener = delete == "OPENER" && sentence_open;
+            if !(allowed_repeat || allowed_filler || allowed_repair || allowed_opener) {
                 delete = "KEEP";
             }
         }
@@ -1888,6 +1895,7 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
         }
         kept[index] = true;
         previous_kept = Some(normalize_unit(&unit.text));
+        sentence_open = matches!(label.punct_after.as_str(), "." | "!" | "?" | "\n" | "•");
     }
 
     // A short repair can repeat the subject: "я хотел, вернее, я планировал".
@@ -2701,6 +2709,13 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             surface = uppercase_first_alpha(&surface);
         }
         let mut rendered = String::new();
+        if !parts.is_empty() {
+            match label.line_before.as_str() {
+                "newline" => rendered.push('\n'),
+                "bullet" => rendered.push_str("\n• "),
+                _ => {}
+            }
+        }
         rendered.push_str(&open_mark);
         rendered.push_str(&surface);
         rendered.push_str(&close_mark);

@@ -7,15 +7,17 @@ use ort::value::Tensor;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-const DELETE_LABELS: [&str; 6] = [
+const DELETE_LABELS: [&str; 7] = [
     "KEEP",
     "FILLER_VOCAL",
     "REPEAT",
     "FILLER_DISCOURSE",
     "B-REPAIR",
     "I-REPAIR",
+    "OPENER",
 ];
-const PUNCT_LABELS: [&str; 9] = ["none", ",", ".", "?", "!", ":", ";", "—", "\n"];
+const PUNCT_LABELS: [&str; 10] = ["none", ",", ".", "?", "!", ":", ";", "—", "\n", "•"];
+const LINE_LABELS: [&str; 3] = ["none", "newline", "bullet"];
 const CASE_LABELS: [&str; 4] = ["keep", "capitalize", "lower", "upper"];
 const QUOTE_LABELS: [&str; 3] = ["O", "B-QUOTE", "I-QUOTE"];
 
@@ -93,10 +95,11 @@ impl CleanupRuntime {
         if size == 0 {
             return Ok(Vec::new());
         }
-        let mut del_acc = vec![[0f32; 6]; size];
-        let mut punct_acc = vec![[0f32; 9]; size];
+        let mut del_acc = vec![[0f32; 7]; size];
+        let mut punct_acc = vec![[0f32; 10]; size];
         let mut case_acc = vec![[0f32; 4]; size];
         let mut quote_acc = vec![[0f32; 3]; size];
+        let mut line_acc = vec![[0f32; 3]; size];
         let mut counts = vec![0f32; size];
         let window = 96usize;
         let overlap = 16usize;
@@ -118,6 +121,7 @@ impl CleanupRuntime {
                 &mut punct_acc,
                 &mut case_acc,
                 &mut quote_acc,
+                &mut line_acc,
                 &mut counts,
             )?;
             if end >= size {
@@ -139,11 +143,13 @@ impl CleanupRuntime {
             };
             let case_id = argmax_scaled(&case_acc[index], denom);
             let quote_id = argmax_scaled(&quote_acc[index], denom);
+            let line_id = argmax_scaled(&line_acc[index], denom);
             let mut label = Label {
                 delete: DELETE_LABELS[del_id].to_string(),
                 punct_after: PUNCT_LABELS[punct_id].to_string(),
                 case: CASE_LABELS[case_id].to_string(),
                 quote: QUOTE_LABELS[quote_id].to_string(),
+                line_before: LINE_LABELS[line_id].to_string(),
             };
             if units[index].protected {
                 label.delete = "KEEP".to_string();
@@ -161,10 +167,11 @@ impl CleanupRuntime {
         unit_offset: usize,
         window_len: usize,
         total_units: usize,
-        del_acc: &mut [[f32; 6]],
-        punct_acc: &mut [[f32; 9]],
+        del_acc: &mut [[f32; 7]],
+        punct_acc: &mut [[f32; 10]],
         case_acc: &mut [[f32; 4]],
         quote_acc: &mut [[f32; 3]],
+        line_acc: &mut [[f32; 3]],
         counts: &mut [f32],
     ) -> Result<(), String> {
         let seq = encoded.input_ids.len();
@@ -195,10 +202,14 @@ impl CleanupRuntime {
         let (_, quote_logits) = outputs["quote_logits"]
             .try_extract_tensor::<f32>()
             .map_err(|e| format!("extract quote logits: {e}"))?;
-        if del_logits.len() < seq * 6
-            || punct_logits.len() < seq * 9
+        let (_, line_logits) = outputs["line_logits"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("extract line logits: {e}"))?;
+        if del_logits.len() < seq * 7
+            || punct_logits.len() < seq * 10
             || case_logits.len() < seq * 4
             || quote_logits.len() < seq * 3
+            || line_logits.len() < seq * 3
         {
             return Err("cleanup model returned truncated logits".to_string());
         }
@@ -220,14 +231,15 @@ impl CleanupRuntime {
             }
             let local = word_id.min(window_len.saturating_sub(1));
             let weight = (local + 1).min(window_len - local) as f32;
-            let del = log_softmax_slice(&del_logits[position * 6..position * 6 + 6]);
-            let punct = log_softmax_slice(&punct_logits[position * 9..position * 9 + 9]);
+            let del = log_softmax_slice(&del_logits[position * 7..position * 7 + 7]);
+            let punct = log_softmax_slice(&punct_logits[position * 10..position * 10 + 10]);
             let case = log_softmax_slice(&case_logits[position * 4..position * 4 + 4]);
             let quote = log_softmax_slice(&quote_logits[position * 3..position * 3 + 3]);
-            for i in 0..6 {
+            let line = log_softmax_slice(&line_logits[position * 3..position * 3 + 3]);
+            for i in 0..7 {
                 del_acc[index][i] += del[i] * weight;
             }
-            for i in 0..9 {
+            for i in 0..10 {
                 punct_acc[index][i] += punct[i] * weight;
             }
             for i in 0..4 {
@@ -235,6 +247,9 @@ impl CleanupRuntime {
             }
             for i in 0..3 {
                 quote_acc[index][i] += quote[i] * weight;
+            }
+            for i in 0..3 {
+                line_acc[index][i] += line[i] * weight;
             }
             counts[index] += weight;
         }
