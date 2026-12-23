@@ -6,6 +6,99 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.9 — 2026-12-24
+
+**English**
+
+### Added
+
+- **Teach a word by voice.** Studio → Vocabulary gained a wizard: say a term
+  five times — twice on its own and in three carrier phrases — see what the
+  recogniser actually heard, and confirm which spellings should be corrected.
+  Confirmed pairs are saved to the dictionary as voice rules.
+- **Learn from your own corrections.** Off by default. When switched on,
+  VoiceDeck reads the field your dictation landed in once, at the next
+  dictation, and learns which words you fixed. Replaced words become
+  dictionary pairs; anything left untouched counts against a candidate. Pairs
+  are applied only after repeating without contradictions, never run for
+  private apps or translated output, and can be forgotten in one click.
+- Dictionary rules keep provenance: the shared word list shows manual, voice
+  and learned entries with badges.
+- Cleanup output can be shaped: paragraph breaks and bullet lists now have
+  separate switches.
+- Cleanup model updates over the air: a model version carries its own
+  manifest, the newest compatible version wins, and the update index is
+  checked once a day in the background. Updates are refused when the model
+  needs a different label schema or a newer app.
+- Catalog addition: GigaAM Multilingual v2 fine-tune for Russian with English
+  terms (88 ASR models plus the language-ID detector, 89 catalog entries).
+
+### Changed
+
+- The Russian cleanup model moved to ru-v37: paragraph and list output,
+  intro words at sentence starts, unit normalization (`5 кг`, `12%`) and a
+  stricter colon guard. The AI card shows the active model version and can
+  check for an update on demand.
+- Recording a wizard take owns the microphone: dictation refuses to start and
+  says why, and the take file is deleted as soon as it has been recognised.
+
+### Fixed
+
+- The Linux ONNX runtime for the cleanup model was missing from the public
+  release assets, so Linux installs silently fell back to rule-based cleanup.
+  The asset is published and the download was verified end to end.
+
+### Security
+
+- The signed model catalog was re-signed with a new release key; clients trust
+  the key embedded in this build. Old builds keep verifying the old catalog.
+
+**Русский**
+
+### Добавлено
+
+- **Обучение слову голосом.** В Studio → «Словарь» появился мастер: скажите
+  термин пять раз — дважды отдельно и в трёх фразах, — посмотрите, что
+  услышала модель, и подтвердите, какие написания надо исправлять.
+  Подтверждённые пары сохраняются в словарь как голосовые правила.
+- **Обучение по вашим исправлениям.** По умолчанию выключено. Если включить,
+  VoiceDeck один раз читает поле, куда попала диктовка, при следующей диктовке
+  и запоминает, какие слова вы поправили. Заменённые слова становятся парами
+  словаря; нетронутые — работают против кандидата. Пары применяются только
+  после повтора без противоречий, никогда не срабатывают для приватных
+  приложений и перевода, и забываются одной кнопкой.
+- Правила словаря помнят происхождение: общий список показывает ручные,
+  голосовые и выученные записи с бейджами.
+- Форму вывода очистки можно настроить: у абзацев и списков теперь отдельные
+  переключатели.
+- Обновление модели очистки по воздуху: версия модели несёт свой манифест,
+  побеждает самая новая совместимая версия, а индекс обновлений проверяется
+  раз в сутки в фоне. Обновление отклоняется, если модели нужна другая схема
+  меток или более новый билд приложения.
+- Каталог: файнтюн GigaAM Multilingual v2 для русского с английскими
+  терминами (88 ASR-моделей и определитель языка, 89 записей каталога).
+
+### Изменено
+
+- Русская модель очистки обновлена до ru-v37: абзацы и списки, вводные слова
+  в начале предложений, нормализация единиц (`5 кг`, `12%`) и более строгая
+  защита двоеточий. В карточке ИИ видно активную версию модели и есть кнопка
+  проверки обновления.
+- Запись дубля мастера владеет микрофоном: диктовка не запускается и прямо
+  говорит почему, а файл дубля удаляется сразу после распознавания.
+
+### Исправлено
+
+- В публичных ассетах релиза не было Linux-рантайма ONNX для модели очистки,
+  поэтому на Linux тихо включались правила вместо модели. Ассет опубликован,
+  загрузка проверена полностью.
+
+### Безопасность
+
+- Подписанный каталог моделей переподписан новым релизным ключом; клиенты
+  доверяют ключу, встроенному в эту сборку. Старые сборки продолжают
+  проверять старый каталог.
+
 ## 0.2.8 — 2026-12-18
 
 **English**

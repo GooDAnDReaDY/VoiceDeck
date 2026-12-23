@@ -389,7 +389,7 @@
     "cleanup_check": "अपडेट जाँचें",
     "cleanup_checking": "जाँच रहे हैं…",
     "cleanup_current": "नवीनतम",
-    "cleanup_updated": "{{version}} पर अपडेट हुआ"
+    "cleanup_updated": "{{version}} पर अपडेट हुआ — पुनः आरंभ के बाद लागू होगा"
   },
   "models": {
     "custom_no_sha_warn": "चेतावनी: SHA-256 चेकसम नहीं — डाउनलोड के दौरान फ़ाइल की अखंडता सत्यापित नहीं होती।",

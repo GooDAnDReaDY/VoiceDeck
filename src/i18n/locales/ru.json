@@ -389,7 +389,7 @@
     "cleanup_check": "Проверить обновление",
     "cleanup_checking": "Проверяем…",
     "cleanup_current": "актуальная",
-    "cleanup_updated": "обновлено до {{version}}"
+    "cleanup_updated": "обновлено до {{version}} — применится после перезапуска"
   },
   "models": {
     "custom_no_sha_warn": "Внимание: без SHA-256 — целостность файла при загрузке не проверяется.",

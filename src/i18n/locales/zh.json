@@ -389,7 +389,7 @@
     "cleanup_check": "检查更新",
     "cleanup_checking": "正在检查…",
     "cleanup_current": "已是最新",
-    "cleanup_updated": "已更新至 {{version}}"
+    "cleanup_updated": "已更新至 {{version}} — 重启后生效"
   },
   "models": {
     "custom_no_sha_warn": "警告：没有 SHA-256 校验值 — 下载时不会验证文件完整性。",
