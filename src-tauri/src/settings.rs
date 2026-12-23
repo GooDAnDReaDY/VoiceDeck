@@ -1,6 +1,7 @@
 //! App settings (app data dir, atomic single-file JSON).
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use tauri::Manager;
 
 /// Per-provider LLM endpoint/model (#135).
@@ -9,6 +10,38 @@ pub struct PostprocessProfile {
     pub id: String,
     pub url: String,
     pub model: String,
+}
+
+/// Where a user word rule came from (#393): typed by hand, captured by the
+/// voice wizard, or learned from the user's own corrections.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WordSource {
+    #[default]
+    Manual,
+    Voice,
+    Learned,
+}
+
+/// Provenance and counters for one word rule, keyed by the rule string.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct WordMeta {
+    #[serde(default)]
+    pub source: WordSource,
+    /// How often the same correction was seen (learned rules only).
+    #[serde(default)]
+    pub count: u32,
+    /// How often the user kept the heard words or fixed them differently.
+    #[serde(default)]
+    pub contradictions: u32,
+    #[serde(default)]
+    pub last_seen: i64,
+}
+
+impl WordMeta {
+    pub fn manual() -> Self {
+        Self::default()
+    }
 }
 
 /// User-defined prompt library entry (#135).
@@ -20,7 +53,7 @@ pub struct PostprocessPrompt {
 }
 
 /// Current settings schema. Bump it when a migration is added.
-const CURRENT_SCHEMA: u32 = 5;
+const CURRENT_SCHEMA: u32 = 6;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Settings {
@@ -135,6 +168,9 @@ pub struct Settings {
     pub audio_storage_limit_mb: Option<u32>,
     /// Custom vocabulary passed to the ASR model.
     pub custom_words: Option<Vec<String>>,
+    /// Provenance and counters per rule in [`Settings::custom_words`]. Rules
+    /// missing from the map are treated as typed by hand.
+    pub custom_word_meta: Option<BTreeMap<String, WordMeta>>,
     /// Hugging Face mirror used for model downloads (#299).
     pub hf_endpoint: Option<String>,
     /// First name used by snippet variables ({{first_name}}) (#321).
@@ -876,6 +912,16 @@ fn migrate_settings(settings: &mut Settings) -> bool {
         }
         changed = true;
     }
+    if version < 6 {
+        // v6: every rule records where it came from; rules that predate
+        // provenance are the user's own.
+        let words = settings.custom_words.clone().unwrap_or_default();
+        let meta = settings.custom_word_meta.get_or_insert_with(BTreeMap::new);
+        for word in words {
+            meta.entry(word).or_insert_with(WordMeta::manual);
+        }
+        changed = true;
+    }
     settings.schema_version = Some(CURRENT_SCHEMA);
     if changed {
         log::info!("settings: migrated from schema {version} to {CURRENT_SCHEMA}");
@@ -976,7 +1022,37 @@ pub fn normalize_mic_priority(list: Vec<String>) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_mic_priority;
+    use super::{migrate_settings, normalize_mic_priority, Settings, WordMeta, WordSource};
+
+    #[test]
+    fn old_word_rules_get_manual_provenance() {
+        let mut settings = Settings {
+            custom_words: Some(vec!["Казиноз => Casinoz".into(), "МКД => МКД".into()]),
+            ..Default::default()
+        };
+        settings.schema_version = Some(5);
+        assert!(migrate_settings(&mut settings));
+        let meta = settings.custom_word_meta.expect("meta filled");
+        assert_eq!(meta.len(), 2);
+        for entry in meta.values() {
+            assert_eq!(entry.source, WordSource::Manual);
+            assert_eq!(entry.count, 0);
+        }
+    }
+
+    #[test]
+    fn word_meta_keeps_source_and_counters() {
+        let meta = WordMeta {
+            source: WordSource::Learned,
+            count: 3,
+            contradictions: 1,
+            last_seen: 1700000000,
+        };
+        let json = serde_json::to_string(&meta).expect("serialize");
+        assert!(json.contains("\"source\":\"learned\""));
+        let back: WordMeta = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, meta);
+    }
 
     #[test]
     fn priority_is_trimmed_deduped_and_ordered() {
