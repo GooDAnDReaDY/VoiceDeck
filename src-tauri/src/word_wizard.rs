@@ -76,7 +76,10 @@ pub fn suggest_rules(target: &str, takes: &[Take]) -> Vec<String> {
             continue;
         }
         let heard = stray.join(" ");
-        if seen.iter().any(|known| known.eq_ignore_ascii_case(&heard)) {
+        if seen
+            .iter()
+            .any(|known| known.to_lowercase() == heard.to_lowercase())
+        {
             continue;
         }
         seen.push(heard.clone());

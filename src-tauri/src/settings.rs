@@ -333,6 +333,50 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// Store rules confirmed by the voice wizard (#393). A rule whose heard
+    /// side already exists is replaced in place so the user's latest answer
+    /// wins; the provenance becomes `voice` either way. Returns how many rules
+    /// were added or updated.
+    pub fn add_voice_rules(&mut self, rules: &[String]) -> usize {
+        let mut changed = 0usize;
+        let mut words = self.custom_words.take().unwrap_or_default();
+        let meta = self.custom_word_meta.get_or_insert_with(BTreeMap::new);
+        for rule in rules {
+            let rule = rule.trim();
+            let Some((heard, _)) = rule.split_once("=>") else {
+                continue;
+            };
+            let heard = heard.trim();
+            if heard.is_empty() {
+                continue;
+            }
+            let existing = words.iter().position(|known| {
+                known
+                    .split_once("=>")
+                    .map(|(left, _)| left.trim().to_lowercase() == heard.to_lowercase())
+                    .unwrap_or(false)
+            });
+            match existing {
+                Some(index) => {
+                    if words[index] != rule {
+                        words[index] = rule.to_string();
+                        changed += 1;
+                    }
+                }
+                None => {
+                    words.push(rule.to_string());
+                    changed += 1;
+                }
+            }
+            let entry = meta
+                .entry(rule.to_string())
+                .or_insert_with(WordMeta::manual);
+            entry.source = WordSource::Voice;
+        }
+        self.custom_words = Some(words);
+        changed
+    }
+
     /// Master switch; `postprocess_enabled` keeps older files working.
     pub fn ai_enabled(&self) -> bool {
         self.ai_processing_enabled
@@ -1052,6 +1096,25 @@ mod tests {
         assert!(json.contains("\"source\":\"learned\""));
         let back: WordMeta = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(back, meta);
+    }
+
+    #[test]
+    fn voice_rules_replace_a_known_heard_side_and_keep_provenance() {
+        let mut settings = Settings {
+            custom_words: Some(vec!["казиноз => Casinoz".into()]),
+            ..Default::default()
+        };
+        let added =
+            settings.add_voice_rules(&["Казиноз => Casinoz".into(), "казинос => Casinoz".into()]);
+        assert_eq!(added, 2, "same heard side counts as an update");
+        let words = settings.custom_words.expect("words");
+        assert_eq!(words.len(), 2, "{words:?}");
+        assert!(words[0].ends_with("=> Casinoz"));
+        let meta = settings.custom_word_meta.expect("meta");
+        assert_eq!(
+            meta.get("казинос => Casinoz").map(|m| m.source),
+            Some(WordSource::Voice)
+        );
     }
 
     #[test]
