@@ -337,7 +337,6 @@ impl Settings {
     /// side already exists is replaced in place so the user's latest answer
     /// wins; the provenance becomes `voice` either way. Returns how many rules
     /// were added or updated.
-    #[allow(dead_code)] // called by the wizard command in the next step
     pub fn add_voice_rules(&mut self, rules: &[String]) -> usize {
         let mut changed = 0usize;
         let mut words = self.custom_words.take().unwrap_or_default();
@@ -360,7 +359,13 @@ impl Settings {
             match existing {
                 Some(index) => {
                     if words[index] != rule {
-                        words[index] = rule.to_string();
+                        // The heard side was re-spelled: carry its counters to
+                        // the new text instead of leaving a stale provenance
+                        // entry behind.
+                        let previous = std::mem::replace(&mut words[index], rule.to_string());
+                        if let Some(meta_old) = meta.remove(&previous) {
+                            meta.insert(rule.to_string(), meta_old);
+                        }
                         changed += 1;
                     }
                 }
@@ -1115,6 +1120,10 @@ mod tests {
         assert_eq!(
             meta.get("казинос => Casinoz").map(|m| m.source),
             Some(WordSource::Voice)
+        );
+        assert!(
+            !meta.contains_key("казиноз => Casinoz"),
+            "replaced spelling must not keep a stale entry: {meta:?}"
         );
     }
 

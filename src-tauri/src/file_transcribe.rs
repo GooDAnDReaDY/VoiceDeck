@@ -611,7 +611,8 @@ pub async fn wizard_transcribe_take(
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| p.to_string_lossy().to_string());
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let take_path = p.clone();
+    let joined = tauri::async_runtime::spawn_blocking(move || {
         let manager = handle.state::<crate::engine_manager::EngineManager>();
         let _worker = manager.hold_worker_shared();
         let mss = media_source(&p)?;
@@ -633,7 +634,11 @@ pub async fn wizard_transcribe_take(
         .map(|outcome| outcome.text.trim().to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string());
+    // The take is a private recording of the user: it lives only until the
+    // wizard has the recognised words, whether or not recognition succeeded.
+    let _ = std::fs::remove_file(&take_path);
+    joined?
 }
 
 #[tauri::command(rename_all = "snake_case")]
