@@ -509,6 +509,43 @@ pub fn enforce_invariants(raw: &str, cleaned: &str) -> String {
 /// never split; "так что" keeps its comma only when "так" belongs to the
 /// previous words ("сделай так, что запомнится"), not after a boundary.
 /// The function is idempotent.
+/// Shape the model output for the user's preferences: paragraph and list
+/// breaks can be switched off independently (#393 settings).
+pub fn shape_output(text: &str, keep_paragraphs: bool, keep_bullets: bool) -> String {
+    if keep_paragraphs && keep_bullets {
+        return text.to_string();
+    }
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.split('\n') {
+        let is_bullet = line.trim_start().starts_with('•');
+        if keep_bullets && is_bullet {
+            lines.push(line.to_string());
+            continue;
+        }
+        let mut flat = line.trim_start_matches('•').trim_start().to_string();
+        if !keep_bullets && is_bullet {
+            // A dropped bullet ends with a period unless it already has one.
+            if !flat.ends_with(['.', '!', '?', ';', ':']) {
+                flat.push('.');
+            }
+        }
+        if flat.is_empty() {
+            continue;
+        }
+        if keep_paragraphs {
+            lines.push(flat);
+        } else if let Some(last) = lines.last_mut() {
+            if !last.is_empty() {
+                last.push(' ');
+            }
+            last.push_str(&flat);
+        } else {
+            lines.push(flat);
+        }
+    }
+    lines.join("\n")
+}
+
 pub fn fix_conjunction_commas(text: &str) -> String {
     // (first word, second word, needs a sentence boundary before the pair)
     const PAIRS: [(&str, &str, bool); 4] = [
@@ -1346,6 +1383,36 @@ mod tests {
         assert_eq!(drop_comma_before_terminal("Да,."), "Да.");
         assert_eq!(drop_comma_before_terminal("Готово, ?"), "Готово?");
         assert_eq!(drop_comma_before_terminal("Так, дальше."), "Так, дальше.");
+    }
+
+    #[test]
+    fn paragraphs_and_bullets_follow_the_user_settings() {
+        let text = "Список покупок:
+• хлеб
+• молоко
+Второй абзац.";
+        // Everything on: untouched.
+        assert_eq!(shape_output(text, true, true), text);
+        // Paragraphs off: one running line.
+        assert_eq!(
+            shape_output(text, false, true),
+            "Список покупок:
+• хлеб
+• молоко Второй абзац."
+        );
+        // Bullets off: items become sentences, the paragraph break stays.
+        assert_eq!(
+            shape_output(text, true, false),
+            "Список покупок:
+хлеб.
+молоко.
+Второй абзац."
+        );
+        // Both off.
+        assert_eq!(
+            shape_output(text, false, false),
+            "Список покупок: хлеб. молоко. Второй абзац."
+        );
     }
 
     #[test]
