@@ -28,6 +28,11 @@ const MANIFEST_JSON: &str = include_str!("../resources/cleanup/ru-v37/manifest.j
 const UPDATE_CHECK_SECS: u64 = 24 * 60 * 60;
 /// A published update index is tiny; anything larger is not ours.
 const MAX_UPDATE_INDEX_BYTES: u64 = 512 * 1024;
+/// A detached minisign signature is a few hundred bytes.
+const MAX_UPDATE_SIG_BYTES: u64 = 8 * 1024;
+/// Serializes installs: the background check and the Studio button can run
+/// at the same time and would otherwise share one staging directory.
+static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
 static RUNTIME: OnceLock<Mutex<Option<CleanupRuntime>>> = OnceLock::new();
 static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -83,12 +88,17 @@ fn manifest_for(dir: &Path) -> Value {
 /// A model file name must stay inside its version directory: an update index
 /// is remote input and must never be able to write elsewhere.
 fn safe_local_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.contains('/')
-        && !name.contains('\\')
-        && name != "."
-        && name != ".."
-        && !name.chars().any(char::is_control)
+    if name.is_empty() || name.contains(':') || name.chars().any(char::is_control) {
+        return false;
+    }
+    // Exactly one normal path component: rejects separators, "." and "..",
+    // and on Windows a drive-relative name like "C:evil.dll" that would
+    // replace the base directory instead of extending it.
+    let mut components = Path::new(name).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    )
 }
 
 fn label_schema_of(manifest: &Value) -> u64 {
@@ -220,6 +230,9 @@ fn download_file(url: &str, dest: &Path, max_size: u64) -> Result<(), String> {
 /// manifest is written next to the files so the version can be verified and
 /// compared later without the binary that installed it.
 fn install_version(version: &str, manifest: &Value) -> Result<PathBuf, String> {
+    let _guard = INSTALL_LOCK
+        .lock()
+        .map_err(|_| "cleanup install lock is poisoned".to_string())?;
     if version_number(version).is_none() || !safe_local_name(version) {
         return Err(format!("invalid cleanup model version: {version}"));
     }
@@ -615,7 +628,7 @@ fn app_is_new_enough(min_app: &str) -> bool {
     parse(env!("CARGO_PKG_VERSION")) >= parse(min_app)
 }
 
-fn fetch_index(url: &str) -> Result<Value, String> {
+fn fetch_text(url: &str, limit: u64) -> Result<String, String> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(20)))
@@ -637,12 +650,28 @@ fn fetch_index(url: &str) -> Result<Value, String> {
     response
         .into_body()
         .into_reader()
-        .take(MAX_UPDATE_INDEX_BYTES.saturating_add(1))
+        .take(limit.saturating_add(1))
         .read_to_string(&mut body)
         .map_err(|error| format!("read {url}: {error}"))?;
-    if body.len() as u64 > MAX_UPDATE_INDEX_BYTES {
-        return Err(format!("{url}: index is larger than expected"));
+    if body.len() as u64 > limit {
+        return Err(format!("{url}: response is larger than expected"));
     }
+    Ok(body)
+}
+
+/// Fetch the index and verify its detached minisign signature with the key
+/// embedded in this build. The index selects and hashes a native runtime
+/// library, so an unsigned index must never be trusted, whatever HTTPS says
+/// about its origin: whoever can replace the release asset would otherwise
+/// get code execution.
+fn fetch_signed_index(url: &str) -> Result<Value, String> {
+    let signature = fetch_text(&format!("{url}.sig"), MAX_UPDATE_SIG_BYTES)?;
+    let body = fetch_text(url, MAX_UPDATE_INDEX_BYTES)?;
+    crate::model_registry::verify_signed_bytes(
+        body.as_bytes(),
+        &signature,
+        &[include_str!("catalog.pub")],
+    )?;
     serde_json::from_str(&body).map_err(|error| format!("parse {url}: {error}"))
 }
 
@@ -657,8 +686,7 @@ pub(crate) fn check_update(force: bool) -> Result<Option<String>, String> {
             }
         }
     }
-    let index = fetch_index(&url)?;
-    write_last_check(now_secs());
+    let index = fetch_signed_index(&url)?;
     let model = index
         .get("model")
         .and_then(Value::as_str)
@@ -684,9 +712,12 @@ pub(crate) fn check_update(force: bool) -> Result<Option<String>, String> {
         .and_then(|name| version_number(&name))
         .unwrap_or(0);
     if new_number <= current {
+        // A valid index saying "nothing newer" is a completed check.
+        write_last_check(now_secs());
         return Ok(None);
     }
     install_version(model, &index)?;
+    write_last_check(now_secs());
     log::info!("cleanup model updated to {model}");
     Ok(Some(model.to_string()))
 }

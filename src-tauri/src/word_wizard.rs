@@ -92,6 +92,10 @@ pub fn suggest_rules(target: &str, takes: &[Take]) -> Vec<String> {
 /// microphone until it is stopped or cancelled.
 static ACTIVE_TAKE: std::sync::Mutex<Option<crate::mic_take::MicTake>> =
     std::sync::Mutex::new(None);
+/// Bumped whenever a take is stored or removed. A watchdog keeps the
+/// microphone from staying claimed when the window that started a take is
+/// gone before it could be stopped.
+static TAKE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Start recording one wizard take to a temp WAV. The wizard calls this
 /// before each prompt and `wizard_record_stop` after it.
@@ -110,6 +114,22 @@ pub async fn wizard_record_start(
             return Err("a take is already being recorded".into());
         }
         *slot = Some(crate::mic_take::start(&handle)?);
+        let generation = TAKE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        // Watchdog: the wizard may vanish mid-start (tab switch, window
+        // closed) and would never call stop. A take that outlives its own
+        // limit is abandoned instead of blocking every later dictation.
+        std::thread::spawn(move || {
+            let limit = crate::mic_take::MAX_TAKE_SECONDS as u64 + 2;
+            std::thread::sleep(std::time::Duration::from_secs(limit));
+            if TAKE_GENERATION.load(std::sync::atomic::Ordering::SeqCst) != generation {
+                return;
+            }
+            let taken = ACTIVE_TAKE.lock().ok().and_then(|mut slot| slot.take());
+            if let Some(take) = taken {
+                log::warn!("wizard take outlived its limit; abandoned");
+                take.cancel();
+            }
+        });
         Ok(())
     })
     .await
@@ -119,13 +139,15 @@ pub async fn wizard_record_start(
 /// Stop the take, write its WAV and return the path. The file lives in the
 /// app temp directory and is removed once it has been transcribed.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn wizard_record_stop() -> Result<String, String> {
+pub async fn wizard_record_stop(window: tauri::Window) -> Result<String, String> {
+    crate::require_studio(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let take = ACTIVE_TAKE
             .lock()
             .map_err(|_| "wizard recording state is poisoned".to_string())?
             .take()
             .ok_or_else(|| "no take is being recorded".to_string())?;
+        TAKE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         take.finish().map(|path| path.to_string_lossy().to_string())
     })
     .await
@@ -135,12 +157,14 @@ pub async fn wizard_record_stop() -> Result<String, String> {
 /// Abandon the take and delete its file (the user closed the wizard or asked
 /// to start over).
 #[tauri::command(rename_all = "snake_case")]
-pub async fn wizard_record_cancel() -> Result<(), String> {
+pub async fn wizard_record_cancel(window: tauri::Window) -> Result<(), String> {
+    crate::require_studio(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let take = ACTIVE_TAKE
             .lock()
             .map_err(|_| "wizard recording state is poisoned".to_string())?
             .take();
+        TAKE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if let Some(take) = take {
             take.cancel();
         }
@@ -160,6 +184,8 @@ pub struct WizardTake {
 
 const MAX_TAKES: usize = 12;
 const MAX_TAKE_TEXT: usize = 200;
+/// Same cap the manual dictionary and sync use, so a saved rule is applied.
+const MAX_RULE_SIDE: usize = 64;
 
 /// Turn the recognised takes into candidate rules. Nothing is saved here:
 /// the user confirms first and `wizard_apply_rules` stores the accepted ones.
@@ -220,6 +246,22 @@ pub async fn wizard_apply_rules(
     }
     if rules.len() > MAX_TAKES {
         return Err(format!("at most {MAX_TAKES} rules per run"));
+    }
+    // Sync and the manual dictionary cap rules at 64 characters; a longer
+    // rule would be stored but never applied.
+    for rule in &rules {
+        let (heard, meant) = rule
+            .split_once("=>")
+            .ok_or_else(|| "a rule must look like 'heard => right'".to_string())?;
+        if heard.trim().is_empty()
+            || meant.trim().is_empty()
+            || heard.trim().chars().count() > MAX_RULE_SIDE
+            || meant.trim().chars().count() > MAX_RULE_SIDE
+        {
+            return Err(format!(
+                "each side of a rule must be 1 to {MAX_RULE_SIDE} characters"
+            ));
+        }
     }
     let mut changed = 0;
     crate::settings::update(&app, |settings| {

@@ -1345,6 +1345,9 @@ fn start_meeting_blocking(app: &AppHandle) -> Result<MeetingStatus, String> {
     if dictating {
         return Err("Finish the current dictation before starting a meeting.".into());
     }
+    if crate::mic_take::is_active() {
+        return Err("Finish the word take in Studio before starting a meeting.".into());
+    }
     let settings = crate::settings::load(app);
     let has_model = settings
         .active_model

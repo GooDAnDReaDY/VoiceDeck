@@ -22,8 +22,9 @@ maintained in English and Russian; the public history starts at 0.2.0.
   dictionary pairs; anything left untouched counts against a candidate. Pairs
   are applied only after repeating without contradictions, never run for
   private apps or translated output, and can be forgotten in one click.
-- Dictionary rules keep provenance: the shared word list shows manual, voice
-  and learned entries with badges.
+- Dictionary rules keep provenance: manual and voice rules carry badges in the
+  shared word list, and learned pairs are listed in the dictionary tab with
+  their evidence.
 - Cleanup output can be shaped: paragraph breaks and bullet lists now have
   separate switches.
 - Cleanup model updates over the air: a model version carries its own
@@ -52,6 +53,10 @@ maintained in English and Russian; the public history starts at 0.2.0.
 
 - The signed model catalog was re-signed with a new release key; clients trust
   the key embedded in this build. Old builds keep verifying the old catalog.
+- Cleanup model updates accept only an index signed by that same key, and the
+  file names inside it cannot leave the model directory.
+- Word pairs learned from corrections never leave the device: they are
+  excluded from settings exports and from importing someone else's bundle.
 
 **Русский**
 
@@ -67,8 +72,9 @@ maintained in English and Russian; the public history starts at 0.2.0.
   словаря; нетронутые — работают против кандидата. Пары применяются только
   после повтора без противоречий, никогда не срабатывают для приватных
   приложений и перевода, и забываются одной кнопкой.
-- Правила словаря помнят происхождение: общий список показывает ручные,
-  голосовые и выученные записи с бейджами.
+- Правила словаря помнят происхождение: ручные и голосовые правила несут
+  бейджи в общем списке, а выученные пары показаны в «Словаре» вместе со своей
+  статистикой.
 - Форму вывода очистки можно настроить: у абзацев и списков теперь отдельные
   переключатели.
 - Обновление модели очистки по воздуху: версия модели несёт свой манифест,
@@ -98,6 +104,10 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - Подписанный каталог моделей переподписан новым релизным ключом; клиенты
   доверяют ключу, встроенному в эту сборку. Старые сборки продолжают
   проверять старый каталог.
+- Обновление модели очистки принимает только индекс, подписанный этим же
+  ключом, а имена файлов внутри него не могут выйти за папку модели.
+- Пары слов, выученные по исправлениям, не покидают устройство: они не
+  попадают в экспорт настроек и не импортируются из чужого файла.
 
 ## 0.2.8 — 2026-12-18
 

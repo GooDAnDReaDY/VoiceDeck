@@ -23,6 +23,11 @@ static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
 /// the field may hold something unrelated by now.
 const MAX_AGE_SECS: u64 = 30 * 60;
 
+/// How much of the field is read. The comparison itself is capped at a few
+/// hundred words, so more would only waste memory.
+#[cfg(windows)]
+const MAX_FIELD_CHARS: i32 = 8_000;
+
 /// Remember the text that was just inserted so the next dictation can learn
 /// from how the user edited it.
 pub fn remember(app: &tauri::AppHandle, window: isize, text: &str) {
@@ -68,34 +73,38 @@ pub fn harvest(app: &tauri::AppHandle) {
     if !settings.learn_from_corrections() {
         return;
     }
-    let Some((window, field)) = focused_field() else {
-        log::info!("learning: no readable text field in focus");
+    // The text is read only when the focused element belongs to the window
+    // the dictation was pasted into: another app in front is not our field.
+    let Some(field) = focused_field_text(pending.window) else {
+        log::info!("learning: no readable field from the same window in focus");
         return;
     };
-    if window != pending.window {
-        log::info!("learning: focus moved to another window, nothing to compare");
-        return;
-    }
     if field.trim() == pending.text.trim() {
         log::info!("learning: the insertion was left untouched");
         return;
     }
-    let mut fixes = settings.learned_fixes.clone().unwrap_or_default();
-    let before = fixes.clone();
-    crate::word_learning::learn_from_edits(&mut fixes, &pending.text, &field);
-    if fixes == before {
+    // Read-modify-write under the settings lock: a "forget everything" click
+    // in the meantime must not be undone by this snapshot.
+    let applied = crate::settings::update(app, |settings| {
+        let mut fixes = settings.learned_fixes.clone().unwrap_or_default();
+        let before = fixes.clone();
+        crate::word_learning::learn_from_edits(&mut fixes, &pending.text, &field);
+        if fixes != before {
+            settings.learned_fixes = Some(fixes);
+        }
+    });
+    if let Err(error) = applied {
+        log::warn!("learning: settings update failed: {error}");
         return;
     }
-    let pairs = fixes.len();
-    crate::settings::update(app, |s| s.learned_fixes = Some(fixes)).ok();
-    log::info!("learning: corrections compared, {pairs} pairs known");
+    log::info!("learning: corrections compared");
 }
 
-/// Text of the focused element and its top-level window handle, if the
-/// element exposes the UI Automation text pattern (native edits, Chromium,
-/// Electron, many Win32 dialogs do).
+/// Text of the focused element, only when its top-level window is
+/// `expected_window`. The element may be a child control with its own window
+/// handle, so the root ancestor is what gets compared.
 #[cfg(windows)]
-fn focused_field() -> Option<(isize, String)> {
+fn focused_field_text(expected_window: isize) -> Option<String> {
     use windows::core::Interface;
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
@@ -103,6 +112,7 @@ fn focused_field() -> Option<(isize, String)> {
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_TextPatternId,
     };
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
     unsafe {
         // The harvest runs on a plain worker thread; give it an apartment.
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -110,15 +120,19 @@ fn focused_field() -> Option<(isize, String)> {
             CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
         let element = automation.GetFocusedElement().ok()?;
         let window = element.CurrentNativeWindowHandle().ok()?;
+        let root = GetAncestor(window, GA_ROOT);
+        if root.0 as isize != expected_window {
+            return None;
+        }
         let pattern = element.GetCurrentPattern(UIA_TextPatternId).ok()?;
         let pattern: IUIAutomationTextPattern = pattern.cast().ok()?;
         let range = pattern.DocumentRange().ok()?;
-        let text = range.GetText(-1).ok()?.to_string();
-        Some((window.0 as isize, text))
+        let text = range.GetText(MAX_FIELD_CHARS).ok()?.to_string();
+        Some(text)
     }
 }
 
 #[cfg(not(windows))]
-fn focused_field() -> Option<(isize, String)> {
+fn focused_field_text(_expected_window: isize) -> Option<String> {
     None
 }

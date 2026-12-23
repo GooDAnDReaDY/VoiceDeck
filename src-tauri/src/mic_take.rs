@@ -38,6 +38,7 @@ pub struct MicTake {
     pipeline: Arc<Mutex<AudioPipeline>>,
     stop: Arc<AtomicBool>,
     join: Option<std::thread::JoinHandle<()>>,
+    capture_error: Arc<Mutex<Option<String>>>,
 }
 
 fn take_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -72,22 +73,38 @@ pub fn cleanup_stale_takes(app: &AppHandle) {
 
 /// Open the microphone and start writing a take to a temp file.
 pub fn start(app: &AppHandle) -> Result<MicTake, String> {
-    // Never open a second microphone stream: dictation and a meeting both
-    // own the device while they run.
+    // Dictation and a meeting both own the microphone while they run. The
+    // session-start guard closes the window where both sides see "free" and
+    // then open two streams; the flag below covers the take itself.
+    let Some(_start_guard) = crate::audio_manager::try_begin_session_start() else {
+        return Err("another recording is starting; try again in a moment".into());
+    };
     if crate::audio_manager::capture_active() {
         return Err("stop the current dictation before recording a word".into());
     }
     if crate::meeting::is_active(app) {
         return Err("a meeting is recording; stop it before the word wizard".into());
     }
-    let dir = take_dir(app)?;
+    if TAKE_ACTIVE.swap(true, Ordering::SeqCst) {
+        return Err("a word take is already being recorded".into());
+    }
+    let dir = match take_dir(app) {
+        Ok(dir) => dir,
+        Err(error) => {
+            TAKE_ACTIVE.store(false, Ordering::SeqCst);
+            return Err(error);
+        }
+    };
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let path = dir.join(format!("take-{stamp}.wav"));
     // Claim the path now so a failure cannot leave the wizard with a stale one.
-    std::fs::File::create(&path).map_err(|e| format!("create {}: {e}", path.display()))?;
+    if let Err(error) = std::fs::File::create(&path) {
+        TAKE_ACTIVE.store(false, Ordering::SeqCst);
+        return Err(format!("create {}: {error}", path.display()));
+    }
 
     let settings = crate::settings::load(app);
     let config = vd_core::audio::CaptureConfig {
@@ -106,20 +123,21 @@ pub fn start(app: &AppHandle) -> Result<MicTake, String> {
         Arc::clone(&pipeline),
         Arc::clone(&stop),
         first_ms,
-        capture_error,
+        Arc::clone(&capture_error),
     ) {
         Ok(join) => join,
         Err(error) => {
             let _ = std::fs::remove_file(&path);
+            TAKE_ACTIVE.store(false, Ordering::SeqCst);
             return Err(error);
         }
     };
-    TAKE_ACTIVE.store(true, Ordering::Relaxed);
     Ok(MicTake {
         path,
         pipeline,
         stop,
         join: Some(join),
+        capture_error,
     })
 }
 
@@ -130,6 +148,10 @@ impl MicTake {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(join) = self.join.take() {
             let _ = join.join();
+        }
+        if let Some(error) = self.capture_error.lock().ok().and_then(|slot| slot.clone()) {
+            let _ = std::fs::remove_file(&self.path);
+            return Err(error);
         }
         let captured = self
             .pipeline
@@ -167,6 +189,6 @@ impl Drop for MicTake {
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
-        TAKE_ACTIVE.store(false, Ordering::Relaxed);
+        TAKE_ACTIVE.store(false, Ordering::SeqCst);
     }
 }

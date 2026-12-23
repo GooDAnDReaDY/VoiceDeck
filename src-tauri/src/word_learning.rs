@@ -41,7 +41,9 @@ fn words(text: &str) -> usize {
 /// meant side wins; contradictions are added separately.
 pub fn record(fixes: &mut Vec<LearnedFix>, heard: &str, meant: &str) {
     let heard_key = key(heard);
-    let meant_clean = meant.trim();
+    let meant_clean = meant
+        .trim()
+        .trim_matches(|ch: char| !ch.is_alphanumeric() && ch != '-');
     if heard_key.is_empty() || meant_clean.is_empty() {
         return;
     }
@@ -91,7 +93,10 @@ pub fn contradict(fixes: &mut [LearnedFix], heard: &str, kept_meant: &str) {
 }
 
 /// The rule to apply for this heard phrase, if the evidence is strong enough:
-/// seen at least twice, never contradicted, one unambiguous meaning.
+/// seen at least twice, never contradicted, one unambiguous meaning. The
+/// runtime path uses the grouped [`resolved_rules`]; this is the reference
+/// implementation the tests compare against.
+#[cfg(test)]
 pub fn resolve(fixes: &[LearnedFix], heard: &str) -> Option<String> {
     let heard_key = key(heard);
     if heard_key.is_empty() {
@@ -215,19 +220,41 @@ pub fn learn_from_edits(fixes: &mut Vec<LearnedFix>, inserted: &str, field: &str
 /// The rules use the same `искажение => Правильно` shape as the manual
 /// dictionary, so one code path applies both.
 pub fn resolved_rules(fixes: &[LearnedFix]) -> Vec<String> {
-    let mut seen: Vec<String> = Vec::new();
-    let mut rules = Vec::new();
+    struct Group {
+        heard: String,
+        meant: String,
+        count: u32,
+        contradictions: u32,
+        ambiguous: bool,
+    }
+    let mut groups: Vec<Group> = Vec::new();
     for fix in fixes {
         let heard_key = key(&fix.heard);
-        if heard_key.is_empty() || seen.contains(&heard_key) {
+        if heard_key.is_empty() {
             continue;
         }
-        seen.push(heard_key);
-        if let Some(meant) = resolve(fixes, &fix.heard) {
-            rules.push(format!("{} => {}", fix.heard.trim(), meant.trim()));
+        match groups.iter_mut().find(|group| group.heard == heard_key) {
+            Some(group) => {
+                group.count = group.count.max(fix.count);
+                group.contradictions = group.contradictions.max(fix.contradictions);
+                if key(&group.meant) != key(&fix.meant) {
+                    group.ambiguous = true;
+                }
+            }
+            None => groups.push(Group {
+                heard: heard_key,
+                meant: fix.meant.clone(),
+                count: fix.count,
+                contradictions: fix.contradictions,
+                ambiguous: false,
+            }),
         }
     }
-    rules
+    groups
+        .into_iter()
+        .filter(|group| group.count >= MIN_COUNT && group.contradictions == 0 && !group.ambiguous)
+        .map(|group| format!("{} => {}", group.heard.trim(), group.meant.trim()))
+        .collect()
 }
 
 /// What the Studio needs to show the passive-learning card.
@@ -338,6 +365,43 @@ mod tests {
         let mut fixes = Vec::new();
         learn_from_edits(&mut fixes, "купи молоко.", "купи молоко.");
         assert!(fixes.is_empty(), "{fixes:?}");
+    }
+
+    #[test]
+    fn grouped_rules_match_the_reference_resolution() {
+        let cases: Vec<Vec<LearnedFix>> = vec![
+            vec![fix("казиноз", "Casinoz", 2, 0)],
+            vec![fix("казиноз", "Casinoz", 1, 0)],
+            vec![
+                fix("казиноз", "Casinoz", 2, 0),
+                fix("казиноз", "Casinoz", 1, 0),
+            ],
+            vec![fix("мкд", "МКД", 2, 0), fix("мкд", "МКД-дом", 2, 0)],
+            vec![fix("эмка", "МКА", 3, 1)],
+            vec![fix("а", "A", 2, 0), fix("б", "B", 2, 0)],
+        ];
+        for case in cases {
+            let mut expected: Vec<String> = Vec::new();
+            for fix in &case {
+                if expected.iter().any(|rule| rule.starts_with(&fix.heard)) {
+                    continue;
+                }
+                if let Some(meant) = resolve(&case, &fix.heard) {
+                    expected.push(format!("{} => {meant}", fix.heard.trim()));
+                }
+            }
+            assert_eq!(resolved_rules(&case), expected, "{case:?}");
+        }
+    }
+
+    #[test]
+    fn the_correction_loses_the_sentence_punctuation() {
+        let mut fixes = Vec::new();
+        record(&mut fixes, "казиноз", "Casinoz.");
+        record(&mut fixes, "казиноз", "Casinoz!");
+        assert_eq!(fixes.len(), 1, "{fixes:?}");
+        assert_eq!(fixes[0].meant, "Casinoz", "{fixes:?}");
+        assert_eq!(resolve(&fixes, "казиноз").as_deref(), Some("Casinoz"));
     }
 
     #[test]
