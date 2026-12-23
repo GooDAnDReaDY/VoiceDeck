@@ -1583,6 +1583,7 @@ pub fn run() {
             file_queue::cancel_file_job,
             file_transcribe::transcribe_file,
             file_transcribe::transcribe_file_bytes,
+            file_transcribe::wizard_transcribe_take,
             tray::open_studio,
             app_commands::get_theme,
             app_commands::set_theme,
