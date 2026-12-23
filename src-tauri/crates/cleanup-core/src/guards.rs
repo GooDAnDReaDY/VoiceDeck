@@ -781,6 +781,54 @@ fn collapse_dash_doubled(text: &str) -> Option<String> {
     Some(out)
 }
 
+/// A second colon within a few words means the decoder split one
+/// construction twice ("важный момент: еще: вам нужно"); keep the first.
+pub fn drop_double_colons(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut colon_word: Option<usize> = None;
+    for (word_index, token) in text.split_whitespace().enumerate() {
+        let mut token = token.to_string();
+        // Times and ratios ("12:30") carry a colon that is part of the token.
+        let carries_colon = token.contains(':') && !token.chars().any(|ch| ch.is_ascii_digit());
+        if carries_colon {
+            let duplicate = colon_word.is_some_and(|seen| word_index - seen <= 4);
+            if duplicate {
+                token = token.replace(':', "");
+            } else {
+                colon_word = Some(word_index);
+            }
+        }
+        if !token.is_empty() {
+            out.push(token);
+        }
+    }
+    out.join(" ")
+}
+
+/// A comma never stands before a terminal mark: the decoder can produce
+/// "да,." or "готово, ?" when two heads disagree.
+pub fn drop_comma_before_terminal(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0usize;
+    while index < chars.len() {
+        if chars[index] == ',' {
+            let mut look = index + 1;
+            while look < chars.len() && chars[look] == ' ' {
+                look += 1;
+            }
+            if look < chars.len() && matches!(chars[look], '.' | '?' | '!' | ';' | ':') {
+                // Skip the comma and the spaces in front of the mark.
+                index = look;
+                continue;
+            }
+        }
+        out.push(chars[index]);
+        index += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1125,6 +1173,30 @@ mod tests {
             "Сделай так, что запомнится."
         );
         assert_eq!(fix_conjunction_commas("Без изменений."), "Без изменений.");
+    }
+
+    #[test]
+    fn a_second_colon_within_four_words_is_dropped() {
+        assert_eq!(
+            drop_double_colons("Тут важный момент: еще: вам нужно будет"),
+            "Тут важный момент: еще вам нужно будет"
+        );
+        assert_eq!(
+            drop_double_colons("Контуры: там логистика, маркировка"),
+            "Контуры: там логистика, маркировка"
+        );
+        // A time keeps its colon, and far-apart colons both stay.
+        assert_eq!(
+            drop_double_colons("Встреча в 12:30, потом итог: всё готово"),
+            "Встреча в 12:30, потом итог: всё готово"
+        );
+    }
+
+    #[test]
+    fn a_comma_before_a_terminal_mark_is_dropped() {
+        assert_eq!(drop_comma_before_terminal("Да,."), "Да.");
+        assert_eq!(drop_comma_before_terminal("Готово, ?"), "Готово?");
+        assert_eq!(drop_comma_before_terminal("Так, дальше."), "Так, дальше.");
     }
 
     #[test]
