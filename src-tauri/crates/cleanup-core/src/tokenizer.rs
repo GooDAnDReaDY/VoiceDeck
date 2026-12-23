@@ -1,9 +1,15 @@
 //! Case-sensitive WordPiece tokenizer matching the RUPunct_small
 //! `tokenizer.json` configuration (BertNormalizer lowercase=false, strip
 //! accents=false, BertPreTokenizer, [CLS]/[SEP] template).
+//!
+//! The normalizer flags are read from the file: newer bases (Electra) set
+//! `lowercase=true` and strip accents, which turns "Отчёт" into "отчет" and
+//! "мой" into "мои" before WordPiece lookup.
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
+
+use unicode_normalization::UnicodeNormalization;
 
 const UNK: &str = "[UNK]";
 const CLS: &str = "[CLS]";
@@ -24,6 +30,8 @@ pub struct WordPieceTokenizer {
     cls_id: i64,
     sep_id: i64,
     pad_id: i64,
+    lowercase: bool,
+    strip_accents: bool,
 }
 
 impl WordPieceTokenizer {
@@ -54,12 +62,23 @@ impl WordPieceTokenizer {
                 .copied()
                 .ok_or_else(|| format!("tokenizer vocab missing {name}"))
         };
+        let normalizer = root.get("normalizer");
+        let lowercase = normalizer
+            .and_then(|value| value.get("lowercase"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let strip_accents = match normalizer.and_then(|value| value.get("strip_accents")) {
+            Some(Value::Bool(value)) => *value,
+            _ => lowercase,
+        };
         Ok(Self {
             unk_id: id_of(UNK)?,
             cls_id: id_of(CLS)?,
             sep_id: id_of(SEP)?,
             pad_id: id_of("[PAD]")?,
             vocab,
+            lowercase,
+            strip_accents,
         })
     }
 
@@ -101,7 +120,16 @@ impl WordPieceTokenizer {
     }
 
     fn tokenize_unit(&self, unit: &str) -> Vec<i64> {
-        let cleaned = clean_text(unit);
+        let mut cleaned = clean_text(unit);
+        if self.lowercase {
+            cleaned = cleaned.to_lowercase();
+        }
+        if self.strip_accents {
+            cleaned = cleaned
+                .nfd()
+                .filter(|ch| !unicode_normalization::char::is_combining_mark(*ch))
+                .collect();
+        }
         let mut out = Vec::new();
         for pretoken in basic_pretokenize(&cleaned) {
             out.extend(self.wordpiece(&pretoken));
@@ -270,5 +298,35 @@ mod tests {
         assert_eq!(enc.input_ids[11], 3);
         assert_eq!(enc.word_ids[0], None);
         assert_eq!(enc.word_ids[11], None);
+    }
+
+    #[test]
+    fn normalizer_lowercases_and_strips_accents() {
+        let json = r###"{
+          "normalizer": {"type": "BertNormalizer", "lowercase": true, "strip_accents": null},
+          "model": {"vocab": {
+            "[PAD]": 0, "[UNK]": 1, "[CLS]": 2, "[SEP]": 3,
+            "отчет": 10, "мои": 11
+          }}
+        }"###;
+        let tok = WordPieceTokenizer::from_json_str(json).expect("tokenizer");
+        let units = vec!["Отчёт".to_string(), "мой".to_string()];
+        let encoded = tok.encode_units(&units, 16);
+        assert_eq!(encoded.input_ids, vec![2, 10, 11, 3]);
+    }
+
+    #[test]
+    fn case_sensitive_tokenizer_keeps_accents() {
+        let json = r###"{
+          "normalizer": {"type": "BertNormalizer", "lowercase": false, "strip_accents": false},
+          "model": {"vocab": {
+            "[PAD]": 0, "[UNK]": 1, "[CLS]": 2, "[SEP]": 3,
+            "отчёт": 10
+          }}
+        }"###;
+        let tok = WordPieceTokenizer::from_json_str(json).expect("tokenizer");
+        let units = vec!["отчёт".to_string()];
+        let encoded = tok.encode_units(&units, 16);
+        assert_eq!(encoded.input_ids, vec![2, 10, 3]);
     }
 }
