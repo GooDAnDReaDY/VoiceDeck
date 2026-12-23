@@ -18,13 +18,13 @@ use ureq::ResponseExt;
 /// The built-in cleanup model version this binary expects. Upgrading it
 /// means a new manifest, new R2 assets, and the previous version being
 /// listed in [`STALE_MODEL_VERSIONS`] so old caches are reclaimed.
-const CLEANUP_MODEL_VERSION: &str = "ru-v34";
+const CLEANUP_MODEL_VERSION: &str = "ru-v35";
 /// Cached model versions the auto-download may replace with
 /// [`CLEANUP_MODEL_VERSION`]; their directories are removed once the
 /// current version is in place.
 const STALE_MODEL_VERSIONS: &[&str] = &["ru-v19", "ru-v18", "ru-v17"];
 
-const MANIFEST_JSON: &str = include_str!("../resources/cleanup/ru-v34/manifest.json");
+const MANIFEST_JSON: &str = include_str!("../resources/cleanup/ru-v35/manifest.json");
 
 static RUNTIME: OnceLock<Mutex<Option<CleanupRuntime>>> = OnceLock::new();
 static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
