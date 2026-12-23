@@ -589,6 +589,11 @@ pub fn export_bundle(settings: &Settings, path: &std::path::Path) -> Result<(), 
     let mut value =
         serde_json::to_value(settings).map_err(|e| format!("serialize settings: {e}"))?;
     strip_secret_fields(&mut value);
+    if let Some(map) = value.as_object_mut() {
+        // Device-local: derived from the user's private text fields.
+        map.remove("learn_from_corrections");
+        map.remove("learned_fixes");
+    }
     let created_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -623,6 +628,10 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     "assistant_voice_commands",
     "cloud_consent",
     "cleanup_skip_enabled",
+    // Learned pairs come from reading the fields the user dictates into:
+    // a bundle must neither import nor carry them off the device.
+    "learn_from_corrections",
+    "learned_fixes",
     "file_transcription_enabled",
     "postprocess_url",
     "postprocess_model",
