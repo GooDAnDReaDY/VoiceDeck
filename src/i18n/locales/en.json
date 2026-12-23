@@ -529,6 +529,28 @@
     "reason_name": "name",
     "reason_frequent": "frequent"
   },
+  "wizard": {
+    "title": "Teach a word by voice",
+    "subtitle": "Five short takes: the word twice on its own and in three phrases. We show what the model hears and save only the spellings you confirm.",
+    "word_placeholder": "For example: Casinoz or a product name",
+    "record": "Record",
+    "stop": "Stop",
+    "starting": "Opening the microphone…",
+    "transcribing": "Recognising…",
+    "step": "Step {{n}} of {{total}}",
+    "say": "Say: «{{phrase}}»",
+    "heard": "The model heard: «{{text}}»",
+    "restart": "Start over",
+    "review_title": "Dictionary variants",
+    "review_hint": "Tick the spellings that should be corrected to «{{word}}».",
+    "save": "Save selected",
+    "done": "Rules saved: {{n}}. Try dictating the word.",
+    "correct": "The model heard the word correctly — no rules needed.",
+    "error": "Failed: {{error}}",
+    "known_title": "Learned by voice and from corrections",
+    "badge_voice": "voice",
+    "badge_learned": "auto"
+  },
   "punct": {
     "title": "Punctuation rules",
     "hint": "{{n}} custom rule(s) loaded from the punctuation folder. Edit the JSON files and they apply on the next dictation.",

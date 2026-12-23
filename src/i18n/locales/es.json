@@ -529,6 +529,28 @@
     "reason_name": "nombre",
     "reason_frequent": "frecuente"
   },
+  "wizard": {
+    "title": "Enseñar una palabra con la voz",
+    "subtitle": "Cinco grabaciones cortas: la palabra dos veces sola y en tres frases. Mostramos lo que oye el modelo y solo guardamos las grafías que confirmes.",
+    "word_placeholder": "Por ejemplo: Casinoz o un nombre de producto",
+    "record": "Grabar",
+    "stop": "Detener",
+    "starting": "Abriendo el micrófono…",
+    "transcribing": "Reconociendo…",
+    "step": "Paso {{n}} de {{total}}",
+    "say": "Di: «{{phrase}}»",
+    "heard": "El modelo oyó: «{{text}}»",
+    "restart": "Empezar de nuevo",
+    "review_title": "Variantes para el diccionario",
+    "review_hint": "Marca las grafías que deben corregirse a «{{word}}».",
+    "save": "Guardar selección",
+    "done": "Reglas guardadas: {{n}}. Prueba a dictar.",
+    "correct": "El modelo oyó bien la palabra: no hacen falta reglas.",
+    "error": "No se pudo: {{error}}",
+    "known_title": "Aprendido por voz y por correcciones",
+    "badge_voice": "voz",
+    "badge_learned": "auto"
+  },
   "punct": {
     "title": "Reglas de puntuación",
     "hint": "{{n}} regla(s) personalizada(s) cargada(s) desde la carpeta de puntuación. Edita los archivos JSON y se aplican en el siguiente dictado.",

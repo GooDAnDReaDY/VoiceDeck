@@ -529,6 +529,28 @@
     "reason_name": "Name",
     "reason_frequent": "häufig"
   },
+  "wizard": {
+    "title": "Wort per Stimme beibringen",
+    "subtitle": "Fünf kurze Aufnahmen: das Wort zweimal allein und in drei Sätzen. Wir zeigen, was das Modell hört, und speichern nur die bestätigten Schreibweisen.",
+    "word_placeholder": "Zum Beispiel: Casinoz oder ein Produktname",
+    "record": "Aufnehmen",
+    "stop": "Stopp",
+    "starting": "Mikrofon wird geöffnet…",
+    "transcribing": "Erkennung läuft…",
+    "step": "Schritt {{n}} von {{total}}",
+    "say": "Sprechen Sie: «{{phrase}}»",
+    "heard": "Das Modell hörte: «{{text}}»",
+    "restart": "Neu starten",
+    "review_title": "Varianten für das Wörterbuch",
+    "review_hint": "Markieren Sie die Schreibweisen, die zu «{{word}}» korrigiert werden sollen.",
+    "save": "Auswahl speichern",
+    "done": "Regeln gespeichert: {{n}}. Testen Sie das Diktat.",
+    "correct": "Das Modell hat das Wort richtig gehört — keine Regeln nötig.",
+    "error": "Fehlgeschlagen: {{error}}",
+    "known_title": "Per Stimme und aus Korrekturen gelernt",
+    "badge_voice": "Stimme",
+    "badge_learned": "auto"
+  },
   "punct": {
     "title": "Satzzeichenregeln",
     "hint": "{{n}} eigene Regel(n) aus dem Satzzeichen-Ordner geladen. Bearbeiten Sie die JSON-Dateien; sie gelten beim nächsten Diktat.",

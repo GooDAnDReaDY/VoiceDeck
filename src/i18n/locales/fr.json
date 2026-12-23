@@ -529,6 +529,28 @@
     "reason_name": "nom",
     "reason_frequent": "fréquent"
   },
+  "wizard": {
+    "title": "Apprendre un mot à la voix",
+    "subtitle": "Cinq prises courtes : le mot deux fois seul et dans trois phrases. Nous montrons ce que le modèle entend et n'enregistrons que les graphies que vous confirmez.",
+    "word_placeholder": "Par exemple : Casinoz ou un nom de produit",
+    "record": "Enregistrer",
+    "stop": "Arrêter",
+    "starting": "Ouverture du microphone…",
+    "transcribing": "Reconnaissance…",
+    "step": "Étape {{n}} sur {{total}}",
+    "say": "Dites : « {{phrase}} »",
+    "heard": "Le modèle a entendu : « {{text}} »",
+    "restart": "Recommencer",
+    "review_title": "Variantes pour le dictionnaire",
+    "review_hint": "Cochez les graphies à corriger en « {{word}} ».",
+    "save": "Enregistrer la sélection",
+    "done": "Règles enregistrées : {{n}}. Essayez une dictée.",
+    "correct": "Le modèle a bien entendu le mot — aucune règle nécessaire.",
+    "error": "Échec : {{error}}",
+    "known_title": "Appris à la voix et par corrections",
+    "badge_voice": "voix",
+    "badge_learned": "auto"
+  },
   "punct": {
     "title": "Règles de ponctuation",
     "hint": "{{n}} règle(s) personnalisée(s) chargée(s) depuis le dossier de ponctuation. Modifiez les fichiers JSON ; elles s’appliquent à la prochaine dictée.",

@@ -194,6 +194,19 @@ pub async fn wizard_suggest_rules(
     Ok(suggest_rules(&target, &takes))
 }
 
+/// Provenance of every stored rule, keyed by rule text, so the UI can show
+/// where a rule came from (manual, voice wizard, passive learning).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_word_meta(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+) -> Result<std::collections::BTreeMap<String, crate::settings::WordMeta>, String> {
+    crate::require_studio(&window)?;
+    Ok(crate::settings::load(&app)
+        .custom_word_meta
+        .unwrap_or_default())
+}
+
 /// Save the rules the user confirmed; they are marked as voice-sourced.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn wizard_apply_rules(

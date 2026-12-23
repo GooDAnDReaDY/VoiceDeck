@@ -529,6 +529,28 @@
     "reason_name": "名称",
     "reason_frequent": "高频"
   },
+  "wizard": {
+    "title": "用语音教一个词",
+    "subtitle": "五段短录音：单词单独说两次，再放进三个句子里。我们会显示模型听到的内容，只保存你确认的写法。",
+    "word_placeholder": "例如：Casinoz 或产品名",
+    "record": "录音",
+    "stop": "停止",
+    "starting": "正在打开麦克风…",
+    "transcribing": "识别中…",
+    "step": "第 {{n}} 步，共 {{total}} 步",
+    "say": "请说：「{{phrase}}」",
+    "heard": "模型听到：「{{text}}」",
+    "restart": "重新开始",
+    "review_title": "词典候选项",
+    "review_hint": "勾选需要改为「{{word}}」的写法。",
+    "save": "保存所选",
+    "done": "已保存规则：{{n}}。请用听写验证。",
+    "correct": "模型已正确听出该词，无需规则。",
+    "error": "失败：{{error}}",
+    "known_title": "通过语音和更正学习",
+    "badge_voice": "语音",
+    "badge_learned": "自动"
+  },
   "punct": {
     "title": "标点规则",
     "hint": "已从标点文件夹加载 {{n}} 条自定义规则。编辑 JSON 文件后会在下次听写时生效。",

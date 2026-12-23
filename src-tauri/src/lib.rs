@@ -1589,6 +1589,7 @@ pub fn run() {
             word_wizard::wizard_record_cancel,
             word_wizard::wizard_suggest_rules,
             word_wizard::wizard_apply_rules,
+            word_wizard::get_word_meta,
             tray::open_studio,
             app_commands::get_theme,
             app_commands::set_theme,

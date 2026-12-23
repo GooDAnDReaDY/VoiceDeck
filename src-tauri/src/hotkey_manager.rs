@@ -960,6 +960,15 @@ fn begin(
         crate::overlay::set_state(app, "error", None, Some(&msg));
         return;
     }
+    if crate::mic_take::is_active() {
+        let msg = crate::overlay::localized_message(
+            app,
+            "Идёт запись слова — закончите мастер в разделе «Словарь»",
+            "A word take is recording — finish the wizard in Vocabulary",
+        );
+        crate::overlay::set_state(app, "error", None, Some(&msg));
+        return;
+    }
     if edit {
         let copied = match selection {
             Some(text) => Ok(text),

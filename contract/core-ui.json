@@ -68,6 +68,7 @@
     "get_update_channel",
     "get_update_silent",
     "get_vocabulary_suggestions",
+    "get_word_meta",
     "get_writing_prefs",
     "history_chat_ask",
     "ignore_vocabulary_word",
@@ -159,7 +160,13 @@
     "translation_hide",
     "undo_last_dictation",
     "update_history_text",
-    "use_model"
+    "use_model",
+    "wizard_apply_rules",
+    "wizard_record_cancel",
+    "wizard_record_start",
+    "wizard_record_stop",
+    "wizard_suggest_rules",
+    "wizard_transcribe_take"
   ],
   "events": [
     "ai-request-blocked",

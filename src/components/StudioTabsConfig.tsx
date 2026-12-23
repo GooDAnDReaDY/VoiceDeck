@@ -6,6 +6,7 @@ import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Send, Sparkles, Trash2
 import { Segmented, Switch } from "./UiControls";
 import { BUILTIN_STYLES } from "../lib/styles";
 import { HintLabel } from "./SettingsPrimitives";
+import { WordWizard } from "./WordWizard";
 import type {
   AiStatus,
   AppMode,
@@ -35,6 +36,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const { t, writing, saveWriting, appModes, saveAppModes, snippets, saveSnippets, postprocess, savePostprocess } =
     deck;
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
+  const [wordMeta, setWordMeta] = useState<Record<string, import("../types").WordMeta>>({});
   const [aiBlocked, setAiBlocked] = useState<{ reason?: string } | null>(null);
   const [cleanupLimit, setCleanupLimit] = useState("80");
   const refreshAi = () =>
@@ -255,6 +257,12 @@ export function RulesTab({ deck }: { deck: DeckState }) {
       style: postprocess?.style === id ? "clean" : postprocess?.style ?? "clean",
     });
   };
+
+  useEffect(() => {
+    invoke<Record<string, import("../types").WordMeta>>("get_word_meta")
+      .then(setWordMeta)
+      .catch(() => {});
+  }, [writing?.custom_words]);
 
   useEffect(() => {
     invoke<{ from: string; to: string }[]>("get_punctuation_rules")
@@ -495,6 +503,13 @@ export function RulesTab({ deck }: { deck: DeckState }) {
               {(writing?.custom_words ?? []).map((w) => (
                 <span key={w} className="vd-subcard px-2.5 py-1 inline-flex items-center gap-1.5 text-xs">
                   <span>{w.includes("=>") ? w.replace("=>", "→") : w}</span>
+                  {wordMeta[w] && wordMeta[w].source !== "manual" && (
+                    <span className="vd-chip" style={{ cursor: "default" }}>
+                      {wordMeta[w].source === "voice"
+                        ? t("wizard.badge_voice")
+                        : t("wizard.badge_learned")}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => removeWord(w)}
@@ -2593,6 +2608,7 @@ export function VocabTab({ deck }: { deck: DeckState }) {
         <h1 className="text-lg font-bold tracking-tight m-0">{t("nav.vocab")}</h1>
         <p className="vd-io-subtitle">{t("vocab.subtitle")}</p>
       </div>
+      <WordWizard deck={deck} />
       <div className="vd-card p-4 space-y-3 text-xs">
         <div className="flex flex-wrap gap-2">
           <button type="button" className="vd-btn" onClick={() => load(false)} disabled={busy}>

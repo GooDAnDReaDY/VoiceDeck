@@ -22,8 +22,17 @@ pub const MAX_TAKE_SECONDS: f32 = 8.0;
 /// Shorter than this is a mis-press, not a take.
 pub const MIN_TAKE_SECONDS: f32 = 0.3;
 
-/// A running microphone take. Dropping it without `finish` leaves the
-/// capture thread running, so callers must use `finish` or `cancel`.
+/// Set while a take holds the microphone, so dictation refuses to start a
+/// second stream on the same device.
+static TAKE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Is a wizard take recording right now?
+pub fn is_active() -> bool {
+    TAKE_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// A running microphone take. `finish` writes the WAV, `cancel` deletes it;
+/// dropping without either still stops the stream and frees the flag.
 pub struct MicTake {
     path: PathBuf,
     pipeline: Arc<Mutex<AudioPipeline>>,
@@ -63,6 +72,14 @@ pub fn cleanup_stale_takes(app: &AppHandle) {
 
 /// Open the microphone and start writing a take to a temp file.
 pub fn start(app: &AppHandle) -> Result<MicTake, String> {
+    // Never open a second microphone stream: dictation and a meeting both
+    // own the device while they run.
+    if crate::audio_manager::capture_active() {
+        return Err("stop the current dictation before recording a word".into());
+    }
+    if crate::meeting::is_active(app) {
+        return Err("a meeting is recording; stop it before the word wizard".into());
+    }
     let dir = take_dir(app)?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -97,6 +114,7 @@ pub fn start(app: &AppHandle) -> Result<MicTake, String> {
             return Err(error);
         }
     };
+    TAKE_ACTIVE.store(true, Ordering::Relaxed);
     Ok(MicTake {
         path,
         pipeline,
@@ -133,15 +151,22 @@ impl MicTake {
             self.path.file_name(),
             take.len() as f32 / TAKE_RATE as f32
         );
-        Ok(self.path)
+        Ok(self.path.clone())
     }
 
-    /// Abandon the take: stop the stream and delete the file.
-    pub fn cancel(mut self) {
+    /// Abandon the take: delete the file. Dropping the value stops the
+    /// stream.
+    pub fn cancel(self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+impl Drop for MicTake {
+    fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
-        let _ = std::fs::remove_file(&self.path);
+        TAKE_ACTIVE.store(false, Ordering::Relaxed);
     }
 }

@@ -143,6 +143,23 @@ export interface OutputPrefs {
   copy_only: boolean;
 }
 
+/** Where a dictionary rule came from (#393). */
+export type WordSource = "manual" | "voice" | "learned";
+
+/** Provenance of one dictionary rule, keyed by the rule text. */
+export interface WordMeta {
+  source: WordSource;
+  count: number;
+  contradictions: number;
+  last_seen: number;
+}
+
+/** One wizard take: what was asked and what the recogniser heard. */
+export interface WizardTake {
+  expected: string;
+  recognized: string;
+}
+
 export interface WritingPrefs {
   custom_words: string[];
   profile_first_name: string;
