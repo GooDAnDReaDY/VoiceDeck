@@ -382,7 +382,14 @@
     "hint_voice_commands": "Reconnaît « virgule », « nouvelle ligne » et « point » comme ponctuation.",
     "hint_assistant_voice": "Commandes vocales comme « traduis la dernière dictée » ou « fais une note ».",
     "hint_auto_route": "Choisit automatiquement le modèle selon la langue dictée (RU/EN).",
-    "hint_autostart": "Ajoute VoiceDeck au démarrage de Windows. Si Windows supprime l’entrée, VoiceDeck la restaure au prochain lancement."
+    "hint_autostart": "Ajoute VoiceDeck au démarrage de Windows. Si Windows supprime l’entrée, VoiceDeck la restaure au prochain lancement.",
+    "cleanup_keep_paragraphs": "Garder les paragraphes",
+    "cleanup_keep_bullets": "Garder les listes à puces",
+    "cleanup_model": "Modèle de polissage",
+    "cleanup_check": "Rechercher une mise à jour",
+    "cleanup_checking": "Vérification…",
+    "cleanup_current": "à jour",
+    "cleanup_updated": "mis à jour vers {{version}}"
   },
   "models": {
     "custom_no_sha_warn": "Attention : aucune somme SHA-256 — l’intégrité du fichier n’est pas vérifiée pendant le téléchargement.",
@@ -528,6 +535,36 @@
     "reason_acronym": "acronyme",
     "reason_name": "nom",
     "reason_frequent": "fréquent"
+  },
+  "wizard": {
+    "title": "Apprendre un mot à la voix",
+    "subtitle": "Cinq prises courtes : le mot deux fois seul et dans trois phrases. Nous montrons ce que le modèle entend et n'enregistrons que les graphies que vous confirmez.",
+    "word_placeholder": "Par exemple : Casinoz ou un nom de produit",
+    "record": "Enregistrer",
+    "stop": "Arrêter",
+    "starting": "Ouverture du microphone…",
+    "transcribing": "Reconnaissance…",
+    "step": "Étape {{n}} sur {{total}}",
+    "say": "Dites : « {{phrase}} »",
+    "heard": "Le modèle a entendu : « {{text}} »",
+    "restart": "Recommencer",
+    "review_title": "Variantes pour le dictionnaire",
+    "review_hint": "Cochez les graphies à corriger en « {{word}} ».",
+    "save": "Enregistrer la sélection",
+    "done": "Règles enregistrées : {{n}}. Essayez une dictée.",
+    "correct": "Le modèle a bien entendu le mot — aucune règle nécessaire.",
+    "error": "Échec : {{error}}",
+    "known_title": "Appris à la voix et par corrections",
+    "badge_voice": "voix",
+    "badge_learned": "auto"
+  },
+  "learning": {
+    "title": "Apprendre de mes corrections",
+    "consent": "Lire le champ après la dictée",
+    "hint": "Après une dictée, VoiceDeck lit une fois le même champ de texte à la dictée suivante pour voir quels mots vous avez corrigés. Les mots remplacés deviennent des paires de dictionnaire et ne s'appliquent qu'après répétition. Le texte est lu localement et ne quitte jamais votre machine.",
+    "empty": "Pas encore de corrections. Corrigez un mot après la dictée — il apparaîtra ici.",
+    "clear": "Oublier les paires apprises",
+    "count": "vu {{n}}×"
   },
   "punct": {
     "title": "Règles de ponctuation",

@@ -143,6 +143,44 @@ export interface OutputPrefs {
   copy_only: boolean;
 }
 
+/** Where a dictionary rule came from (#393). */
+export type WordSource = "manual" | "voice" | "learned";
+
+/** Provenance of one dictionary rule, keyed by the rule text. */
+export interface WordMeta {
+  source: WordSource;
+  count: number;
+  contradictions: number;
+  last_seen: number;
+}
+
+/** Cleanup model that would load right now, and the bundled fallback. */
+export interface CleanupModelStatus {
+  installed: string | null;
+  bundled: string;
+  last_check: number | null;
+  error: string | null;
+}
+
+/** One pair learned from the user's own corrections (#393). */
+export interface LearnedFix {
+  heard: string;
+  meant: string;
+  count: number;
+  contradictions: number;
+}
+
+export interface LearningStatus {
+  enabled: boolean;
+  fixes: LearnedFix[];
+}
+
+/** One wizard take: what was asked and what the recogniser heard. */
+export interface WizardTake {
+  expected: string;
+  recognized: string;
+}
+
 export interface WritingPrefs {
   custom_words: string[];
   profile_first_name: string;
@@ -304,6 +342,8 @@ export interface PostprocessPrefs {
   fallback_has_api_key: boolean;
   cleanup_skip_enabled?: boolean;
   cleanup_skip_max_chars?: number;
+  cleanup_keep_paragraphs?: boolean;
+  cleanup_keep_bullets?: boolean;
   cleanup_budget_dictation_ms?: number;
   cleanup_budget_command_ms?: number;
   cleanup_budget_long_ms?: number;

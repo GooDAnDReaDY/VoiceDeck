@@ -15,16 +15,19 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use ureq::ResponseExt;
 
-/// The built-in cleanup model version this binary expects. Upgrading it
-/// means a new manifest, new R2 assets, and the previous version being
-/// listed in [`STALE_MODEL_VERSIONS`] so old caches are reclaimed.
+/// The cleanup model version this binary ships with. A newer model can
+/// arrive through the published update index without a new binary, as long
+/// as it carries the same label schema.
 const CLEANUP_MODEL_VERSION: &str = "ru-v37";
-/// Cached model versions the auto-download may replace with
-/// [`CLEANUP_MODEL_VERSION`]; their directories are removed once the
-/// current version is in place.
-const STALE_MODEL_VERSIONS: &[&str] = &["ru-v19", "ru-v18", "ru-v17"];
-
+/// The label sets compiled into this binary. A model trained for another
+/// schema cannot be loaded: its heads would be interpreted as the wrong
+/// classes, so an update is refused instead of producing garbage.
+const LABEL_SCHEMA: u64 = 3;
 const MANIFEST_JSON: &str = include_str!("../resources/cleanup/ru-v37/manifest.json");
+/// How often the background update check runs.
+const UPDATE_CHECK_SECS: u64 = 24 * 60 * 60;
+/// A published update index is tiny; anything larger is not ours.
+const MAX_UPDATE_INDEX_BYTES: u64 = 512 * 1024;
 
 static RUNTIME: OnceLock<Mutex<Option<CleanupRuntime>>> = OnceLock::new();
 static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -46,6 +49,44 @@ fn runtime_lib_name() -> Result<&'static str, String> {
     }
 }
 
+/// Numeric part of a model version name: `ru-v37` -> 37.
+pub(crate) fn version_number(name: &str) -> Option<u32> {
+    let digits: String = name
+        .chars()
+        .rev()
+        .take_while(char::is_ascii_digit)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse().ok()
+    }
+}
+
+/// The manifest that describes one model directory: the file written next to
+/// the files when the version was installed, or the manifest compiled into
+/// the binary for a bundled version.
+fn manifest_for(dir: &Path) -> Value {
+    if let Ok(text) = fs::read_to_string(dir.join("manifest.json")) {
+        if let Ok(value) = serde_json::from_str::<Value>(&text) {
+            if value.get("files").and_then(Value::as_array).is_some() {
+                return value;
+            }
+        }
+    }
+    serde_json::from_str(MANIFEST_JSON).unwrap_or(Value::Null)
+}
+
+fn label_schema_of(manifest: &Value) -> u64 {
+    manifest
+        .get("label_schema")
+        .and_then(Value::as_u64)
+        .unwrap_or(LABEL_SCHEMA)
+}
+
 fn has_model_files(dir: &Path) -> bool {
     dir.join("cleanup_int8.onnx").is_file()
         && dir.join("tokenizer.json").is_file()
@@ -54,37 +95,76 @@ fn has_model_files(dir: &Path) -> bool {
             .unwrap_or(false)
 }
 
-/// Directory containing `cleanup_int8.onnx`, `tokenizer.json` and the ONNX
-/// Runtime dynamic library. The bundled resource directory wins; the runtime
-/// cache, an explicit test override, and executable-relative locations are
-/// accepted too.
-pub(crate) fn model_dir() -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    #[cfg(any(test, debug_assertions))]
-    if let Some(path) = std::env::var_os("VOICEDECK_CLEANUP_MODEL_DIR") {
-        let path = PathBuf::from(path);
-        if !path.as_os_str().is_empty() {
-            candidates.push(path);
-        }
-    }
+/// Directories that may hold installed model versions, most trusted first.
+fn model_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
     if let Some(resource_dir) = RESOURCE_DIR.get() {
-        candidates.push(resource_dir.join("cleanup").join(CLEANUP_MODEL_VERSION));
+        roots.push(resource_dir.join("cleanup"));
     }
     if let Some(dir) = crate::paths::runtime_dir() {
-        candidates.push(dir.join("cleanup").join(CLEANUP_MODEL_VERSION));
+        roots.push(dir.join("cleanup"));
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
-            candidates.push(
-                parent
-                    .join("resources")
-                    .join("cleanup")
-                    .join(CLEANUP_MODEL_VERSION),
-            );
-            candidates.push(parent.join("cleanup").join(CLEANUP_MODEL_VERSION));
+            roots.push(parent.join("resources").join("cleanup"));
+            roots.push(parent.join("cleanup"));
         }
     }
-    candidates.into_iter().find(|dir| has_model_files(dir))
+    roots
+}
+
+/// Directory of the newest usable model: `cleanup_int8.onnx`, `tokenizer.json`
+/// and the ONNX Runtime library, described by a manifest whose label schema
+/// this binary understands. A model installed by an over-the-air update wins
+/// over the bundled one as soon as it carries a higher version number.
+pub(crate) fn model_dir() -> Option<PathBuf> {
+    #[cfg(any(test, debug_assertions))]
+    if let Some(path) = std::env::var_os("VOICEDECK_CLEANUP_MODEL_DIR") {
+        let path = PathBuf::from(path);
+        if !path.as_os_str().is_empty() && has_model_files(&path) {
+            return Some(path);
+        }
+    }
+    let mut best: Option<(u32, PathBuf)> = None;
+    for root in model_roots() {
+        let Ok(entries) = fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if name.contains("-staging-") {
+                // Half-downloaded version, never load it.
+                continue;
+            }
+            let Some(version) = version_number(&name) else {
+                continue;
+            };
+            let dir = entry.path();
+            if !dir.is_dir() || !has_model_files(&dir) {
+                continue;
+            }
+            let schema = label_schema_of(&manifest_for(&dir));
+            if schema != LABEL_SCHEMA {
+                log::warn!("cleanup model {name} needs label schema {schema}, this build has {LABEL_SCHEMA}; skipping");
+                continue;
+            }
+            if best.as_ref().is_none_or(|(known, _)| version > *known) {
+                best = Some((version, dir));
+            }
+        }
+    }
+    best.map(|(_, dir)| dir)
+}
+
+/// Version name of the model that would load right now.
+pub(crate) fn installed_version() -> Option<String> {
+    model_dir().and_then(|dir| {
+        dir.file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_string)
+    })
 }
 
 fn normalize_base(url: &str) -> String {
@@ -125,41 +205,32 @@ fn download_file(url: &str, dest: &Path, max_size: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Delete cached model directories of versions replaced by the current
-/// build, so an upgrade does not leave ~30 MB of dead weights per version.
-/// Only exact known version names and their staging leftovers are removed.
-fn remove_stale_model_versions(cleanup_root: &Path, keep: &str) {
-    let Ok(entries) = fs::read_dir(cleanup_root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        let stale = STALE_MODEL_VERSIONS.contains(&name)
-            || STALE_MODEL_VERSIONS
-                .iter()
-                .any(|version| name.starts_with(&format!("{version}-staging")));
-        if stale && name != keep && entry.path().is_dir() {
-            match fs::remove_dir_all(entry.path()) {
-                Ok(()) => log::info!("removed stale cleanup cache {}", name),
-                Err(error) => log::warn!("keep stale cleanup cache {}: {error}", name),
-            }
-        }
+/// Download and activate one model version described by `manifest`. The
+/// manifest is written next to the files so the version can be verified and
+/// compared later without the binary that installed it.
+fn install_version(version: &str, manifest: &Value) -> Result<PathBuf, String> {
+    if version_number(version).is_none()
+        || version.is_empty()
+        || version.contains('/')
+        || version.contains('\\')
+        || version == "."
+        || version == ".."
+    {
+        return Err(format!("invalid cleanup model version: {version}"));
     }
-}
-
-fn install_model() -> Result<PathBuf, String> {
+    if label_schema_of(manifest) != LABEL_SCHEMA {
+        return Err(format!(
+            "{version} needs label schema {}, this build has {LABEL_SCHEMA}",
+            label_schema_of(manifest)
+        ));
+    }
     let runtime_dir = crate::paths::runtime_dir()
         .ok_or_else(|| "application runtime directory is unavailable".to_string())?;
-    let target = runtime_dir.join("cleanup").join(CLEANUP_MODEL_VERSION);
+    let target = runtime_dir.join("cleanup").join(version);
     if has_model_files(&target) {
         return Ok(target);
     }
     let runtime_name = runtime_lib_name()?;
-    let manifest: Value = serde_json::from_str(MANIFEST_JSON)
-        .map_err(|error| format!("parse bundled cleanup manifest: {error}"))?;
     let mut bases: Vec<String> = Vec::new();
     for key in ["base_url", "fallback_base_url"] {
         if let Some(url) = manifest.get(key).and_then(Value::as_str) {
@@ -182,10 +253,7 @@ fn install_model() -> Result<PathBuf, String> {
         .parent()
         .ok_or_else(|| "cleanup runtime directory has no parent".to_string())?;
     fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
-    let staging = parent.join(format!(
-        "{CLEANUP_MODEL_VERSION}-staging-{}",
-        std::process::id()
-    ));
+    let staging = parent.join(format!("{version}-staging-{}", std::process::id()));
     if staging.exists() {
         fs::remove_dir_all(&staging)
             .map_err(|error| format!("reset {}: {error}", staging.display()))?;
@@ -260,6 +328,14 @@ fn install_model() -> Result<PathBuf, String> {
         if !has_model_files(&staging) {
             return Err("downloaded cleanup runtime is incomplete".to_string());
         }
+        // The manifest travels with the files: the loader and the update
+        // check read it from the version directory.
+        fs::write(
+            staging.join("manifest.json"),
+            serde_json::to_vec_pretty(manifest)
+                .map_err(|error| format!("serialize cleanup manifest: {error}"))?,
+        )
+        .map_err(|error| format!("write {}: {error}", staging.join("manifest.json").display()))?;
         if target.exists() {
             fs::remove_dir_all(&target)
                 .map_err(|error| format!("replace {}: {error}", target.display()))?;
@@ -272,7 +348,49 @@ fn install_model() -> Result<PathBuf, String> {
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
     }
+    prune_versions(parent, version);
     Ok(target)
+}
+
+/// Install the version this binary was built for.
+fn install_model() -> Result<PathBuf, String> {
+    let manifest: Value = serde_json::from_str(MANIFEST_JSON)
+        .map_err(|error| format!("parse bundled cleanup manifest: {error}"))?;
+    install_version(CLEANUP_MODEL_VERSION, &manifest)
+}
+
+/// Delete cached versions older than the active one, plus staging leftovers
+/// from an interrupted download.
+fn prune_versions(cleanup_root: &Path, active: &str) {
+    let Some(active_number) = version_number(active) else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(cleanup_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let stale = if name.contains("-staging-") {
+            // An interrupted download is always garbage.
+            true
+        } else if let Some(number) = version_number(&name) {
+            number < active_number
+        } else {
+            false
+        };
+        if stale && name != active {
+            match fs::remove_dir_all(&path) {
+                Ok(()) => log::info!("removed old cleanup model {name}"),
+                Err(error) => log::warn!("keep old cleanup model {name}: {error}"),
+            }
+        }
+    }
 }
 
 fn auto_install_allowed() -> bool {
@@ -285,11 +403,11 @@ fn auto_install_allowed() -> bool {
 
 fn ensure_model_dir() -> Option<PathBuf> {
     if let Some(dir) = model_dir() {
-        // The model is already cached (or bundled): reclaim the caches of
-        // versions this build replaced. install_model is not called in this
-        // path, so the sweep has to happen here.
-        if let Some(parent) = dir.parent() {
-            remove_stale_model_versions(parent, CLEANUP_MODEL_VERSION);
+        // The model is already cached (or bundled): reclaim older caches.
+        // install_version is not called in this path, so the sweep happens
+        // here.
+        if let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) {
+            prune_versions(parent, &name.to_string_lossy());
         }
         return Some(dir);
     }
@@ -315,8 +433,7 @@ fn ensure_model_dir() -> Option<PathBuf> {
 /// binary. A tampered or damaged cache falls back to the rule-based cleanup
 /// instead of loading an arbitrary ONNX file or dynamic library.
 fn verify_model_files(dir: &Path) -> Result<PathBuf, String> {
-    let manifest: Value =
-        serde_json::from_str(MANIFEST_JSON).map_err(|e| format!("parse cleanup manifest: {e}"))?;
+    let manifest = manifest_for(dir);
     let runtime_name = runtime_lib_name()?;
     let files = manifest
         .get("files")
@@ -436,6 +553,174 @@ pub(crate) fn cleanup_text(text: &str) -> Option<String> {
     }
 }
 
+/// What the Studio shows about the cleanup model.
+#[derive(serde::Serialize, Clone)]
+pub struct CleanupModelStatus {
+    /// Version that would load right now.
+    pub installed: Option<String>,
+    /// Version this binary was built with.
+    pub bundled: String,
+    /// Unix seconds of the last successful index check.
+    pub last_check: Option<i64>,
+    pub error: Option<String>,
+}
+
+fn update_index_url() -> Option<String> {
+    let manifest: Value = serde_json::from_str(MANIFEST_JSON).ok()?;
+    manifest
+        .get("update_url")
+        .and_then(Value::as_str)
+        .filter(|url| url.starts_with("https://"))
+        .map(str::to_string)
+}
+
+fn last_check_path() -> Option<PathBuf> {
+    crate::paths::runtime_dir().map(|dir| dir.join("cleanup").join("last-update-check"))
+}
+
+fn last_check() -> Option<i64> {
+    let path = last_check_path()?;
+    fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+fn write_last_check(stamp: i64) {
+    let Some(path) = last_check_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(path, stamp.to_string());
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// `min_app` guard: a newer model may need a newer binary to interpret it.
+fn app_is_new_enough(min_app: &str) -> bool {
+    fn parse(version: &str) -> Vec<u32> {
+        version
+            .trim()
+            .split('.')
+            .map(|part| part.parse().unwrap_or(0))
+            .collect()
+    }
+    parse(env!("CARGO_PKG_VERSION")) >= parse(min_app)
+}
+
+fn fetch_index(url: &str) -> Result<Value, String> {
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_per_read(Some(Duration::from_secs(30)))
+            .build(),
+    );
+    let response = agent
+        .get(url)
+        .call()
+        .map_err(|error| format!("request {url}: {error}"))?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        return Err(format!("request {url}: HTTP {status}"));
+    }
+    if !response.get_uri().to_string().starts_with("https://") {
+        return Err(format!("request {url}: non-HTTPS redirect"));
+    }
+    let mut body = String::new();
+    response
+        .into_body()
+        .into_reader()
+        .take(MAX_UPDATE_INDEX_BYTES.saturating_add(1))
+        .read_to_string(&mut body)
+        .map_err(|error| format!("read {url}: {error}"))?;
+    if body.len() as u64 > MAX_UPDATE_INDEX_BYTES {
+        return Err(format!("{url}: index is larger than expected"));
+    }
+    serde_json::from_str(&body).map_err(|error| format!("parse {url}: {error}"))
+}
+
+/// Download a newer model when the published index offers one. Returns the
+/// installed version, or `None` when the current one is already the newest.
+pub(crate) fn check_update(force: bool) -> Result<Option<String>, String> {
+    let url = update_index_url().ok_or_else(|| "no update channel configured".to_string())?;
+    if !force {
+        if let Some(stamp) = last_check() {
+            if now_secs().saturating_sub(stamp) < UPDATE_CHECK_SECS as i64 {
+                return Ok(None);
+            }
+        }
+    }
+    let index = fetch_index(&url)?;
+    write_last_check(now_secs());
+    let model = index
+        .get("model")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "update index has no model version".to_string())?;
+    if index.get("files").and_then(Value::as_array).is_none() {
+        return Err("update index has no files".to_string());
+    }
+    let schema = label_schema_of(&index);
+    if schema != LABEL_SCHEMA {
+        return Err(format!(
+            "{model} needs label schema {schema}, this build has {LABEL_SCHEMA}"
+        ));
+    }
+    if let Some(min_app) = index.get("min_app").and_then(Value::as_str) {
+        if !app_is_new_enough(min_app) {
+            log::info!("cleanup model {model} needs app {min_app} or newer; skipping");
+            return Ok(None);
+        }
+    }
+    let new_number =
+        version_number(model).ok_or_else(|| format!("invalid model version: {model}"))?;
+    let current = installed_version()
+        .and_then(|name| version_number(&name))
+        .unwrap_or(0);
+    if new_number <= current {
+        return Ok(None);
+    }
+    install_version(model, &index)?;
+    log::info!("cleanup model updated to {model}");
+    Ok(Some(model.to_string()))
+}
+
+/// One background check per session, never before a model exists and never
+/// in a way that could block dictation.
+pub(crate) fn background_update_check() {
+    if model_dir().is_none() {
+        return;
+    }
+    match check_update(false) {
+        Ok(Some(version)) => log::info!("cleanup model {version} installed in the background"),
+        Ok(None) => {}
+        Err(error) => log::info!("cleanup update check skipped: {error}"),
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn cleanup_model_status() -> CleanupModelStatus {
+    CleanupModelStatus {
+        installed: installed_version(),
+        bundled: CLEANUP_MODEL_VERSION.to_string(),
+        last_check: last_check(),
+        error: None,
+    }
+}
+
+/// Manual check from the Studio: installs a newer model and returns its
+/// version, or `None` when the current one is already the newest.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn check_cleanup_update(window: tauri::Window) -> Result<Option<String>, String> {
+    crate::require_studio(&window)?;
+    tauri::async_runtime::spawn_blocking(|| check_update(true))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -445,20 +730,32 @@ mod tests {
         let keep = root.join("ru-v20");
         let stale = root.join("ru-v19");
         let staging = root.join("ru-v19-staging-42");
+        let newer = root.join("ru-v21");
         let foreign = root.join("custom-models");
-        for dir in [&keep, &stale, &staging, &foreign] {
+        for dir in [&keep, &stale, &staging, &newer, &foreign] {
             std::fs::create_dir_all(dir).expect("create dir");
         }
         std::fs::write(keep.join("cleanup_int8.onnx"), b"current").expect("write");
         std::fs::write(stale.join("cleanup_int8.onnx"), b"stale").expect("write");
         std::fs::write(staging.join("part"), b"staging").expect("write");
+        std::fs::write(newer.join("cleanup_int8.onnx"), b"newer").expect("write");
         std::fs::write(foreign.join("notes.txt"), b"keep").expect("write");
-        super::remove_stale_model_versions(&root, "ru-v20");
+        super::prune_versions(&root, "ru-v20");
         assert!(keep.join("cleanup_int8.onnx").is_file());
         assert!(!stale.exists());
         assert!(!staging.exists());
+        // A newer cache is never touched: the loader may already prefer it.
+        assert!(newer.join("cleanup_int8.onnx").is_file());
         assert!(foreign.join("notes.txt").is_file());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn version_numbers_come_from_the_name_suffix() {
+        assert_eq!(super::version_number("ru-v37"), Some(37));
+        assert_eq!(super::version_number("ru-v9"), Some(9));
+        assert_eq!(super::version_number("custom-models"), None);
+        assert_eq!(super::version_number("ru-v"), None);
     }
 
     #[test]
@@ -487,7 +784,9 @@ mod tests {
         let cleaned = super::cleanup_text(raw).expect("downloaded cleanup model");
         assert_eq!(cleaned, expected);
         assert!(root
-            .join("VoiceDeck/runtime/cleanup/ru-v20/cleanup_int8.onnx")
+            .join("VoiceDeck/runtime/cleanup")
+            .join(super::CLEANUP_MODEL_VERSION)
+            .join("cleanup_int8.onnx")
             .is_file());
         let _ = std::fs::remove_dir_all(&root);
     }

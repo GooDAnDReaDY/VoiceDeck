@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wizard-record-start"
+description = "Enables the wizard_record_start command without any pre-configured scope."
+commands.allow = ["wizard_record_start"]
+
+[[permission]]
+identifier = "deny-wizard-record-start"
+description = "Denies the wizard_record_start command without any pre-configured scope."
+commands.deny = ["wizard_record_start"]

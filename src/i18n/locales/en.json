@@ -382,7 +382,14 @@
     "hint_voice_commands": "Recognizes spoken “comma”, “new line” and “period” as punctuation.",
     "hint_assistant_voice": "Voice commands such as “translate the last dictation” or “make a note”.",
     "hint_auto_route": "Automatically picks a model matching the dictation language (RU/EN).",
-    "hint_autostart": "Adds VoiceDeck to Windows login startup. If Windows removes the registry entry, VoiceDeck restores it on the next launch."
+    "hint_autostart": "Adds VoiceDeck to Windows login startup. If Windows removes the registry entry, VoiceDeck restores it on the next launch.",
+    "cleanup_keep_paragraphs": "Keep paragraphs",
+    "cleanup_keep_bullets": "Keep bullet lists",
+    "cleanup_model": "Polish model",
+    "cleanup_check": "Check for update",
+    "cleanup_checking": "Checking…",
+    "cleanup_current": "up to date",
+    "cleanup_updated": "updated to {{version}}"
   },
   "models": {
     "custom_no_sha_warn": "Warning: no SHA-256 checksum — file integrity is not verified during download.",
@@ -528,6 +535,36 @@
     "reason_acronym": "acronym",
     "reason_name": "name",
     "reason_frequent": "frequent"
+  },
+  "wizard": {
+    "title": "Teach a word by voice",
+    "subtitle": "Five short takes: the word twice on its own and in three phrases. We show what the model hears and save only the spellings you confirm.",
+    "word_placeholder": "For example: Casinoz or a product name",
+    "record": "Record",
+    "stop": "Stop",
+    "starting": "Opening the microphone…",
+    "transcribing": "Recognising…",
+    "step": "Step {{n}} of {{total}}",
+    "say": "Say: «{{phrase}}»",
+    "heard": "The model heard: «{{text}}»",
+    "restart": "Start over",
+    "review_title": "Dictionary variants",
+    "review_hint": "Tick the spellings that should be corrected to «{{word}}».",
+    "save": "Save selected",
+    "done": "Rules saved: {{n}}. Try dictating the word.",
+    "correct": "The model heard the word correctly — no rules needed.",
+    "error": "Failed: {{error}}",
+    "known_title": "Learned by voice and from corrections",
+    "badge_voice": "voice",
+    "badge_learned": "auto"
+  },
+  "learning": {
+    "title": "Learn from my corrections",
+    "consent": "Read the field after dictation",
+    "hint": "After you dictate, VoiceDeck reads the same text field once on your next dictation to see which words you fixed. Replaced words become dictionary pairs and are applied only after they repeat. The text is read locally and never leaves your machine.",
+    "empty": "No corrections yet. Fix a word after dictation and it will show up here.",
+    "clear": "Forget learned pairs",
+    "count": "seen {{n}}×"
   },
   "punct": {
     "title": "Punctuation rules",

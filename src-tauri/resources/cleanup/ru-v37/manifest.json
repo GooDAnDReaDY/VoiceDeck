@@ -33,5 +33,9 @@
       "size": 29345384,
       "sha256": "469849977cb60744ea160927e1a3a0643fd4c55c0aff743251c6d293402e334e"
     }
-  ]
+  ],
+  "model": "ru-v37",
+  "label_schema": 3,
+  "min_app": "0.2.8",
+  "update_url": "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/cleanup-latest/cleanup-latest.json"
 }

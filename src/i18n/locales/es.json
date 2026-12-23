@@ -382,7 +382,14 @@
     "hint_voice_commands": "Reconoce «coma», «nueva línea» y «punto» como signos de puntuación.",
     "hint_assistant_voice": "Comandos de voz como «traduce el último dictado» o «haz una nota».",
     "hint_auto_route": "Elige automáticamente el modelo según el idioma del dictado (RU/EN).",
-    "hint_autostart": "Añade VoiceDeck al inicio de Windows. Si Windows elimina la entrada, VoiceDeck la restaura en el próximo inicio."
+    "hint_autostart": "Añade VoiceDeck al inicio de Windows. Si Windows elimina la entrada, VoiceDeck la restaura en el próximo inicio.",
+    "cleanup_keep_paragraphs": "Conservar párrafos",
+    "cleanup_keep_bullets": "Conservar listas",
+    "cleanup_model": "Modelo de pulido",
+    "cleanup_check": "Buscar actualización",
+    "cleanup_checking": "Comprobando…",
+    "cleanup_current": "actualizado",
+    "cleanup_updated": "actualizado a {{version}}"
   },
   "models": {
     "custom_no_sha_warn": "Aviso: sin suma de comprobación SHA-256 — la integridad del archivo no se verifica durante la descarga.",
@@ -528,6 +535,36 @@
     "reason_acronym": "sigla",
     "reason_name": "nombre",
     "reason_frequent": "frecuente"
+  },
+  "wizard": {
+    "title": "Enseñar una palabra con la voz",
+    "subtitle": "Cinco grabaciones cortas: la palabra dos veces sola y en tres frases. Mostramos lo que oye el modelo y solo guardamos las grafías que confirmes.",
+    "word_placeholder": "Por ejemplo: Casinoz o un nombre de producto",
+    "record": "Grabar",
+    "stop": "Detener",
+    "starting": "Abriendo el micrófono…",
+    "transcribing": "Reconociendo…",
+    "step": "Paso {{n}} de {{total}}",
+    "say": "Di: «{{phrase}}»",
+    "heard": "El modelo oyó: «{{text}}»",
+    "restart": "Empezar de nuevo",
+    "review_title": "Variantes para el diccionario",
+    "review_hint": "Marca las grafías que deben corregirse a «{{word}}».",
+    "save": "Guardar selección",
+    "done": "Reglas guardadas: {{n}}. Prueba a dictar.",
+    "correct": "El modelo oyó bien la palabra: no hacen falta reglas.",
+    "error": "No se pudo: {{error}}",
+    "known_title": "Aprendido por voz y por correcciones",
+    "badge_voice": "voz",
+    "badge_learned": "auto"
+  },
+  "learning": {
+    "title": "Aprender de mis correcciones",
+    "consent": "Leer el campo tras el dictado",
+    "hint": "Después de un dictado, VoiceDeck lee una vez el mismo campo de texto en el siguiente dictado para ver qué palabras corregiste. Las palabras sustituidas se convierten en pares del diccionario y solo se aplican tras repetirse. El texto se lee localmente y nunca sale de tu equipo.",
+    "empty": "Aún no hay correcciones. Corrige una palabra tras el dictado y aparecerá aquí.",
+    "clear": "Olvidar pares aprendidos",
+    "count": "visto {{n}}×"
   },
   "punct": {
     "title": "Reglas de puntuación",

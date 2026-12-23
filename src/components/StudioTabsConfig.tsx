@@ -6,6 +6,7 @@ import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Send, Sparkles, Trash2
 import { Segmented, Switch } from "./UiControls";
 import { BUILTIN_STYLES } from "../lib/styles";
 import { HintLabel } from "./SettingsPrimitives";
+import { LearningCard, WordWizard } from "./WordWizard";
 import type {
   AiStatus,
   AppMode,
@@ -35,6 +36,10 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const { t, writing, saveWriting, appModes, saveAppModes, snippets, saveSnippets, postprocess, savePostprocess } =
     deck;
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
+  const [wordMeta, setWordMeta] = useState<Record<string, import("../types").WordMeta>>({});
+  const [cleanupModel, setCleanupModel] = useState<import("../types").CleanupModelStatus | null>(null);
+  const [cleanupCheck, setCleanupCheck] = useState<"idle" | "busy" | "current">("idle");
+  const [cleanupChecked, setCleanupChecked] = useState("");
   const [aiBlocked, setAiBlocked] = useState<{ reason?: string } | null>(null);
   const [cleanupLimit, setCleanupLimit] = useState("80");
   const refreshAi = () =>
@@ -255,6 +260,38 @@ export function RulesTab({ deck }: { deck: DeckState }) {
       style: postprocess?.style === id ? "clean" : postprocess?.style ?? "clean",
     });
   };
+
+  useEffect(() => {
+    invoke<import("../types").CleanupModelStatus>("cleanup_model_status")
+      .then(setCleanupModel)
+      .catch(() => {});
+  }, []);
+
+  const checkCleanupUpdate = async () => {
+    setCleanupCheck("busy");
+    setCleanupChecked("");
+    try {
+      const updated = await invoke<string | null>("check_cleanup_update");
+      setCleanupChecked(
+        updated
+          ? t("general.cleanup_updated", { version: updated })
+          : t("general.cleanup_current"),
+      );
+      setCleanupCheck("current");
+      invoke<import("../types").CleanupModelStatus>("cleanup_model_status")
+        .then(setCleanupModel)
+        .catch(() => {});
+    } catch (e) {
+      setCleanupCheck("idle");
+      setCleanupChecked(String(e));
+    }
+  };
+
+  useEffect(() => {
+    invoke<Record<string, import("../types").WordMeta>>("get_word_meta")
+      .then(setWordMeta)
+      .catch(() => {});
+  }, [writing?.custom_words]);
 
   useEffect(() => {
     invoke<{ from: string; to: string }[]>("get_punctuation_rules")
@@ -495,6 +532,13 @@ export function RulesTab({ deck }: { deck: DeckState }) {
               {(writing?.custom_words ?? []).map((w) => (
                 <span key={w} className="vd-subcard px-2.5 py-1 inline-flex items-center gap-1.5 text-xs">
                   <span>{w.includes("=>") ? w.replace("=>", "→") : w}</span>
+                  {wordMeta[w] && wordMeta[w].source !== "manual" && (
+                    <span className="vd-chip" style={{ cursor: "default" }}>
+                      {wordMeta[w].source === "voice"
+                        ? t("wizard.badge_voice")
+                        : t("wizard.badge_learned")}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => removeWord(w)}
@@ -1010,6 +1054,64 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 }}
               />
             </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>{t("general.cleanup_keep_paragraphs")}</span>
+              <Switch
+                checked={postprocess?.cleanup_keep_paragraphs ?? true}
+                aria-label={t("general.cleanup_keep_paragraphs")}
+                onToggle={() => {
+                  if (!postprocess) return;
+                  savePostprocess({
+                    cleanup_keep_paragraphs: !(
+                      postprocess.cleanup_keep_paragraphs ?? true
+                    ),
+                  });
+                }}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>{t("general.cleanup_keep_bullets")}</span>
+              <Switch
+                checked={postprocess?.cleanup_keep_bullets ?? true}
+                aria-label={t("general.cleanup_keep_bullets")}
+                onToggle={() => {
+                  if (!postprocess) return;
+                  savePostprocess({
+                    cleanup_keep_bullets: !(postprocess.cleanup_keep_bullets ?? true),
+                  });
+                }}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>
+                {t("general.cleanup_model")}
+                {cleanupModel?.installed ? ` · ${cleanupModel.installed}` : ""}
+              </span>
+              <button
+                type="button"
+                className="vd-btn text-[11px]"
+                disabled={cleanupCheck === "busy"}
+                onClick={() => void checkCleanupUpdate()}
+              >
+                <RefreshCw
+                  size={12}
+                  className={cleanupCheck === "busy" ? "animate-spin" : undefined}
+                />
+                <span>
+                  {cleanupCheck === "busy"
+                    ? t("general.cleanup_checking")
+                    : t("general.cleanup_check")}
+                </span>
+              </button>
+            </div>
+            {cleanupChecked && (
+              <p
+                className="text-[10.5px] m-0"
+                style={{ color: "var(--vd-muted)" }}
+              >
+                {cleanupChecked}
+              </p>
+            )}
             <div
               id="ai-commands"
               className="flex items-center justify-between gap-2"
@@ -2593,6 +2695,8 @@ export function VocabTab({ deck }: { deck: DeckState }) {
         <h1 className="text-lg font-bold tracking-tight m-0">{t("nav.vocab")}</h1>
         <p className="vd-io-subtitle">{t("vocab.subtitle")}</p>
       </div>
+      <WordWizard deck={deck} />
+      <LearningCard />
       <div className="vd-card p-4 space-y-3 text-xs">
         <div className="flex flex-wrap gap-2">
           <button type="button" className="vd-btn" onClick={() => load(false)} disabled={busy}>

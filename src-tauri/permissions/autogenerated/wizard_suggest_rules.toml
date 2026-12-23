@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wizard-suggest-rules"
+description = "Enables the wizard_suggest_rules command without any pre-configured scope."
+commands.allow = ["wizard_suggest_rules"]
+
+[[permission]]
+identifier = "deny-wizard-suggest-rules"
+description = "Denies the wizard_suggest_rules command without any pre-configured scope."
+commands.deny = ["wizard_suggest_rules"]

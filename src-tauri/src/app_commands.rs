@@ -1340,6 +1340,8 @@ pub struct PostprocessPrefs {
     pub fallback_has_api_key: bool,
     pub cleanup_skip_enabled: bool,
     pub cleanup_skip_max_chars: u32,
+    pub cleanup_keep_paragraphs: bool,
+    pub cleanup_keep_bullets: bool,
     pub cleanup_budget_dictation_ms: u32,
     pub cleanup_budget_command_ms: u32,
     pub cleanup_budget_long_ms: u32,
@@ -1396,6 +1398,8 @@ pub fn get_postprocess_prefs(app: tauri::AppHandle) -> PostprocessPrefs {
         .is_some(),
         cleanup_skip_enabled: s.cleanup_skip_enabled(),
         cleanup_skip_max_chars: s.cleanup_skip_max_chars() as u32,
+        cleanup_keep_paragraphs: s.keep_paragraphs(),
+        cleanup_keep_bullets: s.keep_bullets(),
         cleanup_budget_dictation_ms: crate::budgets::OpKind::Dictation.timeout_ms(&s),
         cleanup_budget_command_ms: crate::budgets::OpKind::Command.timeout_ms(&s),
         cleanup_budget_long_ms: crate::budgets::OpKind::Long.timeout_ms(&s),
@@ -1558,6 +1562,8 @@ pub fn set_postprocess_prefs(
     fallback_api_key: Option<String>,
     cleanup_skip_enabled: Option<bool>,
     cleanup_skip_max_chars: Option<u32>,
+    cleanup_keep_paragraphs: Option<bool>,
+    cleanup_keep_bullets: Option<bool>,
     cleanup_budget_dictation_ms: Option<u32>,
     cleanup_budget_command_ms: Option<u32>,
     cleanup_budget_long_ms: Option<u32>,
@@ -1607,6 +1613,12 @@ pub fn set_postprocess_prefs(
         }
         if let Some(value) = cleanup_skip_max_chars {
             s.cleanup_skip_max_chars = Some(value.clamp(10, 2000));
+        }
+        if let Some(value) = cleanup_keep_paragraphs {
+            s.cleanup_keep_paragraphs = Some(value);
+        }
+        if let Some(value) = cleanup_keep_bullets {
+            s.cleanup_keep_bullets = Some(value);
         }
         if let Some(value) = cleanup_budget_dictation_ms {
             s.cleanup_budget_dictation_ms =

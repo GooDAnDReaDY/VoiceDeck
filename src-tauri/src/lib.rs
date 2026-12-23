@@ -24,6 +24,7 @@ mod cleanup_engine;
 mod cleanup_policy;
 mod command_mode;
 mod compute;
+mod corrections;
 mod crash;
 mod dictionary;
 mod doctor;
@@ -49,6 +50,7 @@ mod local_llm;
 mod loopback_api;
 mod media_pause;
 mod meeting;
+mod mic_take;
 mod model_registry;
 mod models;
 #[cfg(windows)]
@@ -79,10 +81,7 @@ mod update_worker;
 mod vocab;
 mod wasapi_loopback;
 mod wayland;
-// Wired into the word wizard UI in the next step (#393).
-#[allow(dead_code)]
 mod word_learning;
-#[allow(dead_code)]
 mod word_wizard;
 
 #[cfg(target_os = "linux")]
@@ -1583,6 +1582,18 @@ pub fn run() {
             file_queue::cancel_file_job,
             file_transcribe::transcribe_file,
             file_transcribe::transcribe_file_bytes,
+            file_transcribe::wizard_transcribe_take,
+            word_wizard::wizard_record_start,
+            word_wizard::wizard_record_stop,
+            word_wizard::wizard_record_cancel,
+            word_wizard::wizard_suggest_rules,
+            word_wizard::wizard_apply_rules,
+            word_wizard::get_word_meta,
+            word_learning::get_learning_status,
+            word_learning::set_learning_consent,
+            word_learning::clear_learned_fixes,
+            cleanup_engine::cleanup_model_status,
+            cleanup_engine::check_cleanup_update,
             tray::open_studio,
             app_commands::get_theme,
             app_commands::set_theme,
@@ -1693,6 +1704,13 @@ pub fn run() {
             audio_manager::init_silero_vad(app.handle());
             meeting::cleanup_stale_temp(app.handle());
             file_transcribe::cleanup_stale_stream_files(app.handle());
+            mic_take::cleanup_stale_takes(app.handle());
+            // One cleanup-model update check per session, well after the
+            // window is up and only when a model is already installed.
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(25));
+                cleanup_engine::background_update_check();
+            });
             local_llm::autostart(app.handle().clone());
             #[cfg(target_os = "linux")]
             {

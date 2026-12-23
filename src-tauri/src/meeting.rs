@@ -178,7 +178,7 @@ fn write_wav_header(file: &mut File, channels: u16, data_len: u32) -> Result<(),
     Ok(())
 }
 
-struct MonoWavWriter {
+pub(crate) struct MonoWavWriter {
     file: File,
     samples: u64,
     truncated: bool,
@@ -186,7 +186,7 @@ struct MonoWavWriter {
 }
 
 impl MonoWavWriter {
-    fn new(path: &Path) -> Result<Self, String> {
+    pub(crate) fn new(path: &Path) -> Result<Self, String> {
         let mut file = File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?;
         file.write_all(&[0u8; 44]).map_err(|e| e.to_string())?;
         Ok(Self {
@@ -197,7 +197,7 @@ impl MonoWavWriter {
         })
     }
 
-    fn write_samples(&mut self, samples: &[f32]) -> Result<(), String> {
+    pub(crate) fn write_samples(&mut self, samples: &[f32]) -> Result<(), String> {
         if self.failed {
             return Err("meeting recording writer stopped after an I/O error".into());
         }
@@ -227,7 +227,7 @@ impl MonoWavWriter {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<(u64, bool), String> {
+    pub(crate) fn finish(mut self) -> Result<(u64, bool), String> {
         let data_len = self.samples.saturating_mul(2);
         if data_len > u32::MAX as u64 - 36 {
             return Err("meeting recording exceeds the WAV size limit".into());
@@ -529,7 +529,7 @@ fn mic_thread_main(
     ));
 }
 
-fn spawn_mic_capture(
+pub(crate) fn spawn_mic_capture(
     selected: Option<String>,
     pipeline: Arc<Mutex<AudioPipeline>>,
     stop: Arc<AtomicBool>,

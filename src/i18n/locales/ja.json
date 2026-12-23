@@ -382,7 +382,14 @@
     "hint_voice_commands": "「カンマ」「改行」「句点」を句読点として認識します。",
     "hint_assistant_voice": "「最後のディクテーションを翻訳」「メモにして」などの音声コマンド。",
     "hint_auto_route": "ディクテーション言語に合わせてモデルを自動選択します（RU/EN）。",
-    "hint_autostart": "VoiceDeck を Windows のスタートアップに追加します。Windows がレジストリ項目を削除しても、次回起動時に復元します。"
+    "hint_autostart": "VoiceDeck を Windows のスタートアップに追加します。Windows がレジストリ項目を削除しても、次回起動時に復元します。",
+    "cleanup_keep_paragraphs": "段落を保持",
+    "cleanup_keep_bullets": "箇条書きを保持",
+    "cleanup_model": "整形モデル",
+    "cleanup_check": "更新を確認",
+    "cleanup_checking": "確認中…",
+    "cleanup_current": "最新です",
+    "cleanup_updated": "{{version}} に更新しました"
   },
   "models": {
     "custom_no_sha_warn": "警告: SHA-256 チェックサムがありません — ダウンロード時のファイル整合性は検証されません。",
@@ -528,6 +535,36 @@
     "reason_acronym": "略語",
     "reason_name": "名前",
     "reason_frequent": "頻出"
+  },
+  "wizard": {
+    "title": "音声で単語を教える",
+    "subtitle": "短い録音を5回：単語を2回単独で、3つの文の中で。モデルがどう聞き取るかを表示し、確認した表記だけを保存します。",
+    "word_placeholder": "例：Casinoz や製品名",
+    "record": "録音",
+    "stop": "停止",
+    "starting": "マイクを開いています…",
+    "transcribing": "認識中…",
+    "step": "ステップ {{n}} / {{total}}",
+    "say": "「{{phrase}}」と言ってください",
+    "heard": "モデルの聞き取り：「{{text}}」",
+    "restart": "やり直す",
+    "review_title": "辞書の候補",
+    "review_hint": "「{{word}}」に修正する表記にチェックを入れてください。",
+    "save": "選択を保存",
+    "done": "保存したルール：{{n}}。ディクテーションで確認してください。",
+    "correct": "モデルは正しく聞き取れました — ルールは不要です。",
+    "error": "失敗：{{error}}",
+    "known_title": "音声と修正から学習",
+    "badge_voice": "音声",
+    "badge_learned": "自動"
+  },
+  "learning": {
+    "title": "自分の修正から学習",
+    "consent": "ディクテーション後に欄を読む",
+    "hint": "ディクテーションの後、次のディクテーション時に同じ入力欄を一度読み、どの語を直したかを確認します。置き換えた語は辞書ペアになり、繰り返された場合のみ適用されます。テキストはローカルで読まれ、外部に送信されません。",
+    "empty": "修正はまだありません。ディクテーション後に語を直すとここに表示されます。",
+    "clear": "学習したペアを忘れる",
+    "count": "{{n}} 回"
   },
   "punct": {
     "title": "句読点ルール",

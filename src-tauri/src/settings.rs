@@ -304,6 +304,15 @@ pub struct Settings {
     pub cleanup_skip_enabled: Option<bool>,
     /// Character threshold for the cleanup skip (10..2000, default 80) (#323).
     pub cleanup_skip_max_chars: Option<u32>,
+    /// Keep paragraph breaks the cleanup model produced (default on).
+    pub cleanup_keep_paragraphs: Option<bool>,
+    /// Keep bullet lists the cleanup model produced (default on).
+    pub cleanup_keep_bullets: Option<bool>,
+    /// Passive learning: read the field after insertion and learn from the
+    /// edits the user makes. Off until the user consents (#393).
+    pub learn_from_corrections: Option<bool>,
+    /// Pairs collected by passive learning with their evidence (#393).
+    pub learned_fixes: Option<Vec<crate::word_learning::LearnedFix>>,
     /// Cleanup LLM budget for automatic dictation polish (#282).
     pub cleanup_budget_dictation_ms: Option<u32>,
     /// Cleanup LLM budget for explicit voice commands/styles (#282).
@@ -337,7 +346,6 @@ impl Settings {
     /// side already exists is replaced in place so the user's latest answer
     /// wins; the provenance becomes `voice` either way. Returns how many rules
     /// were added or updated.
-    #[allow(dead_code)] // called by the wizard command in the next step
     pub fn add_voice_rules(&mut self, rules: &[String]) -> usize {
         let mut changed = 0usize;
         let mut words = self.custom_words.take().unwrap_or_default();
@@ -360,7 +368,13 @@ impl Settings {
             match existing {
                 Some(index) => {
                     if words[index] != rule {
-                        words[index] = rule.to_string();
+                        // The heard side was re-spelled: carry its counters to
+                        // the new text instead of leaving a stale provenance
+                        // entry behind.
+                        let previous = std::mem::replace(&mut words[index], rule.to_string());
+                        if let Some(meta_old) = meta.remove(&previous) {
+                            meta.insert(rule.to_string(), meta_old);
+                        }
                         changed += 1;
                     }
                 }
@@ -398,6 +412,23 @@ impl Settings {
 
     pub fn cleanup_skip_enabled(&self) -> bool {
         self.cleanup_skip_enabled.unwrap_or(true)
+    }
+
+    /// The model may split a dictation into paragraphs; the user can turn
+    /// that off and get one flowing text instead.
+    pub fn keep_paragraphs(&self) -> bool {
+        self.cleanup_keep_paragraphs.unwrap_or(true)
+    }
+
+    /// Bullet lists are the most opinionated output of the model, so they
+    /// have their own switch next to paragraphs.
+    pub fn keep_bullets(&self) -> bool {
+        self.cleanup_keep_bullets.unwrap_or(true)
+    }
+
+    /// Passive learning only runs after an explicit opt-in.
+    pub fn learn_from_corrections(&self) -> bool {
+        self.learn_from_corrections.unwrap_or(false)
     }
 
     pub fn cleanup_skip_max_chars(&self) -> usize {
@@ -1115,6 +1146,10 @@ mod tests {
         assert_eq!(
             meta.get("казинос => Casinoz").map(|m| m.source),
             Some(WordSource::Voice)
+        );
+        assert!(
+            !meta.contains_key("казиноз => Casinoz"),
+            "replaced spelling must not keep a stale entry: {meta:?}"
         );
     }
 
