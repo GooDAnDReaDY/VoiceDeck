@@ -1907,6 +1907,12 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
         index += 1;
     }
 
+    // A text where every unit is marked for deletion is a model failure, not
+    // an edit: keep the words the speaker said.
+    if kept.iter().all(|entry| !*entry) {
+        kept.fill(true);
+    }
+
     let (quote_opens, quote_closes) = quote_wrappers(raw_text, &raw_spans, &units, &kept);
 
     // Predicted quote spans (v18 BIO head), post-processed with the same
@@ -2963,6 +2969,15 @@ mod tests {
         )
         .expect("cleanup");
         assert_eq!(result, "Я вчера пошёл.");
+    }
+
+    #[test]
+    fn a_text_with_every_word_deleted_is_restored() {
+        // An all-delete result is a model failure, so the words come back.
+        let raw = "ну";
+        let result =
+            cleanup_from_labels(raw, &labels(&[("FILLER_VOCAL", ".", "keep")])).expect("cleanup");
+        assert_eq!(result, "Ну.");
     }
 
     #[test]

@@ -19,6 +19,11 @@ const PUNCT_LABELS: [&str; 9] = ["none", ",", ".", "?", "!", ":", ";", "—", "\
 const CASE_LABELS: [&str; 4] = ["keep", "capitalize", "lower", "upper"];
 const QUOTE_LABELS: [&str; 3] = ["O", "B-QUOTE", "I-QUOTE"];
 
+/// Minimum softmax probability for a punctuation mark to be applied; below it
+/// the word keeps no mark. Picked on FLEURS-500 and the marks set: dash and
+/// colon gain, comma and period stay.
+const PUNCT_MIN_PROB: f32 = 0.6;
+
 static ENVIRONMENT: OnceLock<Result<Environment, String>> = OnceLock::new();
 
 pub struct CleanupRuntime {
@@ -124,7 +129,14 @@ impl CleanupRuntime {
         for index in 0..size {
             let denom = counts[index].max(1.0);
             let del_id = argmax_scaled(&del_acc[index], denom);
-            let punct_id = argmax_scaled(&punct_acc[index], denom);
+            // A mark the model is not sure about is left out: a missing comma
+            // reads better than a confidently wrong one.
+            let (punct_id, punct_prob) = best_scaled(&punct_acc[index], denom);
+            let punct_id = if punct_id != 0 && punct_prob < PUNCT_MIN_PROB {
+                0
+            } else {
+                punct_id
+            };
             let case_id = argmax_scaled(&case_acc[index], denom);
             let quote_id = argmax_scaled(&quote_acc[index], denom);
             let mut label = Label {
@@ -289,4 +301,42 @@ fn argmax_scaled(values: &[f32], denom: f32) -> usize {
         }
     }
     best
+}
+
+/// Best class and its softmax probability over the averaged window logits.
+fn best_scaled(values: &[f32], denom: f32) -> (usize, f32) {
+    let mut best = 0usize;
+    let mut best_value = f32::NEG_INFINITY;
+    for (index, value) in values.iter().enumerate() {
+        let scaled = *value / denom;
+        if scaled > best_value {
+            best_value = scaled;
+            best = index;
+        }
+    }
+    let sum: f32 = values
+        .iter()
+        .map(|value| (value / denom - best_value).exp())
+        .sum();
+    let prob = if sum > 0.0 { 1.0 / sum } else { 0.0 };
+    (best, prob)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::best_scaled;
+
+    #[test]
+    fn a_confident_logit_gives_a_high_probability() {
+        let (best, prob) = best_scaled(&[0.0, 4.0, 0.0], 1.0);
+        assert_eq!(best, 1);
+        assert!(prob > 0.9, "prob {prob}");
+    }
+
+    #[test]
+    fn an_uncertain_split_stays_below_the_threshold() {
+        let (best, prob) = best_scaled(&[1.0, 1.1], 1.0);
+        assert_eq!(best, 1);
+        assert!(prob < 0.6, "prob {prob}");
+    }
 }
