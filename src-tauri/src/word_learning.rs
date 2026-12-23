@@ -45,7 +45,7 @@ pub fn record(fixes: &mut Vec<LearnedFix>, heard: &str, meant: &str) {
     if heard_key.is_empty() || meant_clean.is_empty() {
         return;
     }
-    if words(&heard_key) > MAX_PAIR_WORDS || words(&meant_clean) > MAX_PAIR_WORDS {
+    if words(&heard_key) > MAX_PAIR_WORDS || words(meant_clean) > MAX_PAIR_WORDS {
         return;
     }
     // A pure case change is not a correction unless the capital is the point.

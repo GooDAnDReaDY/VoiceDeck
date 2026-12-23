@@ -337,6 +337,7 @@ impl Settings {
     /// side already exists is replaced in place so the user's latest answer
     /// wins; the provenance becomes `voice` either way. Returns how many rules
     /// were added or updated.
+    #[allow(dead_code)] // called by the wizard command in the next step
     pub fn add_voice_rules(&mut self, rules: &[String]) -> usize {
         let mut changed = 0usize;
         let mut words = self.custom_words.take().unwrap_or_default();
