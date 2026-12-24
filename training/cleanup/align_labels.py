@@ -827,7 +827,19 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             # Short corrections ("отправь ему, нет, ей") replace the whole
             # phrase without repeating a word, so a block of three units or
             # fewer is allowed while something still follows the marker.
-            short_repair = len(deletable) <= 3 and block_index < len(units)
+            # A colon before the marker is reported speech ("там написано:
+            # нет, у меня по-другому"), where "нет" is a real word.
+            colon_before_marker = False
+            previous = [j for j in deletable if j != last_marker]
+            if previous:
+                j = previous[-1]
+                gap = raw_text[units[j]["end"] : units[last_marker]["start"]]
+                colon_before_marker = ":" in gap
+            short_repair = (
+                len(deletable) <= 3
+                and block_index < len(units)
+                and not colon_before_marker
+            )
             if not content or repeated_after or short_repair:
                 # Never delete meaningful words after the repair marker; a
                 # restart corrects the false start, it does not drop the suffix.

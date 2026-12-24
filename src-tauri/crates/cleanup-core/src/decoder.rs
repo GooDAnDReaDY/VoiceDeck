@@ -1924,7 +1924,20 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             // corrections ("отправь ему, нет, ей") replace the whole phrase
             // without repeating a word, so a block of three units or fewer is
             // allowed as long as something follows the marker.
-            let short_repair = deletable.len() <= 3 && block_index < units.len();
+            // A colon before the marker is reported speech ("там написано: нет,
+            // у меня по-другому"), where "нет" is a real word and the words
+            // before it are not a false start.
+            let colon_before_marker = deletable
+                .iter()
+                .rev()
+                .find(|&&j| !REPAIR_MARKERS.contains(&normalize_unit(&units[j].text).as_str()))
+                .is_some_and(|&j| {
+                    raw_text
+                        .get(units[j].end..units[last_marker].start)
+                        .is_some_and(|gap| gap.contains(':'))
+                });
+            let short_repair =
+                deletable.len() <= 3 && block_index < units.len() && !colon_before_marker;
             if content.is_empty() || repeated_after || short_repair {
                 // Never delete meaningful words after the repair marker; a
                 // restart corrects the false start, it does not drop the suffix.
@@ -3102,6 +3115,30 @@ mod tests {
         )
         .expect("cleanup");
         assert_eq!(result, "Я вчера дома нет был.");
+    }
+
+    #[test]
+    fn colon_before_marker_keeps_reported_speech() {
+        // "там написано: нет, ..." is reported speech: "нет" is a real word, so
+        // the words before it are not a false start even in a short block.
+        let raw = "Но в правилах там написано: нет, у меня было по-другому.";
+        let result = cleanup_from_labels(
+            raw,
+            &labels(&[
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("B-REPAIR", "none", "keep"),
+                ("I-REPAIR", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", ".", "keep"),
+            ]),
+        )
+        .expect("cleanup");
+        assert_eq!(result, raw);
     }
 
     #[test]
