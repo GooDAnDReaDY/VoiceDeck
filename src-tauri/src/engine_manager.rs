@@ -2852,6 +2852,89 @@ pub(crate) fn postprocess_with_model(
     } else {
         snipped
     };
+    if !commanded.contains('\n') {
+        return clean_segment(&commanded, opts, model);
+    }
+    // A spoken "new paragraph" or "new line" must survive the cleanup model,
+    // which only ever receives words. Clean every part on its own and join
+    // them with the break the user asked for.
+    let segment_opts = CleanupOptions {
+        trailing_space: false,
+        ..*opts
+    };
+    let mut parts: Vec<(String, &'static str)> = Vec::new();
+    let mut current = String::new();
+    let mut newlines = 0usize;
+    for ch in commanded.chars() {
+        if ch == '\n' {
+            newlines += 1;
+            continue;
+        }
+        if newlines > 0 {
+            let separator = if newlines >= 2 { "\n\n" } else { "\n" };
+            parts.push((std::mem::take(&mut current), separator));
+            newlines = 0;
+        }
+        current.push(ch);
+    }
+    parts.push((current, ""));
+    let last = parts.iter().rposition(|(text, _)| !text.trim().is_empty());
+    let mut out = String::new();
+    let mut edits: Vec<crate::dictionary::DictionaryEdit> = Vec::new();
+    let mut offset = 0usize;
+    let mut first = true;
+    for (index, (segment, separator)) in parts.into_iter().enumerate() {
+        let segment = segment.trim();
+        if segment.is_empty() {
+            continue;
+        }
+        let (mut cleaned, mut part_edits) = clean_segment(segment, &segment_opts, model);
+        cleaned = cleaned.trim().to_string();
+        if !first {
+            cleaned = capitalize_first(&cleaned);
+        }
+        first = false;
+        for edit in &mut part_edits {
+            edit.start += offset;
+            edit.end += offset;
+        }
+        out.push_str(&cleaned);
+        offset += cleaned.chars().count();
+        if Some(index) != last {
+            out.push_str(separator);
+            offset += separator.chars().count();
+        }
+        edits.extend(part_edits);
+    }
+    if opts.trailing_space && !out.is_empty() && !out.ends_with(char::is_whitespace) {
+        out.push(' ');
+    }
+    (out, edits)
+}
+
+/// Upper-case the first letter of a part that follows a spoken break.
+fn capitalize_first(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut done = false;
+    for ch in text.chars() {
+        if !done && ch.is_alphabetic() {
+            out.extend(ch.to_uppercase());
+            done = true;
+            continue;
+        }
+        if !done && !ch.is_whitespace() {
+            done = true;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn clean_segment(
+    commanded: &str,
+    opts: &CleanupOptions<'_>,
+    model: &mut dyn FnMut(&str) -> Option<String>,
+) -> (String, Vec<crate::dictionary::DictionaryEdit>) {
     let cleaned = if opts.remove_fillers {
         // Normalize before the cleanup model too: it can otherwise insert
         // punctuation between dictated tech identifiers or time words
@@ -2859,7 +2942,7 @@ pub(crate) fn postprocess_with_model(
         // and prevent the deterministic passes from recognizing them. The
         // model preserves already-normalized phones, dates, times and
         // identifiers; normalize again after it for its own output.
-        let prepared = cleanup_core::itn::normalize(&commanded);
+        let prepared = cleanup_core::itn::normalize(commanded);
         let model_input = strip_for_cleanup(&prepared);
         let base = match model(&model_input) {
             Some(model_text) => {
@@ -2890,7 +2973,7 @@ pub(crate) fn postprocess_with_model(
         let unified = cleanup_core::guards::drop_comma_before_terminal(&unified);
         cleanup_core::guards::shape_output(&unified, opts.keep_paragraphs, opts.keep_bullets)
     } else {
-        strip_repetitions(&commanded).trim().to_string()
+        strip_repetitions(commanded).trim().to_string()
     };
     // Apply the dictionary after fillers/commands/snippets: the recorded edit
     // offsets must point into the final history text, not an intermediate one.
@@ -4176,6 +4259,33 @@ mod cleanup_tests {
             },
         );
         assert_eq!(out, "это как бы тест");
+    }
+
+    #[test]
+    fn a_spoken_paragraph_command_survives_the_model() {
+        let vars = crate::snippets::Variables::default();
+        let opts = CleanupOptions {
+            custom_words: &[],
+            custom_filler_words: &[],
+            word_correction_threshold: DEFAULT_WORD_CORRECTION_THRESHOLD,
+            remove_fillers: true,
+            trailing_space: false,
+            voice_commands: true,
+            snippets: &[],
+            snippet_vars: &vars,
+            punct_rules: &[],
+            keep_paragraphs: true,
+            keep_bullets: true,
+            learned_fixes: &[],
+        };
+        // The model only ever sees words and answers with a plain sentence.
+        let mut model = |input: &str| Some(format!("{input}."));
+        let (out, _) =
+            postprocess_with_model("первая часть новый абзац вторая часть", &opts, &mut model);
+        assert!(out.contains("\n\n"), "{out:?}");
+        let (line, _) = postprocess_with_model("купи хлеб новая строка молоко", &opts, &mut model);
+        assert!(line.contains("\n") && !line.contains("\n\n"), "{line:?}");
+        assert!(!out.contains("абзац"), "the command word leaked: {out:?}");
     }
 
     #[test]
