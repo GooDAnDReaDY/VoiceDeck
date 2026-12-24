@@ -935,6 +935,20 @@ mod tests {
             2,
         )
         .expect("english runtime");
+        // The repair shape is the hardest one to read from output alone: dump the
+        // labels too, so a regression points at the model or at the decoder.
+        let repair_probe = "i sent the report to anna no olga yesterday";
+        if let Ok(labels) = runtime.predict_labels(repair_probe) {
+            for (unit, label) in cleanup_core::decoder::extract_units(repair_probe)
+                .iter()
+                .zip(labels.iter())
+            {
+                println!(
+                    "LABEL {:12} delete={:14} case={:10}",
+                    unit.text, label.delete, label.case
+                );
+            }
+        }
         for text in [
             "the film titled number one was released in 2019",
             "uh i think um we should meet on monday",

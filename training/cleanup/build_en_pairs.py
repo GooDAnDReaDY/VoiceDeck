@@ -111,6 +111,27 @@ NAME_FRAMES = [
     ("the contract with {name} is ready", "The contract with {Name} is ready."),
     ("we need to confirm the date with {name}", "We need to confirm the date with {Name}."),
 ]
+# A speaker who misnames someone says the wrong name first: "to anna no olga".
+# The correction does not repeat the false start, so a repair block learned only
+# from repeated words never covers this shape.
+NAME_REPAIR_FRAMES = [
+    (
+        "i sent the report to {first} no {second} yesterday",
+        "I sent the report to {Second} yesterday.",
+    ),
+    (
+        "we met {first} sorry {second} at the office",
+        "We met {Second} at the office.",
+    ),
+    (
+        "please ask {first} i mean {second} about the schedule",
+        "Please ask {Second} about the schedule.",
+    ),
+    (
+        "the contract with {first} no {second} is ready",
+        "The contract with {Second} is ready.",
+    ),
+]
 
 
 def words_only(text: str) -> str:
@@ -281,6 +302,19 @@ def main() -> int:
                         "class": "name",
                     }
                 )
+        name_repair_count = 240 if split == "train" else 60
+        for _ in range(name_repair_count):
+            first, second = rng.sample(NAMES, k=2)
+            raw_template, target_template = rng.choice(NAME_REPAIR_FRAMES)
+            rows.append(
+                {
+                    "raw_text": raw_template.format(first=first, second=second),
+                    "target_text": target_template.format(
+                        Second=cap_first(second), First=cap_first(first)
+                    ),
+                    "class": "name",
+                }
+            )
         question_count = 1500 if split == "train" else 150
         made = 0
         attempts = 0
