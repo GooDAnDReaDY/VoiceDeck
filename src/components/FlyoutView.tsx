@@ -191,9 +191,15 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
           </div>
         </div>
 
-        {/* 2 Quick Toggles */}
-        <div className="grid grid-cols-2 gap-2">
-          <div className="vd-card px-3 py-2 flex items-center justify-between gap-2 text-xs">
+        {/* Quick toggles, grouped by what they actually do. */}
+        <div className="vd-card px-3 py-2 space-y-1.5 text-xs">
+          <div
+            className="text-[9.5px] uppercase tracking-wider font-semibold"
+            style={{ color: "var(--vd-muted)" }}
+          >
+            {t("overview.group_translate")}
+          </div>
+          <div className="flex items-center justify-between gap-2">
             <span className="truncate">{t("flyout.translate_short", { lang: targetLang })}</span>
             <Switch
               checked={!!output?.translate_to_english}
@@ -201,27 +207,61 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
               label={t("general.translate_en")}
             />
           </div>
-          <div className="vd-card px-3 py-2 flex items-center justify-between gap-2 text-xs">
-            <span className="truncate">{t("flyout.no_fillers")}</span>
+          <div
+            className="text-[9.5px] uppercase tracking-wider font-semibold pt-1"
+            style={{ color: "var(--vd-muted)" }}
+          >
+            {t("overview.group_text")}
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate">{t("general.remove_fillers")}</span>
             <Switch
               checked={!!writing?.remove_fillers}
               onToggle={() => saveWriting({ remove_fillers: !writing?.remove_fillers })}
               label={t("general.remove_fillers")}
             />
           </div>
-          <div className="vd-card px-3 py-2 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center justify-between gap-2">
             <span className="truncate">{t("general.ai_processing")}</span>
-            <Switch
-              checked={!!postprocess?.enabled}
-              onToggle={() =>
-                invoke("set_polish_mode", { enabled: !postprocess?.enabled, style: postprocess?.style || "clean" })
-                  .then(refreshSettings)
-                  .catch(() => {})
-              }
-              label={t("general.ai_processing")}
-            />
+            <div className="flex items-center gap-1.5">
+              {postprocess?.enabled && (
+                <select
+                  className="vd-input text-[10px] w-24"
+                  value={postprocess?.style || "clean"}
+                  onChange={(e) =>
+                    invoke("set_polish_mode", {
+                      enabled: true,
+                      style: e.target.value,
+                    })
+                      .then(refreshSettings)
+                      .catch(() => {})
+                  }
+                >
+                  {BUILTIN_STYLES.map((id) => (
+                    <option key={id} value={id}>
+                      {t(`general.style_${id}`)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <Switch
+                checked={!!postprocess?.enabled}
+                onToggle={() =>
+                  invoke("set_polish_mode", { enabled: !postprocess?.enabled, style: postprocess?.style || "clean" })
+                    .then(refreshSettings)
+                    .catch(() => {})
+                }
+                label={t("general.ai_processing")}
+              />
+            </div>
           </div>
-          <div className="vd-card px-3 py-2 flex items-center justify-between gap-2 text-xs">
+          <div
+            className="text-[9.5px] uppercase tracking-wider font-semibold pt-1"
+            style={{ color: "var(--vd-muted)" }}
+          >
+            {t("overview.group_dictation")}
+          </div>
+          <div className="flex items-center justify-between gap-2">
             <span className="truncate">{t("overview.auto_model")}</span>
             <Switch
               checked={writing?.auto_route ?? false}
@@ -430,34 +470,6 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
           {t("overview.update_error", { error: updateError })}
         </p>
       )}
-
-      <div
-        className="mx-3.5 mb-2 flex items-center gap-2 shrink-0"
-        style={{ opacity: postprocess?.enabled ? 1 : 0.55 }}
-      >
-        <span
-          className="mono text-[10px] uppercase tracking-wider"
-          style={{ color: "var(--vd-muted)" }}
-        >
-          {t("flyout.preset")}
-        </span>
-        <select
-          className="vd-input flex-1 text-xs"
-          value={postprocess?.style || "clean"}
-          disabled={!postprocess?.enabled}
-          onChange={(e) =>
-            invoke("set_polish_mode", { enabled: true, style: e.target.value })
-              .then(refreshSettings)
-              .catch(() => {})
-          }
-        >
-          {BUILTIN_STYLES.map((id) => (
-            <option key={id} value={id}>
-              {t(`general.style_${id}`)}
-            </option>
-          ))}
-        </select>
-      </div>
 
       {/* Footer */}
       <footer

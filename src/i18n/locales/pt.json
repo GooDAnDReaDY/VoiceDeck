@@ -75,7 +75,11 @@
     "auto_model": "Modelo automático",
     "update_available": "Atualização disponível {{version}}",
     "update_installing": "Instalando atualização…",
-    "update_error": "Falha na atualização: {{error}}"
+    "update_error": "Falha na atualização: {{error}}",
+    "group_translate": "Tradução",
+    "group_text": "Processamento de texto",
+    "group_dictation": "Ditado",
+    "ai_hint": "Modelo integrado: pontuação, maiúsculas, aspas, parágrafos e listas. Funciona sem internet."
   },
   "general": {
     "io_subtitle": "Passe o mouse sobre o nome de um ajuste para ver o que ele faz.",

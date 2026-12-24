@@ -75,7 +75,11 @@
     "auto_model": "Auto-Modell",
     "update_available": "Update {{version}} verfügbar",
     "update_installing": "Update wird installiert…",
-    "update_error": "Update fehlgeschlagen: {{error}}"
+    "update_error": "Update fehlgeschlagen: {{error}}",
+    "group_translate": "Übersetzung",
+    "group_text": "Textverarbeitung",
+    "group_dictation": "Diktat",
+    "ai_hint": "Eingebautes Modell: Zeichensetzung, Großschreibung, Anführungszeichen, Absätze und Listen. Funktioniert offline."
   },
   "general": {
     "io_subtitle": "Bewegen Sie den Mauszeiger über einen Einstellungsnamen, um eine Erklärung zu sehen.",

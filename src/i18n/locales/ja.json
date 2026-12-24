@@ -75,7 +75,11 @@
     "auto_model": "自動モデル",
     "update_available": "アップデート {{version}} があります",
     "update_installing": "アップデートをインストール中…",
-    "update_error": "アップデートに失敗しました: {{error}}"
+    "update_error": "アップデートに失敗しました: {{error}}",
+    "group_translate": "翻訳",
+    "group_text": "テキスト処理",
+    "group_dictation": "ディクテーション",
+    "ai_hint": "内蔵モデル：句読点、大文字、引用符、段落と箇条書き。オフラインで動作します。"
   },
   "general": {
     "io_subtitle": "設定名にカーソルを合わせると説明が表示されます。",
