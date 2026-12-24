@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "id": "cleanup-en-v1",
+  "id": "cleanup-en-v2",
   "version": "1.0.0",
-  "model": "en-v1",
+  "model": "en-v2",
   "label_schema": 3,
   "min_app": "0.2.9",
-  "base_url": "https://files.voicedeck.dev/cleanup/en-v1",
-  "fallback_base_url": "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/cleanup-en-v1",
+  "base_url": "https://files.voicedeck.dev/cleanup/en-v2",
+  "fallback_base_url": "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/cleanup-en-v2",
   "update_url": "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/cleanup-latest/cleanup-latest.json",
   "files": [
     {
@@ -14,7 +14,7 @@
       "remote_name": "cleanup_int8.onnx",
       "local_name": "cleanup_int8.onnx",
       "size": 22934460,
-      "sha256": "bd6658eb82876ec86e8da38303247fe411a7e2dd909efda5819e1867bc17ccf8"
+      "sha256": "b246aa3782772046d999544c6275b9d39b1940572d4e46463fbdcdfc91536972"
     },
     {
       "kind": "tokenizer",

@@ -24,8 +24,8 @@ const CLEANUP_MODEL_VERSION: &str = "ru-v37";
 const LABEL_SCHEMA: u64 = 3;
 const MANIFEST_JSON: &str = include_str!("../resources/cleanup/ru-v37/manifest.json");
 /// English polish model: no Cyrillic in the text means this one runs.
-const EN_MODEL_VERSION: &str = "en-v1";
-const EN_MANIFEST_JSON: &str = include_str!("../resources/cleanup/en-v1/manifest.json");
+const EN_MODEL_VERSION: &str = "en-v2";
+const EN_MANIFEST_JSON: &str = include_str!("../resources/cleanup/en-v2/manifest.json");
 /// How often the background update check runs.
 const UPDATE_CHECK_SECS: u64 = 24 * 60 * 60;
 /// A published update index is tiny; anything larger is not ours.
@@ -889,6 +889,51 @@ mod tests {
         assert_eq!(super::version_number("ru-v9"), Some(9));
         assert_eq!(super::version_number("custom-models"), None);
         assert_eq!(super::version_number("ru-v"), None);
+    }
+
+    /// Opt-in probe: run the English model over sample sentences.
+    /// `VD_EN_MODEL_DIR` must hold `cleanup_int8.onnx`, `tokenizer.json` and
+    /// the ONNX Runtime library.
+    #[test]
+    #[ignore = "needs the English model directory in VD_EN_MODEL_DIR"]
+    fn english_model_probe() {
+        let Ok(dir) = std::env::var("VD_EN_MODEL_DIR") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        let lib = std::fs::read_dir(&dir)
+            .expect("model dir")
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("libonnxruntime"))
+            })
+            .expect("ONNX Runtime library");
+        let mut runtime = cleanup_core::onnx::CleanupRuntime::load(
+            &dir.join("cleanup_int8.onnx"),
+            &dir.join("tokenizer.json"),
+            Some(&lib),
+            2,
+        )
+        .expect("english runtime");
+        for text in [
+            "the film titled number one was released in 2019",
+            "uh i think um we should meet on monday",
+            "we need milk bread and cheese",
+            "what time does the train leave",
+            "i sent the report to anna no olga yesterday",
+        ] {
+            match runtime.cleanup(text) {
+                Ok(cleaned) => println!("IN : {text}
+OUT: {cleaned}
+"),
+                Err(error) => println!("IN : {text}
+ERR: {error}
+"),
+            }
+        }
     }
 
     #[test]
