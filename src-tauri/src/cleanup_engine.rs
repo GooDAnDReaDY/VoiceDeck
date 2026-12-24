@@ -10,7 +10,6 @@ use serde_json::Value;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use ureq::ResponseExt;
@@ -24,6 +23,9 @@ const CLEANUP_MODEL_VERSION: &str = "ru-v37";
 /// classes, so an update is refused instead of producing garbage.
 const LABEL_SCHEMA: u64 = 3;
 const MANIFEST_JSON: &str = include_str!("../resources/cleanup/ru-v37/manifest.json");
+/// English polish model: no Cyrillic in the text means this one runs.
+const EN_MODEL_VERSION: &str = "en-v1";
+const EN_MANIFEST_JSON: &str = include_str!("../resources/cleanup/en-v1/manifest.json");
 /// How often the background update check runs.
 const UPDATE_CHECK_SECS: u64 = 24 * 60 * 60;
 /// A published update index is tiny; anything larger is not ours.
@@ -34,9 +36,10 @@ const MAX_UPDATE_SIG_BYTES: u64 = 8 * 1024;
 /// at the same time and would otherwise share one staging directory.
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
-static RUNTIME: OnceLock<Mutex<Option<CleanupRuntime>>> = OnceLock::new();
+static RUNTIMES: OnceLock<Mutex<std::collections::HashMap<PathBuf, CleanupRuntime>>> =
+    OnceLock::new();
 static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
-static DOWNLOAD_ATTEMPTED: AtomicBool = AtomicBool::new(false);
+static DOWNLOAD_ATTEMPTED: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
 
 /// Remember Tauri's resource directory so a bundled model is found on every
 /// platform regardless of the executable layout.
@@ -112,8 +115,28 @@ fn has_model_files(dir: &Path) -> bool {
     dir.join("cleanup_int8.onnx").is_file()
         && dir.join("tokenizer.json").is_file()
         && runtime_lib_name()
-            .map(|name| dir.join(name).is_file())
+            .map(|name| runtime_in(dir, name).is_some())
             .unwrap_or(false)
+}
+
+/// The ONNX Runtime library of a model directory, or of a sibling version that
+/// already downloaded it.
+fn runtime_in(dir: &Path, name: &str) -> Option<PathBuf> {
+    let own = dir.join(name);
+    if own.is_file() {
+        return Some(own);
+    }
+    let parent = dir.parent()?;
+    for entry in std::fs::read_dir(parent).ok()?.flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let candidate = entry.path().join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// Directories that may hold installed model versions, most trusted first.
@@ -139,6 +162,11 @@ fn model_roots() -> Vec<PathBuf> {
 /// this binary understands. A model installed by an over-the-air update wins
 /// over the bundled one as soon as it carries a higher version number.
 pub(crate) fn model_dir() -> Option<PathBuf> {
+    model_dir_with_prefix("ru-v")
+}
+
+/// Newest installed version of one family ("ru-v" or "en-v").
+fn model_dir_with_prefix(prefix: &str) -> Option<PathBuf> {
     #[cfg(any(test, debug_assertions))]
     if let Some(path) = std::env::var_os("VOICEDECK_CLEANUP_MODEL_DIR") {
         let path = PathBuf::from(path);
@@ -155,6 +183,9 @@ pub(crate) fn model_dir() -> Option<PathBuf> {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
+            if !name.starts_with(prefix) {
+                continue;
+            }
             if name.contains("-staging-") {
                 // Half-downloaded version, never load it.
                 continue;
@@ -309,7 +340,36 @@ fn install_version(version: &str, manifest: &Value) -> Result<PathBuf, String> {
             let local_path = staging.join(local_name);
             let mut errors = Vec::new();
             let mut installed = false;
+            // Reuse an identical file from another installed version: the two
+            // models share one ONNX Runtime.
+            if kind == "runtime" {
+                if let Some(existing) = parent
+                    .read_dir()
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|entry| entry.path().join(local_name))
+                    .find(|candidate| {
+                        candidate.is_file()
+                            && std::fs::metadata(candidate)
+                                .map(|meta| meta.len() == size)
+                                .unwrap_or(false)
+                    })
+                {
+                    if let Ok(actual) = crate::hash::sha256_file(&existing) {
+                        if actual.eq_ignore_ascii_case(sha) {
+                            fs::copy(&existing, &local_path)
+                                .map_err(|error| format!("copy {}: {error}", existing.display()))?;
+                            installed = true;
+                        }
+                    }
+                }
+            }
             for base in &bases {
+                if installed {
+                    break;
+                }
                 let url = format!("{base}/{remote_name}");
                 let attempt = (|| -> Result<(), String> {
                     download_file(&url, &local_path, size)?;
@@ -373,13 +433,6 @@ fn install_version(version: &str, manifest: &Value) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-/// Install the version this binary was built for.
-fn install_model() -> Result<PathBuf, String> {
-    let manifest: Value = serde_json::from_str(MANIFEST_JSON)
-        .map_err(|error| format!("parse bundled cleanup manifest: {error}"))?;
-    install_version(CLEANUP_MODEL_VERSION, &manifest)
-}
-
 /// Delete cached versions older than the active one, plus staging leftovers
 /// from an interrupted download.
 fn prune_versions(cleanup_root: &Path, active: &str) {
@@ -422,11 +475,15 @@ fn auto_install_allowed() -> bool {
     }
 }
 
-fn ensure_model_dir() -> Option<PathBuf> {
-    if let Some(dir) = model_dir() {
-        // The model is already cached (or bundled): reclaim older caches.
-        // install_version is not called in this path, so the sweep happens
-        // here.
+/// Installed directory for one model family, downloading the bundled version
+/// once if it is missing.
+fn ensure_model_dir_for(version: &str, manifest_json: &str) -> Option<PathBuf> {
+    let prefix = version
+        .split('-')
+        .next()
+        .map(|part| format!("{part}-"))
+        .unwrap_or_default();
+    if let Some(dir) = model_dir_with_prefix(&format!("{prefix}v")) {
         if let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) {
             prune_versions(parent, &name.to_string_lossy());
         }
@@ -435,16 +492,30 @@ fn ensure_model_dir() -> Option<PathBuf> {
     if !auto_install_allowed() {
         return None;
     }
-    if DOWNLOAD_ATTEMPTED.swap(true, Ordering::SeqCst) {
-        return None;
+    {
+        let attempted =
+            DOWNLOAD_ATTEMPTED.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
+        let Ok(mut attempted) = attempted.lock() else {
+            return None;
+        };
+        if !attempted.insert(version.to_string()) {
+            return None;
+        }
     }
-    match install_model() {
+    let manifest: Value = match serde_json::from_str(manifest_json) {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            log::warn!("cleanup manifest for {version} is broken: {error}");
+            return None;
+        }
+    };
+    match install_version(version, &manifest) {
         Ok(dir) => {
-            log::info!("cleanup model installed to {}", dir.display());
+            log::info!("cleanup model {version} installed to {}", dir.display());
             Some(dir)
         }
         Err(error) => {
-            log::warn!("cleanup model auto-install skipped: {error}");
+            log::warn!("cleanup model {version} auto-install skipped: {error}");
             None
         }
     }
@@ -484,7 +555,11 @@ fn verify_model_files(dir: &Path) -> Result<PathBuf, String> {
             .get("sha256")
             .and_then(Value::as_str)
             .ok_or_else(|| "manifest entry missing sha256".to_string())?;
-        let path = dir.join(local_name);
+        let path = if kind == "runtime" {
+            runtime_in(dir, local_name).unwrap_or_else(|| dir.join(local_name))
+        } else {
+            dir.join(local_name)
+        };
         let meta = fs::symlink_metadata(&path)
             .map_err(|e| format!("cleanup file {} unavailable: {e}", path.display()))?;
         if !meta.file_type().is_file() {
@@ -544,22 +619,31 @@ fn has_russian_text(text: &str) -> bool {
 /// installed/loaded or inference fails; callers then keep the rule-based
 /// fallback.
 pub(crate) fn cleanup_text(text: &str) -> Option<String> {
-    if text.trim().is_empty() || !has_russian_text(text) {
+    if text.trim().is_empty() {
         return None;
     }
-    let dir = ensure_model_dir()?;
-    let cell = RUNTIME.get_or_init(|| Mutex::new(None));
-    let mut guard = cell.lock().ok()?;
-    if guard.is_none() {
+    let (version, manifest) = if has_russian_text(text) {
+        (CLEANUP_MODEL_VERSION, MANIFEST_JSON)
+    } else if has_english_text(text) {
+        (EN_MODEL_VERSION, EN_MANIFEST_JSON)
+    } else {
+        return None;
+    };
+    let dir = ensure_model_dir_for(version, manifest)?;
+    let runtimes = RUNTIMES.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let mut guard = runtimes.lock().ok()?;
+    if !guard.contains_key(&dir) {
         match load(&dir) {
-            Ok(runtime) => *guard = Some(runtime),
+            Ok(runtime) => {
+                guard.insert(dir.clone(), runtime);
+            }
             Err(error) => {
                 log::warn!("cleanup model not loaded from {}: {error}", dir.display());
                 return None;
             }
         }
     }
-    let runtime = guard.as_mut()?;
+    let runtime = guard.get_mut(&dir)?;
     match runtime.cleanup(text) {
         Ok(cleaned) => Some(cleaned),
         Err(error) => {
@@ -567,6 +651,11 @@ pub(crate) fn cleanup_text(text: &str) -> Option<String> {
             None
         }
     }
+}
+
+/// English text without enough Cyrillic for the Russian model.
+fn has_english_text(text: &str) -> bool {
+    text.chars().any(|ch| ch.is_ascii_alphabetic())
 }
 
 /// What the Studio shows about the cleanup model.
