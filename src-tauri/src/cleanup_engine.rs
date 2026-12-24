@@ -964,6 +964,10 @@ mod tests {
             "the contract with globex is ready",
             "hello my name is john and i work at acme",
             "we discussed the budget and the schedule",
+            "uh so i think um we should probably meet on monday or maybe tuesday",
+            "the report is called number one and it was sent to olga yesterday",
+            "what time does the meeting start and where is it",
+            "can you ask anna no olga whether the contract is ready",
         ] {
             match runtime.cleanup(text) {
                 Ok(cleaned) => println!(
