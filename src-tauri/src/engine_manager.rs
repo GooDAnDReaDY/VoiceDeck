@@ -3473,7 +3473,12 @@ fn collapse_low_mark_runs(text: &str) -> String {
             2 => ':',
             _ => ',',
         });
-        i = last + 1;
+        // "мир;." is a spoken mark plus the ASR's full stop: keep the mark.
+        let mut rest = last + 1;
+        while chars.get(rest).is_some_and(|ch| matches!(ch, '.' | '…')) {
+            rest += 1;
+        }
+        i = rest;
     }
     out
 }
@@ -4426,6 +4431,10 @@ mod cleanup_tests {
         assert!(!out.contains(",;"), "{out:?}");
         assert!(out.starts_with("Привет,"), "{out:?}");
         assert!(out.contains("мир;"), "{out:?}");
+        // The ASR's full stop right after the spoken semicolon goes away.
+        let glued = apply_voice_commands("мир точка с запятой. всё конец");
+        assert!(!glued.contains(";."), "{glued:?}");
+        assert!(glued.contains(';'), "{glued:?}");
     }
 
     #[test]
