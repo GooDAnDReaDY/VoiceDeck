@@ -39,10 +39,10 @@ class ExportWrapper(nn.Module):
     def forward(self, input_ids, attention_mask, token_type_ids):
         if not self.accepts_token_type_ids:
             token_type_ids = None
-        delete, punct, case, quote = self.model(
+        delete, punct, case, quote, line = self.model(
             input_ids, attention_mask, token_type_ids
         )
-        return delete, punct, case, quote
+        return delete, punct, case, quote, line
 
 
 def main() -> int:
@@ -92,6 +92,7 @@ def main() -> int:
                 "punct_logits",
                 "case_logits",
                 "quote_logits",
+                "line_logits",
             ],
             dynamic_axes={
                 "input_ids": {0: "batch", 1: "sequence"},
@@ -101,6 +102,7 @@ def main() -> int:
                 "punct_logits": {0: "batch", 1: "sequence"},
                 "case_logits": {0: "batch", 1: "sequence"},
                 "quote_logits": {0: "batch", 1: "sequence"},
+                "line_logits": {0: "batch", 1: "sequence"},
             },
             opset_version=args.opset,
             dynamo=False,
