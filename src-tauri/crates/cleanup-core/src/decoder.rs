@@ -433,6 +433,9 @@ const PROPER_CASE_WORDS: &[&str] = &[
 const REPAIR_MARKERS: &[&str] = &[
     "actually",
     "rather",
+    "no",
+    "sorry",
+    "mean",
     "вернее",
     "есть",
     "нет",
@@ -550,6 +553,24 @@ const DASH_CUE_WORDS: &[&str] = &["дон", "каренина", "маргари�
 // before the opening quote ("файл «...»", "компания «...»"). "цитату" is not
 // here: "Прочитай цитату: «...»" keeps its colon.
 const QUOTE_INTRO_CUES: &[&str] = &[
+    "called",
+    "named",
+    "titled",
+    "company",
+    "project",
+    "file",
+    "book",
+    "film",
+    "movie",
+    "series",
+    "article",
+    "magazine",
+    "report",
+    "password",
+    "boat",
+    "ship",
+    "hotel",
+    "song",
     "компания",
     "компании",
     "компанию",
@@ -632,6 +653,15 @@ const SUBORDINATE_COMMA_NEXT: &[&str] = &[
 ];
 
 const SPEECH_VERBS: &[&str] = &[
+    "said",
+    "says",
+    "say",
+    "asked",
+    "replied",
+    "wrote",
+    "titled",
+    "called",
+    "named",
     "сказал",
     "сказала",
     "сказали",
@@ -748,7 +778,7 @@ const COMPANY_ACTION_VERBS: &[&str] = &[
     "заявил",
 ];
 
-const PASSWORD_CUES: &[&str] = &["пароль", "пароля"];
+const PASSWORD_CUES: &[&str] = &["пароль", "пароля", "password"];
 
 const PASSWORD_CONNECTORS: &[&str] = &[
     "от",
@@ -957,6 +987,25 @@ const NUMBER_WORD_TOKENS: &[&str] = &[
 const WIFI_QUOTE_PREV: &[&str] = &["wi-fi", "wifi", "вайфай", "вай-фай"];
 
 const QUOTE_TITLE_CUES: &[&str] = &[
+    "called",
+    "named",
+    "titled",
+    "company",
+    "project",
+    "file",
+    "book",
+    "film",
+    "movie",
+    "series",
+    "article",
+    "magazine",
+    "report",
+    "password",
+    "boat",
+    "ship",
+    "hotel",
+    "song",
+    "текст",
     "компания",
     "компании",
     "компанию",
@@ -987,6 +1036,20 @@ const QUOTE_TITLE_CUES: &[&str] = &[
 ];
 
 const QUOTE_SINGLE_WORD_CUES: &[&str] = &[
+    "called",
+    "named",
+    "titled",
+    "password",
+    "word",
+    "film",
+    "movie",
+    "book",
+    "series",
+    "project",
+    "report",
+    "boat",
+    "hotel",
+    "song",
     "компания",
     "компании",
     "компанию",
@@ -1794,6 +1857,10 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
     let allowed_fillers = filler_class_map(&units);
     let raw_spans = protected_spans(raw_text);
     let raw_is_punctuated = raw_is_punctuated(raw_text, &raw_spans);
+    // Latin text takes curly double quotes, Russian keeps guillemets.
+    let english_text = !raw_text
+        .chars()
+        .any(|ch| ('\u{0400}'..='\u{04FF}').contains(&ch));
 
     // A repair block is only deletable when it contains a repair marker and
     // the corrected phrase after the marker repeats at least one deleted
@@ -1857,7 +1924,20 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
             // corrections ("отправь ему, нет, ей") replace the whole phrase
             // without repeating a word, so a block of three units or fewer is
             // allowed as long as something follows the marker.
-            let short_repair = deletable.len() <= 3 && block_index < units.len();
+            // A colon before the marker is reported speech ("там написано: нет,
+            // у меня по-другому"), where "нет" is a real word and the words
+            // before it are not a false start.
+            let colon_before_marker = deletable
+                .iter()
+                .rev()
+                .find(|&&j| !REPAIR_MARKERS.contains(&normalize_unit(&units[j].text).as_str()))
+                .is_some_and(|&j| {
+                    raw_text
+                        .get(units[j].end..units[last_marker].start)
+                        .is_some_and(|gap| gap.contains(':'))
+                });
+            let short_repair =
+                deletable.len() <= 3 && block_index < units.len() && !colon_before_marker;
             if content.is_empty() || repeated_after || short_repair {
                 // Never delete meaningful words after the repair marker; a
                 // restart corrects the false start, it does not drop the suffix.
@@ -2689,11 +2769,11 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
 
         let mut open_mark = quote_opens.get(&index).cloned().unwrap_or_default();
         if open_mark.is_empty() && predicted_opens.contains(&index) {
-            open_mark = "«".to_string();
+            open_mark = if english_text { "“" } else { "«" }.to_string();
         }
         let mut close_mark = quote_closes.get(&index).cloned().unwrap_or_default();
         if close_mark.is_empty() && predicted_closes.contains(&index) {
-            close_mark = "»".to_string();
+            close_mark = if english_text { "”" } else { "»" }.to_string();
         }
         let quote_title_context = predicted_opens.contains(&index)
             && last_output_punct.as_deref() != Some(":")
@@ -2758,6 +2838,11 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
         // Trailing filler deletion left no final mark (e.g. "домой вот").
         text.push('.');
     }
+    let text = if english_text {
+        crate::guards::english_caps(&text)
+    } else {
+        text
+    };
     Ok(text)
 }
 
@@ -3030,6 +3115,30 @@ mod tests {
         )
         .expect("cleanup");
         assert_eq!(result, "Я вчера дома нет был.");
+    }
+
+    #[test]
+    fn colon_before_marker_keeps_reported_speech() {
+        // "там написано: нет, ..." is reported speech: "нет" is a real word, so
+        // the words before it are not a false start even in a short block.
+        let raw = "Но в правилах там написано: нет, у меня было по-другому.";
+        let result = cleanup_from_labels(
+            raw,
+            &labels(&[
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("B-REPAIR", "none", "keep"),
+                ("I-REPAIR", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", "none", "keep"),
+                ("KEEP", ".", "keep"),
+            ]),
+        )
+        .expect("cleanup");
+        assert_eq!(result, raw);
     }
 
     #[test]

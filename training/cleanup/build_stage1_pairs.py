@@ -65,7 +65,9 @@ def is_cleanable(raw: str, target: str) -> bool:
     )
     for label in labels:
         delete = label["delete"]
-        if delete in ("KEEP", "FILLER_VOCAL", "FILLER_DISCOURSE", "REPEAT"):
+        # An opener ("ну", "в общем") is a legitimately dropped first word, not
+        # an ASR artifact, so pairs that only lose an opener stay usable.
+        if delete in ("KEEP", "FILLER_VOCAL", "FILLER_DISCOURSE", "REPEAT", "OPENER"):
             continue
         if delete in ("B-REPAIR", "I-REPAIR") and has_marker:
             continue
