@@ -34,6 +34,8 @@ DELETE_TO_ID = {name: i for i, name in enumerate(DELETE_LABELS)}
 PUNCT_TO_ID = {name: i for i, name in enumerate(PUNCT_LABELS)}
 CASE_TO_ID = {name: i for i, name in enumerate(CASE_LABELS)}
 QUOTE_TO_ID = {name: i for i, name in enumerate(QUOTE_LABELS)}
+LINE_LABELS = schema.LINE_LABELS
+LINE_TO_ID = {name: i for i, name in enumerate(LINE_LABELS)}
 
 
 def checked_path(raw: str, must_exist: bool) -> Path:
@@ -97,6 +99,7 @@ class CleanupModel(nn.Module):
         self.punct_head = nn.Linear(hidden, len(PUNCT_LABELS))
         self.case_head = nn.Linear(hidden, len(CASE_LABELS))
         self.quote_head = nn.Linear(hidden, len(QUOTE_LABELS))
+        self.line_head = nn.Linear(hidden, len(LINE_LABELS))
         self.accepts_token_type_ids = "token_type_ids" in getattr(
             self.encoder.forward, "__code__", None
         ).co_varnames if hasattr(getattr(self.encoder.forward, "__code__", None), "co_varnames") else True
@@ -119,6 +122,7 @@ class CleanupModel(nn.Module):
             self.punct_head(hidden),
             self.case_head(hidden),
             self.quote_head(hidden),
+            self.line_head(hidden),
         )
 
 
@@ -205,6 +209,7 @@ def collate_factory(tokenizer, max_length):
         punct_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
         case_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
         quote_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
+        line_ids = torch.full((batch_size, seq_len), -100, dtype=torch.long)
         for b, row in enumerate(batch):
             seen_words = set()
             for position, word_id in enumerate(encoded.word_ids(b)):
@@ -221,23 +226,25 @@ def collate_factory(tokenizer, max_length):
                     punct_ids[b, position] = PUNCT_TO_ID[label["punct_after"]]
                 case_ids[b, position] = CASE_TO_ID[label["case"]]
                 quote_ids[b, position] = QUOTE_TO_ID[label.get("quote", "O")]
+                line_ids[b, position] = LINE_TO_ID[label.get("line", "none")]
         encoded["delete_ids"] = delete_ids
         encoded["punct_ids"] = punct_ids
         encoded["case_ids"] = case_ids
         encoded["quote_ids"] = quote_ids
+        encoded["line_ids"] = line_ids
         return encoded
 
     return collate
 
 
-def evaluate(model, loader, weights, device, quote_loss_weight=1.0):
+def evaluate(model, loader, weights, device, quote_loss_weight=1.0, line_loss_weight=1.0):
     model.eval()
     totals = Counter()
     losses = []
     with torch.no_grad():
         for batch in loader:
             batch = {key: value.to(device) for key, value in batch.items()}
-            del_logits, punct_logits, case_logits, quote_logits = model(
+            del_logits, punct_logits, case_logits, quote_logits, line_logits = model(
                 batch["input_ids"], batch["attention_mask"], batch.get("token_type_ids")
             )
             loss_del = focal_cross_entropy(
@@ -250,7 +257,16 @@ def evaluate(model, loader, weights, device, quote_loss_weight=1.0):
             loss_quote = focal_cross_entropy(
                 quote_logits, batch["quote_ids"], weights["quote"], gamma=0.0
             )
-            loss = loss_del + loss_punct + (0.3 * loss_case) + quote_loss_weight * loss_quote
+            loss_line = focal_cross_entropy(
+                line_logits, batch["line_ids"], weights["line"], gamma=0.0
+            )
+            loss = (
+                loss_del
+                + loss_punct
+                + (0.3 * loss_case)
+                + quote_loss_weight * loss_quote
+                + line_loss_weight * loss_line
+            )
             losses.append(loss.item())
             totals["n"] += 1
             totals["del_ok"] += (
@@ -268,11 +284,17 @@ def evaluate(model, loader, weights, device, quote_loss_weight=1.0):
                 == batch["quote_ids"][batch["quote_ids"].ne(-100)]
             ).sum().item()
             totals["quote_n"] += int(batch["quote_ids"].ne(-100).sum().item())
+            totals["line_ok"] += (
+                line_logits.argmax(-1)[batch["line_ids"].ne(-100)]
+                == batch["line_ids"][batch["line_ids"].ne(-100)]
+            ).sum().item()
+            totals["line_n"] += int(batch["line_ids"].ne(-100).sum().item())
     return {
         "loss": sum(losses) / max(1, len(losses)),
         "delete_acc": totals["del_ok"] / max(1, totals["del_n"]),
         "punct_acc": totals["punct_ok"] / max(1, totals["punct_n"]),
         "quote_acc": totals["quote_ok"] / max(1, totals["quote_n"]),
+        "line_acc": totals["line_ok"] / max(1, totals["line_n"]),
     }
 
 
@@ -318,6 +340,12 @@ def main() -> int:
         type=float,
         default=1.0,
         help="multiplier for the quote BIO-head loss",
+    )
+    parser.add_argument(
+        "--line-loss-weight",
+        type=float,
+        default=1.0,
+        help="multiplier for the newline/bullet head loss",
     )
     parser.add_argument(
         "--lora-rank",
@@ -390,6 +418,28 @@ def main() -> int:
         if not init_weights.is_file():
             raise SystemExit(f"init checkpoint not found: {init_weights}")
         init_state = load_file(str(init_weights), device=str(device))
+        # A head whose label set grew (punctuation, line, delete) keeps its
+        # old shape in the checkpoint; keep every tensor that still fits and
+        # let the new rows start from scratch.
+        model_state = model.state_dict()
+        merged_state = {}
+        for key, value in init_state.items():
+            target = model_state.get(key)
+            if target is None:
+                continue
+            if target.shape == value.shape:
+                merged_state[key] = value
+            elif (
+                value.dim() == target.dim()
+                and value.shape[1:] == target.shape[1:]
+                and value.shape[0] < target.shape[0]
+            ):
+                # The label set grew: keep the learned rows and let the
+                # new classes start from scratch.
+                grown = target.clone()
+                grown[: value.shape[0]] = value
+                merged_state[key] = grown
+        init_state = merged_state
         missing, unexpected = model.load_state_dict(init_state, strict=False)
         print(
             f"initialized model weights from {init_dir} "
@@ -446,21 +496,27 @@ def main() -> int:
     delete_counts = Counter()
     punct_counts = Counter()
     quote_counts = Counter()
+    line_counts = Counter()
     for row in train_rows:
         for label in row["labels"]:
             delete_counts[label["delete"]] += 1
             punct_counts[label["punct_after"]] += 1
             quote_counts[label.get("quote", "O")] += 1
+            line_counts[label.get("line", "none")] += 1
     weights = {
         "delete": class_weight_tensor(delete_counts, DELETE_LABELS, device),
         "punct": class_weight_tensor(punct_counts, PUNCT_LABELS, device),
         "quote": class_weight_tensor(
             quote_counts, QUOTE_LABELS, device, max_weight=100.0
         ),
+        "line": class_weight_tensor(
+            line_counts, LINE_LABELS, device, max_weight=100.0
+        ),
     }
     print(
         f"delete_counts={dict(delete_counts)} punct_counts={dict(punct_counts)} "
         f"quote_counts={dict(quote_counts)}",
+        f"line_counts={dict(line_counts)}",
         flush=True,
     )
 
@@ -490,7 +546,7 @@ def main() -> int:
             step += 1
             batch = {key: value.to(device) for key, value in batch.items()}
             optimizer.zero_grad(set_to_none=True)
-            del_logits, punct_logits, case_logits, quote_logits = model(
+            del_logits, punct_logits, case_logits, quote_logits, line_logits = model(
                 batch["input_ids"], batch["attention_mask"], batch.get("token_type_ids")
             )
             loss_del = focal_cross_entropy(
@@ -503,11 +559,15 @@ def main() -> int:
             loss_quote = focal_cross_entropy(
                 quote_logits, batch["quote_ids"], weights["quote"], gamma=0.0
             )
+            loss_line = focal_cross_entropy(
+                line_logits, batch["line_ids"], weights["line"], gamma=0.0
+            )
             loss = (
                 loss_del
                 + loss_punct
                 + (0.3 * loss_case)
                 + args.quote_loss_weight * loss_quote
+                + args.line_loss_weight * loss_line
             )
             if teacher is not None:
                 with torch.no_grad():
@@ -552,7 +612,9 @@ def main() -> int:
                     f"elapsed={time.time() - started:.1f}s",
                     flush=True,
                 )
-        metrics = evaluate(model, val_loader, weights, device, args.quote_loss_weight)
+        metrics = evaluate(
+            model, val_loader, weights, device, args.quote_loss_weight, args.line_loss_weight
+        )
         print(f"epoch {epoch} val={metrics} elapsed={time.time() - started:.1f}s", flush=True)
         history.append({"epoch": epoch, "train_loss": sum(running) / max(1, len(running)), **metrics})
         if metrics["loss"] < best_val:
@@ -570,6 +632,7 @@ def main() -> int:
                     "delete": DELETE_LABELS,
                     "punct_after": PUNCT_LABELS,
                     "case": CASE_LABELS,
+                    "line": LINE_LABELS,
                     "quote": QUOTE_LABELS,
                 },
                 "args": vars(args),

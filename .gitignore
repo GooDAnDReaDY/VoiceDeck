@@ -38,3 +38,7 @@ src-tauri/linux-libs/*
 
 # STT benchmark audio is downloaded locally, never committed
 benchmarks/audio/
+
+# Python caches from the training pipeline
+__pycache__/
+*.pyc

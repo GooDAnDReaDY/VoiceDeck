@@ -45,7 +45,7 @@
     "preset": "Voreinstellung",
     "no_model": "Kein Modell aktiv",
     "translate_short": "Übersetzen → {{lang}}",
-    "no_fillers": "Ohne Füllwörter",
+    "no_fillers": "Polieren",
     "mic_short": "Mik",
     "sys_short": "Sys"
   },
@@ -79,7 +79,7 @@
     "group_translate": "Übersetzung",
     "group_text": "Textverarbeitung",
     "group_dictation": "Diktat",
-    "ai_hint": "Eingebautes Modell: Zeichensetzung, Großschreibung, Anführungszeichen, Absätze und Listen. Funktioniert offline."
+    "ai_hint": "Legt das gewählte Sprachmodell zusätzlich darüber."
   },
   "general": {
     "io_subtitle": "Bewegen Sie den Mauszeiger über einen Einstellungsnamen, um eine Erklärung zu sehen.",
@@ -204,7 +204,7 @@
     "dict_exported": "{{count}} Einträge exportiert",
     "dict_imported": "{{count}} neue Einträge importiert",
     "dict_failed": "Wörterbuchdatei konnte nicht gelesen oder geschrieben werden",
-    "remove_fillers": "Füllwörter entfernen",
+    "remove_fillers": "Polieren",
     "custom_fillers": "Eigene Füllwörter",
     "custom_fillers_hint": "Wort oder Phrase…",
     "word_correction_threshold": "Korrekturschwelle für Wörter",
@@ -378,7 +378,7 @@
     "streaming_no_submit": "Auto-Senden deaktiviert",
     "llm_fallback": "Online-Fallback",
     "llm_fallback_hint": "Wenn das primäre LLM nicht verfügbar ist, wird die Anfrage über diesen Anbieter wiederholt. Der Text verlässt den Rechner; standardmäßig aus.",
-    "hint_remove_fillers": "Integrierte Textbereinigung: entfernt Füllwörter und Wiederholungen, stellt Satzzeichen, Großschreibung und Anführungszeichen wieder her und normalisiert Zahlen sowie telefonnummernähnliche Werte.",
+    "hint_remove_fillers": "Das eingebaute Modell: Zeichensetzung, Großschreibung, Anführungszeichen, Absätze und Listen, entfernt auch Füllwörter. Funktioniert offline.",
     "hint_custom_fillers": "Eigene Wörter oder Phrasen (bis 4 Wörter), die zusätzlich entfernt werden.",
     "hint_word_threshold": "Wie stark ein Wort von Ihrem Wörterbuch abweichen darf. 0,05 ist streng, 0,5 ist locker.",
     "hint_long_form": "Teilt lange Aufnahmen an Pausen auf, damit der Speicherverbrauch begrenzt bleibt.",

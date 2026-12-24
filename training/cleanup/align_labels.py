@@ -31,6 +31,14 @@ DISCOURSE_SINGLE = {
     "like", "well", "actually", "kinda",
 }
 
+# Words that only open a sentence: when one of them starts the dictation it is
+# an opener and is dropped as such, not as a discourse filler.
+OPENER_WORDS = {
+    "ну", "вот", "короче", "значит", "смотри", "смотрите", "слушай", "слушайте",
+    "так", "ладно",
+}
+OPENER_PHRASES = (("в", "общем"), ("так", "вот"), ("ну", "вот"))
+
 # Function words that stay lowercase mid-sentence even if the case head
 # over-predicts capitalization on unseen context.
 LOWERCASE_FUNCTION_WORDS = {
@@ -384,6 +392,15 @@ def _gap_punct(text: str, start: int, end: int) -> str:
     return "none"
 
 
+def _gap_line(text: str, start: int, end: int) -> str:
+    gap = text[start:end]
+    if "•" in gap:
+        return "bullet"
+    if "\n" in gap:
+        return "newline"
+    return "none"
+
+
 def target_punctuation(target_text: str, target_units: list[dict]) -> list[str]:
     punct = []
     for index, unit in enumerate(target_units):
@@ -536,6 +553,7 @@ def align_pair(raw_text: str, target_text: str) -> list[dict]:
             "punct_after": "none",
             "case": "keep",
             "quote": "O",
+            "line": "none",
         }
         for _ in raw_units
     ]
@@ -568,6 +586,11 @@ def align_pair(raw_text: str, target_text: str) -> list[dict]:
                         else case_label(raw_unit["text"], target_unit["text"])
                     ),
                     "quote": "O",
+                    "line": _gap_line(
+                        target_text,
+                        target_units[tj - 1]["end"] if tj > 0 else 0,
+                        target_unit["start"],
+                    ),
                 }
         elif tag == "delete":
             for ri in range(i1, i2):
@@ -632,6 +655,22 @@ def align_pair(raw_text: str, target_text: str) -> list[dict]:
             }
     for label in labels:
         label.setdefault("quote", "O")
+        label.setdefault("line", "none")
+    # A sentence opener is its own class: a leading "ну", "смотри" or "в общем"
+    # is dropped as an opener, not as a discourse filler.
+    leading = 0
+    while leading < len(raw_units) and labels[leading]["delete"] != "KEEP":
+        leading += 1
+    leading_norms = [normalize_unit(unit["text"]) for unit in raw_units[:leading]]
+    for index, norm in enumerate(leading_norms):
+        if norm in OPENER_WORDS:
+            labels[index]["delete"] = "OPENER"
+    for phrase in OPENER_PHRASES:
+        size = len(phrase)
+        for start in range(0, max(0, leading - size + 1)):
+            if tuple(leading_norms[start : start + size]) == phrase:
+                for offset in range(size):
+                    labels[start + offset]["delete"] = "OPENER"
     _apply_quote_labels(
         raw_text, target_text, raw_units, target_units, target_to_raw, labels
     )
@@ -784,14 +823,17 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                     break
             # A restart corrects a false start: the corrected phrase after
             # the marker normally repeats at least one deleted content word.
-            # If it does not, "нет" is probably a meaningful word, not a
-            # repair marker, and the block is kept verbatim.
-            if not content or repeated_after:
+            # Short corrections ("отправь ему, нет, ей") replace the whole
+            # phrase without repeating a word, so a block of three units or
+            # fewer is allowed while something still follows the marker.
+            short_repair = len(deletable) <= 3 and block_index < len(units)
+            if not content or repeated_after or short_repair:
                 # Never delete meaningful words after the repair marker; a
                 # restart corrects the false start, it does not drop the suffix.
                 repair_allowed.update(deletable)
     kept = [False] * len(units)
     previous_kept: str | None = None
+    sentence_open = True
     for index, (unit, label) in enumerate(zip(units, labels)):
         delete = label["delete"]
         if delete != "KEEP" and not unit["protected"]:
@@ -810,16 +852,45 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
             allowed_repair = (
                 delete in ("B-REPAIR", "I-REPAIR") and index in repair_allowed
             )
+            # An opener is dropped only where a sentence can start.
+            allowed_opener = delete == "OPENER" and sentence_open
             # Decoder safety veto: only delete recognized fillers, an exact
             # adjacent repeat, or a repair block that contains a repair marker
             # ("нет", "точнее", "вернее"). This keeps the model from dropping
             # valid words on unseen context.
-            if not (allowed_repeat or allowed_filler or allowed_repair):
+            if not (
+                allowed_repeat
+                or allowed_filler
+                or allowed_repair
+                or allowed_opener
+            ):
                 delete = "KEEP"
         if delete != "KEEP" and not unit["protected"]:
             continue
         kept[index] = True
         previous_kept = normalize_unit(unit["text"])
+        sentence_open = label["punct_after"] in (".", "!", "?", "\n", "•")
+    # A short repair can repeat the subject ("я хотел, вернее, я планировал");
+    # deleting the false start then leaves "я я", so a word that starts a kept
+    # run and repeats the last kept word before the gap is dropped as well.
+    index = 1
+    while index < len(units):
+        if kept[index] and not kept[index - 1]:
+            previous = next(
+                (
+                    normalize_unit(units[j]["text"])
+                    for j in range(index - 1, -1, -1)
+                    if kept[j]
+                ),
+                None,
+            )
+            if previous is not None and previous == normalize_unit(units[index]["text"]):
+                kept[index] = False
+        index += 1
+    # A text where every unit is marked for deletion is a model failure, not
+    # an edit: keep the words the speaker said.
+    if not any(kept):
+        kept = [True] * len(units)
     quote_opens, quote_closes = _quote_wrappers(raw_text, raw_spans, units, kept)
     predicted_opens: set[int] = set()
     predicted_closes: set[int] = set()
@@ -1194,6 +1265,10 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
     for index, (unit, label) in enumerate(zip(units, labels)):
         if not kept[index]:
             continue
+        if label.get("line", "none") == "newline" and parts:
+            # A new paragraph starts a new sentence; a list item after a colon
+            # keeps the lowercase the speaker's list implies.
+            sentence_start = True
         surface = unit["text"]
         case = label["case"]
         if not unit["protected"]:
@@ -1546,6 +1621,11 @@ def cleanup_from_labels(raw_text: str, labels: list[dict]) -> str:
                 if ch.isdigit():
                     break
         surface = open_mark + surface + close_mark + render_punctuation(punct)
+        line = label.get("line", "none")
+        if line == "bullet":
+            surface = "\n• " + surface
+        elif line == "newline":
+            surface = "\n" + surface
         parts.append(surface)
         previous_kept = normalize_unit(unit["text"])
         previous_words.append(previous_kept)

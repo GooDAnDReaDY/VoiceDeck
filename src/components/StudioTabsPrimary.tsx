@@ -511,6 +511,9 @@ export function OverviewTab({
               onToggle={() => saveWriting({ remove_fillers: !writing?.remove_fillers })}
             />
           </div>
+          <p className="text-[10.5px] m-0 sm:col-span-2" style={{ color: "var(--vd-muted)" }}>
+            {t("general.hint_remove_fillers")}
+          </p>
           <div className="flex items-center justify-between gap-2 min-w-0 sm:col-span-2">
             <span className="truncate">{t("general.ai_processing")}</span>
             <div className="flex items-center gap-2">
