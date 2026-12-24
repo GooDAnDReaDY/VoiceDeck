@@ -45,7 +45,7 @@
     "preset": "Predefinição",
     "no_model": "Nenhum modelo ativo",
     "translate_short": "Traduzir → {{lang}}",
-    "no_fillers": "Sem palavras de preenchimento",
+    "no_fillers": "Polimento",
     "mic_short": "Mic",
     "sys_short": "Sis"
   },
@@ -79,7 +79,7 @@
     "group_translate": "Tradução",
     "group_text": "Processamento de texto",
     "group_dictation": "Ditado",
-    "ai_hint": "Modelo integrado: pontuação, maiúsculas, aspas, parágrafos e listas. Funciona sem internet."
+    "ai_hint": "Acrescenta o modelo de linguagem escolhido por cima do polimento."
   },
   "general": {
     "io_subtitle": "Passe o mouse sobre o nome de um ajuste para ver o que ele faz.",
@@ -204,7 +204,7 @@
     "dict_exported": "{{count}} itens exportados",
     "dict_imported": "{{count}} novos itens importados",
     "dict_failed": "Não foi possível ler ou gravar o arquivo do dicionário",
-    "remove_fillers": "Remover palavras de preenchimento",
+    "remove_fillers": "Polimento",
     "custom_fillers": "Palavras de preenchimento personalizadas",
     "custom_fillers_hint": "Palavra ou expressão…",
     "word_correction_threshold": "Limite de correção de palavras",
@@ -378,7 +378,7 @@
     "streaming_no_submit": "envio automático desativado",
     "llm_fallback": "Alternativa online",
     "llm_fallback_hint": "Se o LLM principal não estiver disponível, tenta novamente com este provedor. A transcrição sai do seu computador; desligado por padrão.",
-    "hint_remove_fillers": "Limpeza de texto integrada: remove palavras de preenchimento e repetições, restaura pontuação, maiúsculas e aspas, e normaliza números e valores semelhantes a telefone.",
+    "hint_remove_fillers": "O modelo integrado: pontuação, maiúsculas, aspas, parágrafos e listas, e remove muletas. Funciona sem internet.",
     "hint_custom_fillers": "Suas próprias palavras ou expressões (até 4 palavras) removidas além da lista integrada.",
     "hint_word_threshold": "Quanto uma palavra pode diferir do seu vocabulário. 0.05 é rígido, 0.5 é flexível.",
     "hint_long_form": "Divide gravações longas nas pausas para manter o uso de memória limitado.",

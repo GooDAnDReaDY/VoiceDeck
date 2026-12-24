@@ -45,7 +45,7 @@
     "preset": "Preajuste",
     "no_model": "Sin modelo activo",
     "translate_short": "Traducir → {{lang}}",
-    "no_fillers": "Sin muletillas",
+    "no_fillers": "Pulido",
     "mic_short": "Mic",
     "sys_short": "Sis"
   },
@@ -79,7 +79,7 @@
     "group_translate": "Traducción",
     "group_text": "Tratamiento del texto",
     "group_dictation": "Dictado",
-    "ai_hint": "Modelo integrado: puntuación, mayúsculas, comillas, párrafos y listas. Funciona sin conexión."
+    "ai_hint": "Añade el modelo de lenguaje elegido sobre el pulido."
   },
   "general": {
     "io_subtitle": "Pasa el cursor sobre el nombre de un ajuste para ver una explicación.",
@@ -204,7 +204,7 @@
     "dict_exported": "{{count}} elementos exportados",
     "dict_imported": "{{count}} elementos nuevos importados",
     "dict_failed": "No se pudo leer ni escribir el archivo del diccionario",
-    "remove_fillers": "Quitar muletillas",
+    "remove_fillers": "Pulido",
     "custom_fillers": "Muletillas personalizadas",
     "custom_fillers_hint": "Palabra o frase…",
     "word_correction_threshold": "Umbral de corrección de palabras",
@@ -378,7 +378,7 @@
     "streaming_no_submit": "envío automático desactivado",
     "llm_fallback": "Respaldo en línea",
     "llm_fallback_hint": "Si la LLM principal no está disponible, reintentar con este proveedor. El texto sale del equipo; desactivado por defecto.",
-    "hint_remove_fillers": "Limpieza integrada del texto: elimina muletillas y repeticiones, corrige puntuación, mayúsculas y comillas, y normaliza números y teléfonos.",
+    "hint_remove_fillers": "El modelo integrado: puntuación, mayúsculas, comillas, párrafos y listas, y quita las muletillas. Funciona sin conexión.",
     "hint_custom_fillers": "Palabras o frases propias (hasta 4 palabras) que también se eliminan.",
     "hint_word_threshold": "Cuánto puede diferir una palabra de tu vocabulario. 0,05 estricto; 0,5 permisivo.",
     "hint_long_form": "Los archivos largos se dividen por pausas para no agotar la memoria.",

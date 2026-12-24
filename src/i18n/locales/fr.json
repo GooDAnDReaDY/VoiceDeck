@@ -45,7 +45,7 @@
     "preset": "Préréglage",
     "no_model": "Aucun modèle actif",
     "translate_short": "Traduire → {{lang}}",
-    "no_fillers": "Sans mots parasites",
+    "no_fillers": "Polissage",
     "mic_short": "Micro",
     "sys_short": "Sys"
   },
@@ -79,7 +79,7 @@
     "group_translate": "Traduction",
     "group_text": "Traitement du texte",
     "group_dictation": "Dictée",
-    "ai_hint": "Modèle intégré : ponctuation, majuscules, guillemets, paragraphes et listes. Fonctionne hors ligne."
+    "ai_hint": "Ajoute le modèle de langue choisi par-dessus le polissage."
   },
   "general": {
     "io_subtitle": "Survolez le nom d’un réglage pour afficher une explication.",
@@ -204,7 +204,7 @@
     "dict_exported": "{{count}} éléments exportés",
     "dict_imported": "{{count}} nouveaux éléments importés",
     "dict_failed": "Impossible de lire ou d’écrire le fichier du dictionnaire",
-    "remove_fillers": "Supprimer les mots parasites",
+    "remove_fillers": "Polissage",
     "custom_fillers": "Mots parasites personnalisés",
     "custom_fillers_hint": "Mot ou phrase…",
     "word_correction_threshold": "Seuil de correction des mots",
@@ -378,7 +378,7 @@
     "streaming_no_submit": "envoi automatique désactivé",
     "llm_fallback": "Repli en ligne",
     "llm_fallback_hint": "Si le LLM principal est indisponible, réessayer avec ce fournisseur. Le texte quitte votre machine ; désactivé par défaut.",
-    "hint_remove_fillers": "Nettoyage intégré du texte : supprime mots parasites et répétitions, rétablit ponctuation, majuscules et guillemets, et normalise nombres et numéros de téléphone.",
+    "hint_remove_fillers": "Le modèle intégré : ponctuation, majuscules, guillemets, paragraphes et listes, et supprime les mots parasites. Fonctionne hors ligne.",
     "hint_custom_fillers": "Vos propres mots ou phrases (jusqu’à 4 mots) à supprimer aussi.",
     "hint_word_threshold": "Écart maximal entre un mot et votre vocabulaire. 0,05 strict ; 0,5 souple.",
     "hint_long_form": "Les fichiers longs sont découpés aux pauses pour limiter la mémoire utilisée.",

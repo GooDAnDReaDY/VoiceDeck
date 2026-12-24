@@ -45,7 +45,7 @@
     "preset": "预设",
     "no_model": "未选择模型",
     "translate_short": "翻译 → {{lang}}",
-    "no_fillers": "无口头禅",
+    "no_fillers": "润色",
     "mic_short": "麦克",
     "sys_short": "系统"
   },
@@ -79,7 +79,7 @@
     "group_translate": "翻译",
     "group_text": "文本处理",
     "group_dictation": "口述",
-    "ai_hint": "内置模型：标点、大小写、引号、段落和列表。可离线使用。"
+    "ai_hint": "在润色之上再叠加所选的語言模型。"
   },
   "general": {
     "io_subtitle": "将鼠标停在设置名称上即可查看说明。",
@@ -204,7 +204,7 @@
     "dict_exported": "已导出 {{count}} 项",
     "dict_imported": "已导入 {{count}} 个新项目",
     "dict_failed": "无法读取或写入词典文件",
-    "remove_fillers": "移除口头禅",
+    "remove_fillers": "润色",
     "custom_fillers": "自定义口头禅",
     "custom_fillers_hint": "单词或短语…",
     "word_correction_threshold": "词语纠正阈值",
@@ -378,7 +378,7 @@
     "streaming_no_submit": "自动发送已关闭",
     "llm_fallback": "在线回退",
     "llm_fallback_hint": "主 LLM 不可用时，改用此提供商重试。文本会离开本机；默认关闭。",
-    "hint_remove_fillers": "内置文本清理：移除口头禅和重复、补全标点与大小写、引号，并规范数字和电话号码。",
+    "hint_remove_fillers": "内置模型：标点、大小写、引号、段落和列表，并去掉口头禅。可离线使用。",
     "hint_custom_fillers": "额外删除的自定义词或短语（最多 4 个词）。",
     "hint_word_threshold": "单词与词表的允许差异。0.05 严格，0.5 宽松。",
     "hint_long_form": "长文件会按停顿分段，避免占用过多内存。",

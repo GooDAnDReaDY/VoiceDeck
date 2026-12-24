@@ -45,7 +45,7 @@
     "preset": "Preset",
     "no_model": "No model active",
     "translate_short": "Translate → {{lang}}",
-    "no_fillers": "No fillers",
+    "no_fillers": "Polish",
     "mic_short": "Mic",
     "sys_short": "Sys"
   },
@@ -79,7 +79,7 @@
     "group_translate": "Translation",
     "group_text": "Text processing",
     "group_dictation": "Dictation",
-    "ai_hint": "Built-in model: punctuation, capitalisation, quotes, paragraphs and lists. Works offline."
+    "ai_hint": "Adds the selected language model on top of the polish."
   },
   "general": {
     "io_subtitle": "Hover over a setting name to see what it does.",
@@ -204,7 +204,7 @@
     "dict_exported": "Exported {{count}} items",
     "dict_imported": "Imported {{count}} new items",
     "dict_failed": "Dictionary file could not be read or written",
-    "remove_fillers": "Remove filler words",
+    "remove_fillers": "Polish",
     "custom_fillers": "Custom filler words",
     "custom_fillers_hint": "Word or phrase…",
     "word_correction_threshold": "Word correction threshold",
@@ -378,7 +378,7 @@
     "streaming_no_submit": "auto-submit disabled",
     "llm_fallback": "Online fallback",
     "llm_fallback_hint": "If the primary LLM is unavailable, retry with this provider. The transcript leaves your machine; off by default.",
-    "hint_remove_fillers": "Built-in text cleanup: removes filler words and repetitions, restores punctuation, capitalization, quotes, and normalizes numbers and phone-like values.",
+    "hint_remove_fillers": "The built-in model: punctuation, capitalisation, quotes, paragraphs and lists, and it drops filler words. Works offline.",
     "hint_custom_fillers": "Your own words or phrases (up to 4 words) removed in addition to the built-in list.",
     "hint_word_threshold": "How much a word may differ from your vocabulary. 0.05 is strict, 0.5 is loose.",
     "hint_long_form": "Splits long recordings at pauses so memory use stays bounded.",
