@@ -926,12 +926,16 @@ mod tests {
             "i sent the report to anna no olga yesterday",
         ] {
             match runtime.cleanup(text) {
-                Ok(cleaned) => println!("IN : {text}
+                Ok(cleaned) => println!(
+                    "IN : {text}
 OUT: {cleaned}
-"),
-                Err(error) => println!("IN : {text}
+"
+                ),
+                Err(error) => println!(
+                    "IN : {text}
 ERR: {error}
-"),
+"
+                ),
             }
         }
     }
