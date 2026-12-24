@@ -24,6 +24,7 @@ DELETE_LABELS = (
     "FILLER_DISCOURSE",
     "B-REPAIR",
     "I-REPAIR",
+    "OPENER",
 )
 RISK_TIER = {
     "KEEP": 0,
@@ -32,11 +33,15 @@ RISK_TIER = {
     "FILLER_DISCOURSE": 2,
     "B-REPAIR": 3,
     "I-REPAIR": 3,
+    # A sentence opener ("ну", "смотри", "в общем") is dropped only when it
+    # stands at the very start of a sentence, so the risk stays low.
+    "OPENER": 1,
 }
 
 # Punctuation emitted after an atom (or "none"). The decoder cleans orphaned
 # punctuation after deletion; the model predicts only these canonical marks.
-PUNCT_LABELS = ("none", ",", ".", "?", "!", ":", ";", "—", "\n")
+# The last label starts a new bullet: a newline, a bullet sign and a space.
+PUNCT_LABELS = ("none", ",", ".", "?", "!", ":", ";", "—", "\n", "•")
 
 # Case head. "keep" preserves the exact original mixed-case surface bytes.
 CASE_LABELS = ("keep", "capitalize", "lower", "upper")
@@ -44,6 +49,10 @@ CASE_LABELS = ("keep", "capitalize", "lower", "upper")
 # BIO span labels for inserted Russian quotation marks. Raw quote wrappers
 # already present are preserved separately by the decoder.
 QUOTE_LABELS = ("O", "B-QUOTE", "I-QUOTE")
+
+# Line start before an atom: a plain newline (new paragraph) or a bullet
+# ("\n• ") that opens a list item.
+LINE_LABELS = ("none", "newline", "bullet")
 
 # Protected spans are never edited by the decoder (except an explicit repeat
 # such as "Docker Docker"). Order matters: fenced/inline code first, then URLs,

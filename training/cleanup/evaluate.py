@@ -26,6 +26,7 @@ DELETE_LABELS = schema.DELETE_LABELS
 PUNCT_LABELS = schema.PUNCT_LABELS
 CASE_LABELS = schema.CASE_LABELS
 QUOTE_LABELS = schema.QUOTE_LABELS
+LINE_LABELS = schema.LINE_LABELS
 
 
 def checked_path(raw: str, must_exist: bool) -> Path:
@@ -106,7 +107,7 @@ class Runner:
         word_ids = encoded.word_ids(0)
         encoded = {key: value.to(self.device) for key, value in encoded.items()}
         with torch.no_grad():
-            del_logits, punct_logits, case_logits, quote_logits = self.model(
+            del_logits, punct_logits, case_logits, quote_logits, line_logits = self.model(
                 encoded["input_ids"],
                 encoded["attention_mask"],
                 encoded.get("token_type_ids"),
@@ -132,6 +133,9 @@ class Runner:
                 accum[3][index] += (
                     F.log_softmax(quote_logits[0, position], dim=-1).float().cpu() * weight
                 )
+            accum[4][index] += (
+                F.log_softmax(line_logits[0, position], dim=-1).float().cpu() * weight
+            )
             counts[index] += weight
 
     def predict_labels(self, raw_text: str) -> tuple[list[dict], list[dict]]:
@@ -143,6 +147,7 @@ class Runner:
         punct_acc = torch.zeros(size, len(PUNCT_LABELS))
         case_acc = torch.zeros(size, len(CASE_LABELS))
         quote_acc = torch.zeros(size, len(QUOTE_LABELS))
+        line_acc = torch.zeros(size, len(LINE_LABELS))
         counts = torch.zeros(size)
         step = max(1, self.window - self.overlap)
         start = 0
@@ -157,6 +162,7 @@ class Runner:
                     punct_acc,
                     case_acc,
                     quote_acc,
+                    line_acc,
                 ),
                 counts,
             )
@@ -172,6 +178,7 @@ class Runner:
                     "punct_after": PUNCT_LABELS[int((punct_acc[index] / denom).argmax())],
                     "case": CASE_LABELS[int((case_acc[index] / denom).argmax())],
                     "quote": QUOTE_LABELS[int((quote_acc[index] / denom).argmax())],
+                    "line": LINE_LABELS[int((line_acc[index] / denom).argmax())],
                 }
             )
             if unit["protected"]:
