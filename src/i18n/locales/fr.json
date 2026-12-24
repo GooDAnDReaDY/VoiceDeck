@@ -75,7 +75,11 @@
     "auto_model": "Modèle auto",
     "update_available": "Mise à jour {{version}} disponible",
     "update_installing": "Installation de la mise à jour…",
-    "update_error": "Échec de la mise à jour : {{error}}"
+    "update_error": "Échec de la mise à jour : {{error}}",
+    "group_translate": "Traduction",
+    "group_text": "Traitement du texte",
+    "group_dictation": "Dictée",
+    "ai_hint": "Modèle intégré : ponctuation, majuscules, guillemets, paragraphes et listes. Fonctionne hors ligne."
   },
   "general": {
     "io_subtitle": "Survolez le nom d’un réglage pour afficher une explication.",

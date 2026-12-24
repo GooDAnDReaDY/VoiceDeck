@@ -75,7 +75,11 @@
     "auto_model": "Auto model",
     "update_available": "Update available {{version}}",
     "update_installing": "Installing update…",
-    "update_error": "Update failed: {{error}}"
+    "update_error": "Update failed: {{error}}",
+    "group_translate": "Translation",
+    "group_text": "Text processing",
+    "group_dictation": "Dictation",
+    "ai_hint": "Built-in model: punctuation, capitalisation, quotes, paragraphs and lists. Works offline."
   },
   "general": {
     "io_subtitle": "Hover over a setting name to see what it does.",

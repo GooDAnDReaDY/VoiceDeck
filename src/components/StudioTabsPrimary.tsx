@@ -491,73 +491,86 @@ export function OverviewTab({
 
         {/* Two columns so the switches line up regardless of label length. */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2.5 text-xs">
-          <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="text-[10px] uppercase tracking-wider font-semibold sm:col-span-2" style={{ color: "var(--vd-muted)" }}>
+            {t("overview.group_translate")}
+          </div>
+          <div className="flex items-center justify-between gap-2 min-w-0 sm:col-span-2">
             <span className="truncate">{t("general.translate_en")}</span>
             <Switch
               checked={!!output?.translate_to_english}
               onToggle={() => saveOutput({ translate_to_english: !output?.translate_to_english })}
             />
           </div>
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <span className="truncate">{t("flyout.no_fillers")}</span>
+          <div className="text-[10px] uppercase tracking-wider font-semibold sm:col-span-2 pt-1" style={{ color: "var(--vd-muted)" }}>
+            {t("overview.group_text")}
+          </div>
+          <div className="flex items-center justify-between gap-2 min-w-0 sm:col-span-2">
+            <span className="truncate">{t("general.remove_fillers")}</span>
             <Switch
               checked={!!writing?.remove_fillers}
               onToggle={() => saveWriting({ remove_fillers: !writing?.remove_fillers })}
             />
           </div>
-          <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center justify-between gap-2 min-w-0 sm:col-span-2">
+            <span className="truncate">{t("general.ai_processing")}</span>
+            <div className="flex items-center gap-2">
+              {postprocess?.enabled && (
+                <select
+                  className="vd-input text-[11px] w-28"
+                  value={postprocess?.style || "clean"}
+                  onChange={(e) =>
+                    invoke("set_polish_mode", { enabled: true, style: e.target.value })
+                      .then(refreshSettings)
+                      .catch(() => {})
+                  }
+                >
+                  {BUILTIN_STYLES.map((id) => (
+                    <option key={id} value={id}>
+                      {t(`general.style_${id}`)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <Switch
+                checked={!!postprocess?.enabled}
+                onToggle={() =>
+                  invoke("set_polish_mode", { enabled: !postprocess?.enabled, style: postprocess?.style || "clean" })
+                    .then(refreshSettings)
+                    .catch(() => {})
+                }
+                label={t("general.ai_processing")}
+              />
+            </div>
+          </div>
+          <p className="text-[10.5px] m-0 sm:col-span-2" style={{ color: "var(--vd-muted)" }}>
+            {t("overview.ai_hint")}
+          </p>
+          <div className="text-[10px] uppercase tracking-wider font-semibold sm:col-span-2 pt-1" style={{ color: "var(--vd-muted)" }}>
+            {t("overview.group_dictation")}
+          </div>
+          <div className="flex items-center justify-between gap-2 min-w-0 sm:col-span-2">
             <span className="truncate">{t("general.voice_commands").split(" (")[0]}</span>
             <Switch
               checked={writing?.voice_commands ?? true}
               onToggle={() => saveWriting({ voice_commands: !(writing?.voice_commands ?? true) })}
             />
           </div>
-          <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center justify-between gap-2 min-w-0 sm:col-span-2">
             <span className="truncate">{t("overview.auto_model")}</span>
             <Switch
               checked={writing?.auto_route ?? false}
               onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? false) })}
             />
           </div>
-        </div>
-        <div className="mt-2 flex items-center justify-between gap-2 text-xs">
-          <span className="truncate">{t("general.ai_processing")}</span>
-          <div className="flex items-center gap-2">
-            <select
-              className="vd-input text-[11px] w-28"
-              value={postprocess?.style || "clean"}
-              disabled={!postprocess?.enabled}
-              onChange={(e) =>
-                invoke("set_polish_mode", { enabled: true, style: e.target.value })
-                  .then(refreshSettings)
-                  .catch(() => {})
-              }
-            >
-              {BUILTIN_STYLES.map((id) => (
-                <option key={id} value={id}>
-                  {t(`general.style_${id}`)}
-                </option>
-              ))}
-            </select>
-            <Switch
-              checked={!!postprocess?.enabled}
-              onToggle={() =>
-                invoke("set_polish_mode", { enabled: !postprocess?.enabled, style: postprocess?.style || "clean" })
-                  .then(refreshSettings)
-                  .catch(() => {})
-              }
-              label={t("general.ai_processing")}
+          <div className="flex items-center justify-between gap-2 text-xs sm:col-span-2">
+            <span className="truncate">{t("general.stop_word")}</span>
+            <input
+              className="vd-input mono w-32 text-right"
+              placeholder={t("general.stop_word_hint")}
+              value={writing?.stop_word ?? ""}
+              onChange={(e) => saveWriting({ stop_word: e.target.value })}
             />
           </div>
-        </div>
-        <div className="mt-3 flex items-center justify-between gap-2 text-xs">
-          <span className="truncate">{t("general.stop_word")}</span>
-          <input
-            className="vd-input mono w-32 text-right"
-            placeholder={t("general.stop_word_hint")}
-            value={writing?.stop_word ?? ""}
-            onChange={(e) => saveWriting({ stop_word: e.target.value })}
-          />
         </div>
       </div>
     </div>

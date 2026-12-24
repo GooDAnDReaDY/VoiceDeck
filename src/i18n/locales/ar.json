@@ -75,7 +75,11 @@
     "auto_model": "نموذج تلقائي",
     "update_available": "يتوفر تحديث {{version}}",
     "update_installing": "جارٍ تثبيت التحديث…",
-    "update_error": "فشل التحديث: {{error}}"
+    "update_error": "فشل التحديث: {{error}}",
+    "group_translate": "الترجمة",
+    "group_text": "معالجة النص",
+    "group_dictation": "الإملاء",
+    "ai_hint": "نموذج مدمج: علامات الترقيم، الأحرف الكبيرة، الاقتباسات، الفقرات والقوائم. يعمل دون إنترنت."
   },
   "general": {
     "io_subtitle": "مرّر المؤشر فوق اسم أي إعداد لترى وظيفته.",

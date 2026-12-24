@@ -75,7 +75,11 @@
     "auto_model": "Modelo automático",
     "update_available": "Actualización {{version}} disponible",
     "update_installing": "Instalando actualización…",
-    "update_error": "Error al actualizar: {{error}}"
+    "update_error": "Error al actualizar: {{error}}",
+    "group_translate": "Traducción",
+    "group_text": "Tratamiento del texto",
+    "group_dictation": "Dictado",
+    "ai_hint": "Modelo integrado: puntuación, mayúsculas, comillas, párrafos y listas. Funciona sin conexión."
   },
   "general": {
     "io_subtitle": "Pasa el cursor sobre el nombre de un ajuste para ver una explicación.",

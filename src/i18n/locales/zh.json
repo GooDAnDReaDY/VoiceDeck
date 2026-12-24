@@ -75,7 +75,11 @@
     "auto_model": "自动模型",
     "update_available": "有可用更新 {{version}}",
     "update_installing": "正在安装更新…",
-    "update_error": "更新失败：{{error}}"
+    "update_error": "更新失败：{{error}}",
+    "group_translate": "翻译",
+    "group_text": "文本处理",
+    "group_dictation": "口述",
+    "ai_hint": "内置模型：标点、大小写、引号、段落和列表。可离线使用。"
   },
   "general": {
     "io_subtitle": "将鼠标停在设置名称上即可查看说明。",
