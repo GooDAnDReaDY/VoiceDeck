@@ -3402,6 +3402,11 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
                 }
                 pending_space = false;
             } else {
+                // The ASR may already have put a mark where the speaker named
+                // one: "привет, запятая" must not become "привет,,".
+                while out.ends_with([',', '.', ';', ':', '!', '?', '—', '–', '…']) {
+                    out.pop();
+                }
                 out.push_str(p.trim());
                 pending_space = true;
             }
@@ -3411,9 +3416,64 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
         if !out.is_empty() && !out.ends_with('\n') && (pending_space || !out.ends_with(' ')) {
             out.push(' ');
         }
+        // A punctuation token right after a spoken mark would double it.
+        let tok = if out.ends_with([',', ';', ':', '—', '–', '!', '?', '.']) {
+            tok.trim_start_matches([',', ';', ':', '—', '–', '!', '?', '.'])
+        } else {
+            tok
+        };
         out.push_str(tok);
         pending_space = false;
         i += 1;
+    }
+    collapse_low_mark_runs(&out)
+}
+
+/// A spoken mark lands next to whatever the ASR already punctuated:
+/// "мир, точка с запятой, всё" becomes "мир, ; ," before this pass. Runs of
+/// comma/semicolon/colon collapse to the strongest one, while expressive
+/// pairs such as "?!" stay untouched.
+fn collapse_low_mark_runs(text: &str) -> String {
+    fn rank(ch: char) -> Option<u8> {
+        Some(match ch {
+            ',' => 1,
+            ':' => 2,
+            ';' => 3,
+            _ => return None,
+        })
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        let Some(current) = rank(chars[i]) else {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        };
+        let mut best = current;
+        let mut last = i;
+        let mut j = i + 1;
+        loop {
+            let mut k = j;
+            while k < chars.len() && chars[k] == ' ' {
+                k += 1;
+            }
+            match chars.get(k).and_then(|ch| rank(*ch)) {
+                Some(next) => {
+                    best = best.max(next);
+                    last = k;
+                    j = k + 1;
+                }
+                None => break,
+            }
+        }
+        out.push(match best {
+            3 => ';',
+            2 => ':',
+            _ => ',',
+        });
+        i = last + 1;
     }
     out
 }
@@ -4356,6 +4416,16 @@ mod cleanup_tests {
             },
         );
         assert_eq!(out, "это как бы тест");
+    }
+
+    #[test]
+    fn a_spoken_mark_replaces_the_asr_mark() {
+        let out = apply_voice_commands("Привет, запятая, мир, точка с запятой, всё.");
+        assert!(!out.contains(",,"), "{out:?}");
+        assert!(!out.contains(";,"), "{out:?}");
+        assert!(!out.contains(",;"), "{out:?}");
+        assert!(out.starts_with("Привет,"), "{out:?}");
+        assert!(out.contains("мир;"), "{out:?}");
     }
 
     #[test]

@@ -1042,6 +1042,7 @@ const COUNT_WORDS: &[(&str, u32)] = &[
     ("нуль", 0),
     ("один", 1),
     ("одна", 1),
+    ("раз", 1),
     ("два", 2),
     ("две", 2),
     ("три", 3),
@@ -1054,16 +1055,26 @@ const COUNT_WORDS: &[(&str, u32)] = &[
     ("десять", 10),
 ];
 
-fn count_value(token: &str) -> Option<u32> {
-    let core: String = token
-        .chars()
-        .filter(|ch| ch.is_alphabetic())
-        .flat_map(char::to_lowercase)
-        .collect();
-    COUNT_WORDS
-        .iter()
-        .find(|(word, _)| *word == core)
-        .map(|(_, value)| *value)
+/// Digit form of a count token: "пять" -> "5", "четыре-пять" -> "4-5".
+fn count_value(token: &str) -> Option<String> {
+    let start = token.find(|ch: char| ch.is_alphabetic())?;
+    let end = token
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| ch.is_alphabetic())
+        .map(|(at, ch)| at + ch.len_utf8())?;
+    let word = &token[start..end];
+    let mut parts: Vec<String> = Vec::new();
+    for part in word.split('-') {
+        let lower: String = part.chars().flat_map(char::to_lowercase).collect();
+        let (_, value) = COUNT_WORDS.iter().find(|(known, _)| *known == lower)?;
+        parts.push(value.to_string());
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("-"))
+    }
 }
 
 /// A run of three or more bare number words is a count, not prose:
@@ -1074,7 +1085,7 @@ pub fn normalize_number_runs(text: &str) -> String {
     struct Token {
         start: usize,
         end: usize,
-        value: Option<u32>,
+        value: Option<String>,
     }
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let mut tokens: Vec<Token> = Vec::new();
@@ -1126,7 +1137,7 @@ pub fn normalize_number_runs(text: &str) -> String {
                 .unwrap_or(first);
             out.push_str(&text[copied..token.start]);
             out.push_str(&piece[..first]);
-            out.push_str(&token.value.unwrap_or_default().to_string());
+            out.push_str(token.value.as_deref().unwrap_or_default());
             out.push_str(&piece[last..]);
             copied = token.end;
         }
@@ -1184,7 +1195,7 @@ mod number_run_tests {
         assert_eq!(normalize_number_runs("два три четыре пять"), "2 3 4 5");
         assert_eq!(
             normalize_number_runs("Раз, два, три, четыре, пять."),
-            "Раз, 2, 3, 4, 5."
+            "1, 2, 3, 4, 5."
         );
         assert_eq!(
             normalize_number_runs("итог: 5, 4, 3, 2, 1."),
@@ -1197,6 +1208,14 @@ mod number_run_tests {
         assert_eq!(normalize_number_runs("пять причин"), "пять причин");
         assert_eq!(normalize_number_runs("два три раза"), "два три раза");
         assert_eq!(normalize_number_runs("пять-четыре три"), "пять-четыре три");
+    }
+
+    #[test]
+    fn a_hyphenated_pair_joins_the_run() {
+        assert_eq!(
+            normalize_number_runs("раз два три четыре-пять"),
+            "1 2 3 4-5"
+        );
     }
 }
 
