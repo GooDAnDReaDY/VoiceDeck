@@ -2852,8 +2852,9 @@ pub(crate) fn postprocess_with_model(
     } else {
         snipped
     };
+    let spoken_marks = opts.voice_commands && spoken_punctuation_used(text);
     if !commanded.contains('\n') {
-        return clean_segment(&commanded, opts, model);
+        return clean_segment(&commanded, opts, model, spoken_marks);
     }
     // A spoken "new paragraph" or "new line" must survive the cleanup model,
     // which only ever receives words. Clean every part on its own and join
@@ -2888,7 +2889,8 @@ pub(crate) fn postprocess_with_model(
         if segment.is_empty() {
             continue;
         }
-        let (mut cleaned, mut part_edits) = clean_segment(segment, &segment_opts, model);
+        let (mut cleaned, mut part_edits) =
+            clean_segment(segment, &segment_opts, model, spoken_marks);
         cleaned = cleaned.trim().to_string();
         if !first {
             cleaned = capitalize_first(&cleaned);
@@ -2934,6 +2936,7 @@ fn clean_segment(
     commanded: &str,
     opts: &CleanupOptions<'_>,
     model: &mut dyn FnMut(&str) -> Option<String>,
+    spoken_marks: bool,
 ) -> (String, Vec<crate::dictionary::DictionaryEdit>) {
     let cleaned = if opts.remove_fillers {
         // Normalize before the cleanup model too: it can otherwise insert
@@ -2944,7 +2947,15 @@ fn clean_segment(
         // identifiers; normalize again after it for its own output.
         let prepared = cleanup_core::itn::normalize(commanded);
         let model_input = strip_for_cleanup(&prepared);
-        let base = match model(&model_input) {
+        // A spoken mark is an explicit instruction: the model receives words
+        // only and would drop it. Those utterances keep the deterministic
+        // punctuation the speaker asked for.
+        let model_output = if spoken_marks {
+            None
+        } else {
+            model(&model_input)
+        };
+        let base = match model_output {
             Some(model_text) => {
                 let guarded =
                     cleanup_core::itn::preserve_terminal_question(&model_input, model_text.trim());
@@ -2971,7 +2982,9 @@ fn clean_segment(
         let unified = cleanup_core::guards::restrict_colons(&unified);
         let unified = cleanup_core::guards::drop_double_colons(&unified);
         let unified = cleanup_core::guards::drop_comma_before_terminal(&unified);
-        cleanup_core::guards::shape_output(&unified, opts.keep_paragraphs, opts.keep_bullets)
+        let shaped =
+            cleanup_core::guards::shape_output(&unified, opts.keep_paragraphs, opts.keep_bullets);
+        cleanup_core::guards::drop_bullets_on_number_lines(&shaped)
     } else {
         strip_repetitions(commanded).trim().to_string()
     };
@@ -3148,6 +3161,36 @@ fn at_sentence_end(tokens: &[&str], index: usize) -> bool {
         .is_none_or(|next| leading_letter(next).is_some_and(char::is_uppercase))
 }
 
+/// Did the speaker name a punctuation mark? Those utterances must keep their
+/// marks instead of being re-punctuated by the model.
+fn spoken_punctuation_used(text: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "запятая",
+        "точка",
+        "вопрос",
+        "восклицание",
+        "двоеточие",
+        "тире",
+        "дефис",
+        "перенос",
+        "абзац",
+        "конец",
+        "comma",
+        "period",
+        "colon",
+        "hyphen",
+        "paragraph",
+    ];
+    text.split_whitespace().any(|token| {
+        let core: String = token
+            .chars()
+            .filter(|ch| ch.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        WORDS.contains(&core.as_str())
+    })
+}
+
 /// Phrases that create a line or paragraph break.
 fn is_break_phrase(phrase: &str) -> bool {
     matches!(
@@ -3192,6 +3235,10 @@ fn replace_break_phrase(hay: &str, needle: &str, with: &str) -> String {
 /// A noun-like spoken punctuation word is a command only where a punctuation
 /// mark could legitimately stand.
 fn spoken_punct_is_command(core: &str, tokens: &[&str], index: usize, punctuated: bool) -> bool {
+    // "Конец фильма" is speech; "это конец" ends the sentence.
+    if matches!(core, "конец" | "end") && !at_sentence_end(tokens, index) {
+        return false;
+    }
     if !punctuated {
         return true;
     }
@@ -3338,6 +3385,7 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
                 "вопрос" => Some("?"),
                 "восклицание" => Some("!"),
                 "двоеточие" | "colon" => Some(":"),
+                "конец" | "end" => Some("."),
                 "тире" => Some("—"),
                 "дефис" | "hyphen" => Some("-"),
                 _ => None,
@@ -4308,6 +4356,35 @@ mod cleanup_tests {
             },
         );
         assert_eq!(out, "это как бы тест");
+    }
+
+    #[test]
+    fn spoken_punctuation_skips_the_model_and_keeps_the_mark() {
+        let vars = crate::snippets::Variables::default();
+        let opts = CleanupOptions {
+            custom_words: &[],
+            custom_filler_words: &[],
+            word_correction_threshold: DEFAULT_WORD_CORRECTION_THRESHOLD,
+            remove_fillers: true,
+            trailing_space: false,
+            voice_commands: true,
+            snippets: &[],
+            snippet_vars: &vars,
+            punct_rules: &[],
+            keep_paragraphs: true,
+            keep_bullets: true,
+            learned_fixes: &[],
+        };
+        let mut model = |_input: &str| Some("модель всё переписала".to_string());
+        let (out, _) =
+            postprocess_with_model("привет запятая мир точка с запятой всё", &opts, &mut model);
+        assert!(out.contains(','), "{out:?}");
+        assert!(out.contains(';'), "{out:?}");
+        assert!(!out.contains("переписала"), "{out:?}");
+        let (end, _) = postprocess_with_model("ну всё конец", &opts, &mut model);
+        assert!(end.trim_end().ends_with('.'), "{end:?}");
+        let (word, _) = postprocess_with_model("конец фильма был грустным", &opts, &mut model);
+        assert!(word.contains("конец"), "{word:?}");
     }
 
     #[test]
