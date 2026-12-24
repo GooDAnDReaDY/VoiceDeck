@@ -3148,6 +3148,47 @@ fn at_sentence_end(tokens: &[&str], index: usize) -> bool {
         .is_none_or(|next| leading_letter(next).is_some_and(char::is_uppercase))
 }
 
+/// Phrases that create a line or paragraph break.
+fn is_break_phrase(phrase: &str) -> bool {
+    matches!(
+        phrase.trim().to_lowercase().as_str(),
+        "новый абзац" | "новая строка" | "перенос строки" | "new paragraph" | "new line"
+    )
+}
+
+/// A spoken break counts only where a sentence could end: "не работает твой
+/// новый абзац, не переносит" is quoted speech, not a command.
+fn replace_break_phrase(hay: &str, needle: &str, with: &str) -> String {
+    let mut out = String::new();
+    let mut i = 0usize;
+    while let Some((start, end)) = crate::snippets::find_case_insensitive(&hay[i..], needle) {
+        let start = i + start;
+        let end = i + end;
+        let before_ok = hay[..start]
+            .chars()
+            .next_back()
+            .map(|c| !c.is_alphanumeric())
+            .unwrap_or(true);
+        let after = hay[end..]
+            .trim_start_matches([' ', '\t', '«', '»', '"'])
+            .chars()
+            .next();
+        // A break between list items is fine ("купи хлеб новая строка молоко"),
+        // but a comma right after the phrase means it is being quoted.
+        let quoted = after.is_some_and(|c| matches!(c, ',' | ';' | ':' | '—' | '–' | '-'));
+        if before_ok && !quoted {
+            out.push_str(&hay[i..start]);
+            out.push_str(with);
+            i = end;
+        } else {
+            out.push_str(&hay[i..end]);
+            i = end;
+        }
+    }
+    out.push_str(&hay[i..]);
+    out
+}
+
 /// A noun-like spoken punctuation word is a command only where a punctuation
 /// mark could legitimately stand.
 fn spoken_punct_is_command(core: &str, tokens: &[&str], index: usize, punctuated: bool) -> bool {
@@ -3217,7 +3258,11 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
         ("exclamation mark", "!"),
     ] {
         let replacement = protect_newlines(to);
-        s = crate::snippets::replace_phrase(&s, from, &replacement);
+        if is_break_phrase(from) {
+            s = replace_break_phrase(&s, from, &replacement);
+        } else {
+            s = crate::snippets::replace_phrase(&s, from, &replacement);
+        }
         let mark = to.trim();
         if mark.starts_with([',', '.', ';', ':', '!', '?', '…', '—']) {
             s = s.replace(&format!(" {mark}"), mark);
@@ -3228,7 +3273,11 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
         if from.contains(' ') {
             // Whole words only: "три точки" must not rewrite "патри точки".
             let replacement = protect_newlines(&rule.to);
-            s = crate::snippets::replace_phrase(&s, from, &replacement);
+            if is_break_phrase(from) {
+                s = replace_break_phrase(&s, from, &replacement);
+            } else {
+                s = crate::snippets::replace_phrase(&s, from, &replacement);
+            }
             let mark = rule.to.trim();
             if mark.starts_with([',', '.', ';', ':', '!', '?', '…', '—']) {
                 s = s.replace(&format!(" {mark}"), mark);
@@ -4259,6 +4308,18 @@ mod cleanup_tests {
             },
         );
         assert_eq!(out, "это как бы тест");
+    }
+
+    #[test]
+    fn a_quoted_break_phrase_stays_text() {
+        // The command only counts at the end of a sentence.
+        let command = apply_voice_commands("до пятницы, новый абзац. отдельно");
+        assert!(command.contains('\n'), "{command:?}");
+        let quoted = apply_voice_commands("не работает твой новый абзац, не переносит");
+        assert!(!quoted.contains('\n'), "{quoted:?}");
+        assert!(quoted.contains("новый абзац"), "{quoted:?}");
+        let line = apply_voice_commands("купи хлеб новая строка молоко!");
+        assert!(line.contains('\n'), "{line:?}");
     }
 
     #[test]
