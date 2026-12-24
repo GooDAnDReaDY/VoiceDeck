@@ -110,6 +110,10 @@ NAME_FRAMES = [
     ("she forwarded the file to {name}", "She forwarded the file to {Name}."),
     ("the contract with {name} is ready", "The contract with {Name} is ready."),
     ("we need to confirm the date with {name}", "We need to confirm the date with {Name}."),
+    ("my name is john and i work at {name}", "My name is John and I work at {Name}."),
+    ("she works at {name} in the city", "She works at {Name} in the city."),
+    ("we ordered the parts from {name}", "We ordered the parts from {Name}."),
+    ("the invoice from {name} is wrong", "The invoice from {Name} is wrong."),
 ]
 # A speaker who misnames someone says the wrong name first: "to anna no olga".
 # The correction does not repeat the false start, so a repair block learned only

@@ -14,7 +14,7 @@
       "remote_name": "cleanup_int8.onnx",
       "local_name": "cleanup_int8.onnx",
       "size": 22934460,
-      "sha256": "cbcd7c050ad60f823e9eaaa78996731c1e86b9f90fc82042fdd74df32ce84662"
+      "sha256": "80bf90b0933fb04d9afe75451007588d37ca674131b9ce876167999c5fdea99e"
     },
     {
       "kind": "tokenizer",
