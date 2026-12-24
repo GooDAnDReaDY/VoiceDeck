@@ -1036,11 +1036,122 @@ pub fn normalize_units(text: &str) -> String {
 }
 
 /// Apply all deterministic ITN passes in pipeline order.
+/// Number words that can stand alone as a count.
+const COUNT_WORDS: &[(&str, u32)] = &[
+    ("ноль", 0),
+    ("нуль", 0),
+    ("один", 1),
+    ("одна", 1),
+    ("раз", 1),
+    ("два", 2),
+    ("две", 2),
+    ("три", 3),
+    ("четыре", 4),
+    ("пять", 5),
+    ("шесть", 6),
+    ("семь", 7),
+    ("восемь", 8),
+    ("девять", 9),
+    ("десять", 10),
+];
+
+/// Digit form of a count token: "пять" -> "5", "четыре-пять" -> "4-5".
+fn count_value(token: &str) -> Option<String> {
+    let start = token.find(|ch: char| ch.is_alphabetic())?;
+    let end = token
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| ch.is_alphabetic())
+        .map(|(at, ch)| at + ch.len_utf8())?;
+    let word = &token[start..end];
+    let mut parts: Vec<String> = Vec::new();
+    for part in word.split('-') {
+        let lower: String = part.chars().flat_map(char::to_lowercase).collect();
+        let (_, value) = COUNT_WORDS.iter().find(|(known, _)| *known == lower)?;
+        parts.push(value.to_string());
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("-"))
+    }
+}
+
+/// A run of three or more bare number words is a count, not prose:
+/// `два три четыре пять` -> `2 3 4 5`. A single number or a pair keeps its
+/// words ("пять причин", "два три раза"); hyphenated pairs such as
+/// "пять-четыре" break the run and stay untouched.
+pub fn normalize_number_runs(text: &str) -> String {
+    struct Token {
+        start: usize,
+        end: usize,
+        value: Option<String>,
+    }
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut tokens: Vec<Token> = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i].1.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        let start = chars[i].0;
+        let mut j = i;
+        while j < chars.len() && !chars[j].1.is_whitespace() {
+            j += 1;
+        }
+        let end = chars.get(j).map(|(at, _)| *at).unwrap_or(text.len());
+        tokens.push(Token {
+            start,
+            end,
+            value: count_value(&text[start..end]),
+        });
+        i = j;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0usize;
+    let mut index = 0usize;
+    while index < tokens.len() {
+        if tokens[index].value.is_none() {
+            index += 1;
+            continue;
+        }
+        let mut end = index;
+        while end < tokens.len() && tokens[end].value.is_some() {
+            end += 1;
+        }
+        if end - index < 3 {
+            index = end;
+            continue;
+        }
+        for token in &tokens[index..end] {
+            let piece = &text[token.start..token.end];
+            let Some(first) = piece.find(|ch: char| ch.is_alphabetic()) else {
+                continue;
+            };
+            let last = piece
+                .char_indices()
+                .rev()
+                .find(|(_, ch)| ch.is_alphabetic())
+                .map(|(at, ch)| at + ch.len_utf8())
+                .unwrap_or(first);
+            out.push_str(&text[copied..token.start]);
+            out.push_str(&piece[..first]);
+            out.push_str(token.value.as_deref().unwrap_or_default());
+            out.push_str(&piece[last..]);
+            copied = token.end;
+        }
+        index = end;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
 pub fn normalize(text: &str) -> String {
-    normalize_recognized_terms(&normalize_units(&normalize_phones(
-        &normalize_technical_symbols(&normalize_wifi_terms(&normalize_times(&normalize_dates(
-            &join_comma_phone_lists(text),
-        )))),
+    normalize_number_runs(&normalize_recognized_terms(&normalize_units(
+        &normalize_phones(&normalize_technical_symbols(&normalize_wifi_terms(
+            &normalize_times(&normalize_dates(&join_comma_phone_lists(text))),
+        ))),
     )))
 }
 
@@ -1073,6 +1184,39 @@ pub fn preserve_terminal_question(raw: &str, cleaned: &str) -> String {
         break;
     }
     cleaned.to_string()
+}
+
+#[cfg(test)]
+mod number_run_tests {
+    use super::normalize_number_runs;
+
+    #[test]
+    fn a_count_of_three_or_more_becomes_digits() {
+        assert_eq!(normalize_number_runs("два три четыре пять"), "2 3 4 5");
+        assert_eq!(
+            normalize_number_runs("Раз, два, три, четыре, пять."),
+            "1, 2, 3, 4, 5."
+        );
+        assert_eq!(
+            normalize_number_runs("итог: 5, 4, 3, 2, 1."),
+            "итог: 5, 4, 3, 2, 1."
+        );
+    }
+
+    #[test]
+    fn a_single_number_or_a_pair_stays_words() {
+        assert_eq!(normalize_number_runs("пять причин"), "пять причин");
+        assert_eq!(normalize_number_runs("два три раза"), "два три раза");
+        assert_eq!(normalize_number_runs("пять-четыре три"), "пять-четыре три");
+    }
+
+    #[test]
+    fn a_hyphenated_pair_joins_the_run() {
+        assert_eq!(
+            normalize_number_runs("раз два три четыре-пять"),
+            "1 2 3 4-5"
+        );
+    }
 }
 
 #[cfg(test)]

@@ -73,7 +73,7 @@ pub fn apply_with(text: &str, snippets: &[Snippet], vars: &Variables<'_>) -> Str
     out
 }
 
-fn find_case_insensitive(hay: &str, needle: &str) -> Option<(usize, usize)> {
+pub(crate) fn find_case_insensitive(hay: &str, needle: &str) -> Option<(usize, usize)> {
     let needle_chars: Vec<char> = needle.to_lowercase().chars().collect();
     if needle_chars.is_empty() {
         return None;

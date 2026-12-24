@@ -511,6 +511,71 @@ pub fn enforce_invariants(raw: &str, cleaned: &str) -> String {
 /// The function is idempotent.
 /// Shape the model output for the user's preferences: paragraph and list
 /// breaks can be switched off independently (#393 settings).
+/// A bullet whose whole line is a bare count ("• пять", "• 5") means the
+/// model mistook a number run for a list. Strip the marker and keep the
+/// numbers in the flowing text; real list items stay bullets.
+pub fn drop_bullets_on_number_lines(text: &str) -> String {
+    fn numeric_line(content: &str) -> bool {
+        let mut any = false;
+        for token in content.split_whitespace() {
+            let core = token.trim_matches(|ch: char| !ch.is_alphanumeric() && ch != '-');
+            if core.is_empty() {
+                continue;
+            }
+            any = true;
+            for part in core.split('-') {
+                if part.is_empty() {
+                    continue;
+                }
+                if part.chars().all(|ch| ch.is_ascii_digit()) {
+                    continue;
+                }
+                let lower: String = part.chars().flat_map(char::to_lowercase).collect();
+                if !matches!(
+                    lower.as_str(),
+                    "ноль"
+                        | "нуль"
+                        | "один"
+                        | "одна"
+                        | "два"
+                        | "две"
+                        | "три"
+                        | "четыре"
+                        | "пять"
+                        | "шесть"
+                        | "семь"
+                        | "восемь"
+                        | "девять"
+                        | "десять"
+                ) {
+                    return false;
+                }
+            }
+        }
+        any
+    }
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.split('\n') {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("• ") {
+            if numeric_line(rest) {
+                let content = rest.trim();
+                if let Some(previous) = lines.last_mut() {
+                    if !previous.is_empty() {
+                        previous.push(' ');
+                    }
+                    previous.push_str(content);
+                } else {
+                    lines.push(content.to_string());
+                }
+                continue;
+            }
+        }
+        lines.push(line.to_string());
+    }
+    lines.join("\n")
+}
+
 pub fn shape_output(text: &str, keep_paragraphs: bool, keep_bullets: bool) -> String {
     if keep_paragraphs && keep_bullets {
         return text.to_string();
@@ -1013,6 +1078,26 @@ pub fn drop_comma_before_terminal(text: &str) -> String {
         index += 1;
     }
     out
+}
+
+#[cfg(test)]
+mod number_bullet_tests {
+    use super::drop_bullets_on_number_lines;
+
+    #[test]
+    fn bullets_on_a_bare_count_disappear() {
+        let text = "Два три четыре\n• пять\n• пять-четыре три два один.";
+        assert_eq!(
+            drop_bullets_on_number_lines(text),
+            "Два три четыре пять пять-четыре три два один."
+        );
+    }
+
+    #[test]
+    fn real_list_items_keep_their_bullets() {
+        let text = "Купи продукты:\n• хлеб\n• молоко";
+        assert_eq!(drop_bullets_on_number_lines(text), text);
+    }
 }
 
 #[cfg(test)]

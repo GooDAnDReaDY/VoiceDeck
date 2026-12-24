@@ -2852,6 +2852,92 @@ pub(crate) fn postprocess_with_model(
     } else {
         snipped
     };
+    let spoken_marks = opts.voice_commands && spoken_punctuation_used(text);
+    if !commanded.contains('\n') {
+        return clean_segment(&commanded, opts, model, spoken_marks);
+    }
+    // A spoken "new paragraph" or "new line" must survive the cleanup model,
+    // which only ever receives words. Clean every part on its own and join
+    // them with the break the user asked for.
+    let segment_opts = CleanupOptions {
+        trailing_space: false,
+        ..*opts
+    };
+    let mut parts: Vec<(String, &'static str)> = Vec::new();
+    let mut current = String::new();
+    let mut newlines = 0usize;
+    for ch in commanded.chars() {
+        if ch == '\n' {
+            newlines += 1;
+            continue;
+        }
+        if newlines > 0 {
+            let separator = if newlines >= 2 { "\n\n" } else { "\n" };
+            parts.push((std::mem::take(&mut current), separator));
+            newlines = 0;
+        }
+        current.push(ch);
+    }
+    parts.push((current, ""));
+    let last = parts.iter().rposition(|(text, _)| !text.trim().is_empty());
+    let mut out = String::new();
+    let mut edits: Vec<crate::dictionary::DictionaryEdit> = Vec::new();
+    let mut offset = 0usize;
+    let mut first = true;
+    for (index, (segment, separator)) in parts.into_iter().enumerate() {
+        let segment = segment.trim();
+        if segment.is_empty() {
+            continue;
+        }
+        let (mut cleaned, mut part_edits) =
+            clean_segment(segment, &segment_opts, model, spoken_marks);
+        cleaned = cleaned.trim().to_string();
+        if !first {
+            cleaned = capitalize_first(&cleaned);
+        }
+        first = false;
+        for edit in &mut part_edits {
+            edit.start += offset;
+            edit.end += offset;
+        }
+        out.push_str(&cleaned);
+        offset += cleaned.chars().count();
+        if Some(index) != last {
+            out.push_str(separator);
+            offset += separator.chars().count();
+        }
+        edits.extend(part_edits);
+    }
+    if opts.trailing_space && !out.is_empty() && !out.ends_with(char::is_whitespace) {
+        out.push(' ');
+    }
+    (out, edits)
+}
+
+/// Upper-case the first letter of a part that follows a spoken break.
+fn capitalize_first(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut done = false;
+    for ch in text.chars() {
+        if !done && ch.is_alphabetic() {
+            out.extend(ch.to_uppercase());
+            done = true;
+            continue;
+        }
+        if !done && !ch.is_whitespace() {
+            done = true;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn clean_segment(
+    commanded: &str,
+    opts: &CleanupOptions<'_>,
+    model: &mut dyn FnMut(&str) -> Option<String>,
+    spoken_marks: bool,
+) -> (String, Vec<crate::dictionary::DictionaryEdit>) {
     let cleaned = if opts.remove_fillers {
         // Normalize before the cleanup model too: it can otherwise insert
         // punctuation between dictated tech identifiers or time words
@@ -2859,9 +2945,17 @@ pub(crate) fn postprocess_with_model(
         // and prevent the deterministic passes from recognizing them. The
         // model preserves already-normalized phones, dates, times and
         // identifiers; normalize again after it for its own output.
-        let prepared = cleanup_core::itn::normalize(&commanded);
+        let prepared = cleanup_core::itn::normalize(commanded);
         let model_input = strip_for_cleanup(&prepared);
-        let base = match model(&model_input) {
+        // A spoken mark is an explicit instruction: the model receives words
+        // only and would drop it. Those utterances keep the deterministic
+        // punctuation the speaker asked for.
+        let model_output = if spoken_marks {
+            None
+        } else {
+            model(&model_input)
+        };
+        let base = match model_output {
             Some(model_text) => {
                 let guarded =
                     cleanup_core::itn::preserve_terminal_question(&model_input, model_text.trim());
@@ -2888,9 +2982,11 @@ pub(crate) fn postprocess_with_model(
         let unified = cleanup_core::guards::restrict_colons(&unified);
         let unified = cleanup_core::guards::drop_double_colons(&unified);
         let unified = cleanup_core::guards::drop_comma_before_terminal(&unified);
-        cleanup_core::guards::shape_output(&unified, opts.keep_paragraphs, opts.keep_bullets)
+        let shaped =
+            cleanup_core::guards::shape_output(&unified, opts.keep_paragraphs, opts.keep_bullets);
+        cleanup_core::guards::drop_bullets_on_number_lines(&shaped)
     } else {
-        strip_repetitions(&commanded).trim().to_string()
+        strip_repetitions(commanded).trim().to_string()
     };
     // Apply the dictionary after fillers/commands/snippets: the recorded edit
     // offsets must point into the final history text, not an intermediate one.
@@ -3065,9 +3161,84 @@ fn at_sentence_end(tokens: &[&str], index: usize) -> bool {
         .is_none_or(|next| leading_letter(next).is_some_and(char::is_uppercase))
 }
 
+/// Did the speaker name a punctuation mark? Those utterances must keep their
+/// marks instead of being re-punctuated by the model.
+fn spoken_punctuation_used(text: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "запятая",
+        "точка",
+        "вопрос",
+        "восклицание",
+        "двоеточие",
+        "тире",
+        "дефис",
+        "перенос",
+        "абзац",
+        "конец",
+        "comma",
+        "period",
+        "colon",
+        "hyphen",
+        "paragraph",
+    ];
+    text.split_whitespace().any(|token| {
+        let core: String = token
+            .chars()
+            .filter(|ch| ch.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        WORDS.contains(&core.as_str())
+    })
+}
+
+/// Phrases that create a line or paragraph break.
+fn is_break_phrase(phrase: &str) -> bool {
+    matches!(
+        phrase.trim().to_lowercase().as_str(),
+        "новый абзац" | "новая строка" | "перенос строки" | "new paragraph" | "new line"
+    )
+}
+
+/// A spoken break counts only where a sentence could end: "не работает твой
+/// новый абзац, не переносит" is quoted speech, not a command.
+fn replace_break_phrase(hay: &str, needle: &str, with: &str) -> String {
+    let mut out = String::new();
+    let mut i = 0usize;
+    while let Some((start, end)) = crate::snippets::find_case_insensitive(&hay[i..], needle) {
+        let start = i + start;
+        let end = i + end;
+        let before_ok = hay[..start]
+            .chars()
+            .next_back()
+            .map(|c| !c.is_alphanumeric())
+            .unwrap_or(true);
+        let after = hay[end..]
+            .trim_start_matches([' ', '\t', '«', '»', '"'])
+            .chars()
+            .next();
+        // A break between list items is fine ("купи хлеб новая строка молоко"),
+        // but a comma right after the phrase means it is being quoted.
+        let quoted = after.is_some_and(|c| matches!(c, ',' | ';' | ':' | '—' | '–' | '-'));
+        if before_ok && !quoted {
+            out.push_str(&hay[i..start]);
+            out.push_str(with);
+            i = end;
+        } else {
+            out.push_str(&hay[i..end]);
+            i = end;
+        }
+    }
+    out.push_str(&hay[i..]);
+    out
+}
+
 /// A noun-like spoken punctuation word is a command only where a punctuation
 /// mark could legitimately stand.
 fn spoken_punct_is_command(core: &str, tokens: &[&str], index: usize, punctuated: bool) -> bool {
+    // "Конец фильма" is speech; "это конец" ends the sentence.
+    if matches!(core, "конец" | "end") && !at_sentence_end(tokens, index) {
+        return false;
+    }
     if !punctuated {
         return true;
     }
@@ -3134,7 +3305,11 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
         ("exclamation mark", "!"),
     ] {
         let replacement = protect_newlines(to);
-        s = crate::snippets::replace_phrase(&s, from, &replacement);
+        if is_break_phrase(from) {
+            s = replace_break_phrase(&s, from, &replacement);
+        } else {
+            s = crate::snippets::replace_phrase(&s, from, &replacement);
+        }
         let mark = to.trim();
         if mark.starts_with([',', '.', ';', ':', '!', '?', '…', '—']) {
             s = s.replace(&format!(" {mark}"), mark);
@@ -3145,7 +3320,11 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
         if from.contains(' ') {
             // Whole words only: "три точки" must not rewrite "патри точки".
             let replacement = protect_newlines(&rule.to);
-            s = crate::snippets::replace_phrase(&s, from, &replacement);
+            if is_break_phrase(from) {
+                s = replace_break_phrase(&s, from, &replacement);
+            } else {
+                s = crate::snippets::replace_phrase(&s, from, &replacement);
+            }
             let mark = rule.to.trim();
             if mark.starts_with([',', '.', ';', ':', '!', '?', '…', '—']) {
                 s = s.replace(&format!(" {mark}"), mark);
@@ -3206,6 +3385,7 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
                 "вопрос" => Some("?"),
                 "восклицание" => Some("!"),
                 "двоеточие" | "colon" => Some(":"),
+                "конец" | "end" => Some("."),
                 "тире" => Some("—"),
                 "дефис" | "hyphen" => Some("-"),
                 _ => None,
@@ -3222,6 +3402,11 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
                 }
                 pending_space = false;
             } else {
+                // The ASR may already have put a mark where the speaker named
+                // one: "привет, запятая" must not become "привет,,".
+                while out.ends_with([',', '.', ';', ':', '!', '?', '—', '–', '…']) {
+                    out.pop();
+                }
                 out.push_str(p.trim());
                 pending_space = true;
             }
@@ -3231,9 +3416,69 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
         if !out.is_empty() && !out.ends_with('\n') && (pending_space || !out.ends_with(' ')) {
             out.push(' ');
         }
+        // A punctuation token right after a spoken mark would double it.
+        let tok = if out.ends_with([',', ';', ':', '—', '–', '!', '?', '.']) {
+            tok.trim_start_matches([',', ';', ':', '—', '–', '!', '?', '.'])
+        } else {
+            tok
+        };
         out.push_str(tok);
         pending_space = false;
         i += 1;
+    }
+    collapse_low_mark_runs(&out)
+}
+
+/// A spoken mark lands next to whatever the ASR already punctuated:
+/// "мир, точка с запятой, всё" becomes "мир, ; ," before this pass. Runs of
+/// comma/semicolon/colon collapse to the strongest one, while expressive
+/// pairs such as "?!" stay untouched.
+fn collapse_low_mark_runs(text: &str) -> String {
+    fn rank(ch: char) -> Option<u8> {
+        Some(match ch {
+            ',' => 1,
+            ':' => 2,
+            ';' => 3,
+            _ => return None,
+        })
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        let Some(current) = rank(chars[i]) else {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        };
+        let mut best = current;
+        let mut last = i;
+        let mut j = i + 1;
+        loop {
+            let mut k = j;
+            while k < chars.len() && chars[k] == ' ' {
+                k += 1;
+            }
+            match chars.get(k).and_then(|ch| rank(*ch)) {
+                Some(next) => {
+                    best = best.max(next);
+                    last = k;
+                    j = k + 1;
+                }
+                None => break,
+            }
+        }
+        out.push(match best {
+            3 => ';',
+            2 => ':',
+            _ => ',',
+        });
+        // "мир;." is a spoken mark plus the ASR's full stop: keep the mark.
+        let mut rest = last + 1;
+        while chars.get(rest).is_some_and(|ch| matches!(ch, '.' | '…')) {
+            rest += 1;
+        }
+        i = rest;
     }
     out
 }
@@ -4176,6 +4421,88 @@ mod cleanup_tests {
             },
         );
         assert_eq!(out, "это как бы тест");
+    }
+
+    #[test]
+    fn a_spoken_mark_replaces_the_asr_mark() {
+        let out = apply_voice_commands("Привет, запятая, мир, точка с запятой, всё.");
+        assert!(!out.contains(",,"), "{out:?}");
+        assert!(!out.contains(";,"), "{out:?}");
+        assert!(!out.contains(",;"), "{out:?}");
+        assert!(out.starts_with("Привет,"), "{out:?}");
+        assert!(out.contains("мир;"), "{out:?}");
+        // The ASR's full stop right after the spoken semicolon goes away.
+        let glued = apply_voice_commands("мир точка с запятой. всё конец");
+        assert!(!glued.contains(";."), "{glued:?}");
+        assert!(glued.contains(';'), "{glued:?}");
+    }
+
+    #[test]
+    fn spoken_punctuation_skips_the_model_and_keeps_the_mark() {
+        let vars = crate::snippets::Variables::default();
+        let opts = CleanupOptions {
+            custom_words: &[],
+            custom_filler_words: &[],
+            word_correction_threshold: DEFAULT_WORD_CORRECTION_THRESHOLD,
+            remove_fillers: true,
+            trailing_space: false,
+            voice_commands: true,
+            snippets: &[],
+            snippet_vars: &vars,
+            punct_rules: &[],
+            keep_paragraphs: true,
+            keep_bullets: true,
+            learned_fixes: &[],
+        };
+        let mut model = |_input: &str| Some("модель всё переписала".to_string());
+        let (out, _) =
+            postprocess_with_model("привет запятая мир точка с запятой всё", &opts, &mut model);
+        assert!(out.contains(','), "{out:?}");
+        assert!(out.contains(';'), "{out:?}");
+        assert!(!out.contains("переписала"), "{out:?}");
+        let (end, _) = postprocess_with_model("ну всё конец", &opts, &mut model);
+        assert!(end.trim_end().ends_with('.'), "{end:?}");
+        let (word, _) = postprocess_with_model("конец фильма был грустным", &opts, &mut model);
+        assert!(word.contains("конец"), "{word:?}");
+    }
+
+    #[test]
+    fn a_quoted_break_phrase_stays_text() {
+        // The command only counts at the end of a sentence.
+        let command = apply_voice_commands("до пятницы, новый абзац. отдельно");
+        assert!(command.contains('\n'), "{command:?}");
+        let quoted = apply_voice_commands("не работает твой новый абзац, не переносит");
+        assert!(!quoted.contains('\n'), "{quoted:?}");
+        assert!(quoted.contains("новый абзац"), "{quoted:?}");
+        let line = apply_voice_commands("купи хлеб новая строка молоко!");
+        assert!(line.contains('\n'), "{line:?}");
+    }
+
+    #[test]
+    fn a_spoken_paragraph_command_survives_the_model() {
+        let vars = crate::snippets::Variables::default();
+        let opts = CleanupOptions {
+            custom_words: &[],
+            custom_filler_words: &[],
+            word_correction_threshold: DEFAULT_WORD_CORRECTION_THRESHOLD,
+            remove_fillers: true,
+            trailing_space: false,
+            voice_commands: true,
+            snippets: &[],
+            snippet_vars: &vars,
+            punct_rules: &[],
+            keep_paragraphs: true,
+            keep_bullets: true,
+            learned_fixes: &[],
+        };
+        // The model only ever sees words and answers with a plain sentence.
+        let mut model = |input: &str| Some(format!("{input}."));
+        let (out, _) =
+            postprocess_with_model("первая часть новый абзац вторая часть", &opts, &mut model);
+        assert!(out.contains("\n\n"), "{out:?}");
+        let (line, _) = postprocess_with_model("купи хлеб новая строка молоко", &opts, &mut model);
+        assert!(line.contains("\n") && !line.contains("\n\n"), "{line:?}");
+        assert!(!out.contains("абзац"), "the command word leaked: {out:?}");
     }
 
     #[test]
