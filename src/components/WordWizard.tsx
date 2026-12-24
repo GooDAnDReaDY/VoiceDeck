@@ -66,12 +66,11 @@ export function WordWizard({ deck }: { deck: DeckState }) {
     loadKnown();
   }, [loadKnown, writing?.custom_words]);
 
-  // Leaving the tab mid-take must not leave the microphone open.
+  // Leaving the tab must never leave a take running: a start call still in
+  // flight already owns the microphone, so the cancel is unconditional.
   useEffect(
     () => () => {
-      if (phaseRef.current === "recording") {
-        invoke("wizard_record_cancel").catch(() => {});
-      }
+      invoke("wizard_record_cancel").catch(() => {});
     },
     [],
   );
@@ -281,9 +280,7 @@ export function WordWizard({ deck }: { deck: DeckState }) {
                 type="button"
                 className="vd-btn"
                 onClick={() => {
-                  if (phaseRef.current === "recording") {
-                    invoke("wizard_record_cancel").catch(() => {});
-                  }
+                  invoke("wizard_record_cancel").catch(() => {});
                   restart();
                 }}
               >

@@ -389,7 +389,7 @@
     "cleanup_check": "التحقق من التحديث",
     "cleanup_checking": "جارٍ التحقق…",
     "cleanup_current": "محدَّث",
-    "cleanup_updated": "تم التحديث إلى {{version}}"
+    "cleanup_updated": "تم التحديث إلى {{version}} — يُطبَّق بعد إعادة التشغيل"
   },
   "models": {
     "custom_no_sha_warn": "تحذير: لا توجد تجزئة SHA-256 — لا يُتحقق من سلامة الملف أثناء التنزيل.",

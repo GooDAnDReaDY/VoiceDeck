@@ -389,7 +389,7 @@
     "cleanup_check": "Procurar atualização",
     "cleanup_checking": "A verificar…",
     "cleanup_current": "atualizado",
-    "cleanup_updated": "atualizado para {{version}}"
+    "cleanup_updated": "atualizado para {{version}} — aplica-se após reiniciar"
   },
   "models": {
     "custom_no_sha_warn": "Aviso: sem checksum SHA-256 — a integridade do arquivo não é verificada durante o download.",

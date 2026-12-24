@@ -612,9 +612,13 @@ pub async fn wizard_transcribe_take(
         .unwrap_or_else(|| p.to_string_lossy().to_string());
     let handle = app.clone();
     let take_path = p.clone();
+    let cleanup_handle = app.clone();
     let joined = tauri::async_runtime::spawn_blocking(move || {
         let manager = handle.state::<crate::engine_manager::EngineManager>();
         let _worker = manager.hold_worker_shared();
+        // The wizard can run long after the last dictation; after an idle
+        // unload the worker holds no model and every take would fail.
+        crate::engine_manager::ensure_active_model(&handle, &manager)?;
         let mss = media_source(&p)?;
         transcribe_stream(
             &handle,
@@ -637,8 +641,27 @@ pub async fn wizard_transcribe_take(
     .map_err(|e| e.to_string());
     // The take is a private recording of the user: it lives only until the
     // wizard has the recognised words, whether or not recognition succeeded.
-    let _ = std::fs::remove_file(&take_path);
+    remove_wizard_take(&cleanup_handle, &take_path);
     joined?
+}
+
+/// Delete a take only when it really lives in the wizard's own directory:
+/// the path comes from the WebView and must not be able to remove anything
+/// else (a history recording, a user's audio file).
+fn remove_wizard_take(app: &tauri::AppHandle, path: &Path) {
+    let Ok(dir) = app
+        .path()
+        .app_data_dir()
+        .map(|dir| dir.join("wizard-takes"))
+    else {
+        return;
+    };
+    let (Ok(dir), Ok(target)) = (dir.canonicalize(), path.canonicalize()) else {
+        return;
+    };
+    if target.starts_with(&dir) {
+        let _ = std::fs::remove_file(&target);
+    }
 }
 
 #[tauri::command(rename_all = "snake_case")]

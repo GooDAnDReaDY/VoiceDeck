@@ -389,7 +389,7 @@
     "cleanup_check": "更新を確認",
     "cleanup_checking": "確認中…",
     "cleanup_current": "最新です",
-    "cleanup_updated": "{{version}} に更新しました"
+    "cleanup_updated": "{{version}} に更新しました — 再起動後に有効になります"
   },
   "models": {
     "custom_no_sha_warn": "警告: SHA-256 チェックサムがありません — ダウンロード時のファイル整合性は検証されません。",
