@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "id": "cleanup-en-v3",
+  "version": "1.0.0",
+  "model": "en-v3",
+  "label_schema": 3,
+  "min_app": "0.2.9",
+  "base_url": "https://files.voicedeck.dev/cleanup/en-v3",
+  "fallback_base_url": "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/cleanup-en-v3",
+  "update_url": "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/cleanup-latest/cleanup-latest.json",
+  "files": [
+    {
+      "kind": "model",
+      "remote_name": "cleanup_int8.onnx",
+      "local_name": "cleanup_int8.onnx",
+      "size": 22934460,
+      "sha256": "effc70667155149c9b3cfc5f1da0fa7fcd2ede39c2327519f24b796dc34d529b"
+    },
+    {
+      "kind": "tokenizer",
+      "remote_name": "tokenizer.json",
+      "local_name": "tokenizer.json",
+      "size": 711649,
+      "sha256": "1b19820b21bee2ab9a5d3f2ac461f9517c4589536c7d751d60d38877993c5e8b"
+    },
+    {
+      "kind": "runtime",
+      "remote_name": "onnxruntime-win-x64.dll",
+      "local_name": "onnxruntime.dll",
+      "size": 17253176,
+      "sha256": "0c42dc4e278f0968fdf9ebf1b1e54a74c657a9942e70803e453c91993451cf4c"
+    },
+    {
+      "kind": "runtime",
+      "remote_name": "libonnxruntime-linux-x64.so",
+      "local_name": "libonnxruntime.so",
+      "size": 29345384,
+      "sha256": "469849977cb60744ea160927e1a3a0643fd4c55c0aff743251c6d293402e334e"
+    }
+  ]
+}

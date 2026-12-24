@@ -433,6 +433,9 @@ const PROPER_CASE_WORDS: &[&str] = &[
 const REPAIR_MARKERS: &[&str] = &[
     "actually",
     "rather",
+    "no",
+    "sorry",
+    "mean",
     "вернее",
     "есть",
     "нет",
@@ -550,6 +553,24 @@ const DASH_CUE_WORDS: &[&str] = &["дон", "каренина", "маргари�
 // before the opening quote ("файл «...»", "компания «...»"). "цитату" is not
 // here: "Прочитай цитату: «...»" keeps its colon.
 const QUOTE_INTRO_CUES: &[&str] = &[
+    "called",
+    "named",
+    "titled",
+    "company",
+    "project",
+    "file",
+    "book",
+    "film",
+    "movie",
+    "series",
+    "article",
+    "magazine",
+    "report",
+    "password",
+    "boat",
+    "ship",
+    "hotel",
+    "song",
     "компания",
     "компании",
     "компанию",
@@ -632,6 +653,15 @@ const SUBORDINATE_COMMA_NEXT: &[&str] = &[
 ];
 
 const SPEECH_VERBS: &[&str] = &[
+    "said",
+    "says",
+    "say",
+    "asked",
+    "replied",
+    "wrote",
+    "titled",
+    "called",
+    "named",
     "сказал",
     "сказала",
     "сказали",
@@ -748,7 +778,7 @@ const COMPANY_ACTION_VERBS: &[&str] = &[
     "заявил",
 ];
 
-const PASSWORD_CUES: &[&str] = &["пароль", "пароля"];
+const PASSWORD_CUES: &[&str] = &["пароль", "пароля", "password"];
 
 const PASSWORD_CONNECTORS: &[&str] = &[
     "от",
@@ -957,6 +987,25 @@ const NUMBER_WORD_TOKENS: &[&str] = &[
 const WIFI_QUOTE_PREV: &[&str] = &["wi-fi", "wifi", "вайфай", "вай-фай"];
 
 const QUOTE_TITLE_CUES: &[&str] = &[
+    "called",
+    "named",
+    "titled",
+    "company",
+    "project",
+    "file",
+    "book",
+    "film",
+    "movie",
+    "series",
+    "article",
+    "magazine",
+    "report",
+    "password",
+    "boat",
+    "ship",
+    "hotel",
+    "song",
+    "текст",
     "компания",
     "компании",
     "компанию",
@@ -987,6 +1036,20 @@ const QUOTE_TITLE_CUES: &[&str] = &[
 ];
 
 const QUOTE_SINGLE_WORD_CUES: &[&str] = &[
+    "called",
+    "named",
+    "titled",
+    "password",
+    "word",
+    "film",
+    "movie",
+    "book",
+    "series",
+    "project",
+    "report",
+    "boat",
+    "hotel",
+    "song",
     "компания",
     "компании",
     "компанию",
@@ -1794,6 +1857,10 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
     let allowed_fillers = filler_class_map(&units);
     let raw_spans = protected_spans(raw_text);
     let raw_is_punctuated = raw_is_punctuated(raw_text, &raw_spans);
+    // Latin text takes curly double quotes, Russian keeps guillemets.
+    let english_text = !raw_text
+        .chars()
+        .any(|ch| ('\u{0400}'..='\u{04FF}').contains(&ch));
 
     // A repair block is only deletable when it contains a repair marker and
     // the corrected phrase after the marker repeats at least one deleted
@@ -2689,11 +2756,11 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
 
         let mut open_mark = quote_opens.get(&index).cloned().unwrap_or_default();
         if open_mark.is_empty() && predicted_opens.contains(&index) {
-            open_mark = "«".to_string();
+            open_mark = if english_text { "“" } else { "«" }.to_string();
         }
         let mut close_mark = quote_closes.get(&index).cloned().unwrap_or_default();
         if close_mark.is_empty() && predicted_closes.contains(&index) {
-            close_mark = "»".to_string();
+            close_mark = if english_text { "”" } else { "»" }.to_string();
         }
         let quote_title_context = predicted_opens.contains(&index)
             && last_output_punct.as_deref() != Some(":")
@@ -2758,6 +2825,11 @@ pub fn cleanup_from_labels(raw_text: &str, labels: &[Label]) -> Result<String, S
         // Trailing filler deletion left no final mark (e.g. "домой вот").
         text.push('.');
     }
+    let text = if english_text {
+        crate::guards::english_caps(&text)
+    } else {
+        text
+    };
     Ok(text)
 }
 

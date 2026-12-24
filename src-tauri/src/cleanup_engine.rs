@@ -24,8 +24,8 @@ const CLEANUP_MODEL_VERSION: &str = "ru-v37";
 const LABEL_SCHEMA: u64 = 3;
 const MANIFEST_JSON: &str = include_str!("../resources/cleanup/ru-v37/manifest.json");
 /// English polish model: no Cyrillic in the text means this one runs.
-const EN_MODEL_VERSION: &str = "en-v2";
-const EN_MANIFEST_JSON: &str = include_str!("../resources/cleanup/en-v2/manifest.json");
+const EN_MODEL_VERSION: &str = "en-v3";
+const EN_MANIFEST_JSON: &str = include_str!("../resources/cleanup/en-v3/manifest.json");
 /// How often the background update check runs.
 const UPDATE_CHECK_SECS: u64 = 24 * 60 * 60;
 /// A published update index is tiny; anything larger is not ours.
@@ -72,6 +72,12 @@ pub(crate) fn version_number(name: &str) -> Option<u32> {
     } else {
         digits.parse().ok()
     }
+}
+
+/// Version-dir prefix that groups one language's models: `ru-v37` -> `ru-v`,
+/// `en-v3` -> `en-v`. Russian and English numbers are independent series.
+fn model_prefix(model: &str) -> &str {
+    model.trim_end_matches(|ch: char| ch.is_ascii_digit())
 }
 
 /// The manifest that describes one model directory: the file written next to
@@ -797,7 +803,15 @@ pub(crate) fn check_update(force: bool) -> Result<Option<String>, String> {
     }
     let new_number =
         version_number(model).ok_or_else(|| format!("invalid model version: {model}"))?;
-    let current = installed_version()
+    // Compare against the installed model of the *same* language: Russian
+    // numbers and English numbers are independent series, so an English
+    // index would never beat an installed ru-v37 otherwise.
+    let current = model_dir_with_prefix(model_prefix(model))
+        .and_then(|dir| {
+            dir.file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_string)
+        })
         .and_then(|name| version_number(&name))
         .unwrap_or(0);
     if new_number <= current {
@@ -889,6 +903,9 @@ mod tests {
         assert_eq!(super::version_number("ru-v9"), Some(9));
         assert_eq!(super::version_number("custom-models"), None);
         assert_eq!(super::version_number("ru-v"), None);
+        assert_eq!(super::model_prefix("ru-v37"), "ru-v");
+        assert_eq!(super::model_prefix("en-v3"), "en-v");
+        assert_eq!(super::model_prefix("en-v"), "en-v");
     }
 
     /// Opt-in probe: run the English model over sample sentences.
@@ -923,7 +940,16 @@ mod tests {
             "uh i think um we should meet on monday",
             "we need milk bread and cheese",
             "what time does the train leave",
+            "where is the nearest station",
+            "is the office open on sunday",
+            "can you send me the file",
+            "how does this thing work",
             "i sent the report to anna no olga yesterday",
+            "i sent the report to anna yesterday",
+            "we met olga at the office",
+            "the contract with globex is ready",
+            "hello my name is john and i work at acme",
+            "we discussed the budget and the schedule",
         ] {
             match runtime.cleanup(text) {
                 Ok(cleaned) => println!(

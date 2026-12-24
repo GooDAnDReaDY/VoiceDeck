@@ -665,13 +665,84 @@ pub fn is_russian(text: &str) -> bool {
     cyrillic > 0 && cyrillic * 5 >= alphabetic
 }
 
-/// Render paired straight quotes as guillemets in Russian text. Code spans,
-/// paths, identifiers and data syntax (JSON, shell) keep their straight
-/// quotes, as does text whose quotes are unbalanced. The function is
-/// idempotent.
+/// Capitalise what English always capitalises: the pronoun "I" and weekdays and
+/// months. The case head learns sentence starts and names from data; these few
+/// forms are rules of the language, so a rule keeps them right without
+/// retraining. Only lowercase tokens are touched, so acronyms and already
+/// correct capitals stay as they are. "May", "March" and "August" are left out:
+/// the modal verb and the common adjective outweigh the rare month use.
+pub fn english_caps(text: &str) -> String {
+    const NAMES: &[&str] = &[
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+        "january",
+        "february",
+        "april",
+        "june",
+        "july",
+        "september",
+        "october",
+        "november",
+        "december",
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "sept",
+        "oct",
+        "nov",
+        "dec",
+    ];
+    let mut out = String::with_capacity(text.len() + 4);
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        if word.is_empty() {
+            return;
+        }
+        let lower = word.to_lowercase();
+        let pronoun = lower == "i" || lower.starts_with("i'") || lower.starts_with("i’");
+        if pronoun || NAMES.contains(&lower.as_str()) {
+            let mut chars = word.chars();
+            if let Some(first) = chars.next() {
+                out.push(first.to_uppercase().next().unwrap_or(first));
+                out.push_str(chars.as_str());
+            }
+        } else {
+            out.push_str(word);
+        }
+        word.clear();
+    };
+    for ch in text.chars() {
+        if ch.is_alphabetic() || ch == '\'' || ch == '’' {
+            word.push(ch);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(ch);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
+/// Render paired straight quotes in the text's own style: guillemets in
+/// Russian, curly double quotes in Latin text. Code spans, paths, identifiers
+/// and data syntax (JSON, shell) keep their straight quotes, as does text
+/// whose quotes are unbalanced. The function is idempotent.
 pub fn unify_quotes(text: &str) -> String {
-    if !text.contains('"') || !is_russian(text) {
+    if !text.contains('"') {
         return text.to_string();
+    }
+    if !is_russian(text) {
+        return unify_straight_quotes(text);
     }
     let mut out = String::with_capacity(text.len() + 8);
     for (index, segment) in text.split('`').enumerate() {
@@ -683,6 +754,33 @@ pub fn unify_quotes(text: &str) -> String {
             out.push_str(&converted);
         } else {
             out.push_str(segment);
+        }
+    }
+    out
+}
+
+/// Latin text takes curly double quotes: paired straight quotes alternate
+/// between the opening and the closing mark. Unbalanced input keeps its
+/// straight quotes so a stray character is never invented. Code spans keep
+/// theirs, exactly as the Russian path does.
+fn unify_straight_quotes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 4);
+    for (index, segment) in text.split('`').enumerate() {
+        if index > 0 {
+            out.push('`');
+        }
+        if index % 2 == 1 || !segment.matches('"').count().is_multiple_of(2) {
+            out.push_str(segment);
+            continue;
+        }
+        let mut open = true;
+        for ch in segment.chars() {
+            if ch == '"' {
+                out.push(if open { '“' } else { '”' });
+                open = !open;
+            } else {
+                out.push(ch);
+            }
         }
     }
     out
@@ -1604,10 +1702,35 @@ mod tests {
     }
 
     #[test]
-    fn english_text_keeps_straight_quotes() {
-        let text = "He said \"hello\" to me.";
-        assert_eq!(unify_quotes(text), text);
-        assert!(!is_russian(text));
+    fn english_caps_fix_pronoun_and_days() {
+        assert_eq!(
+            english_caps("and i work at acme on monday"),
+            "and I work at acme on Monday"
+        );
+        assert_eq!(
+            english_caps("i'm sure the meeting is in september"),
+            "I'm sure the meeting is in September"
+        );
+        assert_eq!(english_caps("the API is fine"), "the API is fine");
+        assert_eq!(english_caps("i've sent it"), "I've sent it");
+        assert_eq!(english_caps("we may go on friday"), "we may go on Friday");
+    }
+
+    #[test]
+    fn english_text_takes_curly_double_quotes() {
+        assert_eq!(
+            unify_quotes("He said \"hello\" to me."),
+            "He said “hello” to me."
+        );
+        assert_eq!(
+            unify_quotes("The film \"Number One\" is out."),
+            "The film “Number One” is out."
+        );
+        let code = "Run `print(\"x\")` now.";
+        assert_eq!(unify_quotes(code), code);
+        let stray = "He said \"hello";
+        assert_eq!(unify_quotes(stray), stray);
+        assert!(!is_russian("He said hello to me."));
         assert!(is_russian("Открой файл cleanup int 8"));
     }
 
