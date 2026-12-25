@@ -272,6 +272,13 @@ fn spawn_worker_locked(
         } else {
             log::warn!("inference worker exited; details: {}", worker_log.display());
         }
+        // A crash on a GPU backend quarantines it (#405). Done once, before
+        // the state lock is taken: the helper locks the same mutex and
+        // std::sync::Mutex is not reentrant. An exit we asked for is routine
+        // and must never quarantine anything.
+        if !expected {
+            mark_gpu_quarantine_on_worker_death(&mgr_arc);
+        }
         if let Ok(mut g) = mgr_arc.lock() {
             if g.generation != generation {
                 log::info!("stale worker reader {generation} ignored");
@@ -287,7 +294,6 @@ fn spawn_worker_locked(
             }
             if let Ok(mut p) = g.pending.lock() {
                 for (_, tx) in p.drain() {
-                    mark_gpu_quarantine_on_worker_death(&mgr_arc.clone());
                     let _ = tx.send(Err(format!(
                         "engine worker exited; see {}",
                         worker_log.display()
@@ -3339,6 +3345,7 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
     } else {
         ("«", "»")
     };
+    let mut inserted = false;
     for (from, to) in [
         ("открой скобку", "("),
         ("открыть скобку", "("),
@@ -3359,13 +3366,20 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
         ("close quote", close_quote),
         ("close quotation mark", close_quote),
     ] {
-        s = crate::snippets::replace_phrase(&s, from, to);
+        let next = crate::snippets::replace_phrase(&s, from, to);
+        if next != s {
+            inserted = true;
+        }
+        s = next;
     }
     // Typography: an opening bracket or quote hugs the word after it, a
-    // closing one hugs the word before it.
-    for (open, close) in [("(", ")"), ("«", "»"), ("“", "”")] {
-        s = s.replace(&format!("{open} "), open);
-        s = s.replace(&format!(" {close}"), close);
+    // closing one hugs the word before it. Only when a bracket or quote
+    // command actually fired: plain dictation must not be re-spaced.
+    if inserted {
+        for (open, close) in [("(", ")"), ("«", "»"), ("“", "”")] {
+            s = s.replace(&format!("{open} "), open);
+            s = s.replace(&format!(" {close}"), close);
+        }
     }
     for (from, to) in [
         ("точка с запятой", ";"),
