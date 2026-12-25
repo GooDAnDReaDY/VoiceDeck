@@ -8,7 +8,13 @@ fn is_cli_mode() -> bool {
         || args.iter().skip(1).any(|arg| {
             matches!(
                 arg.as_str(),
-                "--help" | "-h" | "--version" | "-V" | "--doctor" | "--json"
+                "--help"
+                    | "-h"
+                    | "--version"
+                    | "-V"
+                    | "--doctor"
+                    | "--json"
+                    | "--reset-gpu-quarantine"
             )
         })
 }

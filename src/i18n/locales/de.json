@@ -50,6 +50,7 @@
     "sys_short": "Sys"
   },
   "overview": {
+    "file_reveal": "Im Ordner zeigen",
     "title": "Übersicht & Schnellzugriff",
     "kpi_model": "Aktives Modell",
     "kpi_auto_route": "Auto-Auswahl RU/EN",
@@ -644,6 +645,8 @@
     "cleared": "huggingface.co wird verwendet"
   },
   "about": {
+    "file_copy_text": "Transkript in die Zwischenablage kopieren",
+    "file_save_txt": ".txt neben der Datei speichern",
     "title": "System & Diagnose",
     "app_section": "Anwendung",
     "version": "Version",
@@ -710,6 +713,8 @@
     "chars": "Zeichen"
   },
   "onboarding": {
+    "onboarding.recommended": "Empfohlen",
+    "onboarding.download_start": "Herunterladen und starten",
     "title": "Willkommen bei VoiceDeck",
     "body": "1. Laden Sie ein Modell unter STT-Modelle herunter (GigaAM für Russisch, Whisper für Englisch).\n2. Prüfen Sie Ihr Mikrofon unter Ein- & Ausgabe.\n3. Halten Sie Strg+Leertaste und sprechen Sie — der Text erscheint direkt am Cursor.",
     "done": "Verstanden"

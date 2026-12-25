@@ -2609,6 +2609,24 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             }
           />
         </div>
+        <div className="flex justify-between items-center">
+          <span>{t("about.file_save_txt")}</span>
+          <Switch
+            checked={appBehavior?.file_save_txt ?? true}
+            onToggle={() =>
+              saveAppBehavior({ file_save_txt: !(appBehavior?.file_save_txt ?? true) })
+            }
+          />
+        </div>
+        <div className="flex justify-between items-center">
+          <span>{t("about.file_copy_text")}</span>
+          <Switch
+            checked={appBehavior?.file_copy_text ?? true}
+            onToggle={() =>
+              saveAppBehavior({ file_copy_text: !(appBehavior?.file_copy_text ?? true) })
+            }
+          />
+        </div>
         {appBehavior?.experimental_enabled && (
           <>
             <div className="flex justify-between items-center">

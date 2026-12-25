@@ -73,6 +73,8 @@ pub struct FileJobOutcome {
     pub cancelled: bool,
     pub duration_ms: u64,
     pub text: String,
+    /// Sidecar transcript written next to the source (#399), when enabled.
+    pub txt_path: Option<String>,
 }
 
 /// WAV writer that patches the header on finish and streams PCM as it arrives.
@@ -457,6 +459,7 @@ fn transcribe_stream(
                 cancelled: true,
                 duration_ms: decoded_ms,
                 text: String::new(),
+                txt_path: None,
             });
         }
         return Err("empty transcript".into());
@@ -470,6 +473,7 @@ fn transcribe_stream(
             cancelled: false,
             duration_ms,
             text,
+            txt_path: None,
         });
     }
     let (path, samples) = wav.finish()?;
@@ -508,11 +512,36 @@ fn transcribe_stream(
         cancelled,
         duration_ms,
         text,
+        txt_path: None,
     })
 }
 
 /// Run one queued file. The callback reports decoded and total duration in
 /// milliseconds; cancellation is only observed between chunks.
+/// Sidecar txt and clipboard delivery for a finished file job (#399). Both
+/// steps are optional in the settings; failures warn and never fail the job.
+fn deliver_file_text(
+    app: &tauri::AppHandle,
+    original: &Path,
+    original_filename: &str,
+    text: &str,
+) -> Option<String> {
+    let prefs = crate::settings::load(app);
+    let mut txt_path = None;
+    if prefs.file_save_txt.unwrap_or(true) {
+        match crate::file_txt::write_sidecar(original.parent(), original_filename, text) {
+            Ok(path) => txt_path = Some(path.display().to_string()),
+            Err(error) => log::warn!("file transcription: sidecar write failed: {error}"),
+        }
+    }
+    if prefs.file_copy_text.unwrap_or(true) {
+        if let Err(error) = crate::paste::copy_to_clipboard(text) {
+            log::warn!("file transcription: clipboard copy failed: {error}");
+        }
+    }
+    txt_path
+}
+
 pub fn transcribe_job(
     app: &tauri::AppHandle,
     path: &Path,
@@ -526,7 +555,7 @@ pub fn transcribe_job(
     let manager = app.state::<crate::engine_manager::EngineManager>();
     let _worker = manager.hold_worker_shared();
     let mss = media_source(path)?;
-    transcribe_stream(
+    let mut outcome = transcribe_stream(
         app,
         path.extension().and_then(|e| e.to_str()),
         mss,
@@ -540,7 +569,11 @@ pub fn transcribe_job(
         None,
         None,
         None,
-    )
+    )?;
+    if !outcome.cancelled && !outcome.text.is_empty() {
+        outcome.txt_path = deliver_file_text(app, path, original_filename, &outcome.text);
+    }
+    Ok(outcome)
 }
 
 fn media_source(path: &Path) -> Result<MediaSourceStream<'_>, String> {
@@ -572,7 +605,7 @@ pub async fn transcribe_file(
         let manager = handle.state::<crate::engine_manager::EngineManager>();
         let _worker = manager.hold_worker_shared();
         let mss = media_source(&p)?;
-        transcribe_stream(
+        let mut outcome = transcribe_stream(
             &handle,
             p.extension().and_then(|e| e.to_str()),
             mss,
@@ -586,9 +619,13 @@ pub async fn transcribe_file(
             None,
             None,
             None,
-        )?
-        .history
-        .ok_or_else(|| "empty transcript".to_string())
+        )?;
+        if !outcome.cancelled && !outcome.text.is_empty() {
+            outcome.txt_path = deliver_file_text(&handle, &p, &original_filename, &outcome.text);
+        }
+        outcome
+            .history
+            .ok_or_else(|| "empty transcript".to_string())
     })
     .await
     .map_err(|e| e.to_string())?

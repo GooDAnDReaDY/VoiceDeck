@@ -63,6 +63,8 @@ pub(crate) struct EngineInner {
     /// load for another model that started earlier is superseded by it.
     pub load_seq: u64,
     pub load_target: Option<String>,
+    /// Backend the current worker was loaded with, for GPU quarantine (#405).
+    pub active_backend: Option<String>,
 }
 
 impl Default for EngineManager {
@@ -85,6 +87,7 @@ impl Default for EngineManager {
                 langid_generation: 0,
                 load_seq: 0,
                 load_target: None,
+                active_backend: None,
             })),
         }
     }
@@ -284,6 +287,7 @@ fn spawn_worker_locked(
             }
             if let Ok(mut p) = g.pending.lock() {
                 for (_, tx) in p.drain() {
+                    mark_gpu_quarantine_on_worker_death(&mgr_arc.clone());
                     let _ = tx.send(Err(format!(
                         "engine worker exited; see {}",
                         worker_log.display()
@@ -323,6 +327,15 @@ fn request(
     // Ensure a live worker and remember which generation this request owns.
     let generation = ensure_worker(arc)?;
     log::info!("request {id}: generation {generation}");
+    // Remember which backend this worker runs on so a crash during GPU
+    // inference can be attributed to it (#405).
+    if cmd.get("cmd").and_then(|v| v.as_str()) == Some("load") {
+        if let Some(backend) = cmd.get("backend").and_then(|v| v.as_str()) {
+            if let Ok(mut g) = arc.lock() {
+                g.active_backend = Some(backend.to_string());
+            }
+        }
+    }
     // Encode the whole frame (JSON line + optional PCM) up front.
     let mut frame: Vec<u8> = Vec::new();
     let mut line = cmd;
@@ -394,8 +407,25 @@ fn request(
                 }
             }
             log::error!("request {id}: timed out after {timeout:?}; worker killed");
+            mark_gpu_quarantine_on_worker_death(arc);
             Err("engine request timed out".into())
         }
+    }
+}
+
+/// A worker death or timeout while a GPU backend is loaded is attributed to
+/// that backend: the quarantine file downgrades the engine to CPU until the
+/// state is reset (#405).
+fn mark_gpu_quarantine_on_worker_death(arc: &Arc<Mutex<EngineInner>>) {
+    let backend = arc.lock().ok().and_then(|g| g.active_backend.clone());
+    let Some(backend) = backend else {
+        return;
+    };
+    if matches!(backend.as_str(), "vulkan" | "cuda")
+        && !crate::gpu_quarantine::is_quarantined(&backend)
+    {
+        crate::gpu_quarantine::mark(&backend, "inference worker exited or timed out");
+        crate::gpu_quarantine::set_just_marked();
     }
 }
 
@@ -610,7 +640,7 @@ pub(crate) fn ensure_model(
             request(
                 &mgr.inner,
                 id,
-                serde_json::json!({"cmd":"load","path":path,"backend":compute_backend(app),"device":compute_device(app)}),
+                serde_json::json!({"cmd":"load","path":path,"backend":compute_backend_effective(app),"device":compute_device(app)}),
                 None,
                 timeout,
             )
@@ -757,7 +787,7 @@ pub(crate) fn transcribe_samples(
         request(
             &mgr.inner,
             real_load_id,
-            serde_json::json!({"cmd":"load","path":path,"backend":compute_backend(app),"device":compute_device(app)}),
+            serde_json::json!({"cmd":"load","path":path,"backend":compute_backend_effective(app),"device":compute_device(app)}),
             None,
             Duration::from_secs(120),
         )?;
@@ -933,36 +963,53 @@ pub(crate) fn transcribe_samples(
                 used_active = true;
                 let chunk_id = next_request_id(mgr)?;
                 let prompt = chunk_prompt(&language_prompt, &merged, long_form);
+                let chunk_payload = serde_json::json!({"cmd":"transcribe","pcm_len":slice.len(),"vocabulary":vocabulary,"language":language_hint.clone(),"prompt":prompt});
                 match request(
                     &mgr.inner,
                     chunk_id,
-                    serde_json::json!({"cmd":"transcribe","pcm_len":slice.len(),"vocabulary":vocabulary,"language":language_hint.clone(),"prompt":prompt}),
+                    chunk_payload.clone(),
                     Some(slice),
                     Duration::from_secs(90),
                 ) {
                     Ok(part) => part,
                     Err(e) => {
-                        let reason = asr_error_reason(&e);
-                        log::error!(
-                            "asr: reason={reason} transcribe chunk {}/{} failed: {e}",
-                            idx + 1,
-                            chunks.len()
-                        );
-                        if reason == "decoder_stalled" {
-                            crate::notices::publish(
-                                app,
-                                "asr.decoder_stalled",
-                                "error",
-                                "The speech decoder stopped responding; the engine worker was restarted.",
-                                serde_json::json!({
-                                    "reason": reason,
-                                    "chunk": idx + 1,
-                                    "chunks": chunks.len(),
-                                }),
-                                0,
+                        // A GPU worker that just died quarantines its backend;
+                        // the same session continues on CPU with one retry so
+                        // the dictation is not lost (#405).
+                        if crate::gpu_quarantine::take_just_marked() {
+                            crate::gpu_quarantine::publish_notice(app);
+                            ensure_model(app, mgr, path.clone())?;
+                            let retry_id = next_request_id(mgr)?;
+                            request(
+                                &mgr.inner,
+                                retry_id,
+                                chunk_payload,
+                                Some(slice),
+                                Duration::from_secs(90),
+                            )?
+                        } else {
+                            let reason = asr_error_reason(&e);
+                            log::error!(
+                                "asr: reason={reason} transcribe chunk {}/{} failed: {e}",
+                                idx + 1,
+                                chunks.len()
                             );
+                            if reason == "decoder_stalled" {
+                                crate::notices::publish(
+                                    app,
+                                    "asr.decoder_stalled",
+                                    "error",
+                                    "The speech decoder stopped responding; the engine worker was restarted.",
+                                    serde_json::json!({
+                                        "reason": reason,
+                                        "chunk": idx + 1,
+                                        "chunks": chunks.len(),
+                                    }),
+                                    0,
+                                );
+                            }
+                            return Err(e);
                         }
-                        return Err(e);
                     }
                 }
             };
@@ -2028,6 +2075,19 @@ fn detection_window_samples(settings: &crate::settings::Settings) -> usize {
         * 16_000
 }
 
+/// The compute backend with the GPU quarantine applied (#405): a quarantined
+/// vulkan/cuda downgrade to cpu until the state is cleared.
+fn compute_backend_effective(app: &tauri::AppHandle) -> String {
+    let backend = compute_backend(app);
+    if matches!(backend.as_str(), "vulkan" | "cuda")
+        && crate::gpu_quarantine::is_quarantined(&backend)
+    {
+        log::warn!("backend {backend} is quarantined; loading on cpu instead");
+        return "cpu".to_string();
+    }
+    backend
+}
+
 fn compute_backend(app: &tauri::AppHandle) -> String {
     crate::settings::load(app)
         .compute_backend
@@ -2061,7 +2121,7 @@ fn ensure_langid(app: &tauri::AppHandle, mgr: &EngineManager) -> Result<(), Stri
         request(
             &mgr.inner,
             load_id,
-            serde_json::json!({"cmd":"load_langid","path":path,"backend":compute_backend(app),"device":compute_device(app)}),
+            serde_json::json!({"cmd":"load_langid","path":path,"backend":compute_backend_effective(app),"device":compute_device(app)}),
             None,
             Duration::from_secs(60),
         )?;
@@ -2131,7 +2191,7 @@ fn ensure_aux_model(app: &tauri::AppHandle, mgr: &EngineManager, path: &str) -> 
         request(
             &mgr.inner,
             load_id,
-            serde_json::json!({"cmd":"load_translator","path":path,"backend":compute_backend(app)}),
+            serde_json::json!({"cmd":"load_translator","path":path,"backend":compute_backend_effective(app)}),
             None,
             Duration::from_secs(120),
         )?;
@@ -3271,6 +3331,42 @@ fn protect_newlines(value: &str) -> String {
 
 fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]) -> String {
     let mut s = text.to_string();
+    // Brackets, quotes and ellipsis (#395). Quotes follow the script: Russian
+    // keeps «ёлочки», Latin text takes “curly” marks.
+    let english = !s.chars().any(|ch| ('\u{0400}'..='\u{04FF}').contains(&ch));
+    let (open_quote, close_quote) = if english {
+        ("“", "”")
+    } else {
+        ("«", "»")
+    };
+    for (from, to) in [
+        ("открой скобку", "("),
+        ("открыть скобку", "("),
+        ("закрой скобку", ")"),
+        ("закрыть скобку", ")"),
+        ("open bracket", "("),
+        ("open parenthesis", "("),
+        ("close bracket", ")"),
+        ("close parenthesis", ")"),
+        ("открой кавычки", open_quote),
+        ("открыть кавычки", open_quote),
+        ("открой кавычку", open_quote),
+        ("закрой кавычки", close_quote),
+        ("закрыть кавычки", close_quote),
+        ("закрой кавычку", close_quote),
+        ("open quote", open_quote),
+        ("open quotation mark", open_quote),
+        ("close quote", close_quote),
+        ("close quotation mark", close_quote),
+    ] {
+        s = crate::snippets::replace_phrase(&s, from, to);
+    }
+    // Typography: an opening bracket or quote hugs the word after it, a
+    // closing one hugs the word before it.
+    for (open, close) in [("(", ")"), ("«", "»"), ("“", "”")] {
+        s = s.replace(&format!("{open} "), open);
+        s = s.replace(&format!(" {close}"), close);
+    }
     for (from, to) in [
         ("точка с запятой", ";"),
         ("вопросительный знак", "?"),
@@ -3368,7 +3464,19 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
                 {
                     out.push(' ');
                 }
+                // A spoken bracket or quote may be glued to the number ("(сто
+                // рублей)"): keep the wrapper, replace only the words.
+                let wrapper_start = tok.find(|c: char| c.is_alphanumeric()).unwrap_or(0);
+                let last = &tokens[i + used - 1];
+                let wrapper_end = last
+                    .char_indices()
+                    .rev()
+                    .find(|(_, c)| c.is_alphanumeric())
+                    .map(|(pos, c)| pos + c.len_utf8())
+                    .unwrap_or(last.len());
+                out.push_str(&tok[..wrapper_start]);
                 out.push_str(&value.to_string());
+                out.push_str(&last[wrapper_end..]);
                 pending_space = true;
                 i += used;
                 continue;
@@ -3388,6 +3496,7 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
                 "конец" | "end" => Some("."),
                 "тире" => Some("—"),
                 "дефис" | "hyphen" => Some("-"),
+                "многоточие" | "ellipsis" => Some("…"),
                 _ => None,
             })
             .filter(|_| spoken_punct_is_command(&core, &tokens, i, punctuated));
@@ -4476,6 +4585,44 @@ mod cleanup_tests {
         assert!(quoted.contains("новый абзац"), "{quoted:?}");
         let line = apply_voice_commands("купи хлеб новая строка молоко!");
         assert!(line.contains('\n'), "{line:?}");
+    }
+
+    #[test]
+    fn spoken_brackets_hug_their_words() {
+        let out = apply_voice_commands("итог открой скобку важно закрой скобку готово");
+        assert_eq!(out, "итог (важно) готово");
+        let price = apply_voice_commands("цена открой скобку сто закрой скобку рублей");
+        assert_eq!(price, "цена (100) рублей");
+        let en = apply_voice_commands("the price open bracket ten close bracket dollars");
+        assert_eq!(en, "the price (ten) dollars");
+    }
+
+    #[test]
+    fn spoken_quotes_follow_the_script() {
+        let ru = apply_voice_commands("фильм открой кавычки номер один закрой кавычки вышел");
+        assert!(ru.contains("«номер один»"), "{ru:?}");
+        assert!(!ru.contains("« "), "{ru:?}");
+        assert!(!ru.contains(" »"), "{ru:?}");
+        let en = apply_voice_commands("the film open quote number one close quote is out");
+        assert!(en.contains("“number one”"), "{en:?}");
+    }
+
+    #[test]
+    fn spoken_ellipsis_acts_like_a_mark() {
+        let out = apply_voice_commands("подожди многоточие ладно");
+        assert_eq!(out, "подожди… ладно");
+        let en = apply_voice_commands("wait ellipsis fine");
+        assert_eq!(en, "wait… fine");
+    }
+
+    #[test]
+    fn a_mark_after_a_closed_bracket_stays_outside() {
+        let out = apply_voice_commands("итог открой скобку важно закрой скобку точка");
+        assert_eq!(out, "итог (важно).");
+        let price = apply_voice_commands("цена открой скобку сто закрой скобку точка");
+        assert_eq!(price, "цена (100).");
+        let quoted = apply_voice_commands("он сказал открой кавычки привет закрой кавычки точка");
+        assert_eq!(quoted, "он сказал «привет».");
     }
 
     #[test]

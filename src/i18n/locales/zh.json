@@ -50,6 +50,7 @@
     "sys_short": "系统"
   },
   "overview": {
+    "file_reveal": "在文件夹中显示",
     "title": "概览与快捷面板",
     "kpi_model": "当前模型",
     "kpi_auto_route": "自动选择 RU/EN",
@@ -644,6 +645,8 @@
     "cleared": "正在使用 huggingface.co"
   },
   "about": {
+    "file_copy_text": "复制转写文本到剪贴板",
+    "file_save_txt": "在文件旁保存 .txt",
     "title": "系统与诊断",
     "app_section": "应用",
     "version": "版本",
@@ -710,6 +713,8 @@
     "chars": "字符"
   },
   "onboarding": {
+    "onboarding.recommended": "推荐",
+    "onboarding.download_start": "下载并开始",
     "title": "欢迎使用 VoiceDeck",
     "body": "1. 在语音模型中选择并下载模型（俄语用 GigaAM，英语用 Whisper）。\n2. 在输入与输出中检查麦克风。\n3. 按住 Ctrl+Space 说话 — 文本会直接出现在光标处。",
     "done": "明白了"

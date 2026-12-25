@@ -50,6 +50,7 @@
     "sys_short": "सिस्टम"
   },
   "overview": {
+    "file_reveal": "फ़ोल्डर में दिखाएँ",
     "title": "अवलोकन और क्विक डेक",
     "kpi_model": "सक्रिय मॉडल",
     "kpi_auto_route": "स्वचालित RU/EN चयन",
@@ -644,6 +645,8 @@
     "cleared": "huggingface.co इस्तेमाल हो रहा है"
   },
   "about": {
+    "file_copy_text": "ट्रांसक्रिप्ट क्लिपबोर्ड पर कॉपी करें",
+    "file_save_txt": "फ़ाइल के पास .txt सहेजें",
     "title": "सिस्टम और डायग्नोस्टिक्स",
     "app_section": "एप्लिकेशन",
     "version": "संस्करण",
@@ -710,6 +713,8 @@
     "chars": "अक्षर"
   },
   "onboarding": {
+    "onboarding.recommended": "अनुशंसित",
+    "onboarding.download_start": "डाउनलोड करें और शुरू करें",
     "title": "VoiceDeck में स्वागत है",
     "body": "1. STT मॉडल में मॉडल डाउनलोड करें (रूसी के लिए GigaAM, अंग्रेज़ी के लिए Whisper)।\n2. इनपुट और आउटपुट में अपना माइक्रोफ़ोन जाँचें।\n3. Ctrl+Space दबाए रखें और बोलें — टेक्स्ट सीधे कर्सर पर आ जाता है।",
     "done": "समझ गया"

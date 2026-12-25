@@ -27,6 +27,8 @@ pub struct DoctorInput {
     pub settings_path: Option<PathBuf>,
     /// Local LLM root (`runtime/llm`); `None` without a data home.
     pub llm_root: Option<PathBuf>,
+    /// Whether a GPU backend is quarantined right now (#405).
+    pub gpu_quarantine: Option<crate::gpu_quarantine::Quarantine>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -123,6 +125,7 @@ fn collect_with_microphones(microphones: Result<Vec<String>, String>) -> DoctorI
         logs_dir: crate::paths::logs_dir(),
         settings_path: settings_path(),
         llm_root: crate::local_llm::root().ok(),
+        gpu_quarantine: crate::gpu_quarantine::load(),
     }
 }
 
@@ -166,7 +169,26 @@ fn findings(input: &DoctorInput) -> Vec<Finding> {
         check_settings(input.settings_path.as_deref()),
         // 4. Local LLM runtime
         check_llm_runtime(input.llm_root.as_deref()),
+        // 5. ASR backend quarantine (#405): a GPU crash downgraded the engine
+        // to CPU until the app is updated or the state is reset.
+        check_gpu_quarantine(input.gpu_quarantine.as_ref()),
     ]
+}
+
+/// Report the active quarantine with the exact reset path, so the CLI and the
+/// startup checks can both see why dictation runs on CPU.
+fn check_gpu_quarantine(state: Option<&crate::gpu_quarantine::Quarantine>) -> Finding {
+    match state {
+        None => Finding::ok("asr.backend", "ASR backend: no quarantine", None),
+        Some(state) => Finding::fail(
+            "asr.backend",
+            format!(
+                "ASR backend {} quarantined since {}: {}",
+                state.backend, state.since, state.reason
+            ),
+            "Run: voicedeck --reset-gpu-quarantine",
+        ),
+    }
 }
 
 fn report_from(findings: &[Finding]) -> DoctorReport {
@@ -417,6 +439,7 @@ mod tests {
                     .join("settings.json"),
             ),
             llm_root: Some(home.join("VoiceDeck").join("runtime").join("llm")),
+            gpu_quarantine: None,
         }
     }
 

@@ -50,6 +50,7 @@
     "sys_short": "システム"
   },
   "overview": {
+    "file_reveal": "フォルダで表示",
     "title": "概要とクイックデッキ",
     "kpi_model": "使用中のモデル",
     "kpi_auto_route": "RU/EN 自動選択",
@@ -644,6 +645,8 @@
     "cleared": "huggingface.co を使用中"
   },
   "about": {
+    "file_copy_text": "文字起こしをクリップボードにコピー",
+    "file_save_txt": "ファイルの隣に .txt を保存",
     "title": "システムと診断",
     "app_section": "アプリケーション",
     "version": "バージョン",
@@ -710,6 +713,8 @@
     "chars": "文字"
   },
   "onboarding": {
+    "onboarding.recommended": "おすすめ",
+    "onboarding.download_start": "ダウンロードして開始",
     "title": "VoiceDeck へようこそ",
     "body": "1. STTモデルでモデルをダウンロードします（ロシア語は GigaAM、英語は Whisper）。\n2. 入出力でマイクを確認します。\n3. Ctrl+Space を押したまま話すと、テキストがカーソル位置に直接入力されます。",
     "done": "了解"
