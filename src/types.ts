@@ -154,10 +154,24 @@ export interface WordMeta {
   last_seen: number;
 }
 
+/** One installed polish model; the app picks it by the text language. */
+export interface CleanupModelInfo {
+  /** Version directory name, e.g. `ru-v37`. */
+  model: string;
+  /** Name shown to a person, e.g. `VoiceDeck_RUv37`. */
+  display: string;
+  /** Language family: `ru`, `en` or `multi`. */
+  language: string;
+  /** True when this version is the one compiled into the app. */
+  bundled: boolean;
+  bytes: number;
+}
+
 /** Cleanup model that would load right now, and the bundled fallback. */
 export interface CleanupModelStatus {
   installed: string | null;
   bundled: string;
+  models?: CleanupModelInfo[];
   last_check: number | null;
   error: string | null;
 }

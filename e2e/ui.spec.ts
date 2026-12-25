@@ -479,3 +479,40 @@ test("AI style menu groups the scenarios and keeps custom prompts on top", async
   await expect(style.locator("optgroup[label=\"Development\"] option")).toHaveCount(4);
   await expect(style.locator("option", { hasText: "Clean up" })).toHaveCount(0);
 });
+
+test("polish model list names the installed models and how they are chosen", async ({
+  page,
+}) => {
+  await installTauriMock(page, "studio", {
+    postprocess_providers: [],
+    cleanup_model_status: {
+      installed: "ru-v37",
+      bundled: "ru-v37",
+      last_check: null,
+      error: null,
+      models: [
+        {
+          model: "ru-v37",
+          display: "VoiceDeck_RUv37",
+          language: "ru",
+          bundled: true,
+          bytes: 82000000,
+        },
+        {
+          model: "en-v3",
+          display: "VoiceDeck_ENv3",
+          language: "en",
+          bundled: true,
+          bytes: 23000000,
+        },
+      ],
+    },
+  });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Dictionary & Rules" }).click();
+  await expect(page.getByText("VoiceDeck_RUv37")).toBeVisible();
+  await expect(page.getByText("VoiceDeck_ENv3")).toBeVisible();
+  await expect(
+    page.getByText("Chosen automatically by the text language"),
+  ).toBeVisible();
+});

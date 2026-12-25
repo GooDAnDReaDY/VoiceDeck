@@ -80,6 +80,113 @@ fn model_prefix(model: &str) -> &str {
     model.trim_end_matches(|ch: char| ch.is_ascii_digit())
 }
 
+/// The name a person reads: `ru-v37` -> `VoiceDeck_RUv37`, `en-v3` ->
+/// `VoiceDeck_ENv3`, `multi-v1` -> `VoiceDeck_Multiv1`. The language code is
+/// upper-cased only when it is a two-letter code, so a family name such as
+/// `multi` keeps its normal case.
+pub(crate) fn display_name(version: &str) -> String {
+    let Some((language, rest)) = version.rsplit_once('-') else {
+        return format!("VoiceDeck_{version}");
+    };
+    let language = if language.len() == 2 && language.chars().all(|ch| ch.is_ascii_alphabetic()) {
+        language.to_uppercase()
+    } else {
+        let mut chars = language.chars();
+        match chars.next() {
+            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            None => String::new(),
+        }
+    };
+    format!("VoiceDeck_{language}{rest}")
+}
+
+/// One polish model that is installed on this machine.
+#[derive(serde::Serialize, Clone)]
+pub struct CleanupModelInfo {
+    /// Version directory name, e.g. `ru-v37`.
+    pub model: String,
+    /// Name shown to a person, e.g. `VoiceDeck_RUv37`.
+    pub display: String,
+    /// Language family the model serves: `ru`, `en` or `multi`.
+    pub language: String,
+    /// True when this is the version compiled into the binary.
+    pub bundled: bool,
+    /// Total size of the model files on disk.
+    pub bytes: u64,
+}
+
+/// Language families the app looks for, in menu order.
+const MODEL_FAMILIES: &[&str] = &["ru", "en", "multi"];
+
+fn directory_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.metadata().ok())
+        .filter(|meta| meta.is_file())
+        .map(|meta| meta.len())
+        .sum()
+}
+
+/// Everything the UI needs to describe one installed model.
+fn model_info(dir: &Path, name: &str, family: &str) -> CleanupModelInfo {
+    let bundled = match family {
+        "ru" => name == CLEANUP_MODEL_VERSION,
+        "en" => name == EN_MODEL_VERSION,
+        _ => false,
+    };
+    CleanupModelInfo {
+        model: name.to_string(),
+        display: display_name(name),
+        language: family.to_string(),
+        bundled,
+        bytes: directory_bytes(dir),
+    }
+}
+
+/// Installed models inside one root, one per language family.
+fn models_in_root(root: &Path) -> Vec<CleanupModelInfo> {
+    MODEL_FAMILIES
+        .iter()
+        .filter_map(|family| {
+            let (_, dir, name) = newest_in_root(root, &format!("{family}-v"))?;
+            Some(model_info(&dir, &name, family))
+        })
+        .collect()
+}
+
+/// Models that would load right now: the newest installed version per language
+/// family across every root. The choice between them follows the text
+/// language, so the list is informational rather than a switch.
+pub(crate) fn installed_models() -> Vec<CleanupModelInfo> {
+    let mut models: Vec<CleanupModelInfo> = Vec::new();
+    for root in model_roots() {
+        for info in models_in_root(&root) {
+            let version = version_number(&info.model).unwrap_or(0);
+            match models
+                .iter_mut()
+                .find(|existing| existing.language == info.language)
+            {
+                Some(existing) => {
+                    if version_number(&existing.model).unwrap_or(0) < version {
+                        *existing = info;
+                    }
+                }
+                None => models.push(info),
+            }
+        }
+    }
+    models.sort_by_key(|info| {
+        MODEL_FAMILIES
+            .iter()
+            .position(|family| *family == info.language)
+            .unwrap_or(usize::MAX)
+    });
+    models
+}
+
 /// The manifest that describes one model directory: the file written next to
 /// the files when the version was installed, or the manifest compiled into
 /// the binary for a bundled version.
@@ -180,40 +287,52 @@ fn model_dir_with_prefix(prefix: &str) -> Option<PathBuf> {
             return Some(path);
         }
     }
-    let mut best: Option<(u32, PathBuf)> = None;
+    let mut best: Option<(u32, PathBuf, String)> = None;
     for root in model_roots() {
-        let Ok(entries) = fs::read_dir(&root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            if !name.starts_with(prefix) {
-                continue;
-            }
-            if name.contains("-staging-") {
-                // Half-downloaded version, never load it.
-                continue;
-            }
-            let Some(version) = version_number(&name) else {
-                continue;
-            };
-            let dir = entry.path();
-            if !dir.is_dir() || !has_model_files(&dir) {
-                continue;
-            }
-            let schema = label_schema_of(&manifest_for(&dir));
-            if schema != LABEL_SCHEMA {
-                log::warn!("cleanup model {name} needs label schema {schema}, this build has {LABEL_SCHEMA}; skipping");
-                continue;
-            }
-            if best.as_ref().is_none_or(|(known, _)| version > *known) {
-                best = Some((version, dir));
+        if let Some((version, dir, name)) = newest_in_root(&root, prefix) {
+            if best.as_ref().is_none_or(|(known, _, _)| version > *known) {
+                best = Some((version, dir, name));
             }
         }
     }
-    best.map(|(_, dir)| dir)
+    best.map(|(_, dir, _)| dir)
+}
+
+/// Newest usable model of one family inside a single root. Split out from
+/// [`model_dir_with_prefix`] so the listing and the loader share exactly one
+/// definition of "usable": the files exist, the version parses, the manifest
+/// matches this binary and a staging directory is never picked.
+fn newest_in_root(root: &Path, prefix: &str) -> Option<(u32, PathBuf, String)> {
+    let entries = fs::read_dir(root).ok()?;
+    let mut best: Option<(u32, PathBuf, String)> = None;
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !name.starts_with(prefix) {
+            continue;
+        }
+        if name.contains("-staging-") {
+            // Half-downloaded version, never load it.
+            continue;
+        }
+        let Some(version) = version_number(&name) else {
+            continue;
+        };
+        let dir = entry.path();
+        if !dir.is_dir() || !has_model_files(&dir) {
+            continue;
+        }
+        let schema = label_schema_of(&manifest_for(&dir));
+        if schema != LABEL_SCHEMA {
+            log::warn!("cleanup model {name} needs label schema {schema}, this build has {LABEL_SCHEMA}; skipping");
+            continue;
+        }
+        if best.as_ref().is_none_or(|(known, _, _)| version > *known) {
+            best = Some((version, dir, name));
+        }
+    }
+    best
 }
 
 /// Version name of the model that would load right now.
@@ -671,6 +790,8 @@ pub struct CleanupModelStatus {
     pub installed: Option<String>,
     /// Version this binary was built with.
     pub bundled: String,
+    /// Installed models per language family, newest per family.
+    pub models: Vec<CleanupModelInfo>,
     /// Unix seconds of the last successful index check.
     pub last_check: Option<i64>,
     pub error: Option<String>,
@@ -843,6 +964,7 @@ pub fn cleanup_model_status() -> CleanupModelStatus {
     CleanupModelStatus {
         installed: installed_version(),
         bundled: CLEANUP_MODEL_VERSION.to_string(),
+        models: installed_models(),
         last_check: last_check(),
         error: None,
     }
@@ -906,6 +1028,58 @@ mod tests {
         assert_eq!(super::model_prefix("ru-v37"), "ru-v");
         assert_eq!(super::model_prefix("en-v3"), "en-v");
         assert_eq!(super::model_prefix("en-v"), "en-v");
+    }
+
+    #[test]
+    fn display_names_read_like_product_names() {
+        assert_eq!(super::display_name("ru-v37"), "VoiceDeck_RUv37");
+        assert_eq!(super::display_name("en-v3"), "VoiceDeck_ENv3");
+        assert_eq!(super::display_name("multi-v1"), "VoiceDeck_Multiv1");
+        assert_eq!(super::display_name("ru-v"), "VoiceDeck_RUv");
+        assert_eq!(super::display_name("odd"), "VoiceDeck_odd");
+    }
+
+    #[test]
+    fn installed_models_list_one_entry_per_language() {
+        let root = std::env::temp_dir().join(format!("vd-models-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let runtime = super::runtime_lib_name().expect("runtime name for this platform");
+        for (dir, files) in [
+            (
+                "ru-v37",
+                vec![("cleanup_int8.onnx", 100u64), ("tokenizer.json", 50)],
+            ),
+            (
+                "ru-v36",
+                vec![("cleanup_int8.onnx", 10u64), ("tokenizer.json", 10)],
+            ),
+            (
+                "en-v3",
+                vec![("cleanup_int8.onnx", 30u64), ("tokenizer.json", 20)],
+            ),
+            ("ru-v38-staging-7", vec![("cleanup_int8.onnx", 999u64)]),
+            ("other", vec![("cleanup_int8.onnx", 1u64)]),
+        ] {
+            let path = root.join(dir);
+            std::fs::create_dir_all(&path).expect("dir");
+            std::fs::write(path.join(runtime), b"runtime").expect("runtime");
+            for (name, size) in files {
+                std::fs::write(path.join(name), vec![0u8; size as usize]).expect("file");
+            }
+        }
+        let models = super::models_in_root(&root);
+        assert_eq!(models.len(), 2, "one entry per language family");
+        let ru = &models[0];
+        assert_eq!(ru.model, "ru-v37", "the newest usable version wins");
+        assert_eq!(ru.display, "VoiceDeck_RUv37");
+        assert_eq!(ru.language, "ru");
+        assert!(ru.bundled, "ru-v37 is the compiled-in version");
+        assert!(ru.bytes >= 100 + 50, "size covers the model files");
+        let en = &models[1];
+        assert_eq!(en.display, "VoiceDeck_ENv3");
+        assert_eq!(en.language, "en");
+        assert!(en.bundled, "en-v3 is the compiled-in version");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Opt-in probe: run the English model over sample sentences.
