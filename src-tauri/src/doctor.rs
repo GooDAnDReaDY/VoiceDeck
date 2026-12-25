@@ -180,7 +180,9 @@ fn findings(input: &DoctorInput) -> Vec<Finding> {
 fn check_gpu_quarantine(state: Option<&crate::gpu_quarantine::Quarantine>) -> Finding {
     match state {
         None => Finding::ok("asr.backend", "ASR backend: no quarantine", None),
-        Some(state) => Finding::fail(
+        // A warning, not a failure: dictation keeps working on CPU, the note
+        // only explains why the GPU is not in use and how to bring it back.
+        Some(state) => Finding::warn(
             "asr.backend",
             format!(
                 "ASR backend {} quarantined since {}: {}",

@@ -516,8 +516,6 @@ fn transcribe_stream(
     })
 }
 
-/// Run one queued file. The callback reports decoded and total duration in
-/// milliseconds; cancellation is only observed between chunks.
 /// Sidecar txt and clipboard delivery for a finished file job (#399). Both
 /// steps are optional in the settings; failures warn and never fail the job.
 fn deliver_file_text(
@@ -531,7 +529,19 @@ fn deliver_file_text(
     if prefs.file_save_txt.unwrap_or(true) {
         match crate::file_txt::write_sidecar(original.parent(), original_filename, text) {
             Ok(path) => txt_path = Some(path.display().to_string()),
-            Err(error) => log::warn!("file transcription: sidecar write failed: {error}"),
+            Err(error) => {
+                // A read-only folder or a moved source must warn the user, not
+                // fail the finished transcript (#399).
+                log::warn!("file transcription: sidecar write failed: {error}");
+                crate::notices::publish(
+                    app,
+                    "file.sidecar_failed",
+                    "warn",
+                    "The transcript could not be saved next to the source file.",
+                    serde_json::json!({ "reason": error }),
+                    0,
+                );
+            }
         }
     }
     if prefs.file_copy_text.unwrap_or(true) {
@@ -542,6 +552,8 @@ fn deliver_file_text(
     txt_path
 }
 
+/// Run one queued file. The callback reports decoded and total duration in
+/// milliseconds; cancellation is only observed between chunks.
 pub fn transcribe_job(
     app: &tauri::AppHandle,
     path: &Path,

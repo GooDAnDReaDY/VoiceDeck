@@ -14,7 +14,7 @@ pub struct Quarantine {
     pub reason: String,
     pub since: String,
     pub app_version: String,
-    /// "auto" after a worker crash, "manual" is reserved for user resets.
+    /// "auto" after a worker crash; a user reset clears the state entirely.
     pub source: String,
 }
 
@@ -35,11 +35,8 @@ fn write_state(state: Option<&Quarantine>) {
     };
     match state {
         Some(state) => {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
             let body = serde_json::to_string_pretty(state).unwrap_or_default();
-            if let Err(error) = std::fs::write(&path, body) {
+            if let Err(error) = crate::atomic_file::write_atomic(&path, body.as_bytes()) {
                 log::warn!("quarantine state write failed: {error}");
             }
         }

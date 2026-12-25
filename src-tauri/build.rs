@@ -32,6 +32,8 @@ const APP_COMMANDS: &[&str] = &[
     "set_audio_prefs",
     "get_app_behavior",
     "set_app_behavior",
+    "reveal_path",
+    "reset_gpu_quarantine",
     "autostart_status",
     "autostart_set",
     "get_output_prefs",

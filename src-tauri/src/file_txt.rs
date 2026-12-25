@@ -18,24 +18,25 @@ pub(crate) fn sidecar_name(original_filename: &str) -> String {
 }
 
 /// The first free `stem.txt` / `stem (1).txt` / … name in `dir`. An existing
-/// transcript is never silently overwritten.
-fn unique_sidecar_path(dir: &Path, original_filename: &str) -> PathBuf {
+/// transcript is never silently overwritten: after a thousand taken names the
+/// write is refused instead of reusing the last candidate.
+fn unique_sidecar_path(dir: &Path, original_filename: &str) -> Result<PathBuf, String> {
     let base = sidecar_name(original_filename);
     let stem = base
         .strip_suffix(".txt")
         .map(str::to_string)
         .unwrap_or(base.clone());
-    let mut candidate = dir.join(&base);
-    let mut run = 1u32;
-    while candidate.exists() {
-        candidate = dir.join(format!("{stem} ({run}).txt"));
-        run += 1;
-        if run > 1000 {
-            // Practically unreachable, but never loop forever on a broken FS.
-            break;
+    for run in 0..=1000u32 {
+        let candidate = if run == 0 {
+            dir.join(&base)
+        } else {
+            dir.join(format!("{stem} ({run}).txt"))
+        };
+        if !candidate.exists() {
+            return Ok(candidate);
         }
     }
-    candidate
+    Err("too many existing transcripts next to the source".to_string())
 }
 
 /// Write the transcript next to the source file. Returns the written path.
@@ -52,7 +53,7 @@ pub(crate) fn write_sidecar(
     if !dir.is_dir() {
         return Err(format!("source folder is gone: {}", dir.display()));
     }
-    let target = unique_sidecar_path(dir, original_filename);
+    let target = unique_sidecar_path(dir, original_filename)?;
     crate::atomic_file::write_atomic(&target, text.as_bytes())?;
     crate::atomic_file::sync_dir(dir);
     Ok(target)

@@ -43,6 +43,8 @@
     "allow-set-audio-prefs",
     "allow-get-app-behavior",
     "allow-set-app-behavior",
+    "allow-reveal-path",
+    "allow-reset-gpu-quarantine",
     "allow-autostart-status",
     "allow-autostart-set",
     "allow-get-output-prefs",
