@@ -50,6 +50,7 @@
     "sys_short": "Sis"
   },
   "overview": {
+    "file_reveal": "Mostrar na pasta",
     "title": "Visão geral e deck rápido",
     "kpi_model": "Modelo ativo",
     "kpi_auto_route": "Escolha automática RU/EN",
@@ -644,6 +645,8 @@
     "cleared": "Usando huggingface.co"
   },
   "about": {
+    "file_copy_text": "Copiar a transcrição para a área de transferência",
+    "file_save_txt": "Salvar .txt junto ao arquivo",
     "title": "Sistema e diagnósticos",
     "app_section": "Aplicativo",
     "version": "Versão",
@@ -710,6 +713,8 @@
     "chars": "caracteres"
   },
   "onboarding": {
+    "onboarding.recommended": "Recomendado",
+    "onboarding.download_start": "Baixar e começar",
     "title": "Bem-vindo ao VoiceDeck",
     "body": "1. Baixe um modelo em Modelos STT (GigaAM para russo, Whisper para inglês).\n2. Confira seu microfone em Entrada e saída.\n3. Segure Ctrl+Space e fale — o texto aparece direto no cursor.",
     "done": "Entendi"

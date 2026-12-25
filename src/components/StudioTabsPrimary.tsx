@@ -22,6 +22,7 @@ import { BilingualText } from "./BilingualText";
 import type { HistoryEntry, HistoryStats, MachineInfo, RecoveryItem, StudioTab } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 import { localizeModelDescription } from "../i18n/modelDescriptions";
+import { modelLanguageFromStorage, pickRecommendedModel, scoreModelsForLanguage } from "../lib/modelPick";
 import { diffTranscripts, type DiffToken } from "../lib/textDiff";
 import { localizeDateFilters } from "../lib/searchQuery";
 
@@ -90,6 +91,7 @@ export function OverviewTab({
 }) {
   const {
     t,
+    i18n,
     notice,
     dismissNotice,
     activeModel,
@@ -116,8 +118,21 @@ export function OverviewTab({
     updateInstalling,
     updateError,
     installAvailableUpdate,
+    models,
   } = deck;
   const [copied, setCopied] = useState(false);
+  const [machineInfo, setMachineInfo] = useState<MachineInfo | null>(null);
+  useEffect(() => {
+    invoke<MachineInfo>("machine_info").then(setMachineInfo).catch(() => {});
+  }, []);
+  // First-run recommendation (#398): the best measured model for the user's
+  // language and RAM. Nothing is fetched from the network until the user
+  // presses the download button.
+  const welcomeModel = useMemo(() => {
+    const language =
+      modelLanguageFromStorage() || (i18n.language?.startsWith("ru") ? "ru" : "en");
+    return pickRecommendedModel(models, language, machineInfo?.total_ram_bytes ?? null);
+  }, [models, machineInfo, i18n.language]);
   const activeJob = (status: string) => status === "queued" || status === "running";
   const visibleFileJobs = [...fileJobs]
     .sort((a, b) => Number(activeJob(b.status)) - Number(activeJob(a.status)) || b.id - a.id)
@@ -248,6 +263,30 @@ export function OverviewTab({
             <p className="text-xs whitespace-pre-line m-0" style={{ color: "var(--vd-muted)" }}>
               {t("onboarding.body")}
             </p>
+          )}
+          {notice.kind === "welcome" && welcomeModel && (
+            <div className="vd-subcard p-2.5 flex items-center justify-between gap-2">
+              <div className="text-[11px] min-w-0">
+                <span style={{ color: "var(--vd-muted)" }}>
+                  {t("onboarding.recommended")}:{" "}
+                </span>
+                <span className="font-semibold">{welcomeModel.name}</span>
+                <span style={{ color: "var(--vd-muted)" }}>
+                  {" "}
+                  · {formatBytes(welcomeModel.size)}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="vd-btn-cta text-[11px] shrink-0"
+                onClick={() => {
+                  invoke("download_model", { id: welcomeModel.id }).catch(() => {});
+                  onNavigate("models");
+                }}
+              >
+                {t("onboarding.download_start")}
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -454,13 +493,26 @@ export function OverviewTab({
                           : t("overview.file_cancel")}
                       </button>
                     ) : job.status === "done" ? (
-                      <button
-                        type="button"
-                        className="vd-btn shrink-0 text-[10px]"
-                        onClick={() => onNavigate("history")}
-                      >
-                        {t("overview.file_open")}
-                      </button>
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        {job.txt_path && (
+                          <button
+                            type="button"
+                            className="vd-btn text-[10px]"
+                            onClick={() =>
+                              invoke("reveal_path", { path: job.txt_path }).catch(() => {})
+                            }
+                          >
+                            {t("overview.file_reveal")}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="vd-btn text-[10px]"
+                          onClick={() => onNavigate("history")}
+                        >
+                          {t("overview.file_open")}
+                        </button>
+                      </span>
                     ) : null}
                   </div>
                 </div>
@@ -2021,12 +2073,7 @@ export function ModelsTab({ deck }: { deck: DeckState }) {
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState("");
   const [query, setQuery] = useState("");
-  const [modelLanguage, setModelLanguage] = useState(() => {
-    const saved = localStorage.getItem("voicedeck.modelLanguage");
-    if (saved != null) return saved;
-    const nav = (navigator.language || "").toLowerCase();
-    return nav.startsWith("ru") ? "ru" : nav.startsWith("en") ? "en" : "";
-  });
+  const [modelLanguage, setModelLanguage] = useState(modelLanguageFromStorage);
 
   useEffect(() => {
     invoke<string | null>("get_model_language")
@@ -2114,28 +2161,22 @@ export function ModelsTab({ deck }: { deck: DeckState }) {
 
   const recommendedIds = useMemo(() => {
     if (!modelLanguage) return new Set<string>();
-    const ramBytes = machineInfo?.total_ram_bytes ?? null;
-    const heavy = (size: number) => !!ramBytes && size > ramBytes / 4;
-    const scored = models
-      .filter((m) => !translateWanted || m.capabilities.translate)
-      .filter((m) => !streamingWanted || m.capabilities.streaming)
-      .map((m) => ({
-        id: m.id,
-        score:
-          typeof m.quality_score?.[modelLanguage] === "number"
-            ? (m.quality_score[modelLanguage] as number) - (heavy(m.size) ? 3 : 0)
-            : undefined,
-        size: m.size,
-      }))
-      .filter((x): x is { id: string; score: number; size: number } => typeof x.score === "number")
-      .sort((a, b) => b.score - a.score || a.size - b.size);
-    if (scored.length === 0 || scored[0].score < 8) return new Set<string>();
+    const scored = scoreModelsForLanguage(
+      models,
+      modelLanguage,
+      machineInfo?.total_ram_bytes ?? null,
+      {
+        translate: translateWanted || undefined,
+        streaming: streamingWanted || undefined,
+      },
+    );
+    if (scored.length === 0) return new Set<string>();
     const best = scored[0].score;
     return new Set(
       scored
         .filter((x) => x.score === best)
         .slice(0, 3)
-        .map((x) => x.id),
+        .map((x) => x.model.id),
     );
   }, [models, modelLanguage, translateWanted, streamingWanted, machineInfo]);
 

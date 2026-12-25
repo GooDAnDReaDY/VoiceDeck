@@ -231,6 +231,7 @@ export interface FileJob {
   duration_ms: number;
   error: string | null;
   history_id: string | null;
+  txt_path: string | null;
   created_at: string;
   cancel_requested: boolean;
 }
@@ -387,6 +388,8 @@ export interface AppBehaviorPrefs {
   status_file: string;
   experimental_enabled: boolean;
   file_transcription_enabled: boolean;
+  file_save_txt: boolean;
+  file_copy_text: boolean;
   lazy_stream_close: boolean;
   stream_preview: boolean;
   update_checks_enabled: boolean;

@@ -50,6 +50,7 @@
     "sys_short": "Sys"
   },
   "overview": {
+    "file_reveal": "Show in folder",
     "title": "Overview & Quick Deck",
     "kpi_model": "Active model",
     "kpi_auto_route": "Auto-pick RU/EN",
@@ -644,6 +645,8 @@
     "cleared": "Using huggingface.co"
   },
   "about": {
+    "file_copy_text": "Copy file transcript to clipboard",
+    "file_save_txt": "Save transcript as .txt next to the file",
     "title": "System & Diagnostics",
     "app_section": "Application",
     "version": "Version",
@@ -710,6 +713,8 @@
     "chars": "chars"
   },
   "onboarding": {
+    "onboarding.recommended": "Recommended",
+    "onboarding.download_start": "Download and start",
     "title": "Welcome to VoiceDeck",
     "body": "1. Download a model in STT Models (GigaAM for Russian, Whisper for English).\n2. Check your microphone in Input & Output.\n3. Hold Ctrl+Space and speak — text lands directly at the cursor.",
     "done": "Got it"

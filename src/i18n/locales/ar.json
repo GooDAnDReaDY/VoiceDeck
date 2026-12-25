@@ -50,6 +50,7 @@
     "sys_short": "نظام"
   },
   "overview": {
+    "file_reveal": "إظهار في المجلد",
     "title": "النظرة العامة واللوحة السريعة",
     "kpi_model": "النموذج النشط",
     "kpi_auto_route": "اختيار تلقائي RU/EN",
@@ -644,6 +645,8 @@
     "cleared": "يُستخدم huggingface.co"
   },
   "about": {
+    "file_copy_text": "نسخ النص إلى الحافظة",
+    "file_save_txt": "حفظ ملف .txt بجانب الملف",
     "title": "النظام والتشخيص",
     "app_section": "التطبيق",
     "version": "الإصدار",
@@ -710,6 +713,8 @@
     "chars": "حرفًا"
   },
   "onboarding": {
+    "onboarding.recommended": "موصى به",
+    "onboarding.download_start": "تنزيل والبدء",
     "title": "مرحبًا بك في VoiceDeck",
     "body": "1. نزّل نموذجًا في نماذج STT (GigaAM للروسية، Whisper للإنجليزية).\n2. تحقق من ميكروفونك في الإدخال والإخراج.\n3. اضغط مع الاستمرار على Ctrl+Space وتحدّث — يظهر النص مباشرة عند المؤشر.",
     "done": "فهمت"

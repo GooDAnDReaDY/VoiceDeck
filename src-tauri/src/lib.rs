@@ -33,6 +33,8 @@ mod end_word;
 mod engine_manager;
 mod file_queue;
 mod file_transcribe;
+mod file_txt;
+mod gpu_quarantine;
 mod hash;
 mod history;
 mod history_chat;
@@ -1370,6 +1372,11 @@ pub fn run() {
         println!("VoiceDeck {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    if argv.iter().any(|a| a == "--reset-gpu-quarantine") {
+        crate::gpu_quarantine::clear();
+        println!("GPU backend quarantine cleared");
+        return;
+    }
     if is_doctor_command(&argv) {
         crate::doctor::run(argv.iter().skip(1).any(|a| a == "--json"));
         return;
@@ -1554,6 +1561,8 @@ pub fn run() {
             app_commands::import_settings_bundle,
             app_commands::get_app_behavior,
             app_commands::set_app_behavior,
+            app_commands::reveal_path,
+            app_commands::reset_gpu_quarantine,
             app_commands::autostart_status,
             app_commands::autostart_set,
             app_commands::get_output_prefs,
