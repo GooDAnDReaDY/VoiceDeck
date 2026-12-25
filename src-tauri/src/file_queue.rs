@@ -23,6 +23,8 @@ pub struct FileJob {
     pub duration_ms: u64,
     pub error: Option<String>,
     pub history_id: Option<String>,
+    /// Sidecar transcript next to the source (#399), when written.
+    pub txt_path: Option<String>,
     pub created_at: String,
     pub cancel_requested: bool,
 }
@@ -163,19 +165,21 @@ fn worker_loop(app: tauri::AppHandle) {
         }));
 
         let cancelled = cancel.load(Ordering::Relaxed);
-        let (action, error, history_id, duration_ms) = match outcome {
+        let (action, error, history_id, duration_ms, txt_path) = match outcome {
             Ok(Ok(outcome)) => (
                 if outcome.cancelled { "cancel" } else { "done" },
                 None,
                 outcome.history.map(|entry| entry.id),
                 outcome.duration_ms,
+                outcome.txt_path,
             ),
-            Ok(Err(error)) => ("fail", Some(error), None, 0),
+            Ok(Err(error)) => ("fail", Some(error), None, 0, None),
             Err(_) => (
                 "fail",
                 Some("file transcription panicked".to_string()),
                 None,
                 0,
+                None,
             ),
         };
 
@@ -194,6 +198,7 @@ fn worker_loop(app: tauri::AppHandle) {
                     entry.job.error = error.clone();
                     entry.job.history_id = history_id;
                     entry.job.duration_ms = duration_ms;
+                    entry.job.txt_path = txt_path.clone();
                     if action == "done" {
                         entry.job.cancel_requested = false;
                     } else {
@@ -241,6 +246,7 @@ pub fn enqueue(app: &tauri::AppHandle, path: PathBuf) -> Result<FileJob, String>
         duration_ms: 0,
         error: None,
         history_id: None,
+        txt_path: None,
         created_at: crate::history::now_rfc3339(),
         cancel_requested: false,
     };
@@ -382,6 +388,7 @@ mod tests {
             duration_ms: 0,
             error: None,
             history_id: None,
+            txt_path: None,
             created_at: "2026-12-14T12:00:00Z".into(),
             cancel_requested: false,
         };

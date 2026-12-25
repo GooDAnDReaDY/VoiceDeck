@@ -271,6 +271,8 @@ pub struct AppBehaviorPrefs {
     pub status_file: String,
     pub experimental_enabled: bool,
     pub file_transcription_enabled: bool,
+    pub file_save_txt: bool,
+    pub file_copy_text: bool,
     pub lazy_stream_close: bool,
     pub stream_preview: bool,
     pub update_checks_enabled: bool,
@@ -328,6 +330,8 @@ pub fn get_app_behavior(app: tauri::AppHandle) -> AppBehaviorPrefs {
         status_file: s.status_file.unwrap_or_else(|| "auto".into()),
         experimental_enabled: s.experimental_enabled.unwrap_or(false),
         file_transcription_enabled: s.file_transcription_enabled.unwrap_or(true),
+        file_save_txt: s.file_save_txt.unwrap_or(true),
+        file_copy_text: s.file_copy_text.unwrap_or(true),
         lazy_stream_close: s.lazy_stream_close.unwrap_or(true),
         stream_preview: s.stream_preview.unwrap_or(false),
         update_checks_enabled: s.update_checks_enabled.unwrap_or(true),
@@ -346,6 +350,8 @@ pub fn set_app_behavior(
     status_file: String,
     experimental_enabled: bool,
     file_transcription_enabled: bool,
+    file_save_txt: bool,
+    file_copy_text: bool,
     lazy_stream_close: bool,
     stream_preview: bool,
     update_checks_enabled: bool,
@@ -375,6 +381,8 @@ pub fn set_app_behavior(
         s.status_file = Some(status_file.clone());
         s.experimental_enabled = Some(experimental_enabled);
         s.file_transcription_enabled = Some(file_transcription_enabled);
+        s.file_save_txt = Some(file_save_txt);
+        s.file_copy_text = Some(file_copy_text);
         s.lazy_stream_close = Some(lazy_stream_close);
         s.stream_preview = Some(stream_preview);
         s.update_checks_enabled = Some(update_checks_enabled);
@@ -2245,6 +2253,62 @@ pub fn set_compute_device(app: tauri::AppHandle, device: Option<String>) -> Resu
     }
     let _ = app.emit("settings-changed", ());
     Ok(())
+}
+
+/// Studio action: clear the GPU quarantine so the next model load tries the
+/// GPU backend again (#405).
+#[tauri::command(rename_all = "snake_case")]
+pub fn reset_gpu_quarantine(window: tauri::Window) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    crate::gpu_quarantine::clear();
+    Ok(())
+}
+
+/// Open the folder holding `path` with the file selected on Windows; on Linux
+/// the folder itself opens (#399). Studio-gated: the path always comes from a
+/// finished file job, and a stray JS call must not spawn Explorer.
+#[tauri::command(rename_all = "snake_case")]
+pub fn reveal_path(window: tauri::Window, path: String) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    let mut file = std::path::PathBuf::from(&path);
+    if let Ok(canonical) = file.canonicalize() {
+        file = canonical;
+    }
+    if !file.is_file() {
+        return Err("path is not a file".into());
+    }
+    #[cfg(windows)]
+    {
+        // Explorer wants the plain drive path, not the \\?\ prefix that
+        // canonicalize produces.
+        let display = file
+            .display()
+            .to_string()
+            .strip_prefix(r"\\?\")
+            .map(str::to_string)
+            .unwrap_or_else(|| file.display().to_string());
+        std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{display}"))
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let dir = file
+            .parent()
+            .map(|dir| dir.to_path_buf())
+            .unwrap_or_else(|| file.clone());
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        Err("revealing files is not supported on this platform".into())
+    }
 }
 
 #[cfg(test)]
