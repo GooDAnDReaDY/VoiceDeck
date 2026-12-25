@@ -30,6 +30,9 @@ permissions:
 
 jobs:
   demo:
+    # Release events fire for every published release, including asset-only
+    # channels (cleanup-*, runtime-*); only installer releases may deploy.
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -51,6 +54,7 @@ jobs:
           path: pages-dist
 
   apt:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -131,6 +135,7 @@ jobs:
 
   deploy:
     needs: [demo, apt]
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     permissions:
       pages: write
