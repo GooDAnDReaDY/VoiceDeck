@@ -4081,6 +4081,68 @@
         "size": 505663136,
         "sha256": "f3efdc05b85b3a764bb5bb7022e69f61cafcecc11605c881c6396a6ed07ec91b"
       }
+    },
+  {
+    "id": "whisper-large-v3-tulpar",
+    "name": "Whisper large-v3 Tulpar (Kazakh + Russian)",
+    "description": "Whisper large-v3 fine-tune for Kazakh and Russian that keeps English; inherits Whisper punctuation and capitalisation.",
+    "family": "whisper",
+    "license": "Apache-2.0",
+    "parameters": "1.55B",
+    "languages": [
+      "kk",
+      "ru",
+      "en"
+    ],
+    "capabilities": {
+      "translate": true,
+      "languageDetection": true,
+      "streaming": false,
+      "punctuation": true,
+      "capitalization": true
+    },
+    "quality_wer_pct": {},
+    "recommended_for": [
+      "kk",
+      "ru"
+    ],
+    "file": {
+      "repository": "almatkai/whisper-large-v3-tulpar-gguf",
+      "revision": "1e3ac29a935df1a90ebc53af1031c7620d8a262d",
+      "filename": "whisper-large-v3-tulpar-Q8_0.gguf",
+      "size": 1668741152,
+      "sha256": "82456f48fe68f18287856174ef5fd84d76ac5162ebb2a1f761ef8c5a42803a94"
     }
+  },
+  {
+    "id": "k5-kazakh-russian",
+    "name": "K5 (Kazakh + Russian)",
+    "description": "Compact Kazakh and Russian recogniser; it produces no punctuation or capitalisation of its own, so the Polish model runs on top.",
+    "family": "k5",
+    "license": "CC-BY-SA-4.0",
+    "parameters": "n/a",
+    "languages": [
+      "kk",
+      "ru"
+    ],
+    "capabilities": {
+      "translate": false,
+      "languageDetection": false,
+      "streaming": false,
+      "punctuation": false,
+      "capitalization": false
+    },
+    "quality_wer_pct": {},
+    "recommended_for": [
+      "kk"
+    ],
+    "file": {
+      "repository": "almatkai/k5-kazakh-russian-stt-gguf",
+      "revision": "2b482d4e5eab13388e30d92f48a338ab7b01b0b8",
+      "filename": "k5-kazakh-russian-stt-Q8_0.gguf",
+      "size": 711746144,
+      "sha256": "ef8709535c0db2695aebeff935cd81f361f854daf4b4643698a3d3c385fc1560"
+    }
+  }
   ]
 }
