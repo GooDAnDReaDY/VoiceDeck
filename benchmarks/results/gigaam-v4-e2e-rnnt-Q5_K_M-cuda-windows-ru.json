@@ -2,7 +2,7 @@
   "entries": 100,
   "wer": 0.0404,
   "cer": 0.0105,
-  "rtf": 0.013,
+  "rtf": 0.012,
   "details": [
     {
       "audio": "../audio/fleurs/ru/10000611681338527501.wav",
