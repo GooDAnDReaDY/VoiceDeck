@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { Segmented, Switch } from "./UiControls";
+import { StyleOptions } from "./StyleOptions";
 import { BUILTIN_STYLES } from "../lib/styles";
 import { HintLabel } from "./SettingsPrimitives";
 import { LearningCard, WordWizard } from "./WordWizard";
@@ -773,16 +774,10 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                     }}
                   >
                     <option value="inherit">{t("general.inherit")}</option>
-                    {builtinStyles.map((id) => (
-                      <option key={id} value={id}>
-                        {t(`general.style_${id}`)}
-                      </option>
-                    ))}
-                    {prompts.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
+                    <StyleOptions
+                      prompts={prompts}
+                      current={m.prompt_id || m.style || undefined}
+                    />
                   </select>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1153,16 +1148,10 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 value={postprocess?.style ?? "clean"}
                 onChange={(e) => savePostprocess({ style: e.target.value })}
               >
-                {BUILTIN_STYLES.map((style) => (
-                  <option key={style} value={style}>
-                    {t(`general.style_${style}`)}
-                  </option>
-                ))}
-                {prompts.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
+                <StyleOptions
+                  prompts={prompts}
+                  current={postprocess?.style ?? "clean"}
+                />
               </select>
             </div>
             {aiStatus?.cloud_remote && (

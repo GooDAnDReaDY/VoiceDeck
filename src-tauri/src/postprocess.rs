@@ -144,22 +144,150 @@ pub(crate) fn preset(provider: &str) -> &'static ProviderPreset {
         .unwrap_or(&providers()[providers().len() - 1])
 }
 
-fn builtin_prompt(style: &str) -> &'static str {
-    match style {
-        "letter" => "Ты редактор. Перепиши текст как деловое письмо: вежливо, ясно, без воды. Сохрани язык исходника. Верни только готовый текст без пояснений.",
-        "note" => "Ты редактор. Сожми текст в аккуратный конспект: ключевые мысли, короткие пункты. Сохрани язык исходника. Верни только готовый текст.",
-        "short" => "Ты редактор. Сократи текст максимально: одно-два предложения, только суть, сохрани все факты, имена и цифры и язык исходника. Верни только готовый текст без пояснений.",
-        "chat" => "Ты редактор. Приведи текст к короткому сообщению в чат: убери повторы и канцелярит, сохрани смысл и язык. Верни только готовый текст.",
-        "technical" => "Ты технический редактор. Приведи расшифровку к точному техническому тексту: исправь пунктуацию и регистр, сохрани термины, названия, код, команды, числа и единицы измерения; убери слова-паразиты и повторы, не добавляй факты. Сохрани язык исходника. Верни только готовый текст.",
-        "business" => "Ты деловой редактор. Приведи текст к ясному деловому стилю: структурированно, вежливо, без воды и канцелярита. Сохрани смысл, факты и язык исходника. Верни только готовый текст.",
-        "casual" => "Ты редактор. Приведи текст к естественному разговорному стилю: живо, коротко, без канцелярита, сохрани смысл и язык. Верни только готовый текст.",
-        "email" => "Ты редактор. Приведи текст к аккуратному письму: приветствие/структура по смыслу, ясные абзацы, без выдуманных фактов. Сохрани язык исходника. Верни только готовый текст.",
-        "sales" => "Ты автор сообщений для продаж. Перепиши текст как готовое сообщение клиенту: уверенный и вежливый тон, ясная структура (суть, выгода, следующий шаг), нормальные письменные формулировки вместо устной речи. Сохрани все факты, имена, цифры и язык исходника; не выдумывай новых обещаний. Верни только готовый текст.",
-        "dev" => "Ты готовишь задания для агента-разработчика. На основе текста сформулируй промт: контекст (проект/стек, если упомянут), задача, ожидаемое поведение, ограничения и критерии проверки. Однозначные формулировки, сохраняй упомянутые технологии, файлы и детали. Верни только текст промта без пояснений.",
-        "post" => "Ты готовишь задания для агента по написанию постов для соцсетей. На основе текста сформулируй промт: тема и ключевая мысль, целевая аудитория и тон, структура поста (зацепка, раскрытие, призыв к действию), ограничения по длине и стилю. Сохраняй факты исходника. Верни только текст промта без пояснений.",
-        "task" => "Ты руководитель проекта. Преврати текст в постановку задачи: цель, шаги, ожидаемый результат, приоритет и сроки — если они упомянуты. Коротко и однозначно, без выдуманных деталей. Сохрани язык исходника. Верни только готовый текст.",
-        _ => "Ты редактор расшифровки речи. Исправь пунктуацию, регистр и очевидные ошибки распознавания, убери слова-паразиты и повторы, не меняя смысл и язык. Числа записывай цифрами, в диапазонах и перечислениях используй длинное тире (—), перечисления оформляй списком, где это уместно. Верни только готовый текст без пояснений.",
+/// One built-in style: the prompt in both interface languages plus whether it
+/// writes text a stranger will read, where AI authorship must not show.
+struct StylePrompt {
+    id: &'static str,
+    ru: &'static str,
+    en: &'static str,
+    humanize: bool,
+}
+
+/// Rules that keep public-facing text from reading like a model wrote it.
+/// They only shape the phrasing: facts, numbers and names stay untouched, and
+/// the closing summary is banned because dictation never dictates one.
+const HUMANIZER_RU: &str = "Пиши как человек, а не как ИИ: не начинай с «в современном мире», «важно отметить», «стоит подчеркнуть»; не добавляй итоговый вывод, которого не было в диктовке; чередуй длину фраз; канцелярит («является», «данный», «осуществляет») заменяй живыми глаголами; не добавляй факты, цифры, имена и обещания; не ставь эмодзи и лишние восклицательные знаки; сохраняй голос автора.";
+const HUMANIZER_EN: &str = "Write like a person, not like an AI: do not open with \"in today's world\", \"it is important to note\" or \"it is worth emphasising\"; add no closing summary that was not in the dictation; vary sentence length; replace bureaucratic verbs (utilise, facilitate) with plain ones; add no facts, numbers, names or promises; add no emoji or extra exclamation marks; keep the author's voice.";
+
+const DEFAULT_PROMPT_RU: &str = "Ты редактор расшифровки речи. Исправь пунктуацию, регистр и очевидные ошибки распознавания, убери слова-паразиты и повторы, не меняя смысл и язык. Числа записывай цифрами, в диапазонах и перечислениях используй длинное тире (—), перечисления оформляй списком, где это уместно. Верни только готовый текст без пояснений.";
+const DEFAULT_PROMPT_EN: &str = "You are an editor of dictated speech. Fix punctuation, capitalisation and obvious recognition errors, remove filler words and repetitions without changing the meaning or the language. Write numbers as digits, use an em dash (—) in ranges and enumerations, and format enumerations as a list where it fits. Return only the finished text, without explanations.";
+
+/// Built-in styles in menu order. `clean` is not listed: it is the default
+/// behaviour without AI processing and a chain step ("clean,letter"), not a
+/// style a user picks. `email` is kept as an alias of `letter` so settings
+/// saved before the merge keep working.
+const STYLES: &[StylePrompt] = &[
+    StylePrompt {
+        id: "note",
+        ru: "Ты редактор. Сожми текст в аккуратный конспект: ключевые мысли, короткие пункты. Сохрани язык исходника. Верни только готовый текст.",
+        en: "You are an editor. Condense the text into tidy notes: key points, short bullets. Keep the source language. Return only the finished text.",
+        humanize: false,
+    },
+    StylePrompt {
+        id: "short",
+        ru: "Ты редактор. Сократи текст максимально: одно-два предложения, только суть, сохрани все факты, имена и цифры и язык исходника. Верни только готовый текст без пояснений.",
+        en: "You are an editor. Shorten the text as much as possible: one or two sentences, only the essence, keeping every fact, name and number and the source language. Return only the finished text, without explanations.",
+        humanize: false,
+    },
+    StylePrompt {
+        id: "letter",
+        ru: "Ты редактор. Перепиши текст как деловое письмо: вежливо, ясно, без воды. Сохрани язык исходника. Верни только готовый текст без пояснений.",
+        en: "You are an editor. Rewrite the text as a business letter: polite, clear, without filler. Keep the source language. Return only the finished text, without explanations.",
+        humanize: true,
+    },
+    StylePrompt {
+        id: "sales",
+        ru: "Ты автор сообщений для продаж. Перепиши текст как готовое сообщение клиенту: уверенный и вежливый тон, ясная структура (суть, выгода, следующий шаг), нормальные письменные формулировки вместо устной речи. Сохрани все факты, имена, цифры и язык исходника; не выдумывай новых обещаний. Верни только готовый текст.",
+        en: "You write sales messages. Rewrite the text as a ready message to a client: confident and polite tone, clear structure (essence, benefit, next step), written phrasing instead of spoken. Keep every fact, name and number and the source language; invent no new promises. Return only the finished text.",
+        humanize: true,
+    },
+    StylePrompt {
+        id: "chat",
+        ru: "Ты редактор. Приведи текст к короткому сообщению в чат: убери повторы и канцелярит, сохрани смысл и язык. Верни только готовый текст.",
+        en: "You are an editor. Turn the text into a short chat message: drop repetitions and bureaucratic phrasing, keep the meaning and the language. Return only the finished text.",
+        humanize: false,
+    },
+    StylePrompt {
+        id: "post",
+        ru: "Ты готовишь задания для агента по написанию постов для соцсетей. На основе текста сформулируй промт: тема и ключевая мысль, целевая аудитория и тон, структура поста (зацепка, раскрытие, призыв к действию), ограничения по длине и стилю. Сохраняй факты исходника. Верни только текст промта без пояснений.",
+        en: "You prepare tasks for a social-media writer. Turn the text into a prompt: topic and key idea, audience and tone, post structure (hook, body, call to action), length and style limits. Keep the facts of the source. Return only the prompt text, without explanations.",
+        humanize: true,
+    },
+    StylePrompt {
+        id: "casual",
+        ru: "Ты редактор. Приведи текст к естественному разговорному стилю: живо, коротко, без канцелярита, сохрани смысл и язык. Верни только готовый текст.",
+        en: "You are an editor. Bring the text to a natural conversational style: lively, short, no bureaucratic phrasing, keep the meaning and the language. Return only the finished text.",
+        humanize: false,
+    },
+    StylePrompt {
+        id: "business",
+        ru: "Ты деловой редактор. Приведи текст к ясному деловому стилю: структурированно, вежливо, без воды и канцелярита. Сохрани смысл, факты и язык исходника. Верни только готовый текст.",
+        en: "You are a business editor. Bring the text to a clear business style: structured, polite, no filler, no bureaucratic phrasing. Keep the meaning, the facts and the source language. Return only the finished text.",
+        humanize: true,
+    },
+    StylePrompt {
+        id: "checklist",
+        ru: "Ты редактор. Преврати текст в чек-лист: каждый пункт — одно действие, начинается с глагола, без вводных слов. Если в тексте есть сроки или ответственные — добавь их к пункту. Не выдумывай пункты. Верни только список.",
+        en: "You are an editor. Turn the text into a checklist: every item is one action starting with a verb, no introductory words. If the text names deadlines or owners, add them to the item. Invent no items. Return only the list.",
+        humanize: false,
+    },
+    StylePrompt {
+        id: "guide",
+        ru: "Ты технический писатель. Собери из текста пошаговую инструкцию: нумерованные шаги в порядке выполнения, каждый шаг — одно действие. Сохрани команды, названия и числа. Верни только текст инструкции.",
+        en: "You are a technical writer. Build a step-by-step guide from the text: numbered steps in execution order, one action per step. Keep commands, names and numbers. Return only the guide.",
+        humanize: false,
+    },
+    StylePrompt {
+        id: "task",
+        ru: "Ты руководитель проекта. Преврати текст в постановку задачи: цель, шаги, ожидаемый результат, приоритет и сроки — если они упомянуты. Коротко и однозначно, без выдуманных деталей. Сохрани язык исходника. Верни только готовый текст.",
+        en: "You are a project lead. Turn the text into a task statement: goal, steps, expected result, priority and deadlines if they are mentioned. Short and unambiguous, no invented details. Keep the source language. Return only the finished text.",
+        humanize: false,
+    },
+    StylePrompt {
+        id: "technical",
+        ru: "Ты технический редактор. Приведи расшифровку к точному техническому тексту: исправь пунктуацию и регистр, сохрани термины, названия, код, команды, числа и единицы измерения; убери слова-паразиты и повторы, не добавляй факты. Сохрани язык исходника. Верни только готовый текст.",
+        en: "You are a technical editor. Turn the transcript into precise technical text: fix punctuation and capitalisation, keep terms, names, code, commands, numbers and units, drop filler words and repetitions, do not add facts. Keep the source language. Return only the finished text.",
+        humanize: false,
+    },
+    StylePrompt {
+        id: "spec",
+        ru: "Ты аналитик. Преврати текст в ТЗ: цель, требования списком, границы (что не входит), критерии приёмки. Однозначные формулировки, без выдуманных деталей. Сохрани язык исходника. Верни только готовый текст.",
+        en: "You are an analyst. Turn the text into a specification: goal, requirements as a list, scope (what is out of scope), acceptance criteria. Unambiguous wording, no invented details. Keep the source language. Return only the finished text.",
+        humanize: false,
+    },
+    StylePrompt {
+        id: "dev",
+        ru: "Ты готовишь задания для агента-разработчика. На основе текста сформулируй промт: контекст (проект/стек, если упомянут), задача, ожидаемое поведение, ограничения и критерии проверки. Однозначные формулировки, сохраняй упомянутые технологии, файлы и детали. Верни только текст промта без пояснений.",
+        en: "You prepare tasks for a coding agent. Turn the text into a prompt: context (project/stack if mentioned), the task, expected behaviour, constraints and acceptance checks. Keep the mentioned technologies, files and details. Return only the prompt text, without explanations.",
+        humanize: false,
+    },
+    StylePrompt {
+        id: "code",
+        ru: "Ты технический редактор. Приведи текст к виду для разработчика: код, команды, флаги, имена файлов и идентификаторы оставляй дословно, в исходном регистре, без перевода и «исправлений»; код оформляй блоком. Прозу вокруг поправь, факты не добавляй. Верни только готовый текст.",
+        en: "You are a technical editor. Bring the text to developer form: keep code, commands, flags, file names and identifiers verbatim in their original case, without translation or \"fixes\"; format code as a block. Fix the prose around it, add no facts. Return only the finished text.",
+        humanize: false,
+    },
+    StylePrompt {
+        id: "bugreport",
+        ru: "Ты тестировщик. Преврати текст в баг-репорт: шаги воспроизведения, ожидаемый результат, фактический результат, окружение — если оно упомянуто. Ничего не выдумывай. Верни только готовый текст.",
+        en: "You are a tester. Turn the text into a bug report: steps to reproduce, expected result, actual result, environment if it is mentioned. Invent nothing. Return only the finished text.",
+        humanize: false,
+    },
+];
+
+/// Cyrillic in the text means the model is asked in Russian: a prompt in the
+/// same language as the text keeps the answer in that language far more
+/// reliably than "keep the source language" alone.
+fn is_russian_text(text: &str) -> bool {
+    text.chars()
+        .any(|ch| ('\u{0400}'..='\u{04FF}').contains(&ch))
+}
+
+fn builtin_prompt(style: &str, russian: bool) -> String {
+    let id = if style == "email" { "letter" } else { style };
+    let Some(entry) = STYLES.iter().find(|entry| entry.id == id) else {
+        return if russian {
+            DEFAULT_PROMPT_RU.to_string()
+        } else {
+            DEFAULT_PROMPT_EN.to_string()
+        };
+    };
+    let base = if russian { entry.ru } else { entry.en };
+    if !entry.humanize {
+        return base.to_string();
     }
+    let humanizer = if russian { HUMANIZER_RU } else { HUMANIZER_EN };
+    format!("{base} {humanizer}")
 }
 
 /// Compose a prompt from typed parts (idea #318): tone + length + format.
@@ -235,7 +363,7 @@ pub fn compose_prompt(tone: &str, length: &str, format: &str, language: &str, ui
     }
 }
 
-pub fn prompt_for(style: &str, s: &Settings) -> String {
+pub fn prompt_for(style: &str, text: &str, s: &Settings) -> String {
     let mut prompt = if let Some(custom) = s
         .postprocess_prompts
         .as_ref()
@@ -245,7 +373,7 @@ pub fn prompt_for(style: &str, s: &Settings) -> String {
     {
         custom.to_string()
     } else {
-        builtin_prompt(style).to_string()
+        builtin_prompt(style, is_russian_text(text))
     };
     // Stable deterministic glossary (#294): the same sorted prefix on every
     // call lets providers reuse their prompt cache. Replacement pairs
@@ -470,7 +598,7 @@ fn complete_style(
     }
     let user = format!("<text>\n{text}\n</text>");
     let reply = crate::llm::complete(
-        &prompt_for(style, s),
+        &prompt_for(style, text, s),
         &user,
         s,
         crate::budgets::OpKind::timeout(kind, s),
@@ -796,14 +924,14 @@ mod tests {
             "Zeta".into(),
             " beta ".into(),
         ]);
-        let prompt = prompt_for("clean", &s);
+        let prompt = prompt_for("clean", "привет", &s);
         let first = prompt.find("Glossary").expect("glossary");
         let rest = &prompt[first..];
         let zeta = rest.find("- Zeta").unwrap();
         let alpha = rest.find("- alpha").unwrap();
         let beta = rest.find("- beta").unwrap();
         assert!(alpha < beta && beta < zeta);
-        assert_eq!(prompt_for("clean", &s), prompt);
+        assert_eq!(prompt_for("clean", "привет", &s), prompt);
     }
 
     #[test]
@@ -814,7 +942,7 @@ mod tests {
             "ошибка 502 => ошибка пять ноль два".into(),
             "config yaml => config.yaml".into(),
         ]);
-        let prompt = prompt_for("clean", &s);
+        let prompt = prompt_for("clean", "привет", &s);
         assert!(prompt.contains("- Voicedeck"));
         assert!(!prompt.contains("=>"));
         assert!(!prompt.contains("config yaml"));
@@ -849,8 +977,79 @@ mod tests {
             name: "Mine".into(),
             prompt: "CUSTOM".into(),
         }]);
-        assert_eq!(prompt_for("mine", &s), "CUSTOM");
-        assert!(prompt_for("clean", &s).contains("редактор"));
+        assert_eq!(prompt_for("mine", "привет", &s), "CUSTOM");
+        assert!(prompt_for("clean", "привет", &s).contains("редактор"));
+    }
+
+    #[test]
+    fn every_builtin_style_exists_in_both_languages() {
+        for entry in STYLES {
+            assert!(
+                !entry.ru.trim().is_empty(),
+                "{} has no Russian prompt",
+                entry.id
+            );
+            assert!(
+                !entry.en.trim().is_empty(),
+                "{} has no English prompt",
+                entry.id
+            );
+            assert!(
+                !entry
+                    .en
+                    .chars()
+                    .any(|ch| ('\u{0400}'..='\u{04FF}').contains(&ch)),
+                "{} has Cyrillic in its English prompt",
+                entry.id
+            );
+        }
+        let russian = builtin_prompt("letter", true);
+        let english = builtin_prompt("letter", false);
+        assert!(russian.contains("письмо"));
+        assert!(english.contains("letter"));
+    }
+
+    #[test]
+    fn humanizer_is_only_in_public_styles() {
+        let humanized: Vec<&str> = STYLES
+            .iter()
+            .filter(|entry| entry.humanize)
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(humanized, vec!["letter", "sales", "post", "business"]);
+        assert!(builtin_prompt("letter", true).contains("как человек"));
+        assert!(builtin_prompt("letter", false).contains("like a person"));
+        assert!(!builtin_prompt("chat", true).contains("как человек"));
+        assert!(!builtin_prompt("technical", false).contains("like a person"));
+    }
+
+    #[test]
+    fn email_keeps_working_as_letter() {
+        assert_eq!(
+            builtin_prompt("email", true),
+            builtin_prompt("letter", true)
+        );
+        assert_eq!(
+            builtin_prompt("email", false),
+            builtin_prompt("letter", false)
+        );
+    }
+
+    #[test]
+    fn unknown_style_falls_back_to_the_default_prompt() {
+        assert_eq!(builtin_prompt("nonsense", true), DEFAULT_PROMPT_RU);
+        assert_eq!(builtin_prompt("nonsense", false), DEFAULT_PROMPT_EN);
+        assert_eq!(builtin_prompt("clean", true), DEFAULT_PROMPT_RU);
+    }
+
+    #[test]
+    fn new_scenarios_state_their_contract() {
+        assert!(builtin_prompt("code", true).contains("дословно"));
+        assert!(builtin_prompt("code", false).contains("verbatim"));
+        assert!(builtin_prompt("checklist", true).contains("чек-лист"));
+        assert!(builtin_prompt("guide", false).contains("step-by-step"));
+        assert!(builtin_prompt("spec", true).contains("критерии приёмки"));
+        assert!(builtin_prompt("bugreport", false).contains("steps to reproduce"));
     }
 
     #[test]
