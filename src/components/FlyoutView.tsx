@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Settings2, Upload, ArrowRight, Copy, Check, Download } from "lucide-react";
 import { LogoMark } from "./LogoMark";
 import { Segmented, StatusPill, Switch, WaveMeter } from "./UiControls";
-import { BUILTIN_STYLES } from "../lib/styles";
+import { StyleOptions } from "./StyleOptions";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 import type { HistoryEntry } from "../types";
 import { localizeDateFilters } from "../lib/searchQuery";
@@ -237,11 +237,10 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
                       .catch(() => {})
                   }
                 >
-                  {BUILTIN_STYLES.map((id) => (
-                    <option key={id} value={id}>
-                      {t(`general.style_${id}`)}
-                    </option>
-                  ))}
+                  <StyleOptions
+                    prompts={postprocess?.prompts}
+                    current={postprocess?.style || "clean"}
+                  />
                 </select>
               )}
               <Switch

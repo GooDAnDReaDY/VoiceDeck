@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { Segmented, Switch } from "./UiControls";
+import { StyleOptions } from "./StyleOptions";
 import { BUILTIN_STYLES } from "../lib/styles";
 import { HintLabel } from "./SettingsPrimitives";
 import { LearningCard, WordWizard } from "./WordWizard";
@@ -773,16 +774,10 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                     }}
                   >
                     <option value="inherit">{t("general.inherit")}</option>
-                    {builtinStyles.map((id) => (
-                      <option key={id} value={id}>
-                        {t(`general.style_${id}`)}
-                      </option>
-                    ))}
-                    {prompts.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
+                    <StyleOptions
+                      prompts={prompts}
+                      current={m.prompt_id || m.style || undefined}
+                    />
                   </select>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1083,10 +1078,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
               />
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span>
-                {t("general.cleanup_model")}
-                {cleanupModel?.installed ? ` · ${cleanupModel.installed}` : ""}
-              </span>
+              <span>{t("general.cleanup_model")}</span>
               <button
                 type="button"
                 className="vd-btn text-[11px]"
@@ -1103,6 +1095,38 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                     : t("general.cleanup_check")}
                 </span>
               </button>
+            </div>
+            <div
+              id="ai-polish-models"
+              className="space-y-1 rounded-lg p-2"
+              style={{ border: "1px solid var(--vd-border)" }}
+            >
+              {(cleanupModel?.models ?? []).length === 0 && (
+                <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                  {t("general.cleanup_models_empty")}
+                </div>
+              )}
+              {(cleanupModel?.models ?? []).map((entry) => (
+                <div
+                  key={entry.model}
+                  className="flex items-center justify-between gap-2 text-[11px]"
+                >
+                  <span className="truncate">
+                    <span className="font-semibold">{entry.display}</span>
+                    <span style={{ color: "var(--vd-muted)" }}>
+                      {` · ${t(`general.cleanup_lang_${entry.language}`, {
+                        defaultValue: entry.language,
+                      })}`}
+                    </span>
+                  </span>
+                  <span style={{ color: "var(--vd-muted)" }}>
+                    {(entry.bytes / (1024 * 1024)).toFixed(0)} MB
+                  </span>
+                </div>
+              ))}
+              <div className="text-[10.5px]" style={{ color: "var(--vd-muted)" }}>
+                {t("general.cleanup_models_hint")}
+              </div>
             </div>
             {cleanupChecked && (
               <p
@@ -1153,16 +1177,10 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 value={postprocess?.style ?? "clean"}
                 onChange={(e) => savePostprocess({ style: e.target.value })}
               >
-                {BUILTIN_STYLES.map((style) => (
-                  <option key={style} value={style}>
-                    {t(`general.style_${style}`)}
-                  </option>
-                ))}
-                {prompts.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
+                <StyleOptions
+                  prompts={prompts}
+                  current={postprocess?.style ?? "clean"}
+                />
               </select>
             </div>
             {aiStatus?.cloud_remote && (
