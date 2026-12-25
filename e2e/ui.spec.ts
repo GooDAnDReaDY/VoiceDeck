@@ -438,3 +438,44 @@ test("history compares transcript variants, ranks search and toggles audio reten
     ),
   ).toBeTruthy();
 });
+
+test("AI style menu groups the scenarios and keeps custom prompts on top", async ({
+  page,
+}) => {
+  await installTauriMock(page, "studio", {
+    postprocess_providers: [],
+    get_ai_status: { master: true, polish: true, commands: true, llm: true },
+    get_postprocess_prefs: {
+      enabled: true,
+      provider: "custom",
+      url: "",
+      model: "",
+      style: "letter",
+      profiles: [],
+      prompts: [{ id: "mine", name: "Мой промт", prompt: "Сделай коротко" }],
+      api_key: "",
+      has_api_key: false,
+      fallback_enabled: false,
+      fallback_provider: "openai",
+      fallback_url: "",
+      fallback_model: "",
+      fallback_has_api_key: false,
+      cleanup_skip_enabled: true,
+      cleanup_skip_max_chars: 80,
+    },
+  });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Dictionary & Rules" }).click();
+  const style = page.locator("select").filter({ has: page.locator("optgroup") }).first();
+  await expect(style).toBeVisible();
+  const groups = style.locator("optgroup");
+  await expect(groups).toHaveCount(4);
+  await expect(groups.nth(0)).toHaveAttribute("label", "My prompts");
+  await expect(groups.nth(1)).toHaveAttribute("label", "Text for people");
+  await expect(groups.nth(2)).toHaveAttribute("label", "Work");
+  await expect(groups.nth(3)).toHaveAttribute("label", "Development");
+  await expect(style.locator("optgroup[label=\"Text for people\"] option")).toHaveCount(8);
+  await expect(style.locator("optgroup[label=\"Work\"] option")).toHaveCount(4);
+  await expect(style.locator("optgroup[label=\"Development\"] option")).toHaveCount(4);
+  await expect(style.locator("option", { hasText: "Clean up" })).toHaveCount(0);
+});

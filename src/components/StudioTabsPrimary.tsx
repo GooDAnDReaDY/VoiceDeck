@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { BUILTIN_STYLES } from "../lib/styles";
+import { StyleOptions } from "./StyleOptions";
 import { listen } from "@tauri-apps/api/event";
 import {
   Check,
@@ -527,11 +527,10 @@ export function OverviewTab({
                       .catch(() => {})
                   }
                 >
-                  {BUILTIN_STYLES.map((id) => (
-                    <option key={id} value={id}>
-                      {t(`general.style_${id}`)}
-                    </option>
-                  ))}
+                  <StyleOptions
+                    prompts={postprocess?.prompts}
+                    current={postprocess?.style || "clean"}
+                  />
                 </select>
               )}
               <Switch
