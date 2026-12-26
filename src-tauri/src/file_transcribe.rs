@@ -670,6 +670,9 @@ fn transcribe_stream(
                     log::warn!("diarization: could not store segments: {error}");
                 } else {
                     entry.segments = Some(segments);
+                    // Let an open History view pick the speaker rows up as
+                    // soon as the file job commits.
+                    let _ = app.emit("history-updated", ());
                 }
             }
             entry
