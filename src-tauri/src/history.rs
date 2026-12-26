@@ -2064,7 +2064,11 @@ fn local_utc_offset_secs() -> i64 {
         let days = era * 146_097 + doe - 719_468;
         days * 86_400 + st.wHour as i64 * 3_600 + st.wMinute as i64 * 60 + st.wSecond as i64
     }
-    unsafe { components_to_epoch(GetLocalTime()) - components_to_epoch(GetSystemTime()) }
+    // The two calls are a moment apart; timezone offsets are whole minutes,
+    // so round away a possible one-second race at the sampling instant.
+    let diff =
+        unsafe { components_to_epoch(GetLocalTime()) - components_to_epoch(GetSystemTime()) };
+    ((diff as f64) / 60.0).round() as i64 * 60
 }
 
 #[cfg(not(windows))]

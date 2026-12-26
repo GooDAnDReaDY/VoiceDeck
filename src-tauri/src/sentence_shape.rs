@@ -67,8 +67,14 @@ fn quote_spans(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-fn protected_ranges(text: &str) -> Vec<(usize, usize)> {
-    let mut ranges = cleanup_core::decoder::protected_spans(text);
+type Spans = Vec<(usize, usize)>;
+
+/// Returns the spans that shaping must leave alone (URLs, code, paths,
+/// numbers and quoted text) plus the subset of non-quote protected spans
+/// (used to keep a final period off an address or a code span).
+fn protected_with_content(text: &str) -> (Spans, Spans) {
+    let content = cleanup_core::decoder::protected_spans(text);
+    let mut ranges = content.clone();
     ranges.extend(quote_spans(text));
     ranges.sort_unstable();
     let mut merged: Vec<(usize, usize)> = Vec::new();
@@ -78,7 +84,7 @@ fn protected_ranges(text: &str) -> Vec<(usize, usize)> {
             _ => merged.push((start, end)),
         }
     }
-    merged
+    (merged, content)
 }
 
 fn in_ranges(index: usize, ranges: &[(usize, usize)]) -> bool {
@@ -157,7 +163,7 @@ pub fn apply(text: &str, opts: &ShapeOptions) -> String {
     if trimmed.is_empty() {
         return text.to_string();
     }
-    let protected = protected_ranges(trimmed);
+    let (protected, content_protected) = protected_with_content(trimmed);
     let chars: Vec<(usize, char)> = trimmed.char_indices().collect();
     let n = chars.len();
     let mut out = String::with_capacity(text.len() + 8);
@@ -225,7 +231,16 @@ pub fn apply(text: &str, opts: &ShapeOptions) -> String {
         i += 1;
     }
     if opts.final_period && !ends_with_terminal(&out) {
-        out.push('.');
+        // Never glue a period onto a URL, path, code span or number: the
+        // user may copy it as an address. A closing quote is not a content
+        // span, so a quoted sentence still receives its period outside.
+        let ends_in_content = out
+            .char_indices()
+            .next_back()
+            .is_some_and(|(index, _)| in_ranges(index, &content_protected));
+        if !ends_in_content {
+            out.push('.');
+        }
     }
     out.push_str(trailing);
     out
@@ -260,6 +275,15 @@ mod tests {
         assert_eq!(apply("он сказал «привет»", &opts), "он сказал «привет».");
         assert_eq!(apply("он сказал «привет!»", &opts), "он сказал «привет!»");
         assert_eq!(apply("привет ", &opts), "привет. ");
+        // A final URL or inline code keeps its token intact.
+        assert_eq!(
+            apply("смотри https://example.com/a?b=1", &opts),
+            "смотри https://example.com/a?b=1"
+        );
+        assert_eq!(
+            apply("запусти `cargo build`", &opts),
+            "запусти `cargo build`"
+        );
         // Idempotent.
         let once = apply("привет мир", &opts);
         assert_eq!(apply(&once, &opts), once);

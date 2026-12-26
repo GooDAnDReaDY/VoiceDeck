@@ -516,3 +516,104 @@ test("polish model list names the installed models and how they are chosen", asy
     page.getByText("Chosen automatically by the text language"),
   ).toBeVisible();
 });
+
+test("overview shows daily activity, words, WPM and time saved", async ({ page }) => {
+  const now = new Date();
+  const dateKey = (back: number) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  await installTauriMock(page, "studio", {
+    get_history_stats: {
+      entries: 4,
+      recordings_bytes: 0,
+      words: 300,
+      words_today: 40,
+      duration_secs: 120,
+      wpm: 150,
+      favorites: 0,
+      models: {},
+      sources: {},
+      daily: [
+        { date: dateKey(2), count: 1, words: 100 },
+        { date: dateKey(1), count: 1, words: 160 },
+        { date: dateKey(0), count: 2, words: 40 },
+      ],
+    },
+  });
+  await page.goto(root);
+  const card = page.locator(".vd-card", { hasText: "Daily activity" });
+  await expect(card).toBeVisible();
+  await expect(card.getByText("Words today")).toBeVisible();
+  await expect(card.getByText("40", { exact: true })).toBeVisible();
+  await expect(card.getByText("300", { exact: true })).toBeVisible();
+  await expect(card.getByText("150", { exact: true })).toBeVisible();
+  // 300 words at 40 WPM (450 s) minus 120 s spoken ≈ 6 min saved.
+  await expect(card.getByText("6 min")).toBeVisible();
+});
+
+test("overview activity shows an empty state without history", async ({ page }) => {
+  await installTauriMock(page, "studio", {
+    get_history_stats: {
+      entries: 0,
+      recordings_bytes: 0,
+      words: 0,
+      words_today: 0,
+      duration_secs: 0,
+      wpm: 0,
+      favorites: 0,
+      models: {},
+      sources: {},
+      daily: [],
+    },
+  });
+  await page.goto(root);
+  const card = page.locator(".vd-card", { hasText: "Daily activity" });
+  await expect(card).toBeVisible();
+  await expect(card.getByText(/No dictations yet/)).toBeVisible();
+  // WPM and time saved stay an em dash instead of a fake zero.
+  await expect(card.getByText("—", { exact: true })).toHaveCount(2);
+});
+
+test("island scale and single-key pedal hotkey reach the backend", async ({ page }) => {
+  await installTauriMock(page, "studio", {
+    get_hotkey_config: {
+      transcribe: "ctrl+space",
+      cancel: "escape",
+      mode: "hold_or_toggle",
+      hold_threshold_ms: 300,
+      mouse_button: "none",
+      postprocess: "ctrl+alt+space",
+      translate: "ctrl+alt+t",
+      paste_last: "ctrl+alt+v",
+      command: "ctrl+alt+c",
+      pause: "ctrl+alt+p",
+      search: "ctrl+alt+s",
+      edit: "ctrl+alt+e",
+      undo: "ctrl+alt+z",
+    },
+  });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Input & Output" }).click();
+  await page.getByRole("button", { name: "Large" }).click();
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some(
+        (c) => c.cmd === "set_writing_prefs" && c.args?.["island_scale"] === "large",
+      ),
+    )
+    .toBe(true);
+  await page.getByRole("button", { name: "ctrl+space" }).click();
+  await page.keyboard.press("a");
+  await expect(page.getByText(/A single key must be/)).toBeVisible();
+  await page.keyboard.press("F9");
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some(
+        (c) =>
+          c.cmd === "set_hotkey_config" &&
+          (c.args?.["config"] as { transcribe?: string } | undefined)?.transcribe === "f9",
+      ),
+    )
+    .toBe(true);
+});

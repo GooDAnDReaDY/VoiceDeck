@@ -14,6 +14,7 @@ interface OverlayStatePayload {
   state: "recording" | "transcribing" | "done" | "error" | "no_speech" | "hidden";
   chars: number | null;
   msg: string | null;
+  island_scale?: string;
 }
 
 // Peak heights in the 40px waveform strip. Each bar follows a slightly
@@ -33,29 +34,6 @@ export default function Overlay() {
   const [levels, setLevels] = useState<number[]>(() => Array(CENTER + 1).fill(0));
   const errorTimer = useRef<number | null>(null);
   const reducedMotion = usePrefersReducedMotion();
-
-  // The window size is set by the backend on every show; mirror the same
-  // multiplier inside CSS so the pill content scales with it (#401).
-  useEffect(() => {
-    let alive = true;
-    const load = () => {
-      invoke<{ island_scale?: string }>("get_writing_prefs")
-        .then((prefs) => {
-          if (!alive) return;
-          document.documentElement.style.setProperty(
-            "--island-scale",
-            String(islandScaleFactor(prefs?.island_scale)),
-          );
-        })
-        .catch(() => {});
-    };
-    load();
-    const unScale = listen("settings-changed", load);
-    return () => {
-      alive = false;
-      unScale.then((f) => f());
-    };
-  }, []);
 
   useEffect(() => {
     const initial = localStorage.getItem("voicedeck.theme") === "light" ? "light" : "dark";
@@ -87,6 +65,14 @@ export default function Overlay() {
     const unState = listen<OverlayStatePayload>("overlay-state", (e) => {
       const p = e.payload;
       clearErrorTimer();
+      // The backend sizes the window for the same multiplier (#401); mirror
+      // it in CSS before the next paint so the pill content never clips.
+      if (p.island_scale) {
+        document.documentElement.style.setProperty(
+          "--island-scale",
+          String(islandScaleFactor(p.island_scale)),
+        );
+      }
       setMsg(p.msg ?? "");
       if (p.state === "done") {
         invoke("overlay_hide").catch(() => {});

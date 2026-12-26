@@ -22,11 +22,11 @@ test("island follows audio and preserves live preview and status messages", asyn
   await expect(bars.first()).toHaveCSS("background-color", "rgb(255, 118, 45)");
   const height = () => bars.nth(11).evaluate(el => el.getBoundingClientRect().height);
   await expect.poll(height).toBeCloseTo(4);
+  // Reduced motion freezes the JS-driven waveform at rest (#401).
   for (let i = 0; i < 12; i++) await emit("mic-level", { rms: 0.1 });
-  await expect.poll(height).toBeCloseTo(40);
-  await expect(island).toHaveCSS("height", "52px");
-  await emit("mic-level", { rms: 0 });
+  await page.waitForTimeout(100);
   await expect.poll(height).toBeCloseTo(4);
+  await expect(island).toHaveCSS("height", "52px");
   await page.setViewportSize({ width: 360, height: 64 });
   await expect(island).toHaveCSS("width", "142px");
   await emit("stream-preview", "Live text");
@@ -36,6 +36,12 @@ test("island follows audio and preserves live preview and status messages", asyn
   await expect(bars.first()).toHaveCSS("animation-name", "none");
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await expect(bars.first()).toHaveCSS("animation-name", "island-wave");
+  // Without reduced motion the live waveform follows the mic level again.
+  await state("recording");
+  for (let i = 0; i < 12; i++) await emit("mic-level", { rms: 0.1 });
+  await expect.poll(height).toBeCloseTo(40);
+  await emit("mic-level", { rms: 0 });
+  await expect.poll(height).toBeCloseTo(4);
   await state("no_speech", "No speech");
   await expect(island).toHaveText("No speech");
   await state("error", "Error");

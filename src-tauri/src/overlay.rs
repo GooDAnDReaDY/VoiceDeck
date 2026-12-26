@@ -30,6 +30,8 @@ pub struct OverlayState {
     pub state: String,
     pub chars: Option<u64>,
     pub msg: Option<String>,
+    /// Normalized island scale key (#401); the overlay mirrors it in CSS.
+    pub island_scale: String,
 }
 
 /// Show the island centered horizontally on the cursor's monitor,
@@ -117,7 +119,10 @@ fn hide(app: &tauri::AppHandle) {
 pub fn set_state(app: &tauri::AppHandle, state: &str, chars: Option<u64>, msg: Option<&str>) {
     // Island display is enabled by default. It can be disabled in settings or
     // at runtime with VOICEDECK_ISLAND=0 (e.g. while diagnosing WebView2).
-    let configured = crate::settings::load(app).overlay_enabled.unwrap_or(true);
+    let settings = crate::settings::load(app);
+    let configured = settings.overlay_enabled.unwrap_or(true);
+    let island_scale =
+        crate::settings::normalize_island_scale(settings.island_scale.as_deref()).to_string();
     let enabled = configured
         && crate::wayland::island_enabled()
         && std::env::var("VOICEDECK_ISLAND")
@@ -135,6 +140,7 @@ pub fn set_state(app: &tauri::AppHandle, state: &str, chars: Option<u64>, msg: O
                 state: state.to_string(),
                 chars,
                 msg: msg.map(|m| m.to_string()),
+                island_scale,
             },
         );
         return;
@@ -147,6 +153,7 @@ pub fn set_state(app: &tauri::AppHandle, state: &str, chars: Option<u64>, msg: O
             state: state.clone(),
             chars,
             msg: msg.clone(),
+            island_scale,
         };
         match state.as_str() {
             "recording" => {
