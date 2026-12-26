@@ -355,6 +355,37 @@ pub fn target_exe(target_window: isize) -> String {
     exe.to_lowercase()
 }
 
+#[cfg(test)]
+mod display_name_tests {
+    use super::app_display_name;
+
+    #[test]
+    fn app_display_name_takes_the_exe_stem() {
+        assert_eq!(
+            app_display_name(r"C:\Apps\Telegram\Telegram.exe"),
+            "telegram"
+        );
+        assert_eq!(app_display_name("/usr/bin/Code"), "code");
+        assert_eq!(app_display_name("  "), "");
+        assert_eq!(app_display_name("C:\\Tools\\VSCode.EXE"), "vscode");
+    }
+}
+
+/// Short display name for an application exe (file stem, lower-case), used
+/// by History metadata and the top-apps statistics (#361).
+pub fn app_display_name(exe: &str) -> String {
+    let trimmed = exe.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let file = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    let stem = file
+        .strip_suffix(".exe")
+        .or_else(|| file.strip_suffix(".EXE"))
+        .unwrap_or(file);
+    stem.trim().to_lowercase().chars().take(80).collect()
+}
+
 /// Whether a dictation into `exe` must stay out of History (the private-apps
 /// list). Every path that writes History asks this one function. An empty
 /// fragment never matches: it would otherwise hide every dictation.

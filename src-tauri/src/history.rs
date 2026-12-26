@@ -58,6 +58,9 @@ pub struct HistoryEntry {
     pub created_at: String, // RFC3339-ish local time string
     pub duration_ms: u64,
     pub source: String, // mic | system | file
+    /// Application the dictation was inserted into (normalized exe name, #361).
+    #[serde(default)]
+    pub app: Option<String>,
     /// Original file name for `source == "file"` records (#345).
     #[serde(default)]
     pub original_filename: Option<String>,
@@ -416,6 +419,25 @@ fn plan_audio_budget(
     removed
 }
 
+/// Files in `recordings/` that no history entry references and that are old
+/// enough (24 h) that an active writer cannot own them (#361).
+fn plan_orphan_recordings(
+    files: &[(String, u64)],
+    referenced: &std::collections::HashSet<String>,
+    now: u64,
+) -> Vec<String> {
+    files
+        .iter()
+        .filter(|(name, modified)| {
+            !name.starts_with('.')
+                && !name.ends_with(".partial")
+                && !referenced.contains(name)
+                && now.saturating_sub(*modified) >= 86_400
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 /// Enforce retention: drop whole entries beyond `limit` (oldest first) and
 /// delete recordings older than `retention_days` while keeping their text.
 pub fn prune(app: &tauri::AppHandle, limit: Option<u32>, retention_days: Option<u32>) {
@@ -438,17 +460,52 @@ pub fn prune(app: &tauri::AppHandle, limit: Option<u32>, retention_days: Option<
             plan.delete_files.extend(evicted);
         }
     }
-    if !plan.changed {
-        return;
-    }
-    plan.delete_files.sort();
-    plan.delete_files.dedup();
-    match write_entries(&path, &entries) {
-        Ok(()) => {
-            drop(_guard);
-            remove_files(&dir, plan.delete_files);
+    if plan.changed {
+        plan.delete_files.sort();
+        plan.delete_files.dedup();
+        match write_entries(&path, &entries) {
+            Ok(()) => remove_files(&dir, plan.delete_files),
+            Err(e) => {
+                log::warn!("history prune: index write failed, keeping recordings: {e}");
+                return;
+            }
         }
-        Err(e) => log::warn!("history prune: index write failed, keeping recordings: {e}"),
+    }
+    // Remove orphaned WAVs after the index is consistent (the lock is still
+    // held, so no entry can start referencing them between the scan and the
+    // delete).
+    let referenced: std::collections::HashSet<String> = entries
+        .iter()
+        .map(|entry| entry.audio_file.clone())
+        .filter(|file| !file.is_empty())
+        .collect();
+    let recording_dir = dir.join("recordings");
+    let files: Vec<(String, u64)> = std::fs::read_dir(&recording_dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    let modified = entry
+                        .metadata()
+                        .ok()?
+                        .modified()
+                        .ok()?
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()?
+                        .as_secs();
+                    Some((name, modified))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let orphans = plan_orphan_recordings(&files, &referenced, unix_now());
+    if !orphans.is_empty() {
+        log::info!(
+            "history prune: removing {} orphan recording(s)",
+            orphans.len()
+        );
+        remove_files(&dir, orphans);
     }
 }
 
@@ -507,6 +564,7 @@ pub fn record_with_duration(
         created_at,
         duration_ms,
         source: source.to_string(),
+        app: None,
         original_filename: None,
         status: None,
         model: model.to_string(),
@@ -639,6 +697,7 @@ pub fn record_from_wav_with(
         created_at,
         duration_ms,
         source: source.to_string(),
+        app: None,
         original_filename: original_filename.map(str::to_string),
         status: status.map(str::to_string),
         model: model.to_string(),
@@ -973,6 +1032,22 @@ pub fn set_device_id(app: &tauri::AppHandle, id: &str, device: &str) -> Result<(
         return Err("history entry not found".into());
     };
     entry.device_id = Some(device.to_string());
+    write_entries(&path, &entries)
+}
+
+/// Store the application a dictation was inserted into (#361).
+pub fn set_app(app_handle: &tauri::AppHandle, id: &str, target_app: &str) -> Result<(), String> {
+    let name = target_app.trim();
+    if name.is_empty() {
+        return Ok(());
+    }
+    let path = index_path(app_handle)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.app = Some(name.chars().take(120).collect());
     write_entries(&path, &entries)
 }
 
@@ -1350,7 +1425,7 @@ fn get_history_audio_impl(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-fn read_wav_samples(path: &std::path::Path) -> Result<Vec<f32>, String> {
+pub(crate) fn read_wav_samples(path: &std::path::Path) -> Result<Vec<f32>, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err("invalid WAV file".into());
@@ -1942,12 +2017,33 @@ pub(crate) fn civil_from_epoch(secs: u64) -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02}", y, mo, d, h, m)
 }
 
+fn segment_lines(entry: &HistoryEntry, voice: &str) -> Option<Vec<String>> {
+    let segments = entry.segments.as_deref().filter(|list| !list.is_empty())?;
+    Some(
+        segments
+            .iter()
+            .map(|segment| {
+                let total = segment.start_ms / 1000;
+                format!(
+                    "{} {:02}:{:02}:{:02}: {}",
+                    crate::meeting::meeting_label(&segment.speaker, "You", "Them", voice),
+                    total / 3600,
+                    (total % 3600) / 60,
+                    total % 60,
+                    segment.text.trim()
+                )
+            })
+            .collect(),
+    )
+}
+
 #[tauri::command]
 pub fn export_history(
     app: tauri::AppHandle,
     window: tauri::Window,
     format: String,
     path: String,
+    voice_label: Option<String>,
 ) -> Result<usize, String> {
     crate::require_studio(&window)?;
     let idx = index_path(&app)?;
@@ -1956,6 +2052,9 @@ pub fn export_history(
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
+    let voice = voice_label
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "Voice".into());
     let body = match format.as_str() {
         "json" => serde_json::to_string_pretty(&entries).map_err(|e| e.to_string())?,
         "md" => {
@@ -1987,12 +2086,23 @@ pub fn export_history(
                 } else {
                     out.push('\n');
                 }
-                out.push_str(&e.text);
-                out.push_str(
-                    "
+                if let Some(lines) = segment_lines(e, &voice) {
+                    for line in lines {
+                        out.push_str(&format!("- {line}\n"));
+                    }
+                    out.push_str(
+                        "
 
 ",
-                );
+                    );
+                } else {
+                    out.push_str(&e.text);
+                    out.push_str(
+                        "
+
+",
+                    );
+                }
                 if let Some(t) = &e.translation {
                     out.push_str(&format!(
                         "> {t}
@@ -2018,7 +2128,9 @@ pub fn export_history(
 ",
                     civil_from_epoch(secs),
                     e.model,
-                    e.text
+                    segment_lines(e, &voice)
+                        .map(|lines| lines.join("\n"))
+                        .unwrap_or_else(|| e.text.clone())
                 ));
                 if let Some(t) = &e.translation {
                     out.push_str(&format!(
@@ -2158,10 +2270,14 @@ fn history_stats_json_at(
     }
     let mut models = std::collections::BTreeMap::new();
     let mut sources = std::collections::BTreeMap::new();
+    let mut apps = std::collections::BTreeMap::new();
     let mut active_days = std::collections::HashSet::new();
     for e in entries {
         *models.entry(e.model.clone()).or_insert(0u64) += 1;
         *sources.entry(e.source.clone()).or_insert(0u64) += 1;
+        if let Some(target_app) = e.app.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            *apps.entry(target_app.to_string()).or_insert(0u64) += 1;
+        }
         let ts = e.created_at.parse::<u64>().unwrap_or(0);
         if ts > 0 {
             active_days.insert(local_day_index(ts, offset_secs));
@@ -2208,6 +2324,7 @@ fn history_stats_json_at(
         "streak_days": streak_days,
         "models": models,
         "sources": sources,
+        "apps": apps,
         "daily": daily,
         "daily_30": daily_30,
         "last_24h_count": last_24h_count,
@@ -2446,6 +2563,7 @@ mod tests {
                 created_at: (1_700_000_000u64 + i).to_string(),
                 duration_ms: 1000,
                 source: "mic".into(),
+                app: None,
                 original_filename: None,
                 status: None,
                 model: "m".into(),
@@ -2491,6 +2609,7 @@ mod tests {
             created_at: now_secs().saturating_sub(age_days * 86_400).to_string(),
             duration_ms: 1_000,
             source: "mic".into(),
+            app: None,
             original_filename: None,
             status: None,
             model: "test".into(),
@@ -2832,6 +2951,7 @@ mod recovery_buffer_tests {
             created_at: created.to_string(),
             duration_ms: 1_000,
             source: "mic".into(),
+            app: None,
             original_filename: None,
             status: None,
             model: "test".into(),
@@ -3072,5 +3192,115 @@ mod wav_reader_tests {
         assert_eq!(samples.len(), 2);
         assert!(samples[0].abs() < 0.001);
         assert!((samples[1] - 8_000.0 / 32_768.0).abs() < 0.001);
+    }
+}
+
+#[cfg(test)]
+mod batch4_history_tests {
+    use super::{history_stats_json_at, plan_orphan_recordings, read_entries, HistoryEntry};
+    use std::collections::HashSet;
+
+    fn entry(created: u64, app: Option<&str>) -> HistoryEntry {
+        serde_json::from_value(serde_json::json!({
+            "id": format!("id-{created}"),
+            "created_at": created.to_string(),
+            "duration_ms": 1_000,
+            "source": "mic",
+            "app": app,
+            "model": "m1",
+            "text": "hello world",
+            "audio_file": format!("vd-{created}.wav"),
+            "favorite": false,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn legacy_entries_without_app_still_deserialize() {
+        let legacy: HistoryEntry = serde_json::from_value(serde_json::json!({
+            "id": "old",
+            "created_at": "1700000000",
+            "duration_ms": 1000,
+            "source": "mic",
+            "model": "m1",
+            "text": "hi",
+            "audio_file": "a.wav",
+        }))
+        .unwrap();
+        assert_eq!(legacy.app, None);
+    }
+
+    #[test]
+    fn stats_count_top_applications() {
+        let now = 1_700_000_000u64;
+        let stats = history_stats_json_at(
+            &[
+                entry(now, Some("telegram")),
+                entry(now - 100, Some("telegram")),
+                entry(now - 200, Some("code")),
+                entry(now - 300, None),
+            ],
+            0,
+            now,
+            0,
+            14,
+        );
+        assert_eq!(stats["apps"]["telegram"], 2);
+        assert_eq!(stats["apps"]["code"], 1);
+    }
+
+    #[test]
+    fn orphan_recordings_keep_fresh_referenced_and_hidden_files() {
+        let now = 1_700_000_000u64;
+        let files = vec![
+            ("vd-old.wav".to_string(), now - 2 * 86_400),
+            ("vd-new.wav".to_string(), now - 60),
+            ("vd-used.wav".to_string(), now - 2 * 86_400),
+            (".stream-1.wav".to_string(), now - 2 * 86_400),
+        ];
+        let referenced: HashSet<String> = ["vd-used.wav".to_string()].into_iter().collect();
+        let orphans = plan_orphan_recordings(&files, &referenced, now);
+        assert_eq!(orphans, vec!["vd-old.wav".to_string()]);
+    }
+
+    #[test]
+    fn malformed_history_lines_are_backed_up_privately() {
+        let dir = std::env::temp_dir().join(format!(
+            "vd-hist-corrupt-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("history.jsonl");
+        let good = serde_json::to_string(&entry(1_700_000_000, Some("code"))).unwrap();
+        std::fs::write(&path, format!("{good}\n{{broken json\n")).expect("write");
+        let entries = read_entries(&path);
+        assert_eq!(entries.len(), 1);
+        let backup = std::fs::read_dir(&dir)
+            .expect("dir")
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.to_string_lossy().contains(".corrupt-"))
+            .expect("backup exists");
+        let backup_text = std::fs::read_to_string(&backup).expect("backup text");
+        assert!(backup_text.contains("{broken json"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&backup).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "backup must be owner-only");
+        }
+        // A second read does not create a second copy of the same lines.
+        let _ = read_entries(&path);
+        let backups = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"))
+            .count();
+        assert_eq!(backups, 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

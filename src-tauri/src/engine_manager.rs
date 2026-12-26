@@ -1583,6 +1583,13 @@ pub(crate) fn transcribe_samples(
                 }
             }
             let out_text = strip_stop_word(&out_text, settings.stop_word.as_deref());
+            // Opt-in local project context (#389) runs after the user
+            // dictionary/cleanup and before sentence shaping and hooks.
+            let out_text = if assistant_applied {
+                out_text
+            } else {
+                crate::project_context::apply(&out_text, &settings, target_exe)
+            };
             let out_text = crate::sentence_shape::apply(
                 &out_text,
                 &crate::sentence_shape::ShapeOptions::from_settings(&settings),
@@ -1763,6 +1770,12 @@ pub(crate) fn transcribe_samples(
                                     {
                                         log::warn!("history device id failed: {e}");
                                     }
+                                }
+                            }
+                            let app_name = crate::app_modes::app_display_name(&session_app);
+                            if !app_name.is_empty() {
+                                if let Err(e) = crate::history::set_app(app, &entry.id, &app_name) {
+                                    log::warn!("history app meta failed: {e}");
                                 }
                             }
                             if cleanup_skipped {

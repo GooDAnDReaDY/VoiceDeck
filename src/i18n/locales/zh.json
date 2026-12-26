@@ -422,7 +422,17 @@
     "cleanup_check": "检查更新",
     "cleanup_checking": "正在检查…",
     "cleanup_current": "已是最新",
-    "cleanup_updated": "已更新至 {{version}} — 重启后生效"
+    "cleanup_updated": "已更新至 {{version}} — 重启后生效",
+    "project_context": "项目上下文（IDE）",
+    "hint_project_context": "将说出的文件名、符号和 git 分支替换为本地项目文件夹中的准确名称。默认关闭，完全本地，跳过机密文件和私有应用。",
+    "context_roots": "项目文件夹",
+    "context_root_placeholder": "C:\\Projects\\my-app 或 /home/me/app",
+    "context_browse": "选择…",
+    "context_add": "添加项目文件夹",
+    "context_remove": "移除项目文件夹",
+    "context_at_prefix": "文件路径使用 @ 前缀",
+    "hint_context_at_prefix": "适用于 Cursor、Claude Code、Codex 等工具：插入 @src/file.rs，让编辑器附加该文件。",
+    "context_status": "根目录：{{root}} · 分支：{{branch}} · 文件：{{files}} · 符号：{{symbols}}"
   },
   "models": {
     "custom_no_sha_warn": "警告：没有 SHA-256 校验值 — 下载时不会验证文件完整性。",
@@ -542,7 +552,20 @@
     "audio_removed": "此条记录未保存音频",
     "other_busy": "正在转写另一条记录…",
     "search_failed": "搜索失败：{{error}}",
-    "clear_filters": "清除筛选"
+    "clear_filters": "清除筛选",
+    "processing": "处理",
+    "proc_app": "应用",
+    "proc_device": "麦克风",
+    "proc_language": "语言",
+    "proc_cleanup": "润色",
+    "proc_cleanup_applied": "已应用",
+    "proc_cleanup_skipped": "已跳过",
+    "proc_cleanup_plain": "无变化",
+    "proc_dictionary": "词典规则",
+    "proc_assistant": "助手",
+    "proc_translation": "翻译",
+    "proc_post_insert": "插入后",
+    "proc_asr_time": "识别"
   },
   "backup": {
     "title": "设置备份",
@@ -717,7 +740,11 @@
     "rollback_empty": "未找到已发布的版本。",
     "update_checks_hint": "VoiceDeck 运行期间每 3 小时检查一次。",
     "update_ready": "版本 {{version}} 已就绪，将在下次启动时安装。",
-    "restart_update": "立即重启"
+    "restart_update": "立即重启",
+    "diarize_files": "在文件中标记说话人（实验性）",
+    "hint_diarize_files": "使用本地 Sortformer 模型标记说话人（说话人 1、说话人 2…）。实验性功能：最多 4 个声音，标签可能互换；模型缺失或失败时保留纯文本。",
+    "diarization_installed": "说话人分离模型已安装。",
+    "diarization_missing": "请在“组件”中安装 Speaker diarization。"
   },
   "overlay": {
     "cancelHint": "Esc 取消",
@@ -765,7 +792,8 @@
     "time_saved": "节省时间",
     "unit_min": "分钟",
     "unit_hour": "小时",
-    "bar_tooltip": "{{date}}：{{words}} 词"
+    "bar_tooltip": "{{date}}：{{words}} 词",
+    "apps": "应用程序"
   },
   "assistant": {
     "title": "助手",
@@ -895,6 +923,8 @@
     "status_failed": "转写失败",
     "status_partial": "部分录音",
     "warnings": "警告",
-    "reload": "重新加载"
+    "reload": "重新加载",
+    "voice": "说话人 {{n}}",
+    "voice_base": "说话人"
   }
 }

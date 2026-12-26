@@ -422,7 +422,17 @@
     "cleanup_check": "Проверить обновление",
     "cleanup_checking": "Проверяем…",
     "cleanup_current": "актуальная",
-    "cleanup_updated": "обновлено до {{version}} — применится после перезапуска"
+    "cleanup_updated": "обновлено до {{version}} — применится после перезапуска",
+    "project_context": "Контекст проекта (IDE)",
+    "hint_project_context": "Заменяет произнесённые имена файлов, символов и git-ветку точными названиями из ваших локальных папок проекта. По умолчанию выключено, всё локально, секреты и приватные приложения пропускаются.",
+    "context_roots": "Папки проектов",
+    "context_root_placeholder": "C:\\Projects\\my-app или /home/me/app",
+    "context_browse": "Выбрать…",
+    "context_add": "Добавить папку проекта",
+    "context_remove": "Убрать папку проекта",
+    "context_at_prefix": "@-префикс для путей файлов",
+    "hint_context_at_prefix": "Для Cursor, Claude Code, Codex и похожих инструментов: вставляет @src/file.rs, чтобы редактор прикрепил файл.",
+    "context_status": "Проект: {{root}} · ветка: {{branch}} · файлов: {{files}} · символов: {{symbols}}"
   },
   "models": {
     "custom_no_sha_warn": "Внимание: без SHA-256 — целостность файла при загрузке не проверяется.",
@@ -542,7 +552,20 @@
     "audio_removed": "Для этой записи аудио не сохранено",
     "other_busy": "Расшифровывается другая запись…",
     "search_failed": "Ошибка поиска: {{error}}",
-    "clear_filters": "Сбросить фильтры"
+    "clear_filters": "Сбросить фильтры",
+    "processing": "Обработка",
+    "proc_app": "Приложение",
+    "proc_device": "Микрофон",
+    "proc_language": "Язык",
+    "proc_cleanup": "Полировка",
+    "proc_cleanup_applied": "применена",
+    "proc_cleanup_skipped": "пропущена",
+    "proc_cleanup_plain": "без изменений",
+    "proc_dictionary": "Правил словаря",
+    "proc_assistant": "Ассистент",
+    "proc_translation": "Перевод",
+    "proc_post_insert": "После вставки",
+    "proc_asr_time": "Распознавание"
   },
   "backup": {
     "title": "Бэкап настроек",
@@ -717,7 +740,11 @@
     "rollback_empty": "Опубликованных релизов не найдено.",
     "update_checks_hint": "Каждые 3 часа, пока VoiceDeck запущен.",
     "update_ready": "Версия {{version}} готова; установится при следующем запуске.",
-    "restart_update": "Перезапустить"
+    "restart_update": "Перезапустить",
+    "diarize_files": "Размечать говорящих в файлах (экспериментально)",
+    "hint_diarize_files": "Ставит метки говорящих (Голос 1, Голос 2…) локальной моделью Sortformer. Экспериментально: до 4 голосов, метки могут перепутаться; без модели или при сбое остаётся обычный текст.",
+    "diarization_installed": "Модель диаризации установлена.",
+    "diarization_missing": "Установите Speaker diarization в «Компонентах»."
   },
   "overlay": {
     "cancelHint": "Esc — отмена",
@@ -765,7 +792,8 @@
     "time_saved": "Сэкономлено",
     "unit_min": "мин",
     "unit_hour": "ч",
-    "bar_tooltip": "{{date}}: {{words}} слов"
+    "bar_tooltip": "{{date}}: {{words}} слов",
+    "apps": "Приложения"
   },
   "assistant": {
     "title": "Ассистент",
@@ -895,6 +923,8 @@
     "status_failed": "Ошибка расшифровки",
     "status_partial": "Запись частичная",
     "warnings": "Предупреждения",
-    "reload": "Обновить"
+    "reload": "Обновить",
+    "voice": "Голос {{n}}",
+    "voice_base": "Голос"
   }
 }

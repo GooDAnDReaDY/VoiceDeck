@@ -422,7 +422,17 @@
     "cleanup_check": "अपडेट जाँचें",
     "cleanup_checking": "जाँच रहे हैं…",
     "cleanup_current": "नवीनतम",
-    "cleanup_updated": "{{version}} पर अपडेट हुआ — पुनः आरंभ के बाद लागू होगा"
+    "cleanup_updated": "{{version}} पर अपडेट हुआ — पुनः आरंभ के बाद लागू होगा",
+    "project_context": "प्रोजेक्ट संदर्भ (IDE)",
+    "hint_project_context": "बोले गए फ़ाइल नाम, सिंबल और git ब्रांच को आपके स्थानीय प्रोजेक्ट फ़ोल्डरों के सटीक नामों से बदलता है। डिफ़ॉल्ट रूप से बंद, पूरी तरह स्थानीय, गोपनीय फ़ाइलें और निजी ऐप छोड़ता है।",
+    "context_roots": "प्रोजेक्ट फ़ोल्डर",
+    "context_root_placeholder": "C:\\Projects\\my-app या /home/me/app",
+    "context_browse": "चुनें…",
+    "context_add": "प्रोजेक्ट फ़ोल्डर जोड़ें",
+    "context_remove": "प्रोजेक्ट फ़ोल्डर हटाएँ",
+    "context_at_prefix": "फ़ाइल पथ के लिए @ प्रीफ़िक्स",
+    "hint_context_at_prefix": "Cursor, Claude Code, Codex जैसे टूल के लिए: @src/file.rs डालता है ताकि एडिटर फ़ाइल जोड़ ले।",
+    "context_status": "रूट: {{root}} · ब्रांच: {{branch}} · फ़ाइलें: {{files}} · सिंबल: {{symbols}}"
   },
   "models": {
     "custom_no_sha_warn": "चेतावनी: SHA-256 चेकसम नहीं — डाउनलोड के दौरान फ़ाइल की अखंडता सत्यापित नहीं होती।",
@@ -542,7 +552,20 @@
     "audio_removed": "इस प्रविष्टि के लिए ऑडियो सहेजा नहीं गया",
     "other_busy": "एक अन्य प्रविष्टि ट्रांसक्राइब हो रही है…",
     "search_failed": "खोज विफल: {{error}}",
-    "clear_filters": "फ़िल्टर साफ़ करें"
+    "clear_filters": "फ़िल्टर साफ़ करें",
+    "processing": "प्रोसेसिंग",
+    "proc_app": "ऐप",
+    "proc_device": "माइक्रोफ़ोन",
+    "proc_language": "भाषा",
+    "proc_cleanup": "पॉलिश",
+    "proc_cleanup_applied": "लागू",
+    "proc_cleanup_skipped": "छोड़ा गया",
+    "proc_cleanup_plain": "कोई बदलाव नहीं",
+    "proc_dictionary": "शब्दकोश नियम",
+    "proc_assistant": "सहायक",
+    "proc_translation": "अनुवाद",
+    "proc_post_insert": "इन्सर्ट के बाद",
+    "proc_asr_time": "पहचान"
   },
   "backup": {
     "title": "सेटिंग्स बैकअप",
@@ -717,7 +740,11 @@
     "rollback_empty": "कोई प्रकाशित रिलीज़ नहीं मिली।",
     "update_checks_hint": "VoiceDeck चलते समय हर 3 घंटे में।",
     "update_ready": "संस्करण {{version}} तैयार है; यह अगली बार शुरू होने पर इंस्टॉल होगा।",
-    "restart_update": "अभी फिर शुरू करें"
+    "restart_update": "अभी फिर शुरू करें",
+    "diarize_files": "फ़ाइलों में वक्ता चिह्नित करें (प्रायोगिक)",
+    "hint_diarize_files": "स्थानीय Sortformer मॉडल से वक्ता (आवाज़ 1, आवाज़ 2…) चिह्नित करता है। प्रायोगिक: 4 आवाज़ों तक, लेबल बदल सकते हैं; मॉडल न होने या विफल होने पर सामान्य टेक्स्ट रहता है।",
+    "diarization_installed": "डायराइज़ेशन मॉडल इंस्टॉल है।",
+    "diarization_missing": "कंपोनेंट्स में Speaker diarization इंस्टॉल करें।"
   },
   "overlay": {
     "cancelHint": "रद्द करने के लिए Esc",
@@ -765,7 +792,8 @@
     "time_saved": "बचा समय",
     "unit_min": "मिनट",
     "unit_hour": "घं",
-    "bar_tooltip": "{{date}}: {{words}} शब्द"
+    "bar_tooltip": "{{date}}: {{words}} शब्द",
+    "apps": "ऐप्लिकेशन"
   },
   "assistant": {
     "title": "असिस्टेंट",
@@ -895,6 +923,8 @@
     "status_failed": "ट्रांसक्रिप्शन विफल",
     "status_partial": "आंशिक रिकॉर्डिंग",
     "warnings": "चेतावनी",
-    "reload": "रीलोड करें"
+    "reload": "रीलोड करें",
+    "voice": "आवाज़ {{n}}",
+    "voice_base": "आवाज़"
   }
 }
