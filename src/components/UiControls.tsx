@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { MicLevel } from "../types";
+import { usePrefersReducedMotion } from "../lib/usePrefersReducedMotion";
 
 export function Switch({
   checked,
@@ -97,14 +98,18 @@ export function WaveMeter({
   level: MicLevel | null;
   bars?: number;
 }) {
-  const amp = recording && level ? Math.min(1, level.rms * 10) : 0;
+  // Reduced motion keeps the meter still: the live height changes are motion
+  // too, not just CSS transitions (#401).
+  const reducedMotion = usePrefersReducedMotion();
+  const live = recording && !reducedMotion;
+  const amp = live && level ? Math.min(1, level.rms * 10) : 0;
   return (
     <span className={`vd-wave${recording ? " live" : ""}`}>
       {Array.from({ length: bars }, (_, i) => {
         const idleH = 4 + ((i + 1) % 3) * 3;
         const factor = 0.45 + 0.55 * (1 - Math.abs(i - (bars - 1) / 2) / ((bars - 1) / 2 || 1));
-        const h = recording ? 4 + amp * 15 * factor : idleH;
-        return <span key={i} style={{ height: `${h}px`, opacity: recording ? (amp > 0.02 ? 1 : 0.45) : 0.4 }} />;
+        const h = live ? 4 + amp * 15 * factor : idleH;
+        return <span key={i} style={{ height: `${h}px`, opacity: live ? (amp > 0.02 ? 1 : 0.45) : 0.4 }} />;
       })}
     </span>
   );

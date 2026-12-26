@@ -137,8 +137,32 @@ export function OverviewTab({
   const visibleFileJobs = [...fileJobs]
     .sort((a, b) => Number(activeJob(b.status)) - Number(activeJob(a.status)) || b.id - a.id)
     .slice(0, 5);
-  const todayKey = new Date().toISOString().slice(0, 10);
+  // Local calendar date: the backend buckets activity by local midnight (#396).
+  const nowDate = new Date();
+  const todayKey = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}-${String(nowDate.getDate()).padStart(2, "0")}`;
   const todayCount = (stats?.daily ?? []).find((d) => d.date === todayKey)?.count ?? 0;
+  const daily = stats?.daily ?? [];
+  const hasHistory = !!stats && stats.entries > 0;
+  const maxDayWords = Math.max(1, ...daily.map((d) => d.words ?? 0));
+  const wordsToday = stats?.words_today ?? daily[daily.length - 1]?.words ?? 0;
+  const durationSecs = stats?.duration_secs ?? 0;
+  // WPM only when the history has a measured speaking duration (#396).
+  const avgWpm =
+    durationSecs > 0 && stats?.wpm != null && stats.wpm > 0 ? stats.wpm : null;
+  // Time saved assumes an average typing speed of 40 WPM against the measured
+  // dictation time; it needs real durations too.
+  const savedSecs =
+    durationSecs > 0 && stats
+      ? Math.max(0, Math.round((stats.words / 40) * 60 - durationSecs))
+      : null;
+  const fmtNumber = (value: number) =>
+    value.toLocaleString(i18n.language || undefined);
+  const savedLabel =
+    savedSecs === null
+      ? "—"
+      : savedSecs >= 3600
+        ? `${Math.floor(savedSecs / 3600)} ${t("stats.unit_hour")} ${Math.round((savedSecs % 3600) / 60)} ${t("stats.unit_min")}`
+        : `${Math.round(savedSecs / 60)} ${t("stats.unit_min")}`;
   useEffect(() => {
     // Opening Overview refreshes availability; the shared deck state updates
     // the Studio badge and the Flyout banner.
@@ -374,29 +398,89 @@ export function OverviewTab({
       </div>
 
       {stats && stats.entries > 0 && (
-        <div className="vd-card p-3.5 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+        <div className="vd-card p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div className="space-y-1">
             <div style={{ color: "var(--vd-muted)" }}>{t("stats.today")}</div>
-            <div className="text-sm font-bold">{todayCount}</div>
+            <div className="text-sm font-bold mono">{todayCount}</div>
           </div>
           <div className="space-y-1">
             <div style={{ color: "var(--vd-muted)" }}>{t("stats.entries")}</div>
-            <div className="text-sm font-bold">{stats.entries}</div>
-          </div>
-          <div className="space-y-1">
-            <div style={{ color: "var(--vd-muted)" }}>{t("stats.words")}</div>
-            <div className="text-sm font-bold">{stats.words}</div>
+            <div className="text-sm font-bold mono">{stats.entries}</div>
           </div>
           <div className="space-y-1">
             <div style={{ color: "var(--vd-muted)" }}>{t("stats.minutes")}</div>
-            <div className="text-sm font-bold">{Math.round(stats.duration_secs / 60)}</div>
+            <div className="text-sm font-bold mono">{Math.round(stats.duration_secs / 60)}</div>
           </div>
           <div className="space-y-1">
             <div style={{ color: "var(--vd-muted)" }}>{t("stats.favorites")}</div>
-            <div className="text-sm font-bold">{stats.favorites}</div>
+            <div className="text-sm font-bold mono">{stats.favorites}</div>
           </div>
         </div>
       )}
+
+      {/* Daily activity (#396): words per local day for the retention window
+          (up to 14 days), plus today/total words, average WPM and time saved.
+          The block always renders at the same height, so the layout never
+          jumps when the first dictation arrives. */}
+      <div className="vd-card p-3.5 space-y-3">
+        <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+          {t("stats.activity_title")}
+        </div>
+        <div
+          className="flex items-end gap-1 h-16"
+          role={hasHistory ? "img" : undefined}
+          aria-label={hasHistory ? t("stats.activity_title") : undefined}
+        >
+          {hasHistory ? (
+            daily.map((d, idx) => {
+              const dayWords = d.words ?? 0;
+              const pct = Math.round((dayWords / maxDayWords) * 100);
+              return (
+                <div
+                  key={d.date}
+                  className="flex-1 h-full flex items-end justify-center"
+                  title={t("stats.bar_tooltip", { date: d.date, words: dayWords })}
+                >
+                  <div
+                    className="w-full rounded-t-[3px]"
+                    style={{
+                      height: dayWords > 0 ? `${Math.max(6, pct)}%` : "2px",
+                      background:
+                        idx === daily.length - 1 ? "var(--vd-accent)" : "var(--vd-pill-bg)",
+                      transition: "height 180ms ease",
+                    }}
+                  />
+                </div>
+              );
+            })
+          ) : (
+            <div
+              className="w-full h-full flex items-center justify-center text-[11.5px] text-center px-2"
+              style={{ color: "var(--vd-muted)" }}
+            >
+              {t("stats.activity_empty")}
+            </div>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="space-y-1">
+            <div style={{ color: "var(--vd-muted)" }}>{t("stats.words_today")}</div>
+            <div className="text-sm font-bold mono">{fmtNumber(wordsToday)}</div>
+          </div>
+          <div className="space-y-1">
+            <div style={{ color: "var(--vd-muted)" }}>{t("stats.words_total")}</div>
+            <div className="text-sm font-bold mono">{fmtNumber(stats?.words ?? 0)}</div>
+          </div>
+          <div className="space-y-1">
+            <div style={{ color: "var(--vd-muted)" }}>{t("stats.avg_wpm")}</div>
+            <div className="text-sm font-bold mono">{avgWpm !== null ? avgWpm : "—"}</div>
+          </div>
+          <div className="space-y-1">
+            <div style={{ color: "var(--vd-muted)" }}>{t("stats.time_saved")}</div>
+            <div className="text-sm font-bold mono">{savedLabel}</div>
+          </div>
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
         <div

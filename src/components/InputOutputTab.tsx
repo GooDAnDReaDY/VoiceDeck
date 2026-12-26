@@ -24,6 +24,11 @@ type DeckState = ReturnType<typeof useVoiceDeck>;
 const TARGET_LANGS = ["en", "ru", "de", "fr", "es", "it", "pt", "pl", "tr", "uk", "zh", "ja", "ko"];
 const DICTATION_LANGS = ["ru", "en", "uk", "de", "fr", "es", "it", "pt", "pl", "tr", "zh", "ja", "ko"];
 
+// Single keys without modifiers are limited to non-typing keys (#401), so a
+// USB pedal (F9, F12, Scroll Lock, Caps Lock) can drive dictation without a
+// chord while a stray letter never becomes a global shortcut.
+const SINGLE_KEY_RE = /^(f([1-9]|1[0-9]|2[0-4])|capslock|scrolllock|numlock|pause|printscreen|space)$/;
+
 function clampNumber(raw: string, min: number, max: number, fallback: number): number {
   const value = Number(raw);
   if (!Number.isFinite(value)) return fallback;
@@ -86,6 +91,7 @@ export function InputOutputTab({
   const [capturing, setCapturing] = useState<
     null | "transcribe" | "postprocess" | "paste_last" | "translate" | "command" | "search" | "edit" | "undo"
   >(null);
+  const [captureNotice, setCaptureNotice] = useState("");
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
   const [detectorBusy, setDetectorBusy] = useState(false);
   const [detectorError, setDetectorError] = useState("");
@@ -239,14 +245,20 @@ export function InputOutputTab({
 
   useEffect(() => {
     if (!capturing) return;
+    setCaptureNotice("");
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       const target = capturing;
-      setCapturing(null);
-      if (e.key === "Escape" || !hotkey) return;
+      if (e.key === "Escape" || !hotkey) {
+        setCapturing(null);
+        return;
+      }
       // A modifier alone is not a shortcut: ignore it instead of storing
       // "ctrl+control" (audit 0.1.113).
-      if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+      if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) {
+        setCapturing(null);
+        return;
+      }
       const key = e.key === " " ? "space" : e.key.toLowerCase();
       const mods = [
         e.ctrlKey && "ctrl",
@@ -254,6 +266,14 @@ export function InputOutputTab({
         e.shiftKey && "shift",
         e.metaKey && "super",
       ].filter(Boolean) as string[];
+      // Single keys without a modifier are limited to non-typing keys (#401:
+      // USB pedals emulate F9, F12, Scroll Lock or Caps Lock). Keep listening
+      // so a bare letter can never become a global shortcut.
+      if (mods.length === 0 && !SINGLE_KEY_RE.test(key)) {
+        setCaptureNotice(t("general.hotkey_single_key_hint"));
+        return;
+      }
+      setCapturing(null);
       const combo = [...mods, key].join("+");
       if (target === "postprocess") {
         saveHotkey({ ...hotkey, postprocess: combo });
@@ -275,7 +295,7 @@ export function InputOutputTab({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [capturing, hotkey, saveHotkey]);
+  }, [capturing, hotkey, saveHotkey, t]);
 
   const submitValue = !output?.auto_submit
     ? "off"
@@ -462,6 +482,12 @@ export function InputOutputTab({
               onChange={(mouse_button) => hotkey && saveHotkey({ ...hotkey, mouse_button })}
             />
           </SettingRow>
+
+          {captureNotice && (
+            <p className="text-[11px] m-0 px-1" style={{ color: "var(--vd-danger)" }} role="alert">
+              {captureNotice}
+            </p>
+          )}
         </SettingsCard>
 
         <SettingsCard icon={Mic} title={t("general.audio_input")}>
@@ -939,6 +965,18 @@ export function InputOutputTab({
               className="vd-input mono w-24 text-right"
               value={writing?.island_margin_px ?? 52}
               onCommit={(island_margin_px) => saveWriting({ island_margin_px })}
+            />
+          </SettingRow>
+
+          <SettingRow label={t("general.island_scale")} hidden={simple} hint={t("general.hint_island_scale")}>
+            <Segmented
+              value={(writing?.island_scale ?? "normal") as "compact" | "normal" | "large"}
+              options={[
+                { value: "compact", label: t("general.island_scale_compact") },
+                { value: "normal", label: t("general.island_scale_normal") },
+                { value: "large", label: t("general.island_scale_large") },
+              ]}
+              onChange={(island_scale) => saveWriting({ island_scale })}
             />
           </SettingRow>
         </SettingsCard>

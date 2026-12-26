@@ -9,6 +9,8 @@
   --vd-win-bg: #111318;
   --vd-sidebar: #0e1015;
   --vd-header: #14171e;
+  /* Island scale multiplier written by the overlay from settings (#401). */
+  --island-scale: 1;
   --vd-card: #161922;
   --vd-card-hero: linear-gradient(180deg, #1b1f2a 0%, #151821 100%);
   --vd-subcard: #0c0e13;
@@ -361,8 +363,8 @@ body.overlay-root { background: transparent; overflow: hidden; }
   justify-content: center;
   width: 100%;
   height: 100%;
-  padding: 4px 10px;
-  border-radius: 20px;
+  padding: calc(4px * var(--island-scale)) calc(10px * var(--island-scale));
+  border-radius: calc(20px * var(--island-scale));
   background: var(--vd-island-bg);
   border: 1px solid var(--vd-border-strong);
   color: var(--vd-text);
@@ -375,25 +377,25 @@ body.overlay-root #root { display: grid; place-items: center; }
   border: 0;
   border-radius: 999px;
   background: #222221;
-  padding: 6px 12px;
+  padding: calc(6px * var(--island-scale)) calc(12px * var(--island-scale));
   box-shadow: none;
 }
 .island-recording:not(.island-preview), .island-transcribing {
-  max-width: 142px;
-  max-height: 52px;
+  max-width: calc(142px * var(--island-scale));
+  max-height: calc(52px * var(--island-scale));
 }
 .island .bars {
   display: flex;
   width: 100%;
-  max-width: 118px;
+  max-width: calc(118px * var(--island-scale));
   align-items: center;
   justify-content: space-between;
   height: 100%;
 }
 .island .bar {
-  width: 3px;
+  width: calc(3px * var(--island-scale));
   height: 100%;
-  border-radius: 3px;
+  border-radius: calc(3px * var(--island-scale));
   background: #ff762d;
   transition: transform 90ms ease-out;
 }
@@ -402,27 +404,27 @@ body.overlay-root #root { display: grid; place-items: center; }
 }
 .island.island-preview {
   flex-direction: column;
-  gap: 2px;
-  padding: 4px 12px;
+  gap: calc(2px * var(--island-scale));
+  padding: calc(4px * var(--island-scale)) calc(12px * var(--island-scale));
 }
 .island.island-preview .bars {
   flex: 0 0 auto;
   width: 100%;
-  height: 24px;
+  height: calc(24px * var(--island-scale));
 }
 .island .preview {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: calc(11px * var(--island-scale));
   line-height: 1.2;
   color: #ecebe9;
 }
-.island .label { font-size: 12px; }
+.island .label { font-size: calc(12px * var(--island-scale)); }
 .island .label-error {
   color: var(--vd-recording);
-  max-width: 106px;
+  max-width: calc(106px * var(--island-scale));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -431,8 +433,10 @@ body.overlay-root #root { display: grid; place-items: center; }
 @keyframes island-in { from { transform: translateY(8px) scale(0.96); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes island-wave { 0%, 100% { transform: scaleY(.12); } 50% { transform: scaleY(.75); } }
 
+/* All three windows (main, overlay, translation) import this file, so one
+   reduced-motion rule covers every surface (#401). */
 @media (prefers-reduced-motion: reduce) {
-  * { animation: none !important; transition: none !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .island .bars.processing .bar { animation: none !important; height: 6px; }
 }
 

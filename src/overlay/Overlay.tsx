@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { islandScaleFactor } from "../lib/islandScale";
+import { usePrefersReducedMotion } from "../lib/usePrefersReducedMotion";
 
 interface MicLevel {
   rms: number;
@@ -30,6 +32,30 @@ export default function Overlay() {
   const [preview, setPreview] = useState<string>("");
   const [levels, setLevels] = useState<number[]>(() => Array(CENTER + 1).fill(0));
   const errorTimer = useRef<number | null>(null);
+  const reducedMotion = usePrefersReducedMotion();
+
+  // The window size is set by the backend on every show; mirror the same
+  // multiplier inside CSS so the pill content scales with it (#401).
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      invoke<{ island_scale?: string }>("get_writing_prefs")
+        .then((prefs) => {
+          if (!alive) return;
+          document.documentElement.style.setProperty(
+            "--island-scale",
+            String(islandScaleFactor(prefs?.island_scale)),
+          );
+        })
+        .catch(() => {});
+    };
+    load();
+    const unScale = listen("settings-changed", load);
+    return () => {
+      alive = false;
+      unScale.then((f) => f());
+    };
+  }, []);
 
   useEffect(() => {
     const initial = localStorage.getItem("voicedeck.theme") === "light" ? "light" : "dark";
@@ -90,6 +116,8 @@ export default function Overlay() {
     });
     const unPreview = listen<string>("stream-preview", (e) => setPreview(e.payload));
     const unLevel = listen<MicLevel>("mic-level", (e) => {
+      // With reduced motion the waveform freezes at rest (#401).
+      if (reducedMotion) return;
       const level = Math.min(1, Math.max(0, e.payload.rms * 14));
       setLevels((previous) => [level, ...previous.slice(0, -1)]);
     });
@@ -99,7 +127,7 @@ export default function Overlay() {
       unPreview.then((f) => f());
       unLevel.then((f) => f());
     };
-  }, []);
+  }, [reducedMotion]);
 
   if (state === "hidden") {
     return null;
@@ -116,7 +144,7 @@ export default function Overlay() {
       {(state === "recording" || state === "transcribing") && (
         <span className={`bars${state === "transcribing" ? " processing" : ""}`}>
           {WAVE.map((height, i) => {
-            const level = levels[Math.abs(i - CENTER)];
+            const level = reducedMotion ? 0 : levels[Math.abs(i - CENTER)];
             const scale = (REST + (height - REST) * level) / 40;
             return (
               <span

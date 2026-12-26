@@ -50,10 +50,13 @@ fn show_centered(app: &tauri::AppHandle) -> Result<(), String> {
     let preview = native_live
         || (settings.experimental_enabled.unwrap_or(false)
             && settings.stream_preview.unwrap_or(false));
+    // Scale the pill for low vision and RSI setups (#401): the window and the
+    // CSS inside it both follow the same multiplier.
+    let scale = crate::settings::island_scale_factor(settings.island_scale.as_deref());
     let size = if preview {
-        LogicalSize::new(360.0, 64.0)
+        LogicalSize::new(360.0 * scale, 64.0 * scale)
     } else {
-        LogicalSize::new(142.0, 52.0)
+        LogicalSize::new(142.0 * scale, 52.0 * scale)
     };
     let _ = win.set_size(size);
     let cursor = app

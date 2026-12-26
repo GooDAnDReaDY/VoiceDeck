@@ -12,6 +12,11 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 pub(crate) fn play(app: &tauri::AppHandle, start: bool) {
     let settings = crate::settings::load(app);
+    // The master switch and zero volume both silence every cue, including the
+    // system-beep fallback (#401: full audio feedback off).
+    if !settings.audio_feedback.unwrap_or(false) {
+        return;
+    }
     let volume = settings.audio_feedback_volume.unwrap_or(60).min(100);
     if volume == 0 {
         return;

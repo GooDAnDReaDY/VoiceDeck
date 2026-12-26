@@ -724,6 +724,7 @@ pub struct WritingPrefs {
     pub auto_route: bool,
     pub island_position: String,
     pub island_margin_px: u32,
+    pub island_scale: String,
     pub voice_commands: bool,
     pub assistant_voice_commands: bool,
     pub post_transcript_hook: String,
@@ -753,6 +754,8 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
         auto_route: s.auto_route.unwrap_or(false),
         island_position: s.island_position.unwrap_or_else(|| "bottom".into()),
         island_margin_px: s.island_margin_px.unwrap_or(52).min(500),
+        island_scale: crate::settings::normalize_island_scale(s.island_scale.as_deref())
+            .to_string(),
         voice_commands: s.voice_commands.unwrap_or(true),
         assistant_voice_commands: s.assistant_voice_commands.unwrap_or(true),
         post_transcript_hook: s.post_transcript_hook.unwrap_or_default(),
@@ -897,6 +900,7 @@ pub fn set_writing_prefs(
     auto_route: bool,
     island_position: String,
     island_margin_px: u32,
+    island_scale: String,
     voice_commands: bool,
     assistant_voice_commands: bool,
     post_transcript_hook: String,
@@ -948,6 +952,8 @@ pub fn set_writing_prefs(
         s.auto_route = Some(auto_route);
         s.island_position = Some(island_position);
         s.island_margin_px = Some(island_margin_px.min(500));
+        s.island_scale =
+            Some(crate::settings::normalize_island_scale(Some(&island_scale)).to_string());
         s.voice_commands = Some(voice_commands);
         s.assistant_voice_commands = Some(assistant_voice_commands);
         s.ai_commands = Some(assistant_voice_commands);

@@ -212,6 +212,7 @@ export interface WritingPrefs {
   auto_route: boolean;
   island_position: string;
   island_margin_px: number;
+  island_scale: string;
   voice_commands: boolean;
   assistant_voice_commands: boolean;
   post_transcript_hook: string;
@@ -425,13 +426,14 @@ export interface HistoryStats {
   recordings_bytes: number;
   words: number;
   duration_secs: number;
+  words_today?: number;
   wpm?: number;
   active_days?: number;
   streak_days?: number;
   favorites: number;
   models: Record<string, number>;
   sources?: Record<string, number>;
-  daily: { date: string; count: number }[];
+  daily: { date: string; count: number; words?: number }[];
   daily_30?: { date: string; count: number }[];
   last_24h_count?: number;
   last_24h_duration_ms?: number;
