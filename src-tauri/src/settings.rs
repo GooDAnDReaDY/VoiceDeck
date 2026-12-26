@@ -194,12 +194,20 @@ pub struct Settings {
     pub word_correction_threshold: Option<f32>,
     /// Append a trailing space after each pasted transcript.
     pub trailing_space: Option<bool>,
+    /// Add a final period when the last sentence has no terminal mark (#394).
+    pub final_period: Option<bool>,
+    /// Put every sentence on its own line (#394).
+    pub sentence_newline: Option<bool>,
+    /// Capitalise the first letter of every sentence (#394).
+    pub auto_capitalize: Option<bool>,
     /// Route dictation to the matching model by detected language.
     pub auto_route: Option<bool>,
     /// Island placement: "bottom" (default) or "top".
     pub island_position: Option<String>,
     /// Distance from the screen edge to the island, pixels (default 52).
     pub island_margin_px: Option<u32>,
+    /// Island scale: "compact" (0.8x), "normal" (1x, default) or "large" (1.5x) (#401).
+    pub island_scale: Option<String>,
     /// Replace spoken punctuation commands ("запятая", "new line").
     pub voice_commands: Option<bool>,
     /// Spoken stop word removed from the end of the transcript ("" = off).
@@ -1096,6 +1104,24 @@ where
     write_unlocked(app, &s)
 }
 
+/// Clamp an island scale key to the three supported values (#401).
+pub fn normalize_island_scale(scale: Option<&str>) -> &'static str {
+    match scale {
+        Some("compact") => "compact",
+        Some("large") => "large",
+        _ => "normal",
+    }
+}
+
+/// Multiplier for the island window and its content (#401).
+pub fn island_scale_factor(scale: Option<&str>) -> f64 {
+    match normalize_island_scale(scale) {
+        "compact" => 0.8,
+        "large" => 1.5,
+        _ => 1.0,
+    }
+}
+
 /// Trim, drop empties and duplicates from the ordered microphone fallback
 /// list while preserving the user's order.
 pub fn normalize_mic_priority(list: Vec<String>) -> Vec<String> {
@@ -1111,7 +1137,22 @@ pub fn normalize_mic_priority(list: Vec<String>) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{migrate_settings, normalize_mic_priority, Settings, WordMeta, WordSource};
+    use super::{
+        island_scale_factor, migrate_settings, normalize_island_scale, normalize_mic_priority,
+        Settings, WordMeta, WordSource,
+    };
+
+    #[test]
+    fn island_scale_maps_to_known_factors_only() {
+        assert_eq!(normalize_island_scale(Some("compact")), "compact");
+        assert_eq!(normalize_island_scale(Some("large")), "large");
+        assert_eq!(normalize_island_scale(Some("normal")), "normal");
+        assert_eq!(normalize_island_scale(Some("huge")), "normal");
+        assert_eq!(normalize_island_scale(None), "normal");
+        assert_eq!(island_scale_factor(Some("compact")), 0.8);
+        assert_eq!(island_scale_factor(Some("large")), 1.5);
+        assert_eq!(island_scale_factor(None), 1.0);
+    }
 
     #[test]
     fn old_word_rules_get_manual_provenance() {

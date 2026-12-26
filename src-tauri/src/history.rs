@@ -2045,6 +2045,59 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
+/// Seconds east of UTC for the local timezone. Dates shown to the user must
+/// follow the local calendar day, not UTC midnight (#396).
+#[cfg(windows)]
+fn local_utc_offset_secs() -> i64 {
+    use windows::Win32::Foundation::SYSTEMTIME;
+    use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+    fn components_to_epoch(st: SYSTEMTIME) -> i64 {
+        let y = st.wYear as i64;
+        let m = st.wMonth as i64;
+        let d = st.wDay as i64;
+        let y_adj = if m <= 2 { y - 1 } else { y };
+        let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+        let yoe = y_adj - era * 400;
+        let mp = if m > 2 { m - 3 } else { m + 9 };
+        let doy = (153 * mp + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let days = era * 146_097 + doe - 719_468;
+        days * 86_400 + st.wHour as i64 * 3_600 + st.wMinute as i64 * 60 + st.wSecond as i64
+    }
+    // The two calls are a moment apart; timezone offsets are whole minutes,
+    // so round away a possible one-second race at the sampling instant.
+    let diff =
+        unsafe { components_to_epoch(GetLocalTime()) - components_to_epoch(GetSystemTime()) };
+    ((diff as f64) / 60.0).round() as i64 * 60
+}
+
+#[cfg(not(windows))]
+fn local_utc_offset_secs() -> i64 {
+    unsafe {
+        let now = unix_now() as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&now, &mut tm).is_null() {
+            0
+        } else {
+            tm.tm_gmtoff as i64
+        }
+    }
+}
+
+/// Local calendar day index for a UTC timestamp.
+fn local_day_index(secs: u64, offset_secs: i64) -> i64 {
+    ((secs as i128 + offset_secs as i128).div_euclid(86_400)) as i64
+}
+
+/// `YYYY-MM-DD` of a local day index.
+fn local_date(day: i64) -> String {
+    epoch_date(day.max(0) as u64 * 86_400)
+}
+
+fn entry_words(entry: &HistoryEntry) -> u64 {
+    entry.text.split_whitespace().count() as u64
+}
+
 /// Builds the full stats payload for the UI. Always returns every field, even
 /// with no history yet: the frontend expects `daily`/`models` to exist.
 fn history_stats_json(
@@ -2052,10 +2105,21 @@ fn history_stats_json(
     recordings_bytes: u64,
     now: u64,
 ) -> serde_json::Value {
-    let words: u64 = entries
-        .iter()
-        .map(|e| e.text.split_whitespace().count() as u64)
-        .sum();
+    history_stats_json_at(entries, recordings_bytes, now, local_utc_offset_secs(), 14)
+}
+
+/// Same as [`history_stats_json`] with an explicit UTC offset and chart width,
+/// so the calendar-day arithmetic is testable and the chart can follow the
+/// configured history retention window (#396).
+fn history_stats_json_at(
+    entries: &[HistoryEntry],
+    recordings_bytes: u64,
+    now: u64,
+    offset_secs: i64,
+    chart_days: usize,
+) -> serde_json::Value {
+    let chart_days = chart_days.clamp(1, 14);
+    let words: u64 = entries.iter().map(entry_words).sum();
     let duration_ms: u64 = entries.iter().map(|e| e.duration_ms).sum();
     let favorites = entries.iter().filter(|e| e.favorite).count();
     let since = now.saturating_sub(86_400);
@@ -2068,18 +2132,29 @@ fn history_stats_json(
     let cleanup_changed = entries.iter().filter(|e| e.raw_text.is_some()).count();
     let dictionary_applied = entries.iter().filter(|e| e.dictionary_applied).count();
     let edited = entries.iter().filter(|e| e.original_text.is_some()).count();
+    let today_local = local_day_index(now, offset_secs);
+    let entry_day = |e: &HistoryEntry| -> i64 {
+        local_day_index(e.created_at.parse::<u64>().unwrap_or(0), offset_secs)
+    };
+    let words_today: u64 = entries
+        .iter()
+        .filter(|e| entry_day(e) == today_local)
+        .map(entry_words)
+        .sum();
     let mut daily = Vec::new();
-    for back in (0..14).rev() {
-        let day = now.saturating_sub(back * 86_400);
-        let date = epoch_date(day);
-        let count = entries
-            .iter()
-            .filter(|e| {
-                let secs = e.created_at.parse::<u64>().unwrap_or(0);
-                secs / 86_400 == day / 86_400
-            })
-            .count();
-        daily.push(serde_json::json!({"date": date, "count": count}));
+    for back in (0..chart_days as i64).rev() {
+        let day = today_local - back;
+        let mut count = 0usize;
+        let mut day_words = 0u64;
+        for entry in entries.iter().filter(|e| entry_day(e) == day) {
+            count += 1;
+            day_words += entry_words(entry);
+        }
+        daily.push(serde_json::json!({
+            "date": local_date(day),
+            "count": count,
+            "words": day_words,
+        }));
     }
     let mut models = std::collections::BTreeMap::new();
     let mut sources = std::collections::BTreeMap::new();
@@ -2089,10 +2164,10 @@ fn history_stats_json(
         *sources.entry(e.source.clone()).or_insert(0u64) += 1;
         let ts = e.created_at.parse::<u64>().unwrap_or(0);
         if ts > 0 {
-            active_days.insert((ts / 86_400) as i64);
+            active_days.insert(local_day_index(ts, offset_secs));
         }
     }
-    let today = (now / 86_400) as i64;
+    let today = today_local;
     let streak_start = if active_days.contains(&today) {
         Some(today)
     } else if active_days.contains(&(today - 1)) {
@@ -2114,21 +2189,18 @@ fn history_stats_json(
     };
     let mut daily_30 = Vec::new();
     for back in (0..30).rev() {
-        let day = now.saturating_sub(back * 86_400);
-        let date = epoch_date(day);
-        let count = entries
-            .iter()
-            .filter(|e| {
-                let secs = e.created_at.parse::<u64>().unwrap_or(0);
-                secs / 86_400 == day / 86_400
-            })
-            .count();
-        daily_30.push(serde_json::json!({"date": date, "count": count}));
+        let day = today_local - back;
+        let count = entries.iter().filter(|e| entry_day(e) == day).count();
+        daily_30.push(serde_json::json!({
+            "date": local_date(day),
+            "count": count,
+        }));
     }
     serde_json::json!({
         "entries": entries.len(),
         "recordings_bytes": recordings_bytes,
         "words": words,
+        "words_today": words_today,
         "duration_secs": duration_ms / 1000,
         "wpm": wpm,
         "favorites": favorites,
@@ -2174,7 +2246,20 @@ fn get_history_stats_impl(app: tauri::AppHandle) -> serde_json::Value {
                 .sum::<u64>()
         })
         .unwrap_or(0);
-    history_stats_json(&entries, recordings_bytes, unix_now())
+    // The activity chart never shows days that history retention has already
+    // removed: a 7-day window needs 7 bars, not 14 (#396).
+    let retention_days = crate::settings::load(&app).retention_days;
+    let chart_days = retention_days
+        .filter(|days| *days > 0)
+        .map(|days| (days as usize).min(14))
+        .unwrap_or(14);
+    history_stats_json_at(
+        &entries,
+        recordings_bytes,
+        unix_now(),
+        local_utc_offset_secs(),
+        chart_days,
+    )
 }
 
 fn epoch_date(secs: u64) -> String {
@@ -2815,7 +2900,7 @@ mod recovery_buffer_tests {
 
 #[cfg(test)]
 mod history_stats_tests {
-    use super::{history_stats_json, HistoryEntry};
+    use super::{epoch_date, history_stats_json_at, HistoryEntry};
 
     fn entry(created: u64, text: &str, model: &str, favorite: bool) -> HistoryEntry {
         serde_json::from_value(serde_json::json!({
@@ -2834,32 +2919,36 @@ mod history_stats_tests {
     #[test]
     fn empty_history_returns_full_stats_shape() {
         let now = 1_700_000_000u64;
-        let stats = history_stats_json(&[], 0, now);
+        let stats = history_stats_json_at(&[], 0, now, 0, 14);
         assert_eq!(stats["entries"], 0);
         assert_eq!(stats["words"], 0);
+        assert_eq!(stats["words_today"], 0);
         assert_eq!(stats["duration_secs"], 0);
         assert_eq!(stats["favorites"], 0);
         assert_eq!(stats["recordings_bytes"], 0);
         assert!(stats["models"].as_object().unwrap().is_empty());
         let daily = stats["daily"].as_array().unwrap();
         assert_eq!(daily.len(), 14);
-        assert!(daily.iter().all(|d| d["count"] == 0));
-        assert_eq!(daily[13]["date"], super::epoch_date(now));
+        assert!(daily.iter().all(|d| d["count"] == 0 && d["words"] == 0));
+        assert_eq!(daily[13]["date"], epoch_date(now));
     }
 
     #[test]
     fn stats_group_entries_by_day_and_model() {
         let now = 1_700_000_000u64;
-        let stats = history_stats_json(
+        let stats = history_stats_json_at(
             &[
                 entry(now, "hello world", "m1", true),
                 entry(now - 86_400, "one", "m2", false),
             ],
             1_234,
             now,
+            0,
+            14,
         );
         assert_eq!(stats["entries"], 2);
         assert_eq!(stats["words"], 3);
+        assert_eq!(stats["words_today"], 2);
         assert_eq!(stats["duration_secs"], 2);
         assert_eq!(stats["favorites"], 1);
         assert_eq!(stats["recordings_bytes"], 1_234);
@@ -2867,8 +2956,76 @@ mod history_stats_tests {
         assert_eq!(stats["models"]["m2"], 1);
         let daily = stats["daily"].as_array().unwrap();
         assert_eq!(daily[13]["count"], 1);
+        assert_eq!(daily[13]["words"], 2);
         assert_eq!(daily[12]["count"], 1);
+        assert_eq!(daily[12]["words"], 1);
         assert_eq!(daily[11]["count"], 0);
+        assert_eq!(daily[11]["words"], 0);
+    }
+
+    #[test]
+    fn chart_days_follow_local_midnight_not_utc() {
+        // 1_700_000_000 is 2023-11-14 22:13:20 UTC; at UTC+3 that is already
+        // 2023-11-15 01:13 local, so the same instant lands on the next day.
+        let now = 1_700_000_000u64;
+        let offset = 3 * 3_600;
+        let stats = history_stats_json_at(
+            &[
+                entry(now, "a b", "m1", false),
+                entry(now - 4 * 3_600, "c d e", "m1", false),
+            ],
+            0,
+            now,
+            offset,
+            14,
+        );
+        let daily = stats["daily"].as_array().unwrap();
+        assert_eq!(
+            daily[13]["date"],
+            epoch_date((now + offset as u64) / 86_400 * 86_400)
+        );
+        assert_eq!(daily[13]["count"], 1);
+        assert_eq!(daily[13]["words"], 2);
+        // 18:13 UTC is still 21:13 on the previous local day.
+        assert_eq!(daily[12]["count"], 1);
+        assert_eq!(daily[12]["words"], 3);
+        assert_eq!(stats["words_today"], 2);
+    }
+
+    #[test]
+    fn chart_window_follows_retention_and_clamps() {
+        let now = 1_700_000_000u64;
+        assert_eq!(
+            history_stats_json_at(&[], 0, now, 0, 7)["daily"]
+                .as_array()
+                .unwrap()
+                .len(),
+            7
+        );
+        assert_eq!(
+            history_stats_json_at(&[], 0, now, 0, 0)["daily"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            history_stats_json_at(&[], 0, now, 0, 30)["daily"]
+                .as_array()
+                .unwrap()
+                .len(),
+            14
+        );
+    }
+
+    #[test]
+    fn wpm_stays_zero_without_duration() {
+        let now = 1_700_000_000u64;
+        let mut zero = entry(now, "one two three", "m1", false);
+        zero.duration_ms = 0;
+        let stats = history_stats_json_at(&[zero], 0, now, 0, 14);
+        assert_eq!(stats["duration_secs"], 0);
+        assert_eq!(stats["wpm"], 0.0);
     }
 }
 

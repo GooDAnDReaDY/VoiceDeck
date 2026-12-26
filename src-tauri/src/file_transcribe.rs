@@ -465,6 +465,15 @@ fn transcribe_stream(
         return Err("empty transcript".into());
     }
     let text = text.trim().to_string();
+    // Optional sentence shaping (#394) for files and the loopback API; the
+    // word wizard needs the raw words the model heard.
+    let text = if source == "wizard" {
+        text
+    } else {
+        let options =
+            crate::sentence_shape::ShapeOptions::from_settings(&crate::settings::load(app));
+        crate::sentence_shape::apply(&text, &options)
+    };
     if !record_history {
         let duration_ms = wav.samples * 1000 / SR as u64;
         drop(wav);

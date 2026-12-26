@@ -1400,6 +1400,43 @@ fn end_with_reason(
     }
 }
 
+/// Single keys without modifiers are accepted only when they cannot steal
+/// ordinary typing (#401: USB pedals emulating F9, F12, Scroll Lock, Caps
+/// Lock). Bare Space and Escape are kept: they are existing dictation and
+/// cancel bindings.
+fn is_safe_single_key(key: &str) -> bool {
+    let key = key.trim().to_ascii_lowercase();
+    if matches!(key.as_str(), "escape" | "space") {
+        return true;
+    }
+    if let Some(num) = key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
+        return (1..=24).contains(&num) && key == format!("f{num}");
+    }
+    matches!(
+        key.as_str(),
+        "capslock" | "scrolllock" | "numlock" | "pause" | "printscreen"
+    )
+}
+
+/// Parse and validate one shortcut string before it reaches the live
+/// registration. A single key without a modifier must be a non-typing key,
+/// otherwise a stray letter or digit would become a global shortcut.
+pub(crate) fn validate_shortcut(role: &str, combo: &str) -> Result<(), String> {
+    let trimmed = combo.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{role} hotkey is empty"));
+    }
+    let _: Shortcut = trimmed
+        .parse()
+        .map_err(|e| format!("invalid {role} hotkey '{trimmed}': {e}"))?;
+    if !trimmed.contains('+') && !is_safe_single_key(trimmed) {
+        return Err(format!(
+            "{role} hotkey '{trimmed}' needs a modifier; single keys are limited to F1-F24, Caps Lock, Scroll Lock, Num Lock, Pause, Print Screen, Esc and Space"
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn get_hotkey_config(app: tauri::AppHandle) -> HotkeyConfig {
     app.state::<HotkeyManager>()
@@ -1416,20 +1453,22 @@ pub fn set_hotkey_config(
     config: HotkeyConfig,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
-    // Validate both shortcuts before touching the live registration.
-    let _: Shortcut = config
-        .transcribe
-        .parse()
-        .map_err(|e| format!("invalid transcribe hotkey '{}': {e}", config.transcribe))?;
-    let _: Shortcut = config
-        .cancel
-        .parse()
-        .map_err(|e| format!("invalid cancel hotkey '{}': {e}", config.cancel))?;
-    let post = config.postprocess.trim();
-    if !post.is_empty() {
-        let _: Shortcut = post
-            .parse()
-            .map_err(|e| format!("invalid post-process hotkey '{post}': {e}"))?;
+    // Validate every shortcut before touching the live registration.
+    validate_shortcut("transcribe", &config.transcribe)?;
+    validate_shortcut("cancel", &config.cancel)?;
+    for (role, combo) in [
+        ("post-process", &config.postprocess),
+        ("translate", &config.translate),
+        ("edit", &config.edit),
+        ("undo", &config.undo),
+        ("command", &config.command),
+        ("paste-last", &config.paste_last),
+        ("search", &config.search),
+        ("pause", &config.pause),
+    ] {
+        if !combo.trim().is_empty() {
+            validate_shortcut(role, combo)?;
+        }
     }
 
     let old = get_hotkey_config(app.clone());
@@ -1540,6 +1579,43 @@ mod rebind_tests {
         assert!(changed.contains(&"command"));
         assert!(changed.contains(&"edit"));
         assert!(changed.contains(&"undo"));
+    }
+
+    #[test]
+    fn single_keys_are_accepted_only_on_pedal_and_cancel_keys() {
+        for combo in [
+            "f9",
+            "F9",
+            "f12",
+            "f1",
+            "f24",
+            "scrolllock",
+            "ScrollLock",
+            "capslock",
+            "numlock",
+            "pause",
+            "printscreen",
+            "escape",
+            "space",
+            "ctrl+space",
+            "shift+f9",
+        ] {
+            assert!(
+                super::validate_shortcut("transcribe", combo).is_ok(),
+                "expected '{combo}' to be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn bare_typing_keys_are_rejected() {
+        for combo in ["a", "1", "enter", "tab", "backspace", "f25", "ctrl+a+b"] {
+            assert!(
+                super::validate_shortcut("transcribe", combo).is_err(),
+                "expected '{combo}' to be rejected"
+            );
+        }
+        assert!(super::validate_shortcut("transcribe", "  ").is_err());
     }
 }
 

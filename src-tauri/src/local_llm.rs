@@ -2019,34 +2019,39 @@ fn runtime_gpu_available(server: &Path) -> bool {
     let Some(dir) = server.parent() else {
         return false;
     };
-    #[cfg(windows)]
-    let module = dir.join("ggml-vulkan.dll");
-    #[cfg(target_os = "linux")]
-    let module = dir.join("libggml-vulkan.so");
+    // The installed llama.cpp runtime carries a Vulkan module only on Windows
+    // and Linux; other platforms keep CPU inference.
     #[cfg(not(any(windows, target_os = "linux")))]
-    let module = {
+    {
         let _ = dir;
         return false;
-    };
-    if !module.is_file() || !crate::vulkan_system_present() {
-        return false;
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     {
-        // Without a DRM render node Mesa's lavapipe software Vulkan may exist;
-        // offloading to the CPU emulator is slower than plain llama CPU.
-        let has_render_node = std::fs::read_dir("/dev/dri")
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .any(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
-            })
-            .unwrap_or(false);
-        if !has_render_node {
+        #[cfg(windows)]
+        let module = dir.join("ggml-vulkan.dll");
+        #[cfg(target_os = "linux")]
+        let module = dir.join("libggml-vulkan.so");
+        if !module.is_file() || !crate::vulkan_system_present() {
             return false;
         }
+        #[cfg(target_os = "linux")]
+        {
+            // Without a DRM render node Mesa's lavapipe software Vulkan may exist;
+            // offloading to the CPU emulator is slower than plain llama CPU.
+            let has_render_node = std::fs::read_dir("/dev/dri")
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .any(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
+                })
+                .unwrap_or(false);
+            if !has_render_node {
+                return false;
+            }
+        }
+        true
     }
-    true
 }
 
 fn start_blocking(app: &tauri::AppHandle, id: &str) -> Result<String, String> {

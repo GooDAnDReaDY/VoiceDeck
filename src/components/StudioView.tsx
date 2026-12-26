@@ -125,7 +125,7 @@ export function StudioView({
           </div>
         </div>
 
-        <nav className="space-y-4 flex-1 overflow-y-auto">
+        <nav className="space-y-4 flex-1 overflow-y-auto" aria-label={t("nav.menu")}>
           {groups.map((grp) => (
             <div key={grp.label}>
               <div
@@ -140,9 +140,10 @@ export function StudioView({
                     key={id}
                     type="button"
                     onClick={() => setTab(id)}
+                    aria-current={effectiveTab === id ? "page" : undefined}
                     className={`vd-nav-btn${effectiveTab === id ? " active" : ""}`}
                   >
-                    <Icon size={15} strokeWidth={1.9} />
+                    <Icon size={15} strokeWidth={1.9} aria-hidden="true" />
                     <span>{title}</span>
                   </button>
                 ))}
@@ -188,6 +189,7 @@ export function StudioView({
             <button
               type="button"
               onClick={() => setTheme("dark")}
+              aria-pressed={theme === "dark"}
               className="py-1 rounded-md text-[11px] font-semibold border-0 cursor-pointer"
               style={{
                 background: theme === "dark" ? "var(--vd-pill-bg)" : "transparent",
@@ -199,6 +201,7 @@ export function StudioView({
             <button
               type="button"
               onClick={() => setTheme("light")}
+              aria-pressed={theme === "light"}
               className="py-1 rounded-md text-[11px] font-semibold border-0 cursor-pointer"
               style={{
                 background: theme === "light" ? "var(--vd-pill-bg)" : "transparent",

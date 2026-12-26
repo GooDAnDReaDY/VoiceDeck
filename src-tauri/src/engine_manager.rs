@@ -1583,6 +1583,10 @@ pub(crate) fn transcribe_samples(
                 }
             }
             let out_text = strip_stop_word(&out_text, settings.stop_word.as_deref());
+            let out_text = crate::sentence_shape::apply(
+                &out_text,
+                &crate::sentence_shape::ShapeOptions::from_settings(&settings),
+            );
             // External hook (#88): stdin JSON, stdout replacement. It runs on
             // the final text, before history and paste, so redaction/formatting
             // is what the user sees and what is stored.

@@ -30,6 +30,8 @@ pub struct OverlayState {
     pub state: String,
     pub chars: Option<u64>,
     pub msg: Option<String>,
+    /// Normalized island scale key (#401); the overlay mirrors it in CSS.
+    pub island_scale: String,
 }
 
 /// Show the island centered horizontally on the cursor's monitor,
@@ -50,10 +52,13 @@ fn show_centered(app: &tauri::AppHandle) -> Result<(), String> {
     let preview = native_live
         || (settings.experimental_enabled.unwrap_or(false)
             && settings.stream_preview.unwrap_or(false));
+    // Scale the pill for low vision and RSI setups (#401): the window and the
+    // CSS inside it both follow the same multiplier.
+    let scale = crate::settings::island_scale_factor(settings.island_scale.as_deref());
     let size = if preview {
-        LogicalSize::new(360.0, 64.0)
+        LogicalSize::new(360.0 * scale, 64.0 * scale)
     } else {
-        LogicalSize::new(142.0, 52.0)
+        LogicalSize::new(142.0 * scale, 52.0 * scale)
     };
     let _ = win.set_size(size);
     let cursor = app
@@ -114,7 +119,10 @@ fn hide(app: &tauri::AppHandle) {
 pub fn set_state(app: &tauri::AppHandle, state: &str, chars: Option<u64>, msg: Option<&str>) {
     // Island display is enabled by default. It can be disabled in settings or
     // at runtime with VOICEDECK_ISLAND=0 (e.g. while diagnosing WebView2).
-    let configured = crate::settings::load(app).overlay_enabled.unwrap_or(true);
+    let settings = crate::settings::load(app);
+    let configured = settings.overlay_enabled.unwrap_or(true);
+    let island_scale =
+        crate::settings::normalize_island_scale(settings.island_scale.as_deref()).to_string();
     let enabled = configured
         && crate::wayland::island_enabled()
         && std::env::var("VOICEDECK_ISLAND")
@@ -132,6 +140,7 @@ pub fn set_state(app: &tauri::AppHandle, state: &str, chars: Option<u64>, msg: O
                 state: state.to_string(),
                 chars,
                 msg: msg.map(|m| m.to_string()),
+                island_scale,
             },
         );
         return;
@@ -144,6 +153,7 @@ pub fn set_state(app: &tauri::AppHandle, state: &str, chars: Option<u64>, msg: O
             state: state.clone(),
             chars,
             msg: msg.clone(),
+            island_scale,
         };
         match state.as_str() {
             "recording" => {
