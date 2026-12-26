@@ -462,9 +462,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
 
-  # macOS is gated until the public macOS smoke pass (#84). Set the
-  # repository variable VD_ENABLE_MACOS=true to include this job. The DMG is
-  # unsigned here; updater signing for macOS remains part of #84.
+  # Experimental macOS build (#84): set the repository variable
+  # VD_ENABLE_MACOS=true to include this job. It builds an arm64 DMG on a
+  # GitHub-hosted macOS runner, ad-hoc signed only (no Developer ID, no
+  # notarization); the release notes must say so. The DMG is uploaded to the
+  # release as an asset and is intentionally not part of the updater manifest.
   macos:
     needs: prepare
     if: vars.VD_ENABLE_MACOS == 'true'
