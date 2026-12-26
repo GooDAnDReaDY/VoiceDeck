@@ -257,6 +257,18 @@ pub(crate) fn record_portal_registration(app: &tauri::AppHandle, result: &Result
 }
 
 /// Actual shortcut registration state for the setup checklist (#290/#350).
+#[derive(Serialize, Clone)]
+pub struct HotkeyStatus {
+    pub registered: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub fn get_hotkey_status(app: tauri::AppHandle) -> HotkeyStatus {
+    let (registered, error) = registration_status(&app);
+    HotkeyStatus { registered, error }
+}
+
 pub(crate) fn registration_status(app: &tauri::AppHandle) -> (bool, Option<String>) {
     let hm = app.state::<HotkeyManager>();
     let registered = hm.registered.load(Ordering::Relaxed);

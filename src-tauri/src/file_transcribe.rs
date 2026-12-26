@@ -109,6 +109,16 @@ impl StreamingWav {
     }
 
     fn write(&mut self, samples: &[f32]) -> Result<(), String> {
+        // Disk space guard (#383): stop before the drive fills up.
+        if self.samples % (SR as u64 * 5) < samples.len() as u64 {
+            if let Some(free) = crate::paths::disk_free_bytes(&self.path) {
+                if free < 50 * 1024 * 1024 {
+                    return Err(
+                        "disk space is critically low; recording stopped to protect data".into(),
+                    );
+                }
+            }
+        }
         // The RIFF data length is u32: refuse to write past the 4 GiB limit
         // instead of emitting a corrupt header (audit 0.1.113).
         let next = self.samples + samples.len() as u64;
