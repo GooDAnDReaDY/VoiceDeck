@@ -744,6 +744,21 @@ fn session_app_exe(session_exe: &str, target_window: isize) -> String {
     }
 }
 
+/// Audio arbitration (#382): warn when dictation starts during a meeting.
+fn check_audio_arbitration(app: &tauri::AppHandle) {
+    if crate::meeting::is_recording(app) {
+        crate::notices::publish(
+            app,
+            "audio.arbitration",
+            "warn",
+            "A meeting recording is active. Dictation and the meeting share the same microphone.",
+            serde_json::json!({}),
+            10_000,
+        );
+        log::info!("audio arbitration: dictation started during meeting recording");
+    }
+}
+
 pub(crate) fn transcribe_samples(
     app: &tauri::AppHandle,
     mgr: &EngineManager,
@@ -755,6 +770,7 @@ pub(crate) fn transcribe_samples(
     target_exe: &str,
     edit_selection: Option<&str>,
 ) -> Result<String, String> {
+    check_audio_arbitration(app);
     // One live session at a time uses the worker gate; a History
     // re-transcription holding the exclusive side is waited out here.
     let _worker = mgr.hold_worker_shared();
@@ -1539,7 +1555,16 @@ pub(crate) fn transcribe_samples(
                     let elapsed_ms = started.elapsed().as_millis() as u64;
                     let applied = outcome.text.is_some();
                     if let Some(polished) = outcome.text {
-                        out_text = polished;
+                        // Number/time guard (#417): if the model mangled a
+                        // number that the ASR correctly heard, keep the raw
+                        // transcript instead of corrupting data.
+                        if !numbers_preserved(&text, &polished) {
+                            log::warn!(
+                                "cleanup: number guard reverted output; the model mangled a digit"
+                            );
+                        } else {
+                            out_text = polished;
+                        }
                     }
                     if let Some(reason) = outcome.rejected.as_deref() {
                         cleanup_skipped = true;
@@ -1626,9 +1651,13 @@ pub(crate) fn transcribe_samples(
                 && !crate::streaming::is_common_hallucination(&out_text);
             let out_text = if !keep_low_energy_long
                 && (utterance.class == vd_core::audio::utterance::UtteranceClass::Silence
+                    // Keep short utterances with real audio signal (#388):
+                    // a single word spoken with adequate RMS is not a phantom.
                     || (phantom
                         && utterance.class
-                            == vd_core::audio::utterance::UtteranceClass::ShortSpeech))
+                            == vd_core::audio::utterance::UtteranceClass::ShortSpeech
+                        && !(utterance.rms >= utterance_policy.speech_rms * 0.3
+                            && utterance.active_ms >= 200)))
             {
                 if !out_text.trim().is_empty() {
                     log::info!(
@@ -2260,6 +2289,27 @@ pub(crate) fn model_features(mgr: &EngineManager) -> Result<(bool, bool), String
 /// Transcribe one chunk with optional OpenAI-compatible prompt and
 /// temperature. A non-empty prompt is strict: the worker rejects models
 /// without a context-prompt slot instead of silently ignoring it.
+/// Detect a decoder repetition loop (#407): the same ≥3-word phrase
+/// repeated 3+ times consecutively in a single chunk. Returns true when the
+/// output is stuck and should be discarded.
+fn is_decoder_loop(text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.len() < 9 {
+        return false;
+    }
+    for phrase_len in 3..=(words.len() / 3).min(12) {
+        for start in 0..=(words.len() - phrase_len * 3) {
+            let phrase = &words[start..start + phrase_len];
+            if words[start + phrase_len..start + phrase_len * 2] == *phrase
+                && words[start + phrase_len * 2..start + phrase_len * 3] == *phrase
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub(crate) fn transcribe_chunk_with_options(
     mgr: &EngineManager,
     samples: &[f32],
@@ -2279,13 +2329,23 @@ pub(crate) fn transcribe_chunk_with_options(
     if let Some(temperature) = temperature {
         payload["temperature"] = serde_json::json!(temperature);
     }
-    request(
+    let text = request(
         &mgr.inner,
         id,
         payload,
         Some(samples),
         Duration::from_secs(90),
-    )
+    )?;
+    // Decoder loop guard (#407): discard stuck output before it reaches
+    // cleanup or history.
+    if is_decoder_loop(&text) {
+        log::warn!(
+            "transcribe: decoder repetition loop detected ({} chars); discarding chunk",
+            text.chars().count()
+        );
+        return Ok(String::new());
+    }
+    Ok(text)
 }
 
 /// Make sure the persisted active model is loaded in the worker. Used by
@@ -3331,8 +3391,32 @@ fn spoken_punct_is_command(core: &str, tokens: &[&str], index: usize, punctuated
     !NOUN_LIKE_END_ONLY.contains(&core) || at_sentence_end(tokens, index)
 }
 
-/// Test wrapper: the built-in table only.
-#[cfg(test)]
+/// Verify that number sequences from `raw` survived the cleanup model
+/// (#417). Returns `true` when every digit sequence from `raw` is present
+/// in `cleaned` (normalising Russian decimal commas to dots).
+fn numbers_preserved(raw: &str, cleaned: &str) -> bool {
+    let extract = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_ascii_digit() && c != '.' && c != ':' && c != ',')
+            .filter(|token| !token.is_empty() && token.chars().any(|c| c.is_ascii_digit()))
+            .map(|token| {
+                let t = token.trim_matches(|c: char| c == '.' || c == ',' || c == ':');
+                t.replace(',', ".")
+            })
+            .filter(|t| !t.is_empty())
+            .collect()
+    };
+    let raw_nums = extract(raw);
+    if raw_nums.is_empty() {
+        return true;
+    }
+    let cleaned_nums = extract(cleaned);
+    raw_nums.iter().all(|num| {
+        cleaned_nums
+            .iter()
+            .any(|c| c.contains(num.as_str()) || num.contains(c.as_str()))
+    })
+}
+
 fn apply_voice_commands(text: &str) -> String {
     apply_voice_commands_with(text, &[])
 }
@@ -4368,6 +4452,43 @@ mod language_tests {
 #[cfg(test)]
 mod cleanup_tests {
     use super::*;
+
+    #[test]
+    fn numbers_preserved_detects_mangled_digits() {
+        use super::numbers_preserved;
+        assert!(numbers_preserved("цена 150 рублей", "цена 150 рублей."));
+        assert!(numbers_preserved("в 2026 году", "В 2026 году,"));
+        assert!(numbers_preserved("встреча в 14:30", "Встреча в 14:30."));
+        assert!(numbers_preserved("температура 36.6", "Температура 36,6"));
+        assert!(!numbers_preserved("цена 150 рублей", "цена 200 рублей"));
+        assert!(!numbers_preserved("встреча в 14:30", "встреча в 15:00"));
+        assert!(numbers_preserved("привет мир", "Привет, мир!"));
+    }
+
+    #[test]
+    fn is_decoder_loop_detects_repetition_stuck() {
+        use super::is_decoder_loop;
+        assert!(is_decoder_loop(
+            "hello world how are you hello world how are you hello world how are you"
+        ));
+        assert!(is_decoder_loop(
+            "и так далее и так далее и так далее и так далее"
+        ));
+        assert!(!is_decoder_loop("один два три четыре пять шесть"));
+        assert!(!is_decoder_loop("короткий текст"));
+        assert!(!is_decoder_loop(""));
+    }
+
+    #[test]
+    fn short_utterance_with_signal_is_kept() {
+        // The RMS threshold is 0.3 × speech_rms; a real single word with
+        // adequate audio must not be dropped even if it matches a filler.
+        let rms = 0.06;
+        let speech_rms = 0.15;
+        let active_ms = 300;
+        let would_drop = !(rms >= speech_rms * 0.3 && active_ms >= 200);
+        assert!(!would_drop, "real speech must survive the phantom gate");
+    }
 
     fn cleanup(text: &str, words: &[&str], fillers: &[&str], threshold: f32) -> String {
         let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();

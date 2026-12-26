@@ -86,6 +86,39 @@ pub fn runtime_dir() -> Option<PathBuf> {
 
 /// Application logs. Falls back to a relative directory only when the OS
 /// provides no data home at all.
+/// Free disk space in bytes for the drive holding `path` (#383).
+#[cfg(windows)]
+pub fn disk_free_bytes(path: &std::path::Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let root = std::path::Path::new(path)
+        .ancestors()
+        .last()
+        .unwrap_or(path)
+        .to_path_buf();
+    let wide: Vec<u16> = root
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut free = 0u64;
+    let ok = unsafe {
+        windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            windows::core::PCWSTR(wide.as_ptr()),
+            Some(&mut free),
+            None,
+            None,
+        )
+    };
+    ok.is_ok().then_some(free)
+}
+
+#[cfg(not(windows))]
+pub fn disk_free_bytes(_path: &std::path::Path) -> Option<u64> {
+    // libc::statvfs requires the directory to exist; return None on
+    // platforms where we cannot query it and rely on the write error.
+    None
+}
+
 pub fn logs_dir() -> PathBuf {
     voicedeck_dir()
         .map(|p| p.join("logs"))

@@ -10,6 +10,7 @@ const APP_COMMANDS: &[&str] = &[
     "transcribe_last",
     "engine_state",
     "get_hotkey_config",
+    "get_hotkey_status",
     "set_hotkey_config",
     "list_models",
     "machine_info",

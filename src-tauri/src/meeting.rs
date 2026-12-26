@@ -1679,6 +1679,11 @@ fn format_markdown(entry: &HistoryEntry, you: &str, them: &str, voice: &str) -> 
     out
 }
 
+/// Whether a meeting recording is currently active (#382).
+pub fn is_recording(app: &tauri::AppHandle) -> bool {
+    meeting_status(app.clone()).state == "recording"
+}
+
 #[tauri::command]
 pub fn export_meeting(
     app: tauri::AppHandle,

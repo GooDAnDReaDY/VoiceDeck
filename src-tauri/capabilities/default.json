@@ -21,6 +21,7 @@
     "allow-transcribe-last",
     "allow-engine-state",
     "allow-get-hotkey-config",
+    "allow-get-hotkey-status",
     "allow-set-hotkey-config",
     "allow-list-models",
     "allow-machine-info",

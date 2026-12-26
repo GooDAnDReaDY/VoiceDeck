@@ -52,6 +52,7 @@
     "get_history_prefs",
     "get_history_stats",
     "get_hotkey_config",
+    "get_hotkey_status",
     "get_language_prefs",
     "get_learning_status",
     "get_loopback_api_state",

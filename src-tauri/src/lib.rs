@@ -1626,6 +1626,7 @@ pub fn run() {
             engine_manager::transcribe_last,
             engine_manager::engine_state,
             hotkey_manager::get_hotkey_config,
+            hotkey_manager::get_hotkey_status,
             hotkey_manager::set_hotkey_config,
             models::list_models,
             models::recommend_models,
