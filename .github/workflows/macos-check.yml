@@ -26,10 +26,6 @@ env:
   TRANSCRIBE_CMAKE_ARGS: "-DGGML_NATIVE=OFF -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"
 
 jobs:
-  ping:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo ok
   macos:
     runs-on: macos-15
     steps:
