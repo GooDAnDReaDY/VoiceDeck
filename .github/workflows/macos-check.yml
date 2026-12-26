@@ -20,6 +20,10 @@ permissions:
   contents: read
 
 jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
   macos:
     runs-on: macos-14
     steps:
