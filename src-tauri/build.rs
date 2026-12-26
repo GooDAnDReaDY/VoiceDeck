@@ -181,6 +181,51 @@ fn main() {
             .file("src/alsa_silence.c")
             .compile("vd_alsa_silence");
     }
+    // Metal's ggml-metal-device.m uses @available(...), whose runtime check
+    // calls compiler-rt's availability builtin. rustc links with
+    // -nodefaultlibs, so clang's builtins archive is not picked up
+    // automatically and macOS arm64 fails on ___isPlatformVersionAtLeast.
+    if target_os == "macos" {
+        if let Ok(output) = std::process::Command::new("clang")
+            .arg("-print-resource-dir")
+            .output()
+        {
+            if output.status.success() {
+                let resource = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                let lib_dir = std::path::Path::new(&resource).join("lib").join("darwin");
+                let preferred = lib_dir.join("libclang_rt.osx.a");
+                let chosen = if preferred.is_file() {
+                    Some(preferred)
+                } else {
+                    std::fs::read_dir(&lib_dir).ok().and_then(|entries| {
+                        let mut found: Vec<_> = entries
+                            .flatten()
+                            .map(|entry| entry.path())
+                            .filter(|path| {
+                                path.file_name()
+                                    .and_then(|name| name.to_str())
+                                    .is_some_and(|name| {
+                                        name.starts_with("libclang_rt.osx")
+                                            && name.ends_with(".a")
+                                    })
+                            })
+                            .collect();
+                        found.sort();
+                        found.into_iter().next()
+                    })
+                };
+                match chosen {
+                    Some(lib) => {
+                        println!("cargo:rustc-link-arg-bin=voicedeck={}", lib.display());
+                    }
+                    None => println!(
+                        "cargo:warning=libclang_rt.osx.a not found under {}",
+                        lib_dir.display()
+                    ),
+                }
+            }
+        }
+    }
     // Windows-only delay-load manifest fixes. On Linux the transcribe.cpp
     // build script emits its own link line from the installed manifest; the
     // MSVC `/DELAYLOAD` flags and `delayimp.lib` below would break the link.

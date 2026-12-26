@@ -2,8 +2,8 @@ name: macOS check
 
 # Builds the macOS app (dmg, unsigned ad-hoc) on a GitHub-hosted macOS runner
 # without touching releases. Run it manually (Actions -> macOS check) against
-# any branch or tag to verify the macOS section of Release before enabling
-# vars.VD_ENABLE_MACOS (#84).
+# any branch or tag, or push a temporary macos-check-* tag to test a feature
+# branch before the workflow exists on the default branch (#84).
 
 on:
   workflow_dispatch:
@@ -12,6 +12,8 @@ on:
         description: "Branch or tag to build (default: the dispatch ref)"
         required: false
         type: string
+  push:
+    tags: ["macos-check-*"]
 
 permissions:
   contents: read
