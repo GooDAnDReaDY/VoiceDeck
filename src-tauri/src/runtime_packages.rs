@@ -65,6 +65,18 @@ fn release_asset_name(package_id: &str, file_name: &str) -> String {
     format!("{package_id}__{file_name}")
 }
 
+/// Downloads use the flattened GitHub asset name for the release-hosted
+/// components, and the plain file name for packages pinned to an external
+/// URL such as the HuggingFace diarization GGUF (#402).
+fn package_url(base_url: &str, package_id: &str, file_name: &str) -> String {
+    let name = if base_url == COMPONENTS_BASE {
+        release_asset_name(package_id, file_name)
+    } else {
+        file_name.to_string()
+    };
+    format!("{base_url}/{name}")
+}
+
 const CUDA_BACKEND_FILES: &[FileSpec] = &[FileSpec {
     name: "ggml-cuda.dll",
     size: 66_122_752,
@@ -234,6 +246,19 @@ const VAD_FILES: &[FileSpec] = &[FileSpec {
     in_exe: false,
 }];
 
+/// HuggingFace-hosted diarization model (#402): an existing public GGUF,
+/// pinned to a revision and verified by SHA-256 after download. The file is
+/// fetched only when the user installs this component.
+const DIARIZATION_BASE: &str =
+    "https://huggingface.co/handy-computer/diar_streaming_sortformer_4spk-v2.1-gguf/resolve/60ebab3ef7cae9869be0abcde13360347e96ba03";
+
+const DIARIZATION_FILES: &[FileSpec] = &[FileSpec {
+    name: "diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf",
+    size: 139_310_336,
+    sha256: "a5dacdc650790266c7a362e54e6bf51952015487edaa606c4e11632bc32442a9",
+    in_exe: false,
+}];
+
 const NLLB_FILES: &[FileSpec] = &[
     FileSpec {
         name: "model.bin",
@@ -307,6 +332,19 @@ fn mt_worker_installed_status() -> bool {
 
 fn vad_installed_status() -> bool {
     package_installed(&VAD_PACKAGE)
+}
+
+fn diarization_installed_status() -> bool {
+    package_installed(&DIARIZATION_PACKAGE)
+}
+
+/// Path to the verified Sortformer GGUF, or `None` when the component is not
+/// installed or a byte changed since install (#402).
+pub(crate) fn diarization_model_path() -> Option<PathBuf> {
+    if !package_verified(&DIARIZATION_PACKAGE) {
+        return None;
+    }
+    file_dest(&DIARIZATION_PACKAGE, &DIARIZATION_PACKAGE.files[0])
 }
 
 fn nllb_installed_status() -> bool {
@@ -433,6 +471,19 @@ static VAD_PACKAGE: PackageDef = PackageDef {
     installed: vad_installed_status,
 };
 
+static DIARIZATION_PACKAGE: PackageDef = PackageDef {
+    id: "diarization-sortformer",
+    name: "Speaker diarization (experimental)",
+    description: "Local speaker labels for transcribed files: up to 4 voices (~139 MB). NVIDIA Sortformer Q8_0 under the NVIDIA Open Model License; downloaded from HuggingFace on request.",
+    version: "2.1",
+    dir: "diarization",
+    base_url: DIARIZATION_BASE,
+    files: DIARIZATION_FILES,
+    platform: PackagePlatform::All,
+    system: no_system,
+    installed: diarization_installed_status,
+};
+
 static PACKAGES: &[&PackageDef] = &[
     &CUDA_BACKEND_PACKAGE,
     &CUDA_RUNTIME_PACKAGE,
@@ -443,6 +494,7 @@ static PACKAGES: &[&PackageDef] = &[
     &M2M100_PACKAGE,
     &NLLB_PACKAGE,
     &VAD_PACKAGE,
+    &DIARIZATION_PACKAGE,
 ];
 
 #[derive(Default)]
@@ -721,8 +773,7 @@ fn download_file(
         std::fs::remove_file(&partial).ok();
         start = 0;
     }
-    let asset_name = release_asset_name(id, spec.name);
-    let url = format!("{base_url}/{asset_name}");
+    let url = package_url(base_url, id, spec.name);
     crate::egress::check_endpoint(&url, crate::egress::Mode::ModelDownload)?;
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
@@ -936,7 +987,28 @@ pub fn remove_runtime_package(
 
 #[cfg(test)]
 mod tests {
-    use super::{platform_packages, release_asset_name, translate_worker_sha256};
+    use super::{
+        package_url, platform_packages, release_asset_name, translate_worker_sha256,
+        COMPONENTS_BASE, DIARIZATION_BASE, DIARIZATION_FILES,
+    };
+
+    #[test]
+    fn package_urls_respect_external_and_components_bases() {
+        let components = package_url(COMPONENTS_BASE, "silero-vad", "silero-vad-v6.2-F32.gguf");
+        assert_eq!(
+            components,
+            "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/silero-vad__silero-vad-v6.2-F32.gguf"
+        );
+        let diarization = package_url(
+            DIARIZATION_BASE,
+            "diarization-sortformer",
+            DIARIZATION_FILES[0].name,
+        );
+        assert!(diarization.starts_with("https://huggingface.co/handy-computer/"));
+        assert!(diarization.ends_with("/diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf"));
+        assert!(!diarization.contains("diarization-sortformer__"));
+        assert_eq!(DIARIZATION_FILES[0].sha256.len(), 64);
+    }
 
     #[test]
     fn the_translation_worker_hash_is_pinned() {
@@ -966,6 +1038,7 @@ mod tests {
     fn platform_packages_match_the_target() {
         let ids: Vec<&str> = platform_packages().iter().map(|p| p.id).collect();
         assert!(ids.contains(&"silero-vad"));
+        assert!(ids.contains(&"diarization-sortformer"));
         #[cfg(windows)]
         {
             assert!(ids.contains(&"cuda-backend"));
@@ -984,6 +1057,6 @@ mod tests {
             assert!(ids.contains(&"mt-nllb"));
         }
         #[cfg(not(any(windows, target_os = "linux")))]
-        assert_eq!(ids, vec!["silero-vad"]);
+        assert_eq!(ids, vec!["silero-vad", "diarization-sortformer"]);
     }
 }

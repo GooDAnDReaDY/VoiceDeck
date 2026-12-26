@@ -422,7 +422,17 @@
     "cleanup_check": "Rechercher une mise à jour",
     "cleanup_checking": "Vérification…",
     "cleanup_current": "à jour",
-    "cleanup_updated": "mis à jour vers {{version}} — effectif après redémarrage"
+    "cleanup_updated": "mis à jour vers {{version}} — effectif après redémarrage",
+    "project_context": "Contexte du projet (IDE)",
+    "hint_project_context": "Remplace les noms de fichiers, symboles et la branche git prononcés par les noms exacts de vos dossiers locaux. Désactivé par défaut, entièrement local, ignore les secrets et les applications privées.",
+    "context_roots": "Dossiers de projets",
+    "context_root_placeholder": "C:\\Projects\\mon-app ou /home/me/app",
+    "context_browse": "Choisir…",
+    "context_add": "Ajouter un dossier de projet",
+    "context_remove": "Retirer le dossier de projet",
+    "context_at_prefix": "Préfixe @ pour les chemins",
+    "hint_context_at_prefix": "Pour Cursor, Claude Code, Codex et outils similaires : insère @src/fichier.rs afin que l'éditeur joigne le fichier.",
+    "context_status": "Racine : {{root}} · branche : {{branch}} · fichiers : {{files}} · symboles : {{symbols}}"
   },
   "models": {
     "custom_no_sha_warn": "Attention : aucune somme SHA-256 — l’intégrité du fichier n’est pas vérifiée pendant le téléchargement.",
@@ -542,7 +552,20 @@
     "audio_removed": "Aucun audio n’est conservé pour cette entrée",
     "other_busy": "Une autre entrée est en cours de transcription…",
     "search_failed": "Échec de la recherche : {{error}}",
-    "clear_filters": "Effacer les filtres"
+    "clear_filters": "Effacer les filtres",
+    "processing": "Traitement",
+    "proc_app": "Application",
+    "proc_device": "Microphone",
+    "proc_language": "Langue",
+    "proc_cleanup": "Nettoyage",
+    "proc_cleanup_applied": "appliqué",
+    "proc_cleanup_skipped": "ignoré",
+    "proc_cleanup_plain": "sans changement",
+    "proc_dictionary": "Règles du dictionnaire",
+    "proc_assistant": "Assistant",
+    "proc_translation": "Traduction",
+    "proc_post_insert": "Après insertion",
+    "proc_asr_time": "Reconnaissance"
   },
   "backup": {
     "title": "Sauvegarde des réglages",
@@ -717,7 +740,11 @@
     "rollback_empty": "Aucune version publiée trouvée.",
     "update_checks_hint": "Toutes les 3 heures pendant que VoiceDeck est ouvert.",
     "update_ready": "La version {{version}} est prête ; elle s’installera au prochain démarrage.",
-    "restart_update": "Redémarrer maintenant"
+    "restart_update": "Redémarrer maintenant",
+    "diarize_files": "Identifier les locuteurs dans les fichiers (expérimental)",
+    "hint_diarize_files": "Marque les locuteurs (Voix 1, Voix 2…) avec le modèle local Sortformer. Expérimental : jusqu'à 4 voix, les étiquettes peuvent s'inverser ; si le modèle manque ou échoue, le texte brut est conservé.",
+    "diarization_installed": "Modèle de diarisation installé.",
+    "diarization_missing": "Installez Speaker diarization dans les Composants."
   },
   "overlay": {
     "cancelHint": "Échap pour annuler",
@@ -765,7 +792,8 @@
     "time_saved": "Temps gagné",
     "unit_min": "min",
     "unit_hour": "h",
-    "bar_tooltip": "{{date}} : {{words}} mots"
+    "bar_tooltip": "{{date}} : {{words}} mots",
+    "apps": "Applications"
   },
   "assistant": {
     "title": "Assistant",
@@ -895,6 +923,8 @@
     "status_failed": "Échec de la transcription",
     "status_partial": "Enregistrement partiel",
     "warnings": "Avertissements",
-    "reload": "Recharger"
+    "reload": "Recharger",
+    "voice": "Voix {{n}}",
+    "voice_base": "Voix"
   }
 }

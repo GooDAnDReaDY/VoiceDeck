@@ -210,6 +210,15 @@ fn wait_for_live_idle(app: &tauri::AppHandle, cancel: Option<&AtomicBool>) -> bo
     }
 }
 
+/// One transcribed slice with its position in the original audio (#402).
+/// Used to attribute speakers after the file is decoded.
+#[derive(Clone, Debug, PartialEq)]
+struct RawChunk {
+    start_ms: u64,
+    end_ms: u64,
+    text: String,
+}
+
 fn drain_chunks(
     app: &tauri::AppHandle,
     pending: &mut Vec<f32>,
@@ -222,8 +231,12 @@ fn drain_chunks(
     prompt: Option<&str>,
     temperature: Option<f32>,
     live_priority: bool,
+    total_samples: u64,
+    chunks: &mut Vec<RawChunk>,
 ) -> Result<bool, String> {
     let mgr = app.state::<crate::engine_manager::EngineManager>();
+    // `pending` is the tail of everything written to the WAV so far.
+    let mut base = total_samples.saturating_sub(pending.len() as u64);
     while eof || pending.len() > MAX_BUFFER {
         if cancel
             .map(|flag| flag.load(Ordering::Relaxed))
@@ -250,6 +263,13 @@ fn drain_chunks(
             temperature,
         )?;
         if !part.trim().is_empty() {
+            let start_sample = base.saturating_add(a as u64);
+            let end_sample = base.saturating_add(b as u64);
+            chunks.push(RawChunk {
+                start_ms: start_sample * 1000 / SR as u64,
+                end_ms: end_sample * 1000 / SR as u64,
+                text: part.trim().to_string(),
+            });
             crate::chunking::append_part(text, part.trim(), overlap > 0);
         }
         let next_start = plan
@@ -261,11 +281,128 @@ fn drain_chunks(
             break;
         }
         pending.drain(..next_start);
+        base = base.saturating_add(next_start as u64);
         if plan.len() <= 1 {
             break;
         }
     }
     Ok(false)
+}
+
+/// Maximum file length that is sent through the diarizer (#402): the whole
+/// mono f32 PCM stays in RAM during a run (about 230 MB per hour).
+const MAX_DIARIZE_SECS: u64 = 3600;
+
+/// Attribute chunks to speakers returned by the Sortformer diarizer: the
+/// speaker with the largest time overlap wins (nearest turn on a miss), then
+/// adjacent chunks of one speaker merge into one transcript segment.
+fn attribute_speakers(
+    chunks: &[RawChunk],
+    turns: &[transcribe_cpp::SpeakerSegment],
+) -> Option<Vec<crate::history::TranscriptSegment>> {
+    let turns: Vec<(i64, i64, i32)> = turns
+        .iter()
+        .filter(|turn| turn.speaker_id > 0 && turn.t1_ms > turn.t0_ms)
+        .map(|turn| (turn.t0_ms, turn.t1_ms, turn.speaker_id))
+        .collect();
+    if turns.is_empty() {
+        return None;
+    }
+    let mut out: Vec<crate::history::TranscriptSegment> = Vec::new();
+    for chunk in chunks {
+        let text = chunk.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let start = chunk.start_ms as i64;
+        let end = chunk.end_ms.max(chunk.start_ms + 1) as i64;
+        let mut best: Option<(i64, i32)> = None;
+        for &(t0, t1, speaker) in &turns {
+            let overlap = (end.min(t1) - start.max(t0)).max(0);
+            if overlap > 0 && best.is_none_or(|(current, _)| overlap > current) {
+                best = Some((overlap, speaker));
+            }
+        }
+        let speaker = match best {
+            Some((_, speaker)) => speaker,
+            None => {
+                let mid = (start + end) / 2;
+                turns
+                    .iter()
+                    .min_by_key(|&&(t0, t1, _)| {
+                        if mid < t0 {
+                            t0 - mid
+                        } else if mid > t1 {
+                            mid - t1
+                        } else {
+                            0
+                        }
+                    })
+                    .map(|&(_, _, speaker)| speaker)?
+            }
+        };
+        let name = format!("speaker_{speaker}");
+        match out.last_mut() {
+            Some(last) if last.speaker == name => {
+                crate::chunking::append_part(&mut last.text, text, true);
+                last.end_ms = last.end_ms.max(chunk.end_ms);
+            }
+            _ => out.push(crate::history::TranscriptSegment {
+                start_ms: chunk.start_ms,
+                end_ms: chunk.end_ms,
+                speaker: name,
+                text: text.to_string(),
+            }),
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// Run the local Sortformer diarizer over a finished WAV and label the chunks.
+/// Every failure path (missing model, load error, panic, over-long file)
+/// returns `None` so the plain transcript survives (#402).
+fn diarize_file(
+    path: &std::path::Path,
+    chunks: &[RawChunk],
+) -> Option<Vec<crate::history::TranscriptSegment>> {
+    if chunks.is_empty() {
+        return None;
+    }
+    let model_path = crate::runtime_packages::diarization_model_path()?;
+    let pcm = crate::history::read_wav_samples(path).ok()?;
+    if pcm.is_empty() || pcm.len() > MAX_DIARIZE_SECS as usize * SR {
+        log::info!(
+            "diarization: skipped, {} samples outside the 60-minute limit",
+            pcm.len()
+        );
+        return None;
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_, String> {
+        let model = transcribe_cpp::Model::load(&model_path).map_err(|e| e.to_string())?;
+        let mut session = model.diarize_session().map_err(|e| e.to_string())?;
+        let mut options = transcribe_cpp::DiarizeOptions::default();
+        options.family = Some(transcribe_cpp::DiarizeExtension::Sortformer(
+            transcribe_cpp::SortformerDiarizeOptions {
+                preset: Some(transcribe_cpp::SortformerPreset::VeryHighLatency),
+            },
+        ));
+        session.run(&pcm, &options).map_err(|e| e.to_string())
+    }));
+    match result {
+        Ok(Ok(turns)) => attribute_speakers(chunks, &turns),
+        Ok(Err(error)) => {
+            log::warn!("diarization unavailable: {error}; keeping plain transcript");
+            None
+        }
+        Err(_) => {
+            log::warn!("diarization panicked; keeping plain transcript");
+            None
+        }
+    }
 }
 
 fn model_name(app: &tauri::AppHandle) -> String {
@@ -354,6 +491,7 @@ fn transcribe_stream(
     let mut wav = StreamingWav::new(app)?;
     let mut pending: Vec<f32> = Vec::new();
     let mut text = String::new();
+    let mut chunks: Vec<RawChunk> = Vec::new();
     let mut decode_errors = 0u32;
     let mut last_progress_ms = 0u64;
     let mut cancelled = false;
@@ -428,6 +566,8 @@ fn transcribe_stream(
             prompt,
             temperature,
             live_priority,
+            wav.samples,
+            &mut chunks,
         )? {
             cancelled = true;
             break;
@@ -446,6 +586,8 @@ fn transcribe_stream(
             prompt,
             temperature,
             live_priority,
+            wav.samples,
+            &mut chunks,
         )?;
     }
     let decoded_ms = wav.samples * 1000 / SR as u64;
@@ -499,6 +641,16 @@ fn transcribe_stream(
         Some(label) if !label.trim().is_empty() => label.to_string(),
         _ => model_name(app),
     };
+    // Experimental file diarization (#402): only when the user enabled it and
+    // the model component is installed; failures keep the plain transcript.
+    let diarized = if source == "file"
+        && !cancelled
+        && crate::settings::load(app).diarize_files.unwrap_or(false)
+    {
+        diarize_file(&path, &chunks)
+    } else {
+        None
+    };
     let history = match crate::history::record_from_wav_with(
         app,
         &path,
@@ -510,7 +662,18 @@ fn transcribe_stream(
         original_filename,
         if source == "file" { Some(status) } else { None },
     ) {
-        Ok(entry) => entry,
+        Ok(mut entry) => {
+            if let Some(segments) = diarized {
+                if let Err(error) =
+                    crate::history::set_meeting_data(app, &entry.id, &segments, None)
+                {
+                    log::warn!("diarization: could not store segments: {error}");
+                } else {
+                    entry.segments = Some(segments);
+                }
+            }
+            entry
+        }
         Err(error) => {
             let _ = std::fs::remove_file(&path);
             return Err(error);
@@ -937,7 +1100,66 @@ pub fn transcribe_api_request(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_supported_extension, validate_audio_path};
+    use super::{attribute_speakers, is_supported_extension, validate_audio_path, RawChunk};
+
+    fn turn(t0_ms: i64, t1_ms: i64, speaker_id: i32) -> transcribe_cpp::SpeakerSegment {
+        let mut turn = transcribe_cpp::SpeakerSegment::default();
+        turn.t0_ms = t0_ms;
+        turn.t1_ms = t1_ms;
+        turn.speaker_id = speaker_id;
+        turn
+    }
+
+    fn chunk(start_ms: u64, end_ms: u64, text: &str) -> RawChunk {
+        RawChunk {
+            start_ms,
+            end_ms,
+            text: text.to_string(),
+        }
+    }
+
+    #[test]
+    fn attributes_chunks_by_overlap_and_merges_one_speaker_runs() {
+        let chunks = vec![
+            chunk(0, 2_000, "раз два"),
+            chunk(1_800, 3_500, "три"),
+            chunk(4_000, 6_000, "четыре"),
+            chunk(7_000, 8_000, "пять"),
+        ];
+        let turns = vec![
+            turn(0, 3_800, 1),
+            turn(3_900, 6_500, 2),
+            turn(6_800, 9_000, 1),
+        ];
+        let segments = attribute_speakers(&chunks, &turns).expect("segments");
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[0].speaker, "speaker_1");
+        assert_eq!(segments[0].start_ms, 0);
+        assert_eq!(segments[0].end_ms, 3_500);
+        assert_eq!(segments[0].text, "раз два три");
+        assert_eq!(segments[1].speaker, "speaker_2");
+        assert_eq!(segments[1].text, "четыре");
+        assert_eq!(segments[2].speaker, "speaker_1");
+        assert_eq!(segments[2].text, "пять");
+    }
+
+    #[test]
+    fn a_chunk_without_overlap_uses_the_nearest_turn() {
+        let chunks = vec![chunk(9_000, 9_500, "эхо")];
+        let turns = vec![turn(0, 2_000, 1), turn(5_000, 8_000, 2)];
+        let segments = attribute_speakers(&chunks, &turns).expect("segments");
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].speaker, "speaker_2");
+    }
+
+    #[test]
+    fn no_speaker_turns_or_chunks_fall_back_to_none() {
+        let chunks = vec![chunk(0, 1_000, "текст")];
+        assert!(attribute_speakers(&chunks, &[]).is_none());
+        assert!(attribute_speakers(&[], &[turn(0, 2_000, 1)]).is_none());
+        // Speaker id 0 means "no attribution" in transcribe.cpp.
+        assert!(attribute_speakers(&chunks, &[turn(0, 2_000, 0)]).is_none());
+    }
 
     #[test]
     fn extensions_are_case_insensitive_and_limited() {

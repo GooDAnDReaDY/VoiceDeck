@@ -63,6 +63,7 @@ mod overlay;
 mod paste;
 mod paths;
 mod postprocess;
+mod project_context;
 mod punct_rules;
 mod recovery;
 mod runtime_packages;
@@ -1284,6 +1285,88 @@ fn arg_value(argv: &[String], flag: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// Flags that consume the next argument, so file association arguments are
+/// not confused with their values.
+const VALUE_FLAGS: &[&str] = &["--set-language", "--add-word", "--set-model"];
+
+fn push_supported_file(files: &mut Vec<String>, raw: &str) {
+    let path = std::path::Path::new(raw.trim());
+    let supported = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(crate::file_transcribe::is_supported_extension);
+    if path.is_file() && supported {
+        let value = path.to_string_lossy().to_string();
+        if !files.contains(&value) {
+            files.push(value);
+        }
+    }
+}
+
+/// Files passed on the command line (file association double-click, files
+/// dropped onto the exe/shortcut). Order is preserved; unknown flags are
+/// ignored (#400).
+fn collect_open_files(argv: &[String]) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut skip_next = false;
+    for (index, raw) in argv.iter().enumerate() {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if index == 0 {
+            continue;
+        }
+        let arg = raw.trim();
+        if arg.is_empty() {
+            continue;
+        }
+        if arg == "--open-file" || arg == "--file-open" {
+            if let Some(value) = argv.get(index + 1) {
+                push_supported_file(&mut files, value);
+            }
+            skip_next = true;
+            continue;
+        }
+        if let Some(value) = arg
+            .strip_prefix("--open-file=")
+            .or_else(|| arg.strip_prefix("--file-open="))
+        {
+            push_supported_file(&mut files, value);
+            continue;
+        }
+        if arg.starts_with('-') {
+            if VALUE_FLAGS.contains(&arg) {
+                skip_next = true;
+            }
+            continue;
+        }
+        push_supported_file(&mut files, arg);
+    }
+    files
+}
+
+/// Queue every supported file from `argv` in order and open Studio on the
+/// Overview (file jobs live there). Returns true when at least one job was
+/// queued.
+fn open_files_from_argv(app: &tauri::AppHandle, argv: &[String]) -> bool {
+    let files = collect_open_files(argv);
+    if files.is_empty() {
+        return false;
+    }
+    let mut queued = 0usize;
+    for file in files {
+        match crate::file_queue::enqueue(app, std::path::PathBuf::from(&file)) {
+            Ok(_) => queued += 1,
+            Err(error) => log::warn!("open-file: {file}: {error}"),
+        }
+    }
+    if queued > 0 {
+        crate::tray::show_studio(app, Some("overview".into()));
+    }
+    queued > 0
+}
+
 fn is_doctor_command(argv: &[String]) -> bool {
     argv.get(1).is_some_and(|arg| arg == "doctor")
         || argv.iter().skip(1).any(|arg| arg == "--doctor")
@@ -1505,6 +1588,10 @@ pub fn run() {
                 });
                 return;
             }
+            // Second launch with files (association / drop on shortcut, #400).
+            if open_files_from_argv(app, &argv) {
+                return;
+            }
             // Second launch: focus the running window instead of failing.
             tray::focus_main(app);
         }))
@@ -1689,6 +1776,7 @@ pub fn run() {
             app_commands::clear_llm_key,
             app_commands::get_writing_prefs,
             app_commands::set_writing_prefs,
+            project_context::get_context_status,
             app_commands::export_dict_bundle,
             app_commands::import_dict_bundle,
             app_commands::get_language_prefs,
@@ -1887,6 +1975,15 @@ pub fn run() {
                     {
                         log::warn!("launcher: set model failed: {e}");
                     }
+                });
+            }
+            // Files passed to the first launch (file association or a drop on
+            // the exe/shortcut, #400): queue them in order and show Studio.
+            if !collect_open_files(&startup_args).is_empty() {
+                let handle = app.handle().clone();
+                let args = startup_args.clone();
+                std::thread::spawn(move || {
+                    open_files_from_argv(&handle, &args);
                 });
             }
             // Auto-load the persisted model in the background so the app is
@@ -2136,6 +2233,48 @@ mod backend_sanitize_tests {
         );
         assert!(dir.join(allowed).exists(), "allowed CPU module removed");
         assert!(dir.join(benign).exists(), "unrelated core library removed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_file_arguments_are_collected_in_order() {
+        let dir = std::env::temp_dir().join(format!(
+            "vd-open-files-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let first = dir.join("first.mp3");
+        let second = dir.join("second.wav");
+        let third = dir.join("third.m4a");
+        let notes = dir.join("notes.txt");
+        for path in [&first, &second, &third] {
+            std::fs::write(path, b"abc").expect("audio stub");
+        }
+        std::fs::write(&notes, b"text").expect("text stub");
+        let argv = vec![
+            "voicedeck.exe".to_string(),
+            "--start-hidden".to_string(),
+            first.to_string_lossy().to_string(),
+            "--set-model".to_string(),
+            r"C:\models\model.gguf".to_string(),
+            "--open-file".to_string(),
+            second.to_string_lossy().to_string(),
+            format!("--open-file={}", third.to_string_lossy()),
+            notes.to_string_lossy().to_string(),
+        ];
+        let files = super::collect_open_files(&argv);
+        assert_eq!(
+            files,
+            vec![
+                first.to_string_lossy().to_string(),
+                second.to_string_lossy().to_string(),
+                third.to_string_lossy().to_string(),
+            ]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

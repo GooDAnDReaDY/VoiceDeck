@@ -422,7 +422,17 @@
     "cleanup_check": "Buscar actualización",
     "cleanup_checking": "Comprobando…",
     "cleanup_current": "actualizado",
-    "cleanup_updated": "actualizado a {{version}} — se aplica tras reiniciar"
+    "cleanup_updated": "actualizado a {{version}} — se aplica tras reiniciar",
+    "project_context": "Contexto del proyecto (IDE)",
+    "hint_project_context": "Sustituye nombres de archivo, símbolos y la rama git mencionados por los nombres exactos de tus carpetas locales. Desactivado por defecto, totalmente local, omite secretos y apps privadas.",
+    "context_roots": "Carpetas de proyectos",
+    "context_root_placeholder": "C:\\Projects\\mi-app o /home/me/app",
+    "context_browse": "Elegir…",
+    "context_add": "Añadir carpeta de proyecto",
+    "context_remove": "Quitar carpeta de proyecto",
+    "context_at_prefix": "Prefijo @ para rutas de archivo",
+    "hint_context_at_prefix": "Para Cursor, Claude Code, Codex y herramientas similares: inserta @src/archivo.rs para que el editor adjunte el archivo.",
+    "context_status": "Raíz: {{root}} · rama: {{branch}} · archivos: {{files}} · símbolos: {{symbols}}"
   },
   "models": {
     "custom_no_sha_warn": "Aviso: sin suma de comprobación SHA-256 — la integridad del archivo no se verifica durante la descarga.",
@@ -542,7 +552,20 @@
     "audio_removed": "No se guardó audio para esta entrada",
     "other_busy": "Se está transcribiendo otra entrada…",
     "search_failed": "Error de búsqueda: {{error}}",
-    "clear_filters": "Limpiar filtros"
+    "clear_filters": "Limpiar filtros",
+    "processing": "Procesamiento",
+    "proc_app": "Aplicación",
+    "proc_device": "Micrófono",
+    "proc_language": "Idioma",
+    "proc_cleanup": "Pulido",
+    "proc_cleanup_applied": "aplicado",
+    "proc_cleanup_skipped": "omitido",
+    "proc_cleanup_plain": "sin cambios",
+    "proc_dictionary": "Reglas del diccionario",
+    "proc_assistant": "Asistente",
+    "proc_translation": "Traducción",
+    "proc_post_insert": "Tras insertar",
+    "proc_asr_time": "Reconocimiento"
   },
   "backup": {
     "title": "Copia de seguridad de los ajustes",
@@ -717,7 +740,11 @@
     "rollback_empty": "No se encontraron versiones publicadas.",
     "update_checks_hint": "Cada 3 horas mientras VoiceDeck esté en ejecución.",
     "update_ready": "La versión {{version}} está lista; se instalará en el próximo inicio.",
-    "restart_update": "Reiniciar ahora"
+    "restart_update": "Reiniciar ahora",
+    "diarize_files": "Marcar hablantes en archivos (experimental)",
+    "hint_diarize_files": "Marca hablantes (Voz 1, Voz 2…) con el modelo local Sortformer. Experimental: hasta 4 voces, las etiquetas pueden intercambiarse; si falta el modelo o falla, se conserva el texto plano.",
+    "diarization_installed": "Modelo de diarización instalado.",
+    "diarization_missing": "Instala Speaker diarization en Componentes."
   },
   "overlay": {
     "cancelHint": "Esc para cancelar",
@@ -765,7 +792,8 @@
     "time_saved": "Tiempo ahorrado",
     "unit_min": "min",
     "unit_hour": "h",
-    "bar_tooltip": "{{date}}: {{words}} palabras"
+    "bar_tooltip": "{{date}}: {{words}} palabras",
+    "apps": "Aplicaciones"
   },
   "assistant": {
     "title": "Asistente",
@@ -895,6 +923,8 @@
     "status_failed": "Error de transcripción",
     "status_partial": "Grabación parcial",
     "warnings": "Avisos",
-    "reload": "Recargar"
+    "reload": "Recargar",
+    "voice": "Voz {{n}}",
+    "voice_base": "Voz"
   }
 }

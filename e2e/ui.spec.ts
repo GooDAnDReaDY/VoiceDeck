@@ -617,3 +617,139 @@ test("island scale and single-key pedal hotkey reach the backend", async ({ page
     )
     .toBe(true);
 });
+
+test("history renders diarized speakers and a processing summary", async ({ page }) => {
+  const entry = {
+    id: "diar-e1",
+    created_at: String(Math.floor(Date.now() / 1000)),
+    duration_ms: 4000,
+    text: "Привет\nЗдравствуйте",
+    translation: null,
+    audio_file: "vd-diar-e1.wav",
+    favorite: false,
+    tags: [],
+    model: "gigaam",
+    source: "file",
+    app: "telegram",
+    language: "ru",
+    language_source: "model",
+    raw_text: "привет здравствуйте",
+    segments: [
+      { start_ms: 0, end_ms: 1800, speaker: "speaker_1", text: "Привет" },
+      { start_ms: 1900, end_ms: 4000, speaker: "speaker_2", text: "Здравствуйте" },
+    ],
+  };
+  await installTauriMock(page, "studio", { list_history: [entry] });
+  await page.goto(root);
+  await page.getByRole("navigation").getByRole("button", { name: "History", exact: true }).click();
+  await expect(page.getByText("Voice 1")).toBeVisible();
+  await expect(page.getByText("Voice 2")).toBeVisible();
+  await expect(page.getByText("Processing")).toBeVisible();
+  await expect(page.getByText("telegram")).toBeVisible();
+  await expect(page.getByRole("button", { name: "SRT" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "VTT" })).toBeVisible();
+});
+
+test("experimental diarization toggle reaches the backend and shows model state", async ({ page }) => {
+  await installTauriMock(page, "studio", {
+    get_app_behavior: {
+      show_tray_icon: true,
+      start_hidden: true,
+      log_level: "info",
+      status_file: "auto",
+      experimental_enabled: true,
+      file_transcription_enabled: true,
+      file_save_txt: true,
+      file_copy_text: true,
+      diarize_files: false,
+      lazy_stream_close: true,
+      stream_preview: false,
+      update_checks_enabled: true,
+      show_whats_new_on_update: false,
+    },
+    list_runtime_packages: [
+      {
+        id: "diarization-sortformer",
+        name: "Speaker diarization (experimental)",
+        description: "",
+        version: "2.1",
+        size: 139310336,
+        installed: true,
+        system: false,
+        downloading: false,
+        downloaded_bytes: 0,
+      },
+    ],
+  });
+  await page.goto(root);
+  await page.getByRole("navigation").getByRole("button", { name: "System & Logs" }).click();
+  const label = page.getByText("Label speakers in files (experimental)");
+  await expect(label).toBeVisible();
+  await expect(page.getByText("Diarization model installed.")).toBeVisible();
+  await label.locator("..").getByRole("button").click();
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some(
+        (c) => c.cmd === "set_app_behavior" && c.args?.["diarize_files"] === true,
+      ),
+    )
+    .toBe(true);
+});
+
+test("project context card shows index status and saves folder roots", async ({ page }) => {
+  await installTauriMock(page, "studio", {
+    get_writing_prefs: {
+      custom_words: [],
+      remove_fillers: true,
+      stop_word: "",
+      custom_filler_words: [],
+      word_correction_threshold: 0.18,
+      long_form_chunking: true,
+      chunk_overlap_secs: 1,
+      trailing_space: false,
+      final_period: false,
+      sentence_newline: false,
+      auto_capitalize: false,
+      auto_route: false,
+      island_position: "bottom",
+      island_margin_px: 52,
+      island_scale: "normal",
+      context_enabled: true,
+      context_roots: ["/work/alpha"],
+      context_at_prefix: true,
+      voice_commands: true,
+      assistant_voice_commands: true,
+      post_transcript_hook: "",
+      post_transcript_hook_timeout_ms: 5000,
+    },
+    get_context_status: {
+      enabled: true,
+      roots: ["/work/alpha"],
+      active_root: "/work/alpha",
+      branch: "main",
+      files: 12,
+      symbols: 34,
+      skipped_secrets: 2,
+      error: null,
+    },
+  });
+  await page.goto(root);
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Dictionary & Rules" })
+    .click();
+  await expect(page.getByText("Project context (IDE)")).toBeVisible();
+  await expect(page.getByText(/Root: \/work\/alpha/)).toBeVisible();
+  await page.getByPlaceholder(/Projects/).fill("/work/beta");
+  await page.getByRole("button", { name: "Add project folder" }).click();
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some(
+        (c) =>
+          c.cmd === "set_writing_prefs" &&
+          Array.isArray(c.args?.["context_roots"]) &&
+          (c.args["context_roots"] as string[]).includes("/work/beta"),
+      ),
+    )
+    .toBe(true);
+});
