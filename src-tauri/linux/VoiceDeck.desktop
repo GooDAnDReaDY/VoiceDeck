@@ -2,6 +2,7 @@
 Categories=Utility;AudioVideo;
 Comment={{comment}}
 Exec={{exec}}{{exec_arg}}
+MimeType={{mime_type}}
 StartupWMClass=voicedeck
 Icon={{icon}}
 Name={{name}}

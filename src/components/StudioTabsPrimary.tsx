@@ -777,6 +777,15 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   const [tagInput, setTagInput] = useState("");
   const [exportFormat, setExportFormat] = useState("md");
   const [exportStatus, setExportStatus] = useState("");
+  const [segmentExportStatus, setSegmentExportStatus] = useState("");
+  const speakerLabel = (speaker: string) => {
+    if (speaker === "you") return t("meeting.you");
+    if (speaker === "them") return t("meeting.them");
+    if (speaker.startsWith("speaker_")) {
+      return t("meeting.voice", { n: speaker.slice("speaker_".length) });
+    }
+    return speaker;
+  };
   const [assistantBusy, setAssistantBusy] = useState<string | null>(null);
   const [assistantResults, setAssistantResults] = useState<string[]>([]);
   const [assistantIndex, setAssistantIndex] = useState(0);
@@ -912,6 +921,54 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   activeEntryRef.current = activeEntry;
   const variants = activeEntry?.variants ?? [];
   const activeVariant = variants.find((variant) => variant.is_active) ?? variants[0] ?? null;
+  // Explicit processing summary (#361): only the rows this entry actually has.
+  const processingItems: [string, string][] = [];
+  if (activeEntry) {
+    if (activeEntry.app) processingItems.push([t("history.proc_app"), activeEntry.app]);
+    if (activeEntry.device_id) {
+      processingItems.push([t("history.proc_device"), activeEntry.device_id]);
+    }
+    if (activeEntry.language) {
+      processingItems.push([
+        t("history.proc_language"),
+        activeEntry.language_source
+          ? `${activeEntry.language} · ${activeEntry.language_source}`
+          : activeEntry.language,
+      ]);
+    }
+    const cleanupApplied = (activeEntry.raw_text ?? "").trim() !== "";
+    processingItems.push([
+      t("history.proc_cleanup"),
+      activeEntry.cleanup_skipped
+        ? t("history.proc_cleanup_skipped")
+        : cleanupApplied
+          ? t("history.proc_cleanup_applied")
+          : t("history.proc_cleanup_plain"),
+    ]);
+    if ((activeEntry.applied_dictionary_rules?.length ?? 0) > 0) {
+      processingItems.push([
+        t("history.proc_dictionary"),
+        String(activeEntry.applied_dictionary_rules?.length ?? 0),
+      ]);
+    }
+    if (activeEntry.assistant_action) {
+      processingItems.push([t("history.proc_assistant"), activeEntry.assistant_action]);
+    }
+    if (activeEntry.translation) {
+      processingItems.push([t("history.proc_translation"), "✓"]);
+    }
+    if (activeEntry.post_insert_action) {
+      processingItems.push([
+        t("history.proc_post_insert"),
+        activeEntry.post_insert_result
+          ? `${activeEntry.post_insert_action} · ${activeEntry.post_insert_result}`
+          : activeEntry.post_insert_action,
+      ]);
+    }
+    if (activeVariant?.infer_ms != null) {
+      processingItems.push([t("history.proc_asr_time"), `${activeVariant.infer_ms} ms`]);
+    }
+  }
   const compareVariant =
     variants.find((variant) => variant.id === compareVariantId && variant.id !== activeVariant?.id) ??
     variants.find((variant) => variant.id !== activeVariant?.id) ??
@@ -1248,10 +1305,40 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
         filters: [{ name: exportFormat.toUpperCase(), extensions: [exportFormat] }],
       });
       if (typeof path !== "string") return;
-      const count = await invoke<number>("export_history", { format: exportFormat, path });
+      const count = await invoke<number>("export_history", {
+        format: exportFormat,
+        path,
+        voiceLabel: t("meeting.voice_base"),
+      });
       setExportStatus(t("history.export_done", { count }));
     } catch {
       setExportStatus(t("history.export_failed"));
+    }
+  };
+
+  // Diarized entries (#402) export with speaker labels in MD/SRT/VTT through
+  // the same formatter as meetings.
+  const exportSegments = async (format: "md" | "srt" | "vtt") => {
+    if (!activeEntry) return;
+    setSegmentExportStatus("");
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const path = await save({
+        defaultPath: `transcript-${activeEntry.id}.${format}`,
+        filters: [{ name: format.toUpperCase(), extensions: [format] }],
+      });
+      if (typeof path !== "string") return;
+      await invoke("export_meeting", {
+        id: activeEntry.id,
+        format,
+        path,
+        youLabel: t("meeting.you"),
+        themLabel: t("meeting.them"),
+        voiceLabel: t("meeting.voice_base"),
+      });
+      setSegmentExportStatus(t("meeting.exported", { path }));
+    } catch (error) {
+      setSegmentExportStatus(t("meeting.export_failed", { error: String(error) }));
     }
   };
 
@@ -1705,6 +1792,27 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                     </button>
                   </div>
 
+                  {processingItems.length > 0 && (
+                    <div className="vd-subcard p-2.5 text-[11px] space-y-1">
+                      <div
+                        className="text-[10px] font-bold uppercase tracking-wider"
+                        style={{ color: "var(--vd-muted)" }}
+                      >
+                        {t("history.processing")}
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                        {processingItems.map(([label, value]) => (
+                          <div key={label} className="flex justify-between gap-2 min-w-0">
+                            <span style={{ color: "var(--vd-muted)" }}>{label}</span>
+                            <span className="truncate text-right" title={value}>
+                              {value}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="vd-subcard p-2.5 flex items-center gap-3">
                     <button
                       type="button"
@@ -1819,6 +1927,29 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                       source={activeEntry.text || "—"}
                       translation={activeEntry.translation}
                     />
+                  ) : activeEntry.segments && activeEntry.segments.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {activeEntry.segments.map((segment, index) => (
+                        <div
+                          key={`${segment.start_ms}-${index}`}
+                          className="flex gap-2 text-[13.5px] leading-relaxed"
+                        >
+                          <span
+                            className="mono text-[10.5px] shrink-0 pt-0.5"
+                            style={{ color: "var(--vd-muted)" }}
+                          >
+                            {formatTimeSec(segment.start_ms / 1000)}
+                          </span>
+                          <span
+                            className="shrink-0 font-semibold"
+                            style={{ color: "var(--vd-accent-text)" }}
+                          >
+                            {speakerLabel(segment.speaker)}
+                          </span>
+                          <span className="whitespace-pre-wrap">{segment.text}</span>
+                        </div>
+                      ))}
+                    </div>
                   ) : (
                     <div className="text-[13.5px] leading-relaxed whitespace-pre-wrap">
                       {activeEntry.text || "—"}
@@ -1832,6 +1963,11 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                   {editStatus && (
                     <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
                       {editStatus}
+                    </div>
+                  )}
+                  {segmentExportStatus && (
+                    <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                      {segmentExportStatus}
                     </div>
                   )}
 
@@ -2111,6 +2247,17 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                       {copiedId === activeEntry.id ? <Check size={12} /> : <Copy size={12} />}
                       <span>{copiedId === activeEntry.id ? t("history.copied") : t("history.copy")}</span>
                     </button>
+                    {activeEntry.segments && activeEntry.segments.length > 0 &&
+                      (["md", "srt", "vtt"] as const).map((format) => (
+                        <button
+                          key={format}
+                          type="button"
+                          className="vd-btn"
+                          onClick={() => void exportSegments(format)}
+                        >
+                          {format.toUpperCase()}
+                        </button>
+                      ))}
                     {((activeEntry.raw_text ?? activeEntry.original_text) ?? "").trim() !==
                       "" && (
                       <button

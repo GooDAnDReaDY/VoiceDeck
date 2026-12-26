@@ -281,6 +281,7 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
         path,
         youLabel: t("meeting.you"),
         themLabel: t("meeting.them"),
+        voiceLabel: t("meeting.voice_base"),
       });
       setActionStatus({ id: targetId, text: t("meeting.exported", { path }) });
     } catch (error) {

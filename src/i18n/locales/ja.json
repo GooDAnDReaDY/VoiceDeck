@@ -422,7 +422,17 @@
     "cleanup_check": "更新を確認",
     "cleanup_checking": "確認中…",
     "cleanup_current": "最新です",
-    "cleanup_updated": "{{version}} に更新しました — 再起動後に有効になります"
+    "cleanup_updated": "{{version}} に更新しました — 再起動後に有効になります",
+    "project_context": "プロジェクトコンテキスト（IDE）",
+    "hint_project_context": "話したファイル名・シンボル・git ブランチを、ローカルのプロジェクトフォルダにある正確な名前に置き換えます。既定は無効、完全にローカル、秘密情報とプライベートアプリは除外します。",
+    "context_roots": "プロジェクトフォルダ",
+    "context_root_placeholder": "C:\\Projects\\my-app または /home/me/app",
+    "context_browse": "選択…",
+    "context_add": "プロジェクトフォルダを追加",
+    "context_remove": "プロジェクトフォルダを削除",
+    "context_at_prefix": "ファイルパスに @ を付ける",
+    "hint_context_at_prefix": "Cursor、Claude Code、Codex など向け：エディタがファイルを添付するよう @src/file.rs のように挿入します。",
+    "context_status": "ルート: {{root}} · ブランチ: {{branch}} · ファイル: {{files}} · シンボル: {{symbols}}"
   },
   "models": {
     "custom_no_sha_warn": "警告: SHA-256 チェックサムがありません — ダウンロード時のファイル整合性は検証されません。",
@@ -542,7 +552,20 @@
     "audio_removed": "この項目には音声が保存されていません",
     "other_busy": "別の履歴を文字起こし中…",
     "search_failed": "検索に失敗しました: {{error}}",
-    "clear_filters": "フィルターをクリア"
+    "clear_filters": "フィルターをクリア",
+    "processing": "処理",
+    "proc_app": "アプリ",
+    "proc_device": "マイク",
+    "proc_language": "言語",
+    "proc_cleanup": "整形",
+    "proc_cleanup_applied": "適用",
+    "proc_cleanup_skipped": "スキップ",
+    "proc_cleanup_plain": "変更なし",
+    "proc_dictionary": "辞書ルール",
+    "proc_assistant": "アシスタント",
+    "proc_translation": "翻訳",
+    "proc_post_insert": "挿入後",
+    "proc_asr_time": "認識"
   },
   "backup": {
     "title": "設定のバックアップ",
@@ -717,7 +740,11 @@
     "rollback_empty": "公開されたリリースが見つかりません。",
     "update_checks_hint": "VoiceDeck の実行中に 3 時間ごとに確認します。",
     "update_ready": "バージョン {{version}} の準備ができました。次回起動時にインストールされます。",
-    "restart_update": "今すぐ再起動"
+    "restart_update": "今すぐ再起動",
+    "diarize_files": "ファイルの話者を区別（実験的）",
+    "hint_diarize_files": "ローカルの Sortformer モデルで話者（話者 1、話者 2…）を付けます。実験的：最大 4 名、ラベルが入れ替わることがあります。モデルがない／失敗した場合は通常のテキストを保持します。",
+    "diarization_installed": "話者分離モデルはインストール済みです。",
+    "diarization_missing": "「コンポーネント」で Speaker diarization をインストールしてください。"
   },
   "overlay": {
     "cancelHint": "Esc でキャンセル",
@@ -765,7 +792,8 @@
     "time_saved": "節約した時間",
     "unit_min": "分",
     "unit_hour": "時間",
-    "bar_tooltip": "{{date}}: {{words}} 語"
+    "bar_tooltip": "{{date}}: {{words}} 語",
+    "apps": "アプリケーション"
   },
   "assistant": {
     "title": "アシスタント",
@@ -895,6 +923,8 @@
     "status_failed": "文字起こしに失敗",
     "status_partial": "一部の録音",
     "warnings": "警告",
-    "reload": "再読み込み"
+    "reload": "再読み込み",
+    "voice": "話者 {{n}}",
+    "voice_base": "話者"
   }
 }

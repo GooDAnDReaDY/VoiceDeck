@@ -28,10 +28,29 @@ SetCompressor /SOLID lzma
 Icon "..\icons\icon.ico"
 UninstallIcon "..\icons\icon.ico"
 
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
+!define PROGID "VoiceDeck.AudioFile"
+
+Page components
 Page directory
 Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
+
+; Remove our default-handler mapping only when it is still ours (#400).
+!macro UNREGISTER_ASSOC EXT
+  ReadRegStr $0 HKCU "Software\Classes\.${EXT}" ""
+  StrCmp $0 "${PROGID}" 0 +2
+    DeleteRegValue HKCU "Software\Classes\.${EXT}" ""
+  DeleteRegValue HKCU "Software\Classes\.${EXT}\OpenWithProgids" "${PROGID}"
+!macroend
+
+; Register one extension in OpenWithProgids and (because the user ticked the
+; optional section) as the current handler for that extension.
+!macro REGISTER_ASSOC EXT
+  WriteRegStr HKCU "Software\Classes\.${EXT}\OpenWithProgids" "${PROGID}" ""
+  WriteRegStr HKCU "Software\Classes\.${EXT}" "" "${PROGID}"
+!macroend
 
 !macro RECORD_INSTALLED FILE
   WriteINIStr "$INSTDIR\voicedeck-install.ini" "files" "file$R0" "${FILE}"
@@ -50,7 +69,8 @@ UninstPage instfiles
   !endif
 !macroend
 
-Section "Install"
+Section "Install" SEC_INSTALL
+  SectionIn RO
   SetOutPath "$INSTDIR"
   StrCpy $R0 1
   ; Rebuild the manifest on every install so stale keys from an older
@@ -114,6 +134,25 @@ Section "Install"
   ExecShell open "$INSTDIR\voicedeck.exe"
 SectionEnd
 
+; Optional and unchecked by default: the user chooses this explicitly on the
+; components page, so we never take over a handler silently (#400).
+Section /o "Associate audio and video files with VoiceDeck" SEC_ASSOC
+  WriteRegStr HKCU "Software\Classes\${PROGID}" "" "VoiceDeck audio file"
+  WriteRegStr HKCU "Software\Classes\${PROGID}\DefaultIcon" "" "$INSTDIR\voicedeck.exe,0"
+  WriteRegStr HKCU "Software\Classes\${PROGID}\shell\open\command" "" '"$INSTDIR\voicedeck.exe" "%1"'
+  WriteRegStr HKCU "Software\Classes\${PROGID}\shell\play\command" "" '"$INSTDIR\voicedeck.exe" "%1"'
+  !insertmacro REGISTER_ASSOC "wav"
+  !insertmacro REGISTER_ASSOC "mp3"
+  !insertmacro REGISTER_ASSOC "m4a"
+  !insertmacro REGISTER_ASSOC "flac"
+  !insertmacro REGISTER_ASSOC "ogg"
+  !insertmacro REGISTER_ASSOC "opus"
+  !insertmacro REGISTER_ASSOC "mp4"
+  !insertmacro REGISTER_ASSOC "mkv"
+  !insertmacro REGISTER_ASSOC "mov"
+  !insertmacro REGISTER_ASSOC "webm"
+SectionEnd
+
 Section "Uninstall"
   ; Delete only files recorded by this installer (including future CPU
   ; modules). Legacy installs made before the manifest existed use the old
@@ -167,5 +206,17 @@ files_done:
   ; uninstalling must remove both or Windows keeps a stale startup entry.
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APPNAME}"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${APPNAME}"
+  ; File associations (#400): remove our ProgID and only our own mappings.
+  !insertmacro UNREGISTER_ASSOC "wav"
+  !insertmacro UNREGISTER_ASSOC "mp3"
+  !insertmacro UNREGISTER_ASSOC "m4a"
+  !insertmacro UNREGISTER_ASSOC "flac"
+  !insertmacro UNREGISTER_ASSOC "ogg"
+  !insertmacro UNREGISTER_ASSOC "opus"
+  !insertmacro UNREGISTER_ASSOC "mp4"
+  !insertmacro UNREGISTER_ASSOC "mkv"
+  !insertmacro UNREGISTER_ASSOC "mov"
+  !insertmacro UNREGISTER_ASSOC "webm"
+  DeleteRegKey HKCU "Software\Classes\${PROGID}"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
 SectionEnd

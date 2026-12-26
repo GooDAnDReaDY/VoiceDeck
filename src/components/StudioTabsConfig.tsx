@@ -146,7 +146,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
 
   useEffect(() => {
     invoke<ProviderPreset[]>("postprocess_providers")
-      .then(setPresets)
+      .then((list) => setPresets(Array.isArray(list) ? list : []))
       .catch(() => {});
   }, []);
 
@@ -290,7 +290,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
 
   useEffect(() => {
     invoke<Record<string, import("../types").WordMeta>>("get_word_meta")
-      .then(setWordMeta)
+      .then((meta) => setWordMeta(meta && typeof meta === "object" ? meta : {}))
       .catch(() => {});
   }, [writing?.custom_words]);
 
@@ -302,7 +302,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
 
   useEffect(() => {
     invoke<{ word: string; count: number }[]>("get_vocabulary_suggestions", { limit: 10 })
-      .then(setSuggestions)
+      .then((list) => setSuggestions(Array.isArray(list) ? list : []))
       .catch(() => {});
   }, [writing?.custom_words]);
 
@@ -402,6 +402,36 @@ export function RulesTab({ deck }: { deck: DeckState }) {
 
   const updateSnippet = (i: number, patch: Partial<Snippet>) =>
     saveSnippets(snippets.map((sn, j) => (j === i ? { ...sn, ...patch } : sn)));
+
+  // Local project context (#389): explicit opt-in roots with a live status.
+  const [contextStatus, setContextStatus] = useState<import("../types").ContextStatus | null>(null);
+  const [contextRootInput, setContextRootInput] = useState("");
+  const contextRootsKey = (writing?.context_roots ?? []).join("|");
+  useEffect(() => {
+    invoke<import("../types").ContextStatus>("get_context_status")
+      .then(setContextStatus)
+      .catch(() => {});
+  }, [writing?.context_enabled, contextRootsKey]);
+  const addContextRoot = (raw?: string) => {
+    const value = (raw ?? contextRootInput).trim();
+    if (!value) return;
+    const roots = writing?.context_roots ?? [];
+    if (!roots.some((root) => root.toLowerCase() === value.toLowerCase())) {
+      saveWriting({ context_roots: [...roots, value].slice(0, 8) });
+    }
+    setContextRootInput("");
+  };
+  const removeContextRoot = (root: string) =>
+    saveWriting({ context_roots: (writing?.context_roots ?? []).filter((item) => item !== root) });
+  const pickContextRoot = async () => {
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const dir = await open({ directory: true });
+      if (typeof dir === "string" && dir) addContextRoot(dir);
+    } catch {
+      // The path field remains available when the native dialog is closed.
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -1443,6 +1473,106 @@ export function RulesTab({ deck }: { deck: DeckState }) {
           </div>
         </div>
       </div>
+
+      <div className="vd-card p-4 space-y-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+              {t("general.project_context")}
+            </div>
+            <div className="text-[11px] mt-0.5" style={{ color: "var(--vd-muted)" }}>
+              {t("general.hint_project_context")}
+            </div>
+          </div>
+          <Switch
+            checked={writing?.context_enabled ?? false}
+            onToggle={() =>
+              saveWriting({ context_enabled: !(writing?.context_enabled ?? false) })
+            }
+          />
+        </div>
+        {(writing?.context_enabled ?? false) && (
+          <>
+            <div className="space-y-1.5">
+              <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                {t("general.context_roots")}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(writing?.context_roots ?? []).map((root) => (
+                  <span
+                    key={root}
+                    className="vd-subcard px-2 py-0.5 inline-flex items-center gap-1.5 max-w-full"
+                  >
+                    <span className="truncate" title={root}>
+                      {root}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeContextRoot(root)}
+                      className="bg-transparent border-0 p-0 cursor-pointer flex items-center"
+                      style={{ color: "var(--vd-muted)" }}
+                      aria-label={t("general.context_remove")}
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <input
+                  className="vd-input flex-1"
+                  value={contextRootInput}
+                  onChange={(e) => setContextRootInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") addContextRoot();
+                  }}
+                  placeholder={t("general.context_root_placeholder")}
+                />
+                <button type="button" className="vd-btn" onClick={() => void pickContextRoot()}>
+                  {t("general.context_browse")}
+                </button>
+                <button
+                  type="button"
+                  className="vd-btn-cta px-3"
+                  onClick={() => addContextRoot()}
+                  aria-label={t("general.context_add")}
+                >
+                  <Plus size={13} />
+                </button>
+              </div>
+            </div>
+            <div className="flex justify-between items-center">
+              <HintLabel
+                text={t("general.context_at_prefix")}
+                hint={t("general.hint_context_at_prefix")}
+              />
+              <Switch
+                checked={writing?.context_at_prefix ?? true}
+                onToggle={() =>
+                  saveWriting({ context_at_prefix: !(writing?.context_at_prefix ?? true) })
+                }
+              />
+            </div>
+            {contextStatus && (
+              <div
+                className="text-[11px]"
+                style={{
+                  color: contextStatus.error ? "var(--vd-danger)" : "var(--vd-muted)",
+                }}
+              >
+                {contextStatus.error
+                  ? contextStatus.error
+                  : t("general.context_status", {
+                      files: contextStatus.files,
+                      symbols: contextStatus.symbols,
+                      branch: contextStatus.branch || "—",
+                      root: contextStatus.active_root || "—",
+                    })}
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -1613,6 +1743,17 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
   } = deck;
 
   const [stats, setStats] = useState<HistoryStats | null>(null);
+  const [diarizationReady, setDiarizationReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!appBehavior?.experimental_enabled) return;
+    invoke<import("../types").RuntimePackageStatus[]>("list_runtime_packages")
+      .then((list) =>
+        setDiarizationReady(
+          list.some((pkg) => pkg.id === "diarization-sortformer" && pkg.installed),
+        ),
+      )
+      .catch(() => {});
+  }, [appBehavior?.experimental_enabled]);
   const [statusFile, setStatusFile] = useState(appBehavior?.status_file ?? "auto");
   const [sync, setSync] = useState<import("../types").SyncState | null>(null);
   const [compute, setCompute] = useState<import("../types").ComputeInfo | null>(null);
@@ -1767,6 +1908,23 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
                 {name}: {count}
               </span>
             ))}
+          </div>
+        )}
+        {stats && Object.keys(stats.apps ?? {}).length > 0 && (
+          <div className="space-y-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+              {t("stats.apps")}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {Object.entries(stats.apps ?? {})
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 5)
+                .map(([name, count]) => (
+                  <span key={name} className="text-[11px] px-2 py-0.5 rounded-full" style={{ background: "var(--vd-pill-bg)" }}>
+                    {name}: {count}
+                  </span>
+                ))}
+            </div>
           </div>
         )}
         {stats && (
@@ -2649,6 +2807,23 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
                 }
               />
             </div>
+            <div className="flex justify-between items-center">
+              <span>{t("about.diarize_files")}</span>
+              <Switch
+                checked={appBehavior?.diarize_files ?? false}
+                onToggle={() =>
+                  saveAppBehavior({ diarize_files: !(appBehavior?.diarize_files ?? false) })
+                }
+              />
+            </div>
+            <p className="text-[11px] m-0" style={{ color: "var(--vd-muted)" }}>
+              {t("about.hint_diarize_files")}{" "}
+              {diarizationReady === false
+                ? t("about.diarization_missing")
+                : diarizationReady
+                  ? t("about.diarization_installed")
+                  : ""}
+            </p>
             <p className="text-[11px] m-0" style={{ color: "var(--vd-muted)" }}>
               {t("about.earshot_unavailable")}
             </p>

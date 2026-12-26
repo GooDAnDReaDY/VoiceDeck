@@ -15,6 +15,98 @@
         "section": "utils",
         "desktopTemplate": "linux/VoiceDeck.desktop"
       }
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "wav"
+        ],
+        "name": "WAV Audio",
+        "description": "WAV audio file",
+        "mimeType": "audio/wav",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "mp3"
+        ],
+        "name": "MP3 Audio",
+        "description": "MP3 audio file",
+        "mimeType": "audio/mpeg",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "m4a"
+        ],
+        "name": "M4A Audio",
+        "description": "M4A audio file",
+        "mimeType": "audio/mp4",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "flac"
+        ],
+        "name": "FLAC Audio",
+        "description": "FLAC audio file",
+        "mimeType": "audio/flac",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "ogg"
+        ],
+        "name": "OGG Audio",
+        "description": "OGG audio file",
+        "mimeType": "audio/ogg",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "opus"
+        ],
+        "name": "Opus Audio",
+        "description": "Opus audio file",
+        "mimeType": "audio/opus",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "mp4"
+        ],
+        "name": "MP4 Video",
+        "description": "MP4 video file",
+        "mimeType": "video/mp4",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "mkv"
+        ],
+        "name": "Matroska Video",
+        "description": "Matroska video file",
+        "mimeType": "video/x-matroska",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "mov"
+        ],
+        "name": "QuickTime Video",
+        "description": "QuickTime video file",
+        "mimeType": "video/quicktime",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "webm"
+        ],
+        "name": "WebM Video",
+        "description": "WebM video file",
+        "mimeType": "video/webm",
+        "role": "Viewer"
+      }
+    ]
   }
 }

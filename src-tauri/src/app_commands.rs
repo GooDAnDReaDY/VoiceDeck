@@ -273,6 +273,7 @@ pub struct AppBehaviorPrefs {
     pub file_transcription_enabled: bool,
     pub file_save_txt: bool,
     pub file_copy_text: bool,
+    pub diarize_files: bool,
     pub lazy_stream_close: bool,
     pub stream_preview: bool,
     pub update_checks_enabled: bool,
@@ -332,6 +333,7 @@ pub fn get_app_behavior(app: tauri::AppHandle) -> AppBehaviorPrefs {
         file_transcription_enabled: s.file_transcription_enabled.unwrap_or(true),
         file_save_txt: s.file_save_txt.unwrap_or(true),
         file_copy_text: s.file_copy_text.unwrap_or(true),
+        diarize_files: s.diarize_files.unwrap_or(false),
         lazy_stream_close: s.lazy_stream_close.unwrap_or(true),
         stream_preview: s.stream_preview.unwrap_or(false),
         update_checks_enabled: s.update_checks_enabled.unwrap_or(true),
@@ -352,6 +354,7 @@ pub fn set_app_behavior(
     file_transcription_enabled: bool,
     file_save_txt: bool,
     file_copy_text: bool,
+    diarize_files: bool,
     lazy_stream_close: bool,
     stream_preview: bool,
     update_checks_enabled: bool,
@@ -383,6 +386,7 @@ pub fn set_app_behavior(
         s.file_transcription_enabled = Some(file_transcription_enabled);
         s.file_save_txt = Some(file_save_txt);
         s.file_copy_text = Some(file_copy_text);
+        s.diarize_files = Some(diarize_files);
         s.lazy_stream_close = Some(lazy_stream_close);
         s.stream_preview = Some(stream_preview);
         s.update_checks_enabled = Some(update_checks_enabled);
@@ -706,6 +710,23 @@ fn clean_filler_words(items: Vec<String>) -> Vec<String> {
     out
 }
 
+fn clean_context_roots(roots: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in roots {
+        let value: String = raw.trim().chars().take(500).collect();
+        if value.is_empty() || out.len() >= 8 {
+            continue;
+        }
+        if !out
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&value))
+        {
+            out.push(value);
+        }
+    }
+    out
+}
+
 #[derive(Serialize, Clone)]
 pub struct WritingPrefs {
     pub custom_words: Vec<String>,
@@ -725,6 +746,9 @@ pub struct WritingPrefs {
     pub island_position: String,
     pub island_margin_px: u32,
     pub island_scale: String,
+    pub context_enabled: bool,
+    pub context_roots: Vec<String>,
+    pub context_at_prefix: bool,
     pub voice_commands: bool,
     pub assistant_voice_commands: bool,
     pub post_transcript_hook: String,
@@ -756,6 +780,9 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
         island_margin_px: s.island_margin_px.unwrap_or(52).min(500),
         island_scale: crate::settings::normalize_island_scale(s.island_scale.as_deref())
             .to_string(),
+        context_enabled: s.context_enabled.unwrap_or(false),
+        context_roots: s.context_roots.unwrap_or_default(),
+        context_at_prefix: s.context_at_prefix.unwrap_or(true),
         voice_commands: s.voice_commands.unwrap_or(true),
         assistant_voice_commands: s.assistant_voice_commands.unwrap_or(true),
         post_transcript_hook: s.post_transcript_hook.unwrap_or_default(),
@@ -901,6 +928,9 @@ pub fn set_writing_prefs(
     island_position: String,
     island_margin_px: u32,
     island_scale: String,
+    context_enabled: bool,
+    context_roots: Vec<String>,
+    context_at_prefix: bool,
     voice_commands: bool,
     assistant_voice_commands: bool,
     post_transcript_hook: String,
@@ -954,6 +984,9 @@ pub fn set_writing_prefs(
         s.island_margin_px = Some(island_margin_px.min(500));
         s.island_scale =
             Some(crate::settings::normalize_island_scale(Some(&island_scale)).to_string());
+        s.context_enabled = Some(context_enabled);
+        s.context_roots = Some(clean_context_roots(context_roots));
+        s.context_at_prefix = Some(context_at_prefix);
         s.voice_commands = Some(voice_commands);
         s.assistant_voice_commands = Some(assistant_voice_commands);
         s.ai_commands = Some(assistant_voice_commands);

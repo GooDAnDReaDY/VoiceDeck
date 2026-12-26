@@ -43,6 +43,7 @@
     "get_audio_prefs",
     "get_available_update",
     "get_compute_info",
+    "get_context_status",
     "get_diagnostics",
     "get_end_words",
     "get_file_jobs",

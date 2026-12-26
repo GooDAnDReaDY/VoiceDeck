@@ -160,6 +160,7 @@
     "allow-clear-llm-key",
     "allow-get-writing-prefs",
     "allow-set-writing-prefs",
+    "allow-get-context-status",
     "allow-get-language-prefs",
     "allow-set-language-prefs",
     "allow-list-local-llm",

@@ -213,10 +213,24 @@ export interface WritingPrefs {
   island_position: string;
   island_margin_px: number;
   island_scale: string;
+  context_enabled: boolean;
+  context_roots: string[];
+  context_at_prefix: boolean;
   voice_commands: boolean;
   assistant_voice_commands: boolean;
   post_transcript_hook: string;
   post_transcript_hook_timeout_ms: number;
+}
+
+export interface ContextStatus {
+  enabled: boolean;
+  roots: string[];
+  active_root?: string | null;
+  branch?: string | null;
+  files: number;
+  symbols: number;
+  skipped_secrets: number;
+  error?: string | null;
 }
 
 export interface HistoryPrefs {
@@ -252,6 +266,7 @@ export interface HistoryEntry {
   created_at: string;
   duration_ms: number;
   source: string;
+  app?: string | null;
   original_filename?: string | null;
   status?: string | null;
   model: string;
@@ -270,6 +285,8 @@ export interface HistoryEntry {
   cleanup_skip_reason?: string | null;
   cleanup_skip_warning?: string | null;
   stop_reason?: string | null;
+  post_insert_action?: string | null;
+  post_insert_result?: string | null;
   language?: string | null;
   language_source?: string | null;
   previous_text?: string | null;
@@ -394,6 +411,7 @@ export interface AppBehaviorPrefs {
   file_transcription_enabled: boolean;
   file_save_txt: boolean;
   file_copy_text: boolean;
+  diarize_files: boolean;
   lazy_stream_close: boolean;
   stream_preview: boolean;
   update_checks_enabled: boolean;
@@ -433,6 +451,7 @@ export interface HistoryStats {
   favorites: number;
   models: Record<string, number>;
   sources?: Record<string, number>;
+  apps?: Record<string, number>;
   daily: { date: string; count: number; words?: number }[];
   daily_30?: { date: string; count: number }[];
   last_24h_count?: number;

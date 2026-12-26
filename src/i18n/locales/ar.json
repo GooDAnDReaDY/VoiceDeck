@@ -422,7 +422,17 @@
     "cleanup_check": "التحقق من التحديث",
     "cleanup_checking": "جارٍ التحقق…",
     "cleanup_current": "محدَّث",
-    "cleanup_updated": "تم التحديث إلى {{version}} — يُطبَّق بعد إعادة التشغيل"
+    "cleanup_updated": "تم التحديث إلى {{version}} — يُطبَّق بعد إعادة التشغيل",
+    "project_context": "سياق المشروع (IDE)",
+    "hint_project_context": "يستبدل أسماء الملفات والرموز وفرع git المنطوقة بالأسماء الدقيقة من مجلدات مشروعك المحلية. معطّل افتراضيًا، محلي بالكامل، يتجاهل الملفات السرية والتطبيقات الخاصة.",
+    "context_roots": "مجلدات المشاريع",
+    "context_root_placeholder": "C:\\Projects\\my-app أو /home/me/app",
+    "context_browse": "اختيار…",
+    "context_add": "إضافة مجلد مشروع",
+    "context_remove": "إزالة مجلد مشروع",
+    "context_at_prefix": "بادئة @ لمسارات الملفات",
+    "hint_context_at_prefix": "لأدوات Cursor وClaude Code وCodex وما شابه: يدرج @src/file.rs ليرفق المحرر الملف.",
+    "context_status": "الجذر: {{root}} · الفرع: {{branch}} · الملفات: {{files}} · الرموز: {{symbols}}"
   },
   "models": {
     "custom_no_sha_warn": "تحذير: لا توجد تجزئة SHA-256 — لا يُتحقق من سلامة الملف أثناء التنزيل.",
@@ -542,7 +552,20 @@
     "audio_removed": "لم يُحفظ صوت لهذا الإدخال",
     "other_busy": "يجري نسخ إدخال آخر…",
     "search_failed": "فشل البحث: {{error}}",
-    "clear_filters": "مسح عوامل التصفية"
+    "clear_filters": "مسح عوامل التصفية",
+    "processing": "المعالجة",
+    "proc_app": "التطبيق",
+    "proc_device": "الميكروفون",
+    "proc_language": "اللغة",
+    "proc_cleanup": "التنقيح",
+    "proc_cleanup_applied": "مطبّق",
+    "proc_cleanup_skipped": "متخطّى",
+    "proc_cleanup_plain": "بلا تغييرات",
+    "proc_dictionary": "قواعد القاموس",
+    "proc_assistant": "المساعد",
+    "proc_translation": "الترجمة",
+    "proc_post_insert": "بعد الإدراج",
+    "proc_asr_time": "التعرّف"
   },
   "backup": {
     "title": "نسخة احتياطية للإعدادات",
@@ -717,7 +740,11 @@
     "rollback_empty": "لم يُعثر على إصدارات منشورة.",
     "update_checks_hint": "كل 3 ساعات أثناء تشغيل VoiceDeck.",
     "update_ready": "الإصدار {{version}} جاهز؛ سيُثبَّت عند التشغيل التالي.",
-    "restart_update": "إعادة التشغيل الآن"
+    "restart_update": "إعادة التشغيل الآن",
+    "diarize_files": "تمييز المتحدثين في الملفات (تجريبي)",
+    "hint_diarize_files": "يضع علامات المتحدثين (الصوت 1، الصوت 2…) بنموذج Sortformer المحلي. تجريبي: حتى 4 أصوات، وقد تتبادل العلامات؛ عند غياب النموذج أو فشله يبقى النص العادي.",
+    "diarization_installed": "نموذج تمييز المتحدثين مثبت.",
+    "diarization_missing": "ثبّت Speaker diarization من المكوّنات."
   },
   "overlay": {
     "cancelHint": "Esc للإلغاء",
@@ -765,7 +792,8 @@
     "time_saved": "الوقت الموفّر",
     "unit_min": "د",
     "unit_hour": "س",
-    "bar_tooltip": "{{date}}: {{words}} كلمة"
+    "bar_tooltip": "{{date}}: {{words}} كلمة",
+    "apps": "التطبيقات"
   },
   "assistant": {
     "title": "المساعد",
@@ -895,6 +923,8 @@
     "status_failed": "فشل النسخ",
     "status_partial": "تسجيل جزئي",
     "warnings": "تحذيرات",
-    "reload": "إعادة التحميل"
+    "reload": "إعادة التحميل",
+    "voice": "الصوت {{n}}",
+    "voice_base": "الصوت"
   }
 }

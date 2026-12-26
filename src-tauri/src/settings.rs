@@ -135,6 +135,10 @@ pub struct Settings {
     pub file_save_txt: Option<bool>,
     /// Copy the file transcript to the clipboard when the job finishes (#399).
     pub file_copy_text: Option<bool>,
+    /// Experimental: label speakers in transcribed files with the local
+    /// diarization model (#402). Off by default; a missing model falls back
+    /// to plain text.
+    pub diarize_files: Option<bool>,
     /// Keep the audio stream open briefly after a session (#141).
     pub lazy_stream_close: Option<bool>,
     /// Show tentative streaming text in the recording island (#141).
@@ -208,6 +212,12 @@ pub struct Settings {
     pub island_margin_px: Option<u32>,
     /// Island scale: "compact" (0.8x), "normal" (1x, default) or "large" (1.5x) (#401).
     pub island_scale: Option<String>,
+    /// Local project context for dictation (#389): opt-in, off by default.
+    pub context_enabled: Option<bool>,
+    /// Explicit project roots for the local context index (#389), max 8.
+    pub context_roots: Option<Vec<String>>,
+    /// Prefix matched file paths with @ for IDE tools (#389).
+    pub context_at_prefix: Option<bool>,
     /// Replace spoken punctuation commands ("запятая", "new line").
     pub voice_commands: Option<bool>,
     /// Spoken stop word removed from the end of the transcript ("" = off).
@@ -645,6 +655,7 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     "learn_from_corrections",
     "learned_fixes",
     "file_transcription_enabled",
+    "diarize_files",
     "postprocess_url",
     "postprocess_model",
     "llm_fallback_enabled",
@@ -653,6 +664,8 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     "llm_fallback_model",
     // A mirror rewrites every model download; keep it device-local too.
     "hf_endpoint",
+    // Project roots are local paths; a bundle must not import them.
+    "context_roots",
     // Login autostart registers with the OS immediately on import; that must
     // stay a deliberate Studio action, never a side effect of opening a file.
     "autostart",

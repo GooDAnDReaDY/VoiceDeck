@@ -1548,21 +1548,30 @@ pub async fn meeting_cancel(
     .map_err(|error| format!("meeting cancel task: {error}"))?
 }
 
-fn meeting_label<'a>(speaker: &str, you: &'a str, them: &'a str) -> &'a str {
+/// Localized speaker label. Meeting tracks use `you` / `them`; diarized
+/// files use `speaker_<id>` from Sortformer (#402), rendered as
+/// "<voice> <id>" (e.g. "Голос 1" / "Voice 1").
+pub(crate) fn meeting_label(speaker: &str, you: &str, them: &str, voice: &str) -> String {
     if speaker == "you" {
-        you
+        you.to_string()
+    } else if let Some(id) = speaker.strip_prefix("speaker_") {
+        if !id.is_empty() && id.chars().all(|ch| ch.is_ascii_digit()) {
+            format!("{voice} {id}")
+        } else {
+            them.to_string()
+        }
     } else {
-        them
+        them.to_string()
     }
 }
 
-fn transcript_lines(segments: &[TranscriptSegment], you: &str, them: &str) -> String {
+fn transcript_lines(segments: &[TranscriptSegment], you: &str, them: &str, voice: &str) -> String {
     segments
         .iter()
         .map(|segment| {
             format!(
                 "{}: {}",
-                meeting_label(&segment.speaker, you, them),
+                meeting_label(&segment.speaker, you, them, voice),
                 segment.text
             )
         })
@@ -1600,7 +1609,7 @@ fn single_cue(text: &str, duration_ms: u64, separator: char) -> String {
     )
 }
 
-fn format_srt(segments: &[TranscriptSegment], you: &str, them: &str) -> String {
+fn format_srt(segments: &[TranscriptSegment], you: &str, them: &str, voice: &str) -> String {
     let mut out = String::new();
     for (index, segment) in segments.iter().enumerate() {
         out.push_str(&format!(
@@ -1608,28 +1617,28 @@ fn format_srt(segments: &[TranscriptSegment], you: &str, them: &str) -> String {
             index + 1,
             cue_timestamp(segment.start_ms, ','),
             cue_timestamp(segment.end_ms.max(segment.start_ms + 1), ','),
-            meeting_label(&segment.speaker, you, them),
+            meeting_label(&segment.speaker, you, them, voice),
             segment.text.trim()
         ));
     }
     out
 }
 
-fn format_vtt(segments: &[TranscriptSegment], you: &str, them: &str) -> String {
+fn format_vtt(segments: &[TranscriptSegment], you: &str, them: &str, voice: &str) -> String {
     let mut out = String::from("WEBVTT\n\n");
     for segment in segments {
         out.push_str(&format!(
             "{} --> {}\n{}: {}\n\n",
             cue_timestamp(segment.start_ms, '.'),
             cue_timestamp(segment.end_ms.max(segment.start_ms + 1), '.'),
-            meeting_label(&segment.speaker, you, them),
+            meeting_label(&segment.speaker, you, them, voice),
             segment.text.trim()
         ));
     }
     out
 }
 
-fn format_markdown(entry: &HistoryEntry, you: &str, them: &str) -> String {
+fn format_markdown(entry: &HistoryEntry, you: &str, them: &str, voice: &str) -> String {
     let created = entry.created_at.parse::<u64>().unwrap_or(0);
     let timestamp = if created > 0 {
         crate::history::civil_from_epoch(created)
@@ -1661,7 +1670,7 @@ fn format_markdown(entry: &HistoryEntry, you: &str, them: &str) -> String {
         for segment in segments {
             out.push_str(&format!(
                 "**{}** `{}`: {}\n\n",
-                meeting_label(&segment.speaker, you, them),
+                meeting_label(&segment.speaker, you, them, voice),
                 hms_timestamp(segment.start_ms),
                 segment.text.trim()
             ));
@@ -1679,6 +1688,7 @@ pub fn export_meeting(
     path: String,
     you_label: Option<String>,
     them_label: Option<String>,
+    voice_label: Option<String>,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
     let entry = crate::history::get_entry(&app, &id)
@@ -1689,14 +1699,17 @@ pub fn export_meeting(
     let them = them_label
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "Them".into());
+    let voice = voice_label
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "Voice".into());
     let segments = entry.segments.clone().unwrap_or_default();
     let body = match format.as_str() {
-        "md" => format_markdown(&entry, &you, &them),
+        "md" => format_markdown(&entry, &you, &them, &voice),
         "srt" => {
             if segments.is_empty() && !entry.text.trim().is_empty() {
                 format!("1\n{}", single_cue(&entry.text, entry.duration_ms, ','))
             } else {
-                format_srt(&segments, &you, &them)
+                format_srt(&segments, &you, &them, &voice)
             }
         }
         "vtt" => {
@@ -1706,14 +1719,14 @@ pub fn export_meeting(
                     single_cue(&entry.text, entry.duration_ms, '.')
                 )
             } else {
-                format_vtt(&segments, &you, &them)
+                format_vtt(&segments, &you, &them, &voice)
             }
         }
         "txt" => {
             if segments.is_empty() {
                 entry.text.clone()
             } else {
-                transcript_lines(&segments, &you, &them)
+                transcript_lines(&segments, &you, &them, &voice)
             }
         }
         other => return Err(format!("unsupported format: {other}")),
@@ -1737,7 +1750,7 @@ pub async fn summarize_meeting(
             .segments
             .as_deref()
             .ok_or_else(|| "history entry is not a meeting".to_string())?;
-        let transcript = transcript_lines(segments, "You", "Them");
+        let transcript = transcript_lines(segments, "You", "Them", "Voice");
         if transcript.trim().is_empty() {
             return Err("The meeting transcript is empty.".into());
         }
@@ -1801,10 +1814,10 @@ mod tests {
     fn timestamps_and_cues_are_valid() {
         assert_eq!(hms_timestamp(3_725_004), "01:02:05");
         assert_eq!(cue_timestamp(3_725_004, ','), "01:02:05,004");
-        let srt = format_srt(&sample_segments(), "Вы", "Собеседники");
+        let srt = format_srt(&sample_segments(), "Вы", "Собеседники", "Голос");
         assert!(srt.starts_with("1\n00:00:01,000 --> 00:00:02,500\nВы: Привет\n\n"));
         assert!(srt.contains("2\n01:02:05,004 --> 01:02:06,000\nСобеседники: Здравствуйте\n\n"));
-        let vtt = format_vtt(&sample_segments(), "You", "Them");
+        let vtt = format_vtt(&sample_segments(), "You", "Them", "Voice");
         assert!(vtt.starts_with("WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nYou: Привет\n\n"));
     }
 
@@ -1849,10 +1862,36 @@ mod tests {
             }]
         }))
         .expect("entry json");
-        let md = format_markdown(&entry, "Вы", "Собеседники");
+        let md = format_markdown(&entry, "Вы", "Собеседники", "Голос");
         assert!(md.contains("## Summary"));
         assert!(md.contains("Договорились о встрече."));
         assert!(md.contains("**Вы** `00:00:01`: Привет"));
+    }
+
+    #[test]
+    fn diarized_file_segments_use_voice_labels() {
+        let segments = vec![
+            TranscriptSegment {
+                start_ms: 0,
+                end_ms: 1_500,
+                speaker: "speaker_1".into(),
+                text: "Привет".into(),
+            },
+            TranscriptSegment {
+                start_ms: 1_600,
+                end_ms: 3_000,
+                speaker: "speaker_2".into(),
+                text: "Здравствуйте".into(),
+            },
+        ];
+        let srt = format_srt(&segments, "Вы", "Собеседники", "Голос");
+        assert!(srt.contains("00:00:00,000 --> 00:00:01,500\nГолос 1: Привет\n\n"));
+        assert!(srt.contains("00:00:01,600 --> 00:00:03,000\nГолос 2: Здравствуйте\n\n"));
+        let vtt = format_vtt(&segments, "You", "Them", "Voice");
+        assert!(vtt.contains("Voice 1: Привет"));
+        assert!(vtt.contains("Voice 2: Здравствуйте"));
+        let lines = transcript_lines(&segments, "You", "Them", "Voice");
+        assert_eq!(lines, "Voice 1: Привет\nVoice 2: Здравствуйте");
     }
 
     #[test]

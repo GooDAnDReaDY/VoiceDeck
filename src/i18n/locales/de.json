@@ -422,7 +422,17 @@
     "cleanup_check": "Nach Update suchen",
     "cleanup_checking": "Prüfe…",
     "cleanup_current": "aktuell",
-    "cleanup_updated": "aktualisiert auf {{version}} — gilt nach einem Neustart"
+    "cleanup_updated": "aktualisiert auf {{version}} — gilt nach einem Neustart",
+    "project_context": "Projektkontext (IDE)",
+    "hint_project_context": "Ersetzt gesprochene Dateinamen, Symbole und den Git-Branch durch exakte Namen aus Ihren lokalen Projektordnern. Standardmäßig aus, rein lokal, Geheimnisse und private Apps werden übersprungen.",
+    "context_roots": "Projektordner",
+    "context_root_placeholder": "C:\\Projects\\meine-app oder /home/me/app",
+    "context_browse": "Wählen…",
+    "context_add": "Projektordner hinzufügen",
+    "context_remove": "Projektordner entfernen",
+    "context_at_prefix": "@-Präfix für Dateipfade",
+    "hint_context_at_prefix": "Für Cursor, Claude Code, Codex und ähnliche Werkzeuge: fügt @src/datei.rs ein, damit der Editor die Datei anhängt.",
+    "context_status": "Wurzel: {{root}} · Branch: {{branch}} · Dateien: {{files}} · Symbole: {{symbols}}"
   },
   "models": {
     "custom_no_sha_warn": "Warnung: keine SHA-256-Prüfsumme — die Dateiintegrität wird beim Download nicht geprüft.",
@@ -542,7 +552,20 @@
     "audio_removed": "Für diesen Eintrag ist kein Audio gespeichert",
     "other_busy": "Ein anderer Eintrag wird transkribiert…",
     "search_failed": "Suche fehlgeschlagen: {{error}}",
-    "clear_filters": "Filter zurücksetzen"
+    "clear_filters": "Filter zurücksetzen",
+    "processing": "Verarbeitung",
+    "proc_app": "Anwendung",
+    "proc_device": "Mikrofon",
+    "proc_language": "Sprache",
+    "proc_cleanup": "Aufbereitung",
+    "proc_cleanup_applied": "angewendet",
+    "proc_cleanup_skipped": "übersprungen",
+    "proc_cleanup_plain": "unverändert",
+    "proc_dictionary": "Wörterbuchregeln",
+    "proc_assistant": "Assistent",
+    "proc_translation": "Übersetzung",
+    "proc_post_insert": "Nach dem Einfügen",
+    "proc_asr_time": "Erkennung"
   },
   "backup": {
     "title": "Einstellungssicherung",
@@ -717,7 +740,11 @@
     "rollback_empty": "Keine veröffentlichten Releases gefunden.",
     "update_checks_hint": "Alle 3 Stunden, solange VoiceDeck läuft.",
     "update_ready": "Version {{version}} ist bereit und wird beim nächsten Start installiert.",
-    "restart_update": "Jetzt neu starten"
+    "restart_update": "Jetzt neu starten",
+    "diarize_files": "Sprecher in Dateien markieren (experimentell)",
+    "hint_diarize_files": "Markiert Sprecher (Stimme 1, Stimme 2…) mit dem lokalen Sortformer-Modell. Experimentell: bis zu 4 Stimmen, Markierungen können wechseln; fehlt das Modell oder schlägt es fehl, bleibt der reine Text erhalten.",
+    "diarization_installed": "Diarisierungsmodell installiert.",
+    "diarization_missing": "Installieren Sie „Speaker diarization“ in den Komponenten."
   },
   "overlay": {
     "cancelHint": "Esc zum Abbrechen",
@@ -765,7 +792,8 @@
     "time_saved": "Gesparte Zeit",
     "unit_min": "Min",
     "unit_hour": "Std",
-    "bar_tooltip": "{{date}}: {{words}} Wörter"
+    "bar_tooltip": "{{date}}: {{words}} Wörter",
+    "apps": "Anwendungen"
   },
   "assistant": {
     "title": "Assistent",
@@ -895,6 +923,8 @@
     "status_failed": "Transkription fehlgeschlagen",
     "status_partial": "Teilweise Aufnahme",
     "warnings": "Warnungen",
-    "reload": "Neu laden"
+    "reload": "Neu laden",
+    "voice": "Stimme {{n}}",
+    "voice_base": "Stimme"
   }
 }
