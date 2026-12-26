@@ -11,6 +11,10 @@ on:
         description: "Branch or tag to build (default: the dispatch ref)"
         required: false
         type: string
+  # A tag like macos-check-1 runs the check from a branch, because
+  # workflow_dispatch is only available for files on the default branch.
+  push:
+    tags: ["macos-check-*"]
 
 permissions:
   contents: read
