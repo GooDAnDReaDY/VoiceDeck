@@ -3417,6 +3417,7 @@ fn numbers_preserved(raw: &str, cleaned: &str) -> bool {
     })
 }
 
+#[cfg(test)]
 fn apply_voice_commands(text: &str) -> String {
     apply_voice_commands_with(text, &[])
 }
