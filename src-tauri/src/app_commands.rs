@@ -718,6 +718,9 @@ pub struct WritingPrefs {
     pub long_form_chunking: bool,
     pub chunk_overlap_secs: u32,
     pub trailing_space: bool,
+    pub final_period: bool,
+    pub sentence_newline: bool,
+    pub auto_capitalize: bool,
     pub auto_route: bool,
     pub island_position: String,
     pub island_margin_px: u32,
@@ -744,6 +747,9 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
         long_form_chunking: s.long_form_chunking.unwrap_or(true),
         chunk_overlap_secs: s.chunk_overlap_secs.unwrap_or(1).min(5),
         trailing_space: s.trailing_space.unwrap_or(false),
+        final_period: s.final_period.unwrap_or(false),
+        sentence_newline: s.sentence_newline.unwrap_or(false),
+        auto_capitalize: s.auto_capitalize.unwrap_or(false),
         auto_route: s.auto_route.unwrap_or(false),
         island_position: s.island_position.unwrap_or_else(|| "bottom".into()),
         island_margin_px: s.island_margin_px.unwrap_or(52).min(500),
@@ -885,6 +891,9 @@ pub fn set_writing_prefs(
     long_form_chunking: bool,
     chunk_overlap_secs: u32,
     trailing_space: bool,
+    final_period: bool,
+    sentence_newline: bool,
+    auto_capitalize: bool,
     auto_route: bool,
     island_position: String,
     island_margin_px: u32,
@@ -933,6 +942,9 @@ pub fn set_writing_prefs(
         s.long_form_chunking = Some(long_form_chunking);
         s.chunk_overlap_secs = Some(chunk_overlap_secs.min(5));
         s.trailing_space = Some(trailing_space);
+        s.final_period = Some(final_period);
+        s.sentence_newline = Some(sentence_newline);
+        s.auto_capitalize = Some(auto_capitalize);
         s.auto_route = Some(auto_route);
         s.island_position = Some(island_position);
         s.island_margin_px = Some(island_margin_px.min(500));

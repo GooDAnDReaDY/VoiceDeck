@@ -19,6 +19,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # std::filesystem in ggml-backend-reg.cpp needs macOS 10.15+; 11.0 is the
+  # arm64 minimum and matches bundle.macOS.minimumSystemVersion.
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+  TRANSCRIBE_CMAKE_ARGS: "-DGGML_NATIVE=OFF -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"
+
 jobs:
   ping:
     runs-on: ubuntu-latest

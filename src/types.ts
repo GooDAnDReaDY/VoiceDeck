@@ -206,6 +206,9 @@ export interface WritingPrefs {
   long_form_chunking: boolean;
   chunk_overlap_secs: number;
   trailing_space: boolean;
+  final_period: boolean;
+  sentence_newline: boolean;
+  auto_capitalize: boolean;
   auto_route: boolean;
   island_position: string;
   island_margin_px: number;

@@ -724,6 +724,24 @@ export function InputOutputTab({
               onToggle={() => saveWriting({ trailing_space: !(writing?.trailing_space ?? false) })}
             />
           </SettingRow>
+          <SettingRow label={t("general.final_period")} hint={t("general.hint_final_period")}>
+            <Switch
+              checked={!!writing?.final_period}
+              onToggle={() => saveWriting({ final_period: !(writing?.final_period ?? false) })}
+            />
+          </SettingRow>
+          <SettingRow label={t("general.sentence_newline")} hint={t("general.hint_sentence_newline")}>
+            <Switch
+              checked={!!writing?.sentence_newline}
+              onToggle={() => saveWriting({ sentence_newline: !(writing?.sentence_newline ?? false) })}
+            />
+          </SettingRow>
+          <SettingRow label={t("general.auto_capitalize")} hint={t("general.hint_auto_capitalize")}>
+            <Switch
+              checked={!!writing?.auto_capitalize}
+              onToggle={() => saveWriting({ auto_capitalize: !(writing?.auto_capitalize ?? false) })}
+            />
+          </SettingRow>
         </SettingsCard>
 
         <SettingsCard icon={Languages} title={t("general.card_language")}>

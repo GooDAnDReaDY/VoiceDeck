@@ -194,6 +194,12 @@ pub struct Settings {
     pub word_correction_threshold: Option<f32>,
     /// Append a trailing space after each pasted transcript.
     pub trailing_space: Option<bool>,
+    /// Add a final period when the last sentence has no terminal mark (#394).
+    pub final_period: Option<bool>,
+    /// Put every sentence on its own line (#394).
+    pub sentence_newline: Option<bool>,
+    /// Capitalise the first letter of every sentence (#394).
+    pub auto_capitalize: Option<bool>,
     /// Route dictation to the matching model by detected language.
     pub auto_route: Option<bool>,
     /// Island placement: "bottom" (default) or "top".
