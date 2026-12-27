@@ -69,9 +69,52 @@ UninstPage instfiles
   !endif
 !macroend
 
+; VoiceDeck must be closed before its program file is replaced or removed
+; (#436). Windows refuses to open a running program for writing, so a locked
+; voicedeck.exe means the app is still up. The file is only opened for
+; appending: nothing is written or truncated. The updater starts this
+; installer a moment before the app exits, so a lock is waited out instead
+; of refused: two seconds when someone is at the screen (then a question),
+; twenty when nobody is (updater, scripts), and then a clean stop with
+; nothing changed.
+!macro WAIT_FOR_APP_TO_CLOSE
+  !define WAIT_UID ${__LINE__}
+  StrCpy $7 2
+  IfSilent app_wait_silent_${WAIT_UID} app_wait_limit_${WAIT_UID}
+app_wait_silent_${WAIT_UID}:
+  StrCpy $7 20
+app_wait_limit_${WAIT_UID}:
+  StrCpy $8 0
+app_wait_check_${WAIT_UID}:
+  IfFileExists "$INSTDIR\voicedeck.exe" 0 app_wait_closed_${WAIT_UID}
+  ClearErrors
+  FileOpen $9 "$INSTDIR\voicedeck.exe" a
+  IfErrors app_wait_locked_${WAIT_UID} 0
+  FileClose $9
+  Goto app_wait_closed_${WAIT_UID}
+app_wait_locked_${WAIT_UID}:
+  IntCmp $8 $7 app_wait_ask_${WAIT_UID} 0 app_wait_ask_${WAIT_UID}
+  IntOp $8 $8 + 1
+  Sleep 1000
+  Goto app_wait_check_${WAIT_UID}
+app_wait_ask_${WAIT_UID}:
+  IfSilent app_wait_abort_${WAIT_UID} 0
+  MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "VoiceDeck is running.$\r$\n$\r$\nQuit it from its tray icon, then press OK to continue. Cancel stops here; nothing has been changed." IDOK app_wait_again_${WAIT_UID} IDCANCEL app_wait_abort_${WAIT_UID}
+  Goto app_wait_abort_${WAIT_UID}
+app_wait_again_${WAIT_UID}:
+  StrCpy $8 0
+  Goto app_wait_check_${WAIT_UID}
+app_wait_abort_${WAIT_UID}:
+  SetErrorLevel 2
+  Abort
+app_wait_closed_${WAIT_UID}:
+  !undef WAIT_UID
+!macroend
+
 Section "Install" SEC_INSTALL
   SectionIn RO
   SetOutPath "$INSTDIR"
+  !insertmacro WAIT_FOR_APP_TO_CLOSE
   StrCpy $R0 1
   ; Rebuild the manifest on every install so stale keys from an older
   ; build never survive an upgrade.
@@ -154,6 +197,8 @@ Section /o "Associate audio and video files with VoiceDeck" SEC_ASSOC
 SectionEnd
 
 Section "Uninstall"
+  ; The same rule as for installing: a running app keeps its files.
+  !insertmacro WAIT_FOR_APP_TO_CLOSE
   ; Delete only files recorded by this installer (including future CPU
   ; modules). Legacy installs made before the manifest existed use the old
   ; fixed list; never use a wildcard in an existing folder.
