@@ -132,7 +132,7 @@
     "island_scale_large": "Grande",
     "hotkey_single_key_hint": "Una sola tecla debe ser F1–F24, Bloq Mayús, Bloq Despl, Bloq Num, Pausa, Impr Pant o Espacio.",
     "hint_paste_method": "Portapapeles usa Ctrl+V y funciona casi en todas partes. La escritura directa teclea caracteres y es más fiable en algunos juegos y escritorios remotos.",
-    "hint_streaming": "Inserta palabras reconocidas mientras hablas en los modelos compatibles con streaming. Otros modelos insertan por frases. Nunca pulsa Enter.",
+    "hint_streaming": "Inserta palabras reconocidas mientras hablas en los modelos compatibles con streaming. Otros modelos insertan por frases. Nunca pulsa Enter. El texto en vivo se inserta tal como se reconoce, sin pulido ni procesamiento de IA; la copia del historial sí pasa por el diccionario y las reglas.",
     "hint_auto_submit": "Pulsa Enter o Ctrl+Enter tras insertar. Útil en chats; desactívalo para documentos y código.",
     "hint_paste_delay": "Espera antes del primer intento de pegado. Auméntala en aplicaciones lentas que necesitan enfocarse.",
     "hint_clipboard": "Restaurar devuelve el portapapeles anterior tras pegar. Dejar mantiene el texto dictado en el portapapeles.",

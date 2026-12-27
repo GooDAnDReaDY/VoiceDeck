@@ -132,7 +132,7 @@
     "island_scale_large": "Grande",
     "hotkey_single_key_hint": "Uma tecla única deve ser F1–F24, Caps Lock, Scroll Lock, Num Lock, Pause, Print Screen ou Espaço.",
     "hint_paste_method": "A área de transferência usa Ctrl+V e funciona em quase todo lugar. A digitação direta digita caracteres e é mais confiável em alguns jogos e áreas de trabalho remotas.",
-    "hint_streaming": "Insere as palavras reconhecidas enquanto você fala, em modelos com suporte a streaming. Outros modelos inserem frase por frase. Enter nunca é pressionado.",
+    "hint_streaming": "Insere as palavras reconhecidas enquanto você fala, em modelos com suporte a streaming. Outros modelos inserem frase por frase. Enter nunca é pressionado. O texto ao vivo é inserido como reconhecido, sem polimento nem processamento de IA; a cópia no histórico passa pelo dicionário e pelas regras.",
     "hint_auto_submit": "Pressiona Enter ou Ctrl+Enter após a inserção. Útil para caixas de chat; desligado para documentos e código.",
     "hint_paste_delay": "Espera antes da primeira tentativa de colagem. Aumente para apps lentos que precisam de tempo para ganhar foco.",
     "hint_clipboard": "Restaurar devolve sua área de transferência anterior após colar. Manter deixa a transcrição na área de transferência.",
