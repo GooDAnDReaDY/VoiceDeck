@@ -442,6 +442,7 @@
     "cleanup_model": "Modelos de pulido",
     "cleanup_models_empty": "No hay modelos instalados",
     "cleanup_models_hint": "Se elige automáticamente por el idioma del texto",
+    "cleanup_rules_fallback": "CPU sin SSE4.2: la limpieza por reglas funciona sin el modelo neuronal",
     "cleanup_lang_ru": "Ruso",
     "cleanup_lang_en": "Inglés",
     "cleanup_lang_multi": "Multilingüe",

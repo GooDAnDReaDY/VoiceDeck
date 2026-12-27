@@ -740,11 +740,28 @@ fn has_russian_text(text: &str) -> bool {
     cyrillic > 0 && cyrillic * 5 >= alphabetic
 }
 
+/// True when this CPU can run the neural Polish runtime. AVX2 is not
+/// required; only x86 CPUs below SSE4.2 fall back to the rule-based Polish.
+pub(crate) fn neural_polish_supported() -> bool {
+    crate::cpu_guard::neural_support().supported()
+}
+
 /// Clean text with the built-in model. Returns `None` when the model cannot be
 /// installed/loaded or inference fails; callers then keep the rule-based
 /// fallback.
 pub(crate) fn cleanup_text(text: &str) -> Option<String> {
     if text.trim().is_empty() {
+        return None;
+    }
+    // Safety net for pre-2008 x86 CPUs: do not load the ONNX runtime without
+    // SSE4.2, use the rule-based Polish instead (no AVX2 requirement anywhere).
+    if !neural_polish_supported() {
+        static WARNED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        WARNED.get_or_init(|| {
+            log::warn!(
+                "cleanup model skipped: CPU lacks SSE4.2; using the rule-based Polish fallback"
+            );
+        });
         return None;
     }
     let (version, manifest) = if has_russian_text(text) {
@@ -795,6 +812,9 @@ pub struct CleanupModelStatus {
     /// Unix seconds of the last successful index check.
     pub last_check: Option<i64>,
     pub error: Option<String>,
+    /// Whether this CPU can load the neural Polish runtime; false means the
+    /// rule-based Polish runs instead (x86 CPUs below SSE4.2).
+    pub neural_supported: bool,
 }
 
 fn update_index_url() -> Option<String> {
@@ -967,6 +987,7 @@ pub fn cleanup_model_status() -> CleanupModelStatus {
         models: installed_models(),
         last_check: last_check(),
         error: None,
+        neural_supported: neural_polish_supported(),
     }
 }
 

@@ -25,6 +25,7 @@ mod cleanup_policy;
 mod command_mode;
 mod compute;
 mod corrections;
+mod cpu_guard;
 mod crash;
 mod dictionary;
 mod doctor;

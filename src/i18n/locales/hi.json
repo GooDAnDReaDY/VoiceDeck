@@ -442,6 +442,7 @@
     "cleanup_model": "पॉलिश मॉडल",
     "cleanup_models_empty": "कोई मॉडल स्थापित नहीं",
     "cleanup_models_hint": "पाठ की भाषा के अनुसार स्वतः चुना जाता है",
+    "cleanup_rules_fallback": "SSE4.2 रहित CPU: न्यूरल मॉडल के बिना नियम-आधारित सफाई चलती है",
     "cleanup_lang_ru": "रूसी",
     "cleanup_lang_en": "अंग्रेज़ी",
     "cleanup_lang_multi": "बहुभाषी",

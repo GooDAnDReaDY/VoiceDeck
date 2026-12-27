@@ -1221,6 +1221,14 @@ export function RulesTab({ deck }: { deck: DeckState }) {
               <div className="text-[10.5px]" style={{ color: "var(--vd-muted)" }}>
                 {t("general.cleanup_models_hint")}
               </div>
+              {cleanupModel?.neural_supported === false && (
+                <div
+                  className="text-[10.5px] font-semibold"
+                  style={{ color: "var(--vd-danger)" }}
+                >
+                  {t("general.cleanup_rules_fallback")}
+                </div>
+              )}
             </div>
             {cleanupChecked && (
               <p

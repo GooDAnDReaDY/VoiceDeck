@@ -6,6 +6,159 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.10 — 2026-12-28
+
+**English**
+
+### Added
+
+- **English polish model and clear processing layers.** Polish picks a model
+  by the text language (VoiceDeck_RUv37, VoiceDeck_ENv3, VoiceDeck_Multiv1);
+  the AI card lists every installed model with its size, and the switch that
+  used to say "Remove filler words" is now the master Polish switch. The AI
+  card groups the 16 named processing styles by purpose, keeps your own
+  prompts on top, and explains the style selector.
+- **Dictation settings:** number style — as spoken, always digits, or spelled
+  out in words; «ё» → «е»; a "Save to History" switch; pre-roll audio before
+  the hotkey up to 3 seconds; a profanity filter that masks Russian swear
+  words with asterisks (only hashes of word forms ship in the app, no word
+  list); spoken emoji commands ("эмодзи улыбка", "emoji heart", …); a "Delete
+  word" voice command; and a preview window before insertion with
+  "Insert corrected / Insert original" (8-second timeout, Esc cancels).
+- **More ways to start:** a "Translate the selection" hotkey (default
+  `ctrl+alt+y`: local translation first, then the AI provider; result in the
+  translation window or in place of the selection), and a ready-made term-set
+  catalogue in Dictionary & Rules (Russian IT slang; services and
+  technologies) with one-click add/remove.
+- **Files and meetings:** speaker diarization for files (experimental,
+  optional Sortformer component, Voice N labels, Markdown/SRT/VTT export),
+  audio/video file associations with drag-and-drop on the shortcut, sidecar
+  `.txt` next to the source file, clipboard copy and "Show in folder";
+  interrupted meeting recordings are recovered into History at the next start.
+- **Sentence shaping and accessibility:** optional final period, one sentence
+  per line and sentence-start capitals; island size scale (compact/normal/
+  large); single-key pedal hotkeys (F1–F24, Caps Lock and more); reduced
+  motion; a daily activity chart with WPM and time saved in Overview.
+- **Local project context (optional):** `@file`, `@symbol` and branch mentions
+  resolve from chosen project folders with `.gitignore` and secret/binary
+  filtering.
+- **Other additions:** a custom models folder (moving models reloads the active
+  model; no file is overwritten), a download speed limit (KB/s), a quiet
+  microphone notice, a global hotkey status check, and History entries with the
+  app name, transcript variants, tags and a processing summary.
+
+### Changed
+
+- **Polish and AI:** the three layers (speech recognition, built-in Polish,
+  optional AI) are named and separated consistently; AI styles cover everyday
+  writing, work, public posts, sales, development and tasks, plus your own
+  prompts.
+- **Catalog:** new Moonshine Base Ukrainian and Moonshine Tiny Ukrainian
+  models — the catalog now has 92 ASR models plus the language-ID detector
+  (93 entries).
+- **Norm-preserving cleanup:** numbers are protected from cleanup rewrites
+  one-to-one; date/time, phone and unit formatting refined; spoken paragraph
+  and line breaks kept.
+- **Updates:** installer and `install.ps1` wait for a running VoiceDeck;
+  update checks no longer run on asset-only releases.
+
+### Fixed
+
+- **Paste safety:** a changed foreground window, a full disk and post-insert
+  keys are gated; pasting into a terminal works directly; failed pastes can
+  open an app of your choice (Notepad by default) with the transcript.
+- **Audio and CPU:** audio capture no longer starts silently over a running
+  meeting (a notice appears); short replies and quiet microphones are kept;
+  neural Polish runs without AVX2 and falls back to rule-based Polish on x86
+  CPUs without SSE4.2, with a notice in the AI card.
+- **Reliability:** decoder loops are retried once and reported; meetings can be
+  stopped and recovered; `hotkey.json` is written atomically and damaged files
+  are kept; a panic in one view no longer blanks the window.
+
+### Security
+
+- zbus updated to 6.9.0 with a dated exception for the transitive 5.19.0
+  advisory (Linux only, expires 2027-01-31); settings bundles cannot enable
+  the loopback API/MCP, choose a paste fallback program or change the update
+  channel; internal helper scripts and local paths are removed from the public
+  tree, guarded by CI.
+
+**Русский**
+
+### Добавлено
+
+- **Английская модель полировки и понятные слои обработки.** Полировка сама
+  выбирает модель по языку текста (VoiceDeck_RUv37, VoiceDeck_ENv3,
+  VoiceDeck_Multiv1); карточка ИИ показывает все установленные модели с
+  размером, а бывший переключатель «убирать слова-паразиты» стал общим
+  выключателем Полировки. Карточка ИИ группирует 16 именованных стилей по
+  назначению, ваши промты остаются сверху, и поясняет выбор стиля.
+- **Настройки диктовки:** стиль чисел — как в речи, всегда цифрами или
+  прописью; «ё» → «е»; переключатель «Сохранять историю»; предзапись аудио до
+  3 секунд до нажатия хоткея; фильтр мата, заменяющий русские матерные слова
+  звёздочками (в приложении только хеши словоформ, словаря слов нет);
+  голосовые эмодзи («эмодзи улыбка», «emoji heart», …); голосовая команда
+  «удали слово»; окно предпросмотра перед вставкой с выбором «Вставить
+  исправленное / Оригинал» (таймаут 8 секунд, Esc отменяет).
+- **Больше способов запустить:** хоткей «Перевести выделение» (по умолчанию
+  `ctrl+alt+y`: сначала локальный перевод, потом провайдер ИИ; результат в
+  окне перевода или вместо выделения) и готовые наборы терминов в «Словаре и
+  правилах» (русский ИТ-сленг; сервисы и технологии) с добавлением и
+  удалением одним нажатием.
+- **Файлы и встречи:** диаризация файлов (экспериментально, опциональный
+  компонент Sortformer, метки «Голос N», экспорт Markdown/SRT/VTT),
+  ассоциации аудио/видеофайлов с перетаскиванием на ярлык, `.txt` рядом с
+  исходником, копирование в буфер и «Показать в папке»; прерванная запись
+  встречи восстанавливается в Истории при следующем запуске.
+- **Форматирование предложений и доступность:** точка в конце предложения,
+  предложение с новой строки и заглавные в начале предложений; масштаб
+  островка (компактный/обычный/крупный); одиночные клавиши-педали (F1–F24,
+  Caps Lock и другие); уменьшение анимаций; график активности за 14 дней с
+  WPM и сэкономленным временем в «Обзоре».
+- **Локальный контекст проекта (опционально):** упоминания `@файл`, `@символ`
+  и ветки находят файлы в выбранных папках проекта с учётом `.gitignore` и
+  фильтрацией секретов и бинарных файлов.
+- **Другое:** своя папка моделей (перенос с перезагрузкой активной модели, без
+  перезаписи файлов), ограничение скорости загрузки (КБ/с), уведомление о
+  тихом микрофоне, проверка статуса глобального хоткея, записи Истории с
+  названием приложения, вариантами транскрипта, тегами и сводкой обработки.
+
+### Изменено
+
+- **Полировка и ИИ:** три слоя (распознавание речи, встроенная Полировка,
+  опциональный ИИ) названы и разделены последовательно; стили ИИ покрывают
+  обычную переписку, работу, публичные посты, продажи, разработку и задачи,
+  плюс ваши собственные промты.
+- **Каталог:** добавлены Moonshine Base Ukrainian и Moonshine Tiny Ukrainian —
+  теперь в каталоге 92 ASR-модели плюс детектор языка (93 записи).
+- **Бережная очистка:** числа защищены от искажений при очистке один-к-одному;
+  уточнено форматирование дат/времени, телефонов и единиц измерения; голосовые
+  переносы строк и абзацев сохраняются.
+- **Обновления:** установщик и `install.ps1` ждут закрытия запущенного
+  VoiceDeck; проверки обновлений не срабатывают на релизах без установщика.
+
+### Исправлено
+
+- **Безопасность вставки:** смена активного окна, полный диск и клавиши после
+  вставки проверяются; прямая вставка в терминалы; при ошибке вставки можно
+  открыть выбранное приложение (по умолчанию Блокнот) с готовым текстом.
+- **Аудио и процессор:** захват звука больше не запускается молча поверх идущей
+  встречи (появляется уведомление); короткие реплики и тихие микрофоны не
+  теряются; нейросетевая Полировка работает без AVX2, а на x86-процессорах без
+  SSE4.2 автоматически переключается на режим правил с пометкой в карточке ИИ.
+- **Надёжность:** зацикливание декодера повторяется один раз и сообщается;
+  встречи можно остановить и восстановить; `hotkey.json` пишется атомарно,
+  повреждённый файл сохраняется; паника в одном разделе больше не гасит всё
+  окно.
+
+### Безопасность
+
+- zbus обновлён до 6.9.0 с датированным исключением для транзитивного 5.19.0
+  (только Linux, до 2027-01-31); импорт бандла настроек не может включить
+  Loopback API/MCP, назначить программу резервного открытия или сменить канал
+  обновлений; служебные скрипты и локальные пути убраны из публичного дерева,
+  за этим следит CI.
+
 ## 0.2.9 — 2026-12-24
 
 **English**
