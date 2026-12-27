@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FlyoutView } from "./components/FlyoutView";
 import { NoticePanel } from "./components/NoticePanel";
 import { StudioView } from "./components/StudioView";
@@ -76,12 +77,15 @@ function App() {
     return (
       <>
         <NoticePanel />
-        <StudioView
-          deck={deck}
-          tab={studioTab}
-          setTab={setStudioTab}
-          checkTick={checkTick}
-        />
+        {/* Last net for errors outside the tab body (#448). */}
+        <ErrorBoundary>
+          <StudioView
+            deck={deck}
+            tab={studioTab}
+            setTab={setStudioTab}
+            checkTick={checkTick}
+          />
+        </ErrorBoundary>
       </>
     );
   }
@@ -89,7 +93,9 @@ function App() {
   return (
     <>
       <NoticePanel />
-      <FlyoutView deck={deck} />
+      <ErrorBoundary compact>
+        <FlyoutView deck={deck} />
+      </ErrorBoundary>
     </>
   );
 }

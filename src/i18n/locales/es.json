@@ -653,6 +653,13 @@
     "sources": "Fuentes",
     "thinking": "Buscando en el historial…"
   },
+  "error_boundary": {
+    "title": "Esta vista no se pudo mostrar",
+    "body": "Algo salió mal en esta parte. El resto sigue funcionando: dictado, bandeja y las demás pestañas.",
+    "retry": "Reintentar",
+    "reload": "Recargar ventana",
+    "details": "Detalles técnicos"
+  },
   "crash": {
     "title": "Fallos y comentarios",
     "hint": "Un fallo escribe aquí un informe saneado: se eliminan las rutas de inicio, los correos y los tokens largos. Nada se envía automáticamente: previsualízalo, cópialo o abre un issue de GitHub ya rellenado.",

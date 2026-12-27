@@ -653,6 +653,13 @@
     "sources": "Sources",
     "thinking": "Recherche dans l’historique…"
   },
+  "error_boundary": {
+    "title": "Cette vue n’a pas pu s’afficher",
+    "body": "Un problème est survenu dans cette partie. Le reste continue de fonctionner : dictée, zone de notification et autres onglets.",
+    "retry": "Réessayer",
+    "reload": "Recharger la fenêtre",
+    "details": "Détails techniques"
+  },
   "crash": {
     "title": "Plantages et retours",
     "hint": "Un plantage écrit ici un rapport assaini : chemins personnels, e-mails et jetons longs sont supprimés. Rien n’est envoyé automatiquement — prévisualisez, copiez ou ouvrez une issue GitHub préremplie.",

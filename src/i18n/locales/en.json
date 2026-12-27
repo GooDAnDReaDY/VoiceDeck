@@ -653,6 +653,13 @@
     "sources": "Sources",
     "thinking": "Searching the history…"
   },
+  "error_boundary": {
+    "title": "This view failed to render",
+    "body": "Something went wrong in this part of the window. The rest of the app keeps working: dictation, the tray and the other tabs.",
+    "retry": "Try again",
+    "reload": "Reload window",
+    "details": "Technical details"
+  },
   "crash": {
     "title": "Crash & feedback",
     "hint": "A crash writes a sanitized report here: home paths, e-mails and long tokens are removed. Nothing is sent automatically — preview it, copy it, or open a prefilled GitHub issue.",

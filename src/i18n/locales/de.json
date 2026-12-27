@@ -653,6 +653,13 @@
     "sources": "Quellen",
     "thinking": "Verlauf wird durchsucht…"
   },
+  "error_boundary": {
+    "title": "Dieser Bereich konnte nicht angezeigt werden",
+    "body": "In diesem Teil ist etwas schiefgelaufen. Der Rest funktioniert weiter: Diktat, Tray und die anderen Tabs.",
+    "retry": "Erneut versuchen",
+    "reload": "Fenster neu laden",
+    "details": "Technische Details"
+  },
   "crash": {
     "title": "Absturz & Feedback",
     "hint": "Bei einem Absturz wird hier ein bereinigter Bericht abgelegt: Home-Verzeichnisse, E-Mail-Adressen und lange Token werden entfernt. Nichts wird automatisch gesendet — ansehen, kopieren oder ein vorausgefülltes GitHub-Issue öffnen.",

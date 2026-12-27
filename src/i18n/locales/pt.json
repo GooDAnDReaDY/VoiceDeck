@@ -653,6 +653,13 @@
     "sources": "Fontes",
     "thinking": "Buscando no histórico…"
   },
+  "error_boundary": {
+    "title": "Esta view não pôde ser exibida",
+    "body": "Algo deu errado nesta parte. O resto continua funcionando: ditado, bandeja e as outras abas.",
+    "retry": "Tentar novamente",
+    "reload": "Recarregar janela",
+    "details": "Detalhes técnicos"
+  },
   "crash": {
     "title": "Falhas e feedback",
     "hint": "Uma falha grava aqui um relatório sanitizado: caminhos da pasta do usuário, e-mails e tokens longos são removidos. Nada é enviado automaticamente — visualize, copie ou abra uma issue do GitHub já preenchida.",
