@@ -309,6 +309,12 @@ fn drain_chunks(
 /// mono f32 PCM stays in RAM during a run (about 230 MB per hour).
 const MAX_DIARIZE_SECS: u64 = 3600;
 
+/// Whether a mono 16 kHz recording of `sample_count` samples fits the
+/// diarizer's 60-minute window (about 230 MB of f32 per hour in RAM).
+fn within_diarize_limit(sample_count: u64) -> bool {
+    sample_count > 0 && sample_count <= MAX_DIARIZE_SECS.saturating_mul(SR as u64)
+}
+
 /// Attribute chunks to speakers returned by the Sortformer diarizer: the
 /// speaker with the largest time overlap wins (nearest turn on a miss), then
 /// adjacent chunks of one speaker merge into one transcript segment.
@@ -381,20 +387,24 @@ fn attribute_speakers(
 /// Run the local Sortformer diarizer over a finished WAV and label the chunks.
 /// Every failure path (missing model, load error, panic, over-long file)
 /// returns `None` so the plain transcript survives (#402).
+///
+/// `sample_count` is the length the WAV writer already reported: the 60-minute
+/// limit is checked against it before the PCM is read, so a two-hour file
+/// never allocates its ~690 MB in RAM just to be refused.
 fn diarize_file(
     path: &std::path::Path,
     chunks: &[RawChunk],
+    sample_count: u64,
 ) -> Option<Vec<crate::history::TranscriptSegment>> {
-    if chunks.is_empty() {
+    if chunks.is_empty() || !within_diarize_limit(sample_count) {
+        if !chunks.is_empty() {
+            log::info!("diarization: skipped, {sample_count} samples outside the 60-minute limit");
+        }
         return None;
     }
     let model_path = crate::runtime_packages::diarization_model_path()?;
     let pcm = crate::history::read_wav_samples(path).ok()?;
-    if pcm.is_empty() || pcm.len() > MAX_DIARIZE_SECS as usize * SR {
-        log::info!(
-            "diarization: skipped, {} samples outside the 60-minute limit",
-            pcm.len()
-        );
+    if pcm.is_empty() {
         return None;
     }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_, String> {
@@ -673,7 +683,7 @@ fn transcribe_stream(
         && !cancelled
         && crate::settings::load(app).diarize_files.unwrap_or(false)
     {
-        diarize_file(&path, &chunks)
+        diarize_file(&path, &chunks, samples)
     } else {
         None
     };
@@ -1229,5 +1239,14 @@ mod tests {
         std::fs::write(&valid, [0u8; 64]).expect("valid");
         assert!(validate_audio_path(&valid).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn diarize_limit_is_judged_by_the_reported_sample_count() {
+        // 60 minutes of 16 kHz mono fits; one sample more and a two-hour file do not.
+        assert!(super::within_diarize_limit(3600 * 16_000));
+        assert!(!super::within_diarize_limit(3600 * 16_000 + 1));
+        assert!(!super::within_diarize_limit(2 * 3600 * 16_000));
+        assert!(!super::within_diarize_limit(0));
     }
 }
