@@ -32,6 +32,8 @@
     "allow-use-model",
     "allow-add-custom-model",
     "allow-remove-custom-model",
+    "allow-get-models-dir",
+    "allow-set-models-dir",
     "allow-list-runtime-packages",
     "allow-install-runtime-package",
     "allow-cancel-runtime-package",

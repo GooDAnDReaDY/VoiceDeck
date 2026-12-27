@@ -1878,6 +1878,48 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     { id: string; created_at: string; version: string; message: string }[]
   >([]);
   const [crashPreview, setCrashPreview] = useState<{ id: string; body: string } | null>(null);
+  const [modelsDir, setModelsDir] = useState<import("../types").ModelsDirInfo | null>(null);
+  const [modelsDirPath, setModelsDirPath] = useState("");
+  const [modelsDirStatus, setModelsDirStatus] = useState("");
+  const refreshModelsDir = () => {
+    invoke<import("../types").ModelsDirInfo>("get_models_dir")
+      .then(setModelsDir)
+      .catch((e) => setModelsDirStatus(String(e)));
+  };
+  useEffect(() => {
+    refreshModelsDir();
+  }, []);
+  const applyModelsDir = async (raw: string) => {
+    const value = raw.trim();
+    const sizeGb = (modelsDir?.size_bytes ?? 0) / 1024 ** 3;
+    if (sizeGb >= 10) {
+      const ok = window.confirm(t("about.models_dir_confirm", { gb: sizeGb.toFixed(1) }));
+      if (!ok) return;
+    }
+    setModelsDirStatus(t("about.models_dir_working"));
+    try {
+      const info = await invoke<import("../types").ModelsDirInfo>("set_models_dir", {
+        path: value,
+      });
+      setModelsDir(info);
+      setModelsDirPath("");
+      setModelsDirStatus(t("about.models_dir_done"));
+    } catch (e) {
+      setModelsDirStatus(String(e));
+    }
+  };
+  const pickModelsDir = async () => {
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const dir = await open({ directory: true });
+      if (typeof dir === "string" && dir) {
+        setModelsDirPath(dir);
+        await applyModelsDir(dir);
+      }
+    } catch {
+      // The path field remains available when the native dialog is closed.
+    }
+  };
   const refreshCrashReports = () => {
     invoke<{ id: string; created_at: string; version: string; message: string }[]>(
       "list_crash_reports",
@@ -2433,6 +2475,68 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
                 {t("crash.close")}
               </button>
             </div>
+          </div>
+        )}
+      </div>
+
+      <div className="vd-card p-4 space-y-2 text-xs">
+        <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+          {t("about.models_dir_title")}
+        </div>
+        <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+          {t("about.models_dir_hint")}
+        </p>
+        {modelsDir && (
+          <>
+            <div className="mono text-[11px] break-all">{modelsDir.current}</div>
+            <div className="text-[10.5px]" style={{ color: "var(--vd-muted)" }}>
+              {t("about.models_dir_stats", {
+                files: modelsDir.files,
+                gb: (modelsDir.size_bytes / 1024 ** 3).toFixed(2),
+              })}
+            </div>
+          </>
+        )}
+        <div className="flex flex-wrap gap-2 items-center">
+          <input
+            type="text"
+            className="vd-input mono flex-1 min-w-[200px]"
+            aria-label={t("about.models_dir_path")}
+            placeholder={t("about.models_dir_path")}
+            value={modelsDirPath}
+            onChange={(e) => setModelsDirPath(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void applyModelsDir(modelsDirPath);
+            }}
+          />
+          <button
+            type="button"
+            className="vd-btn text-[11px]"
+            onClick={() => void pickModelsDir()}
+          >
+            <FolderOpen size={12} />
+            <span>{t("about.models_dir_choose")}</span>
+          </button>
+          <button
+            type="button"
+            className="vd-btn text-[11px]"
+            onClick={() => void applyModelsDir(modelsDirPath)}
+          >
+            <span>{t("about.models_dir_move")}</span>
+          </button>
+          {modelsDir?.custom && (
+            <button
+              type="button"
+              className="vd-btn text-[11px]"
+              onClick={() => void applyModelsDir("")}
+            >
+              <span>{t("about.models_dir_reset")}</span>
+            </button>
+          )}
+        </div>
+        {modelsDirStatus && (
+          <div className="text-[10.5px]" style={{ color: "var(--vd-muted)" }}>
+            {modelsDirStatus}
           </div>
         )}
       </div>

@@ -1642,6 +1642,8 @@ pub fn run() {
             models::cancel_download,
             models::delete_model,
             models::use_model,
+            models::get_models_dir,
+            models::set_models_dir,
             models::add_custom_model,
             models::remove_custom_model,
             runtime_packages::list_runtime_packages,

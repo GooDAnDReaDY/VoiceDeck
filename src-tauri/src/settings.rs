@@ -61,6 +61,8 @@ pub struct Settings {
     pub schema_version: Option<u32>,
     /// Model file path to auto-load at startup.
     pub active_model: Option<String>,
+    /// Custom folder for speech models (#462); None = default app data folder.
+    pub models_dir: Option<String>,
     /// Preferred dictation language for model recommendations ("ru", "en", ...).
     pub model_language: Option<String>,
     /// Language passed to the ASR ("auto" = let the model/detector decide).

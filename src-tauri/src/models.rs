@@ -208,15 +208,269 @@ pub fn catalog() -> &'static Catalog {
     })
 }
 
-pub fn models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
+fn default_models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
         .app_data_dir()
-        .map_err(|e| format!("app data dir: {e}"))?
-        .join("models");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("create models dir: {e}"))?;
-    let _ = crate::paths::ensure_private_dir(&dir);
+        .map_err(|e| format!("app data dir: {e}"))
+        .map(|dir| dir.join("models"))
+}
+
+/// The custom models folder from settings (#462), if any.
+fn custom_models_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    crate::settings::load(app)
+        .models_dir
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| PathBuf::from(value.trim()))
+}
+
+fn prepare_models_dir(dir: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("create models dir: {e}"))?;
+    let _ = crate::paths::ensure_private_dir(dir);
+    Ok(())
+}
+
+/// Effective models folder: the custom folder from settings when it is
+/// usable, otherwise the default app data folder (a missing drive or a
+/// permission change must not break startup or dictation).
+pub fn models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Some(custom) = custom_models_dir(app) {
+        match prepare_models_dir(&custom) {
+            Ok(()) => return Ok(custom),
+            Err(e) => log::warn!(
+                "custom models folder {} is unavailable ({e}); using the default folder",
+                custom.display()
+            ),
+        }
+    }
+    let dir = default_models_dir(app)?;
+    prepare_models_dir(&dir)?;
     Ok(dir)
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ModelsDirInfo {
+    pub current: String,
+    pub default_dir: String,
+    pub custom: bool,
+    pub size_bytes: u64,
+    pub free_bytes: Option<u64>,
+    pub files: usize,
+}
+
+fn dir_stats(dir: &std::path::Path) -> (u64, usize) {
+    let mut bytes = 0u64;
+    let mut files = 0usize;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten().filter(|entry| {
+            entry
+                .file_type()
+                .map(|kind| kind.is_file())
+                .unwrap_or(false)
+        }) {
+            if let Ok(meta) = entry.metadata() {
+                bytes = bytes.saturating_add(meta.len());
+                files += 1;
+            }
+        }
+    }
+    (bytes, files)
+}
+
+fn models_dir_info_for(app: &tauri::AppHandle, current: &std::path::Path) -> ModelsDirInfo {
+    let default_dir = default_models_dir(app)
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (size_bytes, files) = dir_stats(current);
+    ModelsDirInfo {
+        current: current.to_string_lossy().into_owned(),
+        default_dir,
+        custom: custom_models_dir(app)
+            .map(|custom| custom == current)
+            .unwrap_or(false),
+        size_bytes,
+        free_bytes: crate::paths::disk_free_bytes(current),
+        files,
+    }
+}
+
+#[tauri::command]
+pub fn get_models_dir(app: tauri::AppHandle) -> Result<ModelsDirInfo, String> {
+    let dir = models_dir(&app)?;
+    Ok(models_dir_info_for(&app, &dir))
+}
+
+fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// Parse the requested folder: empty resets to the default folder; anything
+/// else must be an absolute path.
+fn parse_models_dir_target(raw: Option<&str>) -> Result<Option<PathBuf>, String> {
+    let value = raw.map(str::trim).unwrap_or("");
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let path = PathBuf::from(value);
+    if !path.is_absolute() {
+        return Err(format!("models folder must be an absolute path: {value}"));
+    }
+    Ok(Some(path))
+}
+
+/// Rewrite an active-model path that lives inside the old folder.
+fn rebase_path(active: &str, from: &std::path::Path, to: &std::path::Path) -> Option<String> {
+    let path = std::path::Path::new(active);
+    let rel = path.strip_prefix(from).ok()?;
+    Some(to.join(rel).to_string_lossy().into_owned())
+}
+
+fn move_one(src: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::rename(src, dest) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            std::fs::copy(src, dest)?;
+            std::fs::remove_file(src)
+        }
+    }
+}
+
+/// Move every top-level file from `from` to `to`. Refuses to overwrite an
+/// existing file; renames when possible, otherwise copies then removes.
+/// On failure the files already moved are put back.
+fn move_model_files(from: &std::path::Path, to: &std::path::Path) -> Result<usize, String> {
+    if same_dir(from, to) {
+        return Ok(0);
+    }
+    if to.starts_with(from) || from.starts_with(to) {
+        return Err("choose a folder outside the current models folder".into());
+    }
+    prepare_models_dir(to)?;
+    let entries: Vec<(PathBuf, PathBuf)> = std::fs::read_dir(from)
+        .map_err(|e| format!("read {}: {e}", from.display()))?
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_type()
+                .map(|kind| kind.is_file())
+                .unwrap_or(false)
+        })
+        .map(|entry| {
+            let name = entry.file_name();
+            (entry.path(), to.join(&name))
+        })
+        .collect();
+    for (_, dest) in &entries {
+        if dest.exists() {
+            return Err(format!(
+                "a file with the same name already exists in the target folder: {}",
+                dest.display()
+            ));
+        }
+    }
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (src, dest) in &entries {
+        match move_one(src, dest) {
+            Ok(()) => moved.push((src.clone(), dest.clone())),
+            Err(e) => {
+                for (s, d) in moved.iter().rev() {
+                    if let Err(rollback) = move_one(d, s) {
+                        log::error!("models folder: rollback {} failed: {rollback}", s.display());
+                    }
+                }
+                return Err(format!("move {}: {e}", src.display()));
+            }
+        }
+    }
+    Ok(moved.len())
+}
+
+#[tauri::command]
+pub async fn set_models_dir(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    path: Option<String>,
+) -> Result<ModelsDirInfo, String> {
+    crate::require_studio(&window)?;
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || set_models_dir_impl(app2, path))
+        .await
+        .map_err(|e| format!("join: {e}"))?
+}
+
+fn set_models_dir_impl(
+    app: tauri::AppHandle,
+    path: Option<String>,
+) -> Result<ModelsDirInfo, String> {
+    let mgr = app.state::<ModelsManager>();
+    let downloads = mgr
+        .cancels
+        .lock()
+        .map(|cancels| !cancels.is_empty())
+        .unwrap_or(false);
+    if downloads {
+        return Err("a model download is running; wait for it to finish".into());
+    }
+    let current = models_dir(&app)?;
+    let default_dir = default_models_dir(&app)?;
+    let target = parse_models_dir_target(path.as_deref())?.unwrap_or_else(|| default_dir.clone());
+    let is_default = same_dir(&target, &default_dir);
+    let changing = !same_dir(&current, &target);
+    if changing {
+        let em = app.state::<crate::engine_manager::EngineManager>();
+        let was_active = mgr
+            .active_model
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .or_else(|| crate::settings::load(&app).active_model.clone());
+        crate::engine_manager::unload_model(&em);
+        let moved = move_model_files(&current, &target)?;
+        log::info!(
+            "models folder: moved {moved} files from {} to {}",
+            current.display(),
+            target.display()
+        );
+        let new_active = was_active
+            .as_deref()
+            .and_then(|active| rebase_path(active, &current, &target));
+        crate::settings::update(&app, |s| {
+            s.models_dir = if is_default {
+                None
+            } else {
+                Some(target.to_string_lossy().into_owned())
+            };
+            if let Some(active) = new_active.as_ref() {
+                if s.active_model.as_deref() == was_active.as_deref() {
+                    s.active_model = Some(active.clone());
+                }
+            }
+        })?;
+        if let Some(active) = new_active {
+            if let Ok(mut a) = mgr.active_model.lock() {
+                *a = Some(active.clone());
+            }
+            if std::path::Path::new(&active).is_file() {
+                if let Err(e) = crate::engine_manager::ensure_model(&app, &em, active) {
+                    log::warn!("models folder: could not reload the active model: {e}");
+                }
+            }
+        }
+    } else {
+        crate::settings::update(&app, |s| {
+            s.models_dir = if is_default {
+                None
+            } else {
+                Some(target.to_string_lossy().into_owned())
+            };
+        })?;
+    }
+    let _ = app.emit("models-refresh", ());
+    let _ = app.emit("settings-changed", ());
+    let now = models_dir(&app)?;
+    Ok(models_dir_info_for(&app, &now))
 }
 
 #[derive(Serialize, Clone)]
@@ -2304,6 +2558,65 @@ mod model_path_tests {
             ),
             None
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod models_dir_tests {
+    use super::{move_model_files, parse_models_dir_target, rebase_path};
+    use std::path::Path;
+
+    #[test]
+    fn target_folder_must_be_absolute_or_empty() {
+        assert_eq!(parse_models_dir_target(None).unwrap(), None);
+        assert_eq!(parse_models_dir_target(Some("   ")).unwrap(), None);
+        assert!(parse_models_dir_target(Some("relative/path")).is_err());
+        let abs = std::env::temp_dir();
+        assert_eq!(
+            parse_models_dir_target(Some(&abs.to_string_lossy())).unwrap(),
+            Some(abs)
+        );
+    }
+
+    #[test]
+    fn active_path_is_rebased_only_inside_the_old_folder() {
+        let from = std::env::temp_dir().join("vd-old-models");
+        let to = Path::new(r"D:\VoiceDeck\models");
+        let active = from.join("gigaam.gguf").to_string_lossy().into_owned();
+        let rebased = rebase_path(&active, &from, to).expect("rebased");
+        assert_eq!(
+            rebased,
+            to.join("gigaam.gguf").to_string_lossy().into_owned()
+        );
+        assert_eq!(rebase_path("E:/other/model.gguf", &from, to), None);
+    }
+
+    #[test]
+    fn moving_models_keeps_files_and_refuses_overwrites() {
+        let root = std::env::temp_dir().join(format!("vd-models-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("from");
+        let to = root.join("to");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("a.gguf"), b"alpha").unwrap();
+        std::fs::write(from.join("b.bin"), b"beta").unwrap();
+        let moved = move_model_files(&from, &to).expect("move");
+        assert_eq!(moved, 2);
+        assert!(!from.join("a.gguf").exists());
+        assert_eq!(std::fs::read(to.join("a.gguf")).unwrap(), b"alpha");
+        assert_eq!(std::fs::read(to.join("b.bin")).unwrap(), b"beta");
+
+        // A conflicting name aborts before touching anything.
+        let from2 = root.join("from2");
+        let to2 = root.join("to2");
+        std::fs::create_dir_all(&from2).unwrap();
+        std::fs::create_dir_all(&to2).unwrap();
+        std::fs::write(from2.join("same.gguf"), b"new").unwrap();
+        std::fs::write(to2.join("same.gguf"), b"old").unwrap();
+        assert!(move_model_files(&from2, &to2).is_err());
+        assert_eq!(std::fs::read(from2.join("same.gguf")).unwrap(), b"new");
+        assert_eq!(std::fs::read(to2.join("same.gguf")).unwrap(), b"old");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
