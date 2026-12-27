@@ -209,6 +209,8 @@ export interface WritingPrefs {
   final_period: boolean;
   sentence_newline: boolean;
   auto_capitalize: boolean;
+  yo_to_e: boolean;
+  number_style: string;
   auto_route: boolean;
   island_position: string;
   island_margin_px: number;
@@ -238,6 +240,7 @@ export interface HistoryPrefs {
   retention_days: number | null;
   save_dictation_audio: boolean;
   audio_storage_limit_mb: number;
+  save_history: boolean;
 }
 
 export interface FileJob {

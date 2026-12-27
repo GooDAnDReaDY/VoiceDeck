@@ -768,6 +768,28 @@ export function InputOutputTab({
               onToggle={() => saveWriting({ auto_capitalize: !(writing?.auto_capitalize ?? false) })}
             />
           </SettingRow>
+          <SettingRow label={t("general.yo_to_e")} hint={t("general.hint_yo_to_e")} hidden={simple}>
+            <Switch
+              checked={!!writing?.yo_to_e}
+              onToggle={() => saveWriting({ yo_to_e: !(writing?.yo_to_e ?? false) })}
+              label={t("general.yo_to_e")}
+            />
+          </SettingRow>
+          <SettingRow
+            label={t("general.number_style")}
+            hint={t("general.hint_number_style")}
+            hidden={simple}
+          >
+            <Segmented
+              value={(writing?.number_style ?? "as_spoken") as "as_spoken" | "digits" | "words"}
+              options={[
+                { value: "as_spoken", label: t("general.number_as_spoken") },
+                { value: "digits", label: t("general.number_digits") },
+                { value: "words", label: t("general.number_words") },
+              ]}
+              onChange={(number_style) => saveWriting({ number_style })}
+            />
+          </SettingRow>
         </SettingsCard>
 
         <SettingsCard icon={Languages} title={t("general.card_language")}>
