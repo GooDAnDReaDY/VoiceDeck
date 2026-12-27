@@ -1393,6 +1393,9 @@ pub(crate) fn shutdown_cleanup(app: &tauri::AppHandle) {
     while crate::engine_manager::transcription_in_flight() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    // A meeting still recording gets its WAV files finalized; the next start
+    // recovers them into History instead of deleting them (#437).
+    meeting::preserve_on_shutdown(app);
     app.state::<media_pause::MediaPause>().shutdown();
     crate::audio_mute::restore(app);
     crate::hooks::kill_all();
@@ -1801,7 +1804,10 @@ pub fn run() {
                 provision_linux_backend_modules(app.handle());
             }
             audio_manager::init_silero_vad(app.handle());
-            meeting::cleanup_stale_temp(app.handle());
+            // Meeting recovery moves audio and writes History: keep it off
+            // the startup path (#437).
+            let recovery_app = app.handle().clone();
+            std::thread::spawn(move || meeting::recover_abandoned_meetings(&recovery_app));
             file_transcribe::cleanup_stale_stream_files(app.handle());
             mic_take::cleanup_stale_takes(app.handle());
             // One cleanup-model update check per session, well after the
