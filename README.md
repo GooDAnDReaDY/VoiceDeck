@@ -1,14 +1,14 @@
 <div align="center">
-  <img src=".github/assets/banner.png" alt="VoiceDeck — offline voice typing for Windows and Linux" width="100%" />
+  <img src=".github/assets/banner.png" alt="VoiceDeck — offline voice typing for Windows, Linux, and macOS" width="100%" />
 </div>
 
 <div align="center">
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest"><img src="https://img.shields.io/github/v/release/GooDAnDReaDY/VoiceDeck?style=for-the-badge&labelColor=1e1b4b&color=6366f1" alt="Latest release" /></a>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases"><img src="https://img.shields.io/github/downloads/GooDAnDReaDY/VoiceDeck/total?style=for-the-badge&labelColor=1e3a8a&color=3b82f6" alt="Downloads" /></a>
-<a href="https://github.com/GooDAnDReaDY/VoiceDeck/stargazers"><img src="https://img.shields.io/github/stars/GooDAnDReaDY/VoiceDeck?style=for-the-badge&labelColor=451a03&color=f59e0b" alt="Stars" /></a>
+    <a href="https://github.com/GooDAnDReaDY/VoiceDeck/stargazers"><img src="https://img.shields.io/github/stars/GooDAnDReaDY/VoiceDeck?style=for-the-badge&labelColor=451a03&color=f59e0b" alt="Stars" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-blue?style=for-the-badge&labelColor=1e3a8a" alt="GPL-3.0-or-later license" /></a>
-    <img src="https://img.shields.io/badge/Windows%20%7C%20Linux-x64-8b5cf6?style=for-the-badge&labelColor=2e1065" alt="Windows and Linux, x64" />
+    <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS%20(exp.)-x64%20%2F%20arm64-8b5cf6?style=for-the-badge&labelColor=2e1065" alt="Windows x64, Linux x64, experimental macOS arm64" />
   </p>
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GooDAnDReaDY/VoiceDeck/ci.yml?branch=main&style=for-the-badge&label=build&labelColor=27272a&color=52525b" alt="Build status" /></a>
@@ -20,12 +20,13 @@
     <strong lang="en">🇬🇧 English</strong> · <a href="README.ru.md" lang="ru">🇷🇺 Русский</a>
   </sub></p>
   <p>
-    <a href="https://voicedeck.dev"><b>Website</b></a> ·
+    <a href="https://voicedeck.dev/en/"><b>Website</b></a> ·
+    <a href="https://voicedeck.dev/en/blog/"><b>Guides</b></a> ·
+    <a href="https://voicedeck.dev/en/workflows/"><b>Workflows</b></a> ·
+    <a href="https://voicedeck.dev/en/choose/"><b>Comparisons</b></a> ·
     <a href="https://goodandready.github.io/VoiceDeck/"><b>Live demo</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest"><b>Download</b></a> ·
-    <a href="#install"><b>Quick start</b></a> ·
-    <a href="https://github.com/GooDAnDReaDY/VoiceDeck/issues"><b>Report an issue</b></a> ·
-    <a href="#documentation"><b>Docs</b></a>
+    <a href="https://github.com/GooDAnDReaDY/VoiceDeck/discussions"><b>Discussions</b></a>
   </p>
   <br />
 </div>
@@ -38,33 +39,37 @@
 <table align="center">
   <tr><td align="center">
     ⭐ <strong>If VoiceDeck saves you time, star the repository</strong> — stars directly motivate the author to keep developing the project.<br /><br />
-    🐛 <strong>Found a bug or missing a feature?</strong> Open an issue — and pull requests with new functionality are very welcome: they make the product grow faster.
+    🐛 <strong>Found a bug or missing a feature?</strong> Open an <a href="https://github.com/GooDAnDReaDY/VoiceDeck/issues">issue</a> or join <a href="https://github.com/GooDAnDReaDY/VoiceDeck/discussions">Discussions</a> — pull requests with new functionality are very welcome.
   </td></tr>
 </table>
 
-**VoiceDeck — open-source offline voice typing for Windows and Linux.** Dictate into any app, transcribe system audio, translate and refine text with local AI. No subscription. No mandatory account. Your hardware, your data.
+**VoiceDeck — open-source offline voice typing for Windows, Linux, and macOS (experimental).** Dictate into any app, clean up raw transcripts with compact self-trained local ONNX polishing models, record meetings with on-device speaker diarization, and translate or refine text locally. No subscription. No mandatory account. Your hardware, your data.
 
-Press or hold a global shortcut and speak — the finished text lands at the cursor in Codex, Claude Code, Cursor, Telegram, or any text editor. Recognition, translation and text refinement run on your machine: audio and transcripts never leave it, and there are no accounts or telemetry.
+Press or hold a global shortcut and speak — finished, punctuated text lands at the cursor in Codex, Claude Code, Cursor, Telegram, or any editor. Recognition, text polishing, translation, and optional local LLM editing run on your machine: audio and transcripts stay local, with no accounts and no telemetry.
 
 <p align="center">
   <img src=".github/assets/demo-en.gif" alt="Hold Ctrl+Space and speak — VoiceDeck types at the cursor" width="80%" />
 </p>
 
-Written in Rust, Tauri 2, React, and TypeScript (transcribe.cpp / ggml). The current release ships after repeated security audits covering IPC permissions, runtime checksum verification, and signed update artifacts with version-bound, downgrade-protected minisign signatures. Windows is the primary platform; Linux X11 and Wayland are supported (Wayland binds shortcuts through the desktop portal, with compositor key bindings as a fallback). macOS is available as an experimental arm64 DMG: it is ad-hoc signed and not notarized (no Apple Developer ID), so Gatekeeper will warn on first launch, and it is enabled per release by the maintainers. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing-policy).
+Written in Rust, Tauri 2, React, and TypeScript (`transcribe.cpp` / `ggml` + ONNX Runtime). Releases ship after repeated security audits covering IPC permissions, runtime checksum verification, and signed update artifacts with version-bound, downgrade-protected minisign signatures. Windows is the primary platform; Linux X11 and Wayland are supported (Wayland binds shortcuts through the desktop portal, with compositor key bindings as a fallback). macOS is available as an experimental Apple Silicon (`arm64`) DMG: it is ad-hoc signed and not notarized (no Apple Developer ID), so Gatekeeper will warn on first launch, and it is enabled per release by the maintainers. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing-policy).
 
 ## What you can do
 
 | Feature | What it gives you |
 |---|---|
-| Local recognition on transcribe.cpp (ggml) | Speech and text stay on your computer by default, no mandatory cloud accounts |
+| Local recognition on transcribe.cpp (ggml) | Speech and text stay on your computer by default, with no mandatory cloud accounts |
+| Self-trained local text-polishing models (RU & EN, ONNX) | Removes filler words, restores punctuation and casing on CPU in milliseconds without needing a heavy LLM, with optional preview before pasting (`corrected` vs `original`) |
 | Catalog of 90 ASR models + a language-ID detector + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
-| Native live streaming (7 models) + phrase segmentation | Tentative text appears during dictation where the model supports it, other models return finished phrases |
-| Microphone and system audio capture + media pause and mute | Dictate notes or transcribe audio from a window without interrupting background music or video |
-| Silero VAD and long-form chunking with overlap | Long recordings and audio files are split at pauses without losing words at fragment boundaries |
-| History (2000 entries / unlimited) and MD/JSON/TXT export | Search past dictations, replay WAV audio, mark favourites, export your archive in the format you need |
-| Local OPUS-MT / M2M100 / NLLB and llama.cpp assistant | Local translation and editing run on a loopback server with a bearer token and no web interface |
-| LLM post-processing (opt-in) + second hotkey + JSON hook | Run text through an LLM preset with a second hotkey, or plug in your own post-processing script |
-| PowerToys Run (`vd`), CLI commands, LAN sync (AES-256-GCM) | Fast keyboard control, plus encrypted settings transfer between your own machines by pairing code |
+| Native live streaming (7 models) + phrase segmentation | Tentative text appears during dictation where the model supports it; other models return finished phrases |
+| Meetings mode & on-device speaker diarization | Two-channel microphone + system-audio recording with local Sortformer diarization and MD / SRT / VTT / TXT export |
+| Voice editing (`Ctrl+Alt+E`) & local project context | Edit selected text by voice and extract domain terms from your working folder so technical vocabulary transcribes cleanly |
+| Microphone and system audio capture + media pause and mute | Dictate notes or transcribe audio from a window without clashing with background music or video |
+| Silero VAD and long-form chunking with overlap | Long recordings and audio files split cleanly at pauses without dropping words at boundaries |
+| History (2000 entries / unlimited), ranked search & local chat | Search past dictations, replay WAV audio, re-transcribe variants, chat over your history, and export to MD / JSON / TXT |
+| Local OPUS-MT / M2M100 / NLLB and llama.cpp assistant | Local translation and rewriting run on a loopback server with a bearer token and no web interface |
+| Local OpenAI-compatible API (`/v1/audio/transcriptions`) & MCP | Connect VoiceDeck's local speech-to-text directly to scripts, editors, and AI coding agents |
+| LLM post-processing (opt-in) + second hotkey + JSON hook | Run text through an LLM preset on a second hotkey, or wire your own post-processing script |
+| PowerToys Run (`vd`), CLI commands, LAN sync (AES-256-GCM) | Fast keyboard control plus encrypted settings transfer between your own machines by pairing code |
 
 ## Install
 
@@ -130,19 +135,28 @@ releases (`libasound2t64` on 24.04 and newer, `libasound2` on 22.04):
 
 ```bash
 sudo apt update
-sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 \
-  libayatana-appindicator3-1 libasound2t64
+sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0   libayatana-appindicator3-1 libasound2t64
 ```
 
 For X11 cursor paste install `xdotool` and `xclip` or `xsel`. For Wayland install `wtype` and `wl-clipboard`; VoiceDeck asks the desktop portal to bind shortcuts in a system dialog. KDE Plasma 6 binds the shortcuts; KDE Plasma 5.27 (Ubuntu 24.04) has an incomplete GlobalShortcuts portal, so VoiceDeck reports that binding is unavailable. If your compositor has no working GlobalShortcuts portal, bind `voicedeck --toggle` to the key press and `voicedeck --record-stop` to the release (or use `voicedeck --toggle`). System audio uses `parec` from `pulseaudio-utils` (PipeWire/PulseAudio).
 
 </details>
 
+### macOS (experimental, Apple Silicon)
+
+When a release includes the experimental `arm64` DMG, download `VoiceDeck_<version>_aarch64.dmg` from [Releases](https://github.com/GooDAnDReaDY/VoiceDeck/releases) and drag `VoiceDeck.app` to `/Applications`. Because the build is ad-hoc signed and not notarized, macOS Gatekeeper warns on first launch — allow it via **System Settings → Privacy & Security → Open Anyway**, or clear quarantine after inspecting the checksum:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/VoiceDeck.app
+```
+
+Grant Microphone and Accessibility permissions when prompted so VoiceDeck can capture audio and paste at the cursor.
+
 ## Privacy
 
 - Audio and transcripts stay on the machine by default.
 - Remote post-processing and remote translation are disabled until you configure a provider and opt in.
-- API keys are stored in Windows Credential Manager or the Linux Secret Service, not in `settings.json`.
+- API keys are stored in Windows Credential Manager, Linux Secret Service, or macOS Keychain — not in `settings.json`.
 - LAN sync is opt-in and has no public relay configured by default. The relay receives an opaque lookup id and an AES-256-GCM container, not the pairing code or plaintext settings.
 - No analytics, crash reporting or background telemetry.
 
@@ -150,17 +164,18 @@ See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
 
 ## Platform support
 
-| | Windows 10/11 (x64) | Linux (x64) |
-|---|---|---|
-| Dictation → paste at the cursor | ✓ | ✓ (X11; Wayland via portal/CLI) |
-| System-audio capture | ✓ WASAPI loopback | ✓ PipeWire monitor |
-| Native live-streaming models | ✓ | ✓ |
-| Local translation (OPUS-MT / M2M100 / NLLB) | ✓ | ✓ |
-| Local llama.cpp assistant | ✓ | ✓ |
-| GPU backends (Vulkan / CUDA) | ✓ | ✓ Vulkan (CUDA — optional) |
-| Media pause during dictation | ✓ GSMTC | ✓ MPRIS |
-| Signed background auto-updates | ✓ | ✓ |
-| Global hotkey | ✓ | X11 ✓ · Wayland: portal dialog + `voicedeck --toggle` fallback |
+| | Windows 10/11 (x64) | Linux (x64) | macOS (arm64, experimental) |
+|---|---|---|---|
+| Dictation → paste at the cursor | ✓ | ✓ (X11; Wayland via portal/CLI) | ✓ (Accessibility permission) |
+| Local text polishing (RU & EN ONNX) | ✓ | ✓ | ✓ |
+| System-audio capture & Meetings | ✓ WASAPI loopback | ✓ PipeWire monitor | Experimental |
+| Native live-streaming models | ✓ | ✓ | ✓ |
+| Local translation (OPUS-MT / M2M100 / NLLB) | ✓ | ✓ | ✓ |
+| Local llama.cpp assistant | ✓ | ✓ | ✓ |
+| GPU backends | ✓ Vulkan / CUDA | ✓ Vulkan (CUDA optional) | CPU / Metal |
+| Media pause during dictation | ✓ GSMTC | ✓ MPRIS | — |
+| Signed background auto-updates | ✓ | ✓ | Manual DMG (ad-hoc signed) |
+| Global hotkey | ✓ | X11 ✓ · Wayland: portal dialog + `voicedeck --toggle` fallback | ✓ |
 
 ## Benchmarks
 
@@ -198,7 +213,10 @@ VoiceDeck does not bundle speech-model weights. Models are downloaded from the U
 
 | Document | Contents |
 |---|---|
-| [Model catalog](src-tauri/src/catalog.json) | All 91 catalog entries with language ratings and Live / translate / language-ID badges |
+| [Guides on voicedeck.dev](https://voicedeck.dev/en/blog/) | Offline dictation on Windows & Linux, local text polishing, model selection, local translation, privacy & network check |
+| [Workflows on voicedeck.dev](https://voicedeck.dev/en/workflows/) | Coding agents (Claude Code, Codex, Cursor), offline meetings, voice-to-text for writers, local voice assistant |
+| [Comparisons on voicedeck.dev](https://voicedeck.dev/en/choose/) | VoiceDeck vs Wispr Flow, Superwhisper, MacWhisper, Handy, Vibe, Speech Note, and Windows Voice Access |
+| [Model catalog](src-tauri/src/catalog.json) | All 91 catalog entries (90 ASR + 1 language-ID) with language ratings and Live / translate / language-ID badges |
 | [CHANGELOG](CHANGELOG.md) | Release history in English and Russian |
 | [THIRD_PARTY](THIRD_PARTY.md) | Third-party components and licenses |
 | [CONTRIBUTING](CONTRIBUTING.md) | How to build, test and contribute |

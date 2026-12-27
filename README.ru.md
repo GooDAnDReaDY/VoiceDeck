@@ -1,14 +1,14 @@
 <div align="center">
-  <img src=".github/assets/banner.png" alt="VoiceDeck — оффлайн-ввод голосом для Windows и Linux" width="100%" />
+  <img src=".github/assets/banner.png" alt="VoiceDeck — оффлайн-ввод голосом для Windows, Linux и macOS" width="100%" />
 </div>
 
 <div align="center">
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest"><img src="https://img.shields.io/github/v/release/GooDAnDReaDY/VoiceDeck?style=for-the-badge&labelColor=1e1b4b&color=6366f1" alt="Latest release" /></a>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases"><img src="https://img.shields.io/github/downloads/GooDAnDReaDY/VoiceDeck/total?style=for-the-badge&labelColor=1e3a8a&color=3b82f6" alt="Downloads" /></a>
-<a href="https://github.com/GooDAnDReaDY/VoiceDeck/stargazers"><img src="https://img.shields.io/github/stars/GooDAnDReaDY/VoiceDeck?style=for-the-badge&labelColor=451a03&color=f59e0b" alt="Stars" /></a>
+    <a href="https://github.com/GooDAnDReaDY/VoiceDeck/stargazers"><img src="https://img.shields.io/github/stars/GooDAnDReaDY/VoiceDeck?style=for-the-badge&labelColor=451a03&color=f59e0b" alt="Stars" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-blue?style=for-the-badge&labelColor=1e3a8a" alt="GPL-3.0-or-later license" /></a>
-    <img src="https://img.shields.io/badge/Windows%20%7C%20Linux-x64-8b5cf6?style=for-the-badge&labelColor=2e1065" alt="Windows и Linux, x64" />
+    <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS%20(exp.)-x64%20%2F%20arm64-8b5cf6?style=for-the-badge&labelColor=2e1065" alt="Windows x64, Linux x64, экспериментальный macOS arm64" />
   </p>
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GooDAnDReaDY/VoiceDeck/ci.yml?branch=main&style=for-the-badge&label=build&labelColor=27272a&color=52525b" alt="Build status" /></a>
@@ -20,49 +20,54 @@
     <strong lang="ru">🇷🇺 Русский</strong> · <a href="README.md" lang="en">🇬🇧 English</a>
   </sub></p>
   <p>
-    <a href="https://voicedeck.dev"><b>Сайт</b></a> ·
+    <a href="https://voicedeck.dev/ru/"><b>Сайт</b></a> ·
+    <a href="https://voicedeck.dev/ru/blog/"><b>Гайды</b></a> ·
+    <a href="https://voicedeck.dev/ru/workflows/"><b>Сценарии</b></a> ·
+    <a href="https://voicedeck.dev/ru/choose/"><b>Сравнения</b></a> ·
     <a href="https://goodandready.github.io/VoiceDeck/"><b>Демо</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest"><b>Скачать</b></a> ·
-    <a href="#установка"><b>Быстрый старт</b></a> ·
-    <a href="https://github.com/GooDAnDReaDY/VoiceDeck/issues"><b>Сообщить об ошибке</b></a> ·
-    <a href="#документация"><b>Документация</b></a>
+    <a href="https://github.com/GooDAnDReaDY/VoiceDeck/discussions"><b>Обсуждения</b></a>
   </p>
   <br />
 </div>
 
 <p align="center">
-  <img src=".github/assets/voicedeck-ui-showcase-ru.png" alt="VoiceDeck Studio — тёмная тема Command Deck" width="92%" /><br />
+  <img src=".github/assets/voicedeck-ui-showcase-ru.png" alt="VoiceDeck Studio — светлая тема Alabaster Studio" width="92%" /><br />
   <sub>VoiceDeck Studio · flyout трея · светлая тема Alabaster Studio · раздел «Модели SLM»</sub>
 </p>
 
 <table align="center">
   <tr><td align="center">
     ⭐ <strong>Если VoiceDeck экономит вам время — поставьте звезду репозиторию</strong>: звёзды напрямую мотивируют автора развивать проект.<br /><br />
-    🐛 <strong>Нашли баг или не хватает функции?</strong> Откройте issue — а pull request'ы с новым функционалом очень приветствуются: они ускоряют развитие продукта.
+    🐛 <strong>Нашли баг или не хватает функции?</strong> Откройте <a href="https://github.com/GooDAnDReaDY/VoiceDeck/issues">issue</a> или напишите в <a href="https://github.com/GooDAnDReaDY/VoiceDeck/discussions">Discussions</a> — а pull request'ы с новым функционалом очень приветствуются.
   </td></tr>
 </table>
 
-**VoiceDeck — забудьте про ручной набор длинных промптов.** Зажмите клавишу, объясните задачу голосом, отпустите — готовый текст появится в Codex, Claude Code, Cursor, Telegram или любом текстовом редакторе. Бесплатно. Локально. Без подписки. С открытым исходным кодом.
+**VoiceDeck — оффлайн-ввод голосом с открытым исходным кодом для Windows, Linux и macOS (экспериментально).** Зажмите клавишу, объясните задачу голосом, отпустите — чистый текст с пунктуацией появится в Codex, Claude Code, Cursor, Telegram или любом текстовом редакторе. Бесплатно, локально и без подписки.
 
-Нажмите или удерживайте глобальную горячую клавишу и говорите — VoiceDeck распознаёт речь на вашем компьютере и вставляет готовый текст в позицию курсора. Можно диктовать в микрофон или расшифровывать системный звук, переводить и редактировать текст локальным ИИ. Аудио и расшифровки не покидают устройство, аккаунтов и телеметрии нет.
+Нажмите или удерживайте глобальную горячую клавишу и говорите — VoiceDeck распознаёт речь на вашем компьютере, прибирает текст собственными компактными локальными моделями полировки (RU и EN) и вставляет результат в позицию курсора. Можно записывать совещания с локальной диаризацией спикеров, переводить и редактировать текст локальным ИИ. Аудио и расшифровки остаются на устройстве, аккаунтов и телеметрии нет.
 
 <p align="center">
   <img src=".github/assets/demo-ru.gif" alt="Удерживайте Ctrl+Space и говорите — VoiceDeck печатает текст в курсор" width="80%" />
 </p>
 
-Приложение написано на Rust, Tauri 2, React и TypeScript (transcribe.cpp / ggml). Текущая версия выпущена после нескольких аудитов безопасности, покрывших разграничение прав IPC, проверку SHA-256 и подписанные обновления с защитой от даунгрейда. Основная платформа — Windows; Linux X11 и Wayland поддерживаются (в Wayland хоткеи назначаются через системный портал, привязка клавиш в композиторе остаётся запасным вариантом), а сборки macOS пока не выпускаются. Установщик Windows не подписан код-подписью, поэтому возможны предупреждения SmartScreen — см. [политику подписания кода](#политика-подписания-кода).
+Приложение написано на Rust, Tauri 2, React и TypeScript (`transcribe.cpp` / `ggml` + ONNX Runtime). Релизы выходят после серии аудитов безопасности, покрывших разграничение прав IPC, проверку SHA-256 и подписанные обновления с защитой от даунгрейда. Основная платформа — Windows; поддерживаются Linux X11 и Wayland (в Wayland хоткеи назначаются через системный портал, привязка клавиш в композиторе остаётся запасным вариантом). Для macOS на Apple Silicon (`arm64`) собирается экспериментальный DMG: он подписан ad-hoc и не нотаризован (без Apple Developer ID), поэтому Gatekeeper предупредит при первом запуске; включение сборки в конкретный релиз остаётся за мейнтейнерами. Установщик Windows не подписан код-подписью, поэтому возможны предупреждения SmartScreen — см. [политику подписания кода](#политика-подписания-кода).
 
 ## Что умеет VoiceDeck
 
 | Функция | Что это даёт пользователю |
 |---|---|
 | Локальное распознавание на transcribe.cpp (ggml) | Речь и текст по умолчанию остаются на компьютере без обязательных облачных аккаунтов |
+| Собственные самообученные модели полировки текста (RU и EN, ONNX) | Убирают слова-паразиты, расставляют пунктуацию и регистр на CPU за миллисекунды без тяжёлой LLM; можно включить превью перед вставкой с выбором «исправленный / оригинал» |
 | Каталог из 90 ASR-моделей + детектор языка + свои GGUF по URL (с SHA-256) | Можно подобрать модель под нужный язык и железо или подключить собственный проверенный файл GGUF |
 | Нативный live-streaming (7 моделей) + фразовая сегментация | Предварительный текст выводится во время диктовки там, где модель это поддерживает, а остальные модели отдают готовые фразы |
+| Режим «Совещания» и локальная диаризация спикеров | Двухканальная запись микрофона и системного звука, разделение по спикерам на устройстве (Sortformer) и экспорт в MD / SRT / VTT / TXT |
+| Голосовое редактирование (`Ctrl+Alt+E`) и локальный контекст проекта | Правка выделенного текста голосом и извлечение терминов из рабочей папки, чтобы названия функций и проектов распознавались точнее |
 | Захват микрофона и системного звука + пауза медиа и mute | Можно диктовать заметки или расшифровывать звук из окна, не перебивая музыку и видео на фоне |
 | Silero VAD и long-form чанкинг с overlap | Длинные записи и аудиофайлы режутся по паузам без потери слов на границах фрагментов |
-| История (2000 записей / без лимита) и экспорт MD/JSON/TXT | Удобно искать прошлые диктовки, переслушивать WAV, отмечать избранное и выгружать архив в нужном формате |
+| История (2000 записей / без лимита), ранжированный поиск и чат | Поиск по диктовкам, воспроизведение WAV, повторная расшифровка другой моделью, локальный чат по истории и экспорт в MD / JSON / TXT |
 | Локальные OPUS-MT / M2M100 / NLLB и llama.cpp ассистент | Локальный перевод и редактура работают на loopback-сервере с bearer-токеном и без веб-интерфейса |
+| Локальный OpenAI-совместимый API (`/v1/audio/transcriptions`) и MCP | Подключайте локальное распознавание VoiceDeck напрямую к скриптам, редакторам и ИИ-агентам |
 | Постобработка LLM (opt-in) + второй хоткей + JSON hook | Можно по второй клавише прогнать текст через пресет LLM или подключить собственный скрипт постобработки |
 | PowerToys Run (`vd`), CLI-команды и LAN-sync (AES-256-GCM) | Быстрое управление с клавиатуры и в Wayland, плюс зашифрованный перенос настроек между своими ПК по коду |
 
@@ -138,11 +143,21 @@ sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 \
 
 </details>
 
+### macOS (экспериментально, Apple Silicon)
+
+Когда в релиз включён экспериментальный `arm64` DMG, скачайте `VoiceDeck_<версия>_aarch64.dmg` со страницы [Releases](https://github.com/GooDAnDReaDY/VoiceDeck/releases) и перетащите `VoiceDeck.app` в `/Applications`. Поскольку сборка подписана ad-hoc и не нотаризована, Gatekeeper покажет предупреждение при первом запуске — разрешите запуск в **Системные настройки → Конфиденциальность и безопасность → Открыть в любом случае**, либо снимите карантин после проверки контрольной суммы:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/VoiceDeck.app
+```
+
+При первом запуске выдайте разрешения на «Микрофон» и «Универсальный доступ» (Accessibility), чтобы VoiceDeck мог записывать звук и вставлять текст в курсор.
+
 ## Приватность
 
 - Аудио и тексты по умолчанию остаются на компьютере.
 - Удалённая постобработка и удалённый перевод выключены, пока вы не настроите провайдера и не включите opt-in.
-- Ключи API хранятся в Windows Credential Manager или Linux Secret Service, не в `settings.json`.
+- Ключи API хранятся в Windows Credential Manager, Linux Secret Service или macOS Keychain, не в `settings.json`.
 - LAN-синхронизация opt-in, публичный релей по умолчанию не настроен. Релей получает только lookup id и AES-256-GCM контейнер, а не код сопряжения или настройки.
 - Без аналитики, crash reporting и фоновой телеметрии.
 
@@ -150,17 +165,18 @@ sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 \
 
 ## Поддержка платформ
 
-| | Windows 10/11 (x64) | Linux (x64) |
-|---|---|---|
-| Диктовка → вставка в курсор | ✓ | ✓ (X11; Wayland через портал/CLI) |
-| Захват системного звука | ✓ WASAPI loopback | ✓ PipeWire monitor |
-| Нативные live-streaming модели | ✓ | ✓ |
-| Локальный перевод (OPUS-MT / M2M100 / NLLB) | ✓ | ✓ |
-| Локальный ассистент llama.cpp | ✓ | ✓ |
-| GPU-бэкенды (Vulkan / CUDA) | ✓ | ✓ Vulkan (CUDA — опционально) |
-| Пауза медиа во время диктовки | ✓ GSMTC | ✓ MPRIS |
-| Подписанные автообновления | ✓ | ✓ |
-| Глобальный хоткей | ✓ | X11 ✓ · Wayland: диалог портала + запасной `voicedeck --toggle` |
+| | Windows 10/11 (x64) | Linux (x64) | macOS (arm64, экспериментально) |
+|---|---|---|---|
+| Диктовка → вставка в курсор | ✓ | ✓ (X11; Wayland через портал/CLI) | ✓ (нужен доступ Accessibility) |
+| Локальная полировка текста (RU и EN ONNX) | ✓ | ✓ | ✓ |
+| Системный звук и режим «Совещания» | ✓ WASAPI loopback | ✓ PipeWire monitor | Экспериментально |
+| Нативные live-streaming модели | ✓ | ✓ | ✓ |
+| Локальный перевод (OPUS-MT / M2M100 / NLLB) | ✓ | ✓ | ✓ |
+| Локальный ассистент llama.cpp | ✓ | ✓ | ✓ |
+| GPU-бэкенды | ✓ Vulkan / CUDA | ✓ Vulkan (CUDA — опционально) | CPU / Metal |
+| Пауза медиа во время диктовки | ✓ GSMTC | ✓ MPRIS | — |
+| Подписанные автообновления | ✓ | ✓ | Ручной DMG (ad-hoc подпись) |
+| Глобальный хоткей | ✓ | X11 ✓ · Wayland: диалог портала + запасной `voicedeck --toggle` | ✓ |
 
 ## Бенчмарки
 
@@ -170,7 +186,22 @@ sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 \
 
 | Бенчмарк | Записей | WER | CER | RTF |
 | --- | ---: | ---: | ---: | ---: |
-| _Ваш прогон — см. `benchmarks/README.md`_ | | | | |
+| GigaAM v4 Q5_K_M · CPU Linux · FLEURS-ru | 100 | 3.94% | 1.09% | 0.020 |
+| GigaAM v4 Q5_K_M · CPU Windows · FLEURS-ru | 100 | 3.99% | 1.06% | 0.020 |
+| GigaAM v4 Q5_K_M · CUDA Windows · FLEURS-ru | 100 | 4.04% | 1.05% | 0.013 |
+| GigaAM v4 Q5_K_M · CPU Linux · FLEURS-en | 100 | 5.59% | 2.59% | 0.019 |
+| GigaAM v4 Q5_K_M · CPU Windows · FLEURS-en | 100 | 5.41% | 2.49% | 0.020 |
+| GigaAM v4 Q5_K_M · CUDA Windows · FLEURS-en | 100 | 5.55% | 2.60% | 0.014 |
+| Whisper Base Q5_K_M · CPU Linux · FLEURS-ru | 100 | 23.10% | 6.08% | 0.028 |
+| Whisper Base Q5_K_M · CPU Linux · FLEURS-en | 100 | 10.58% | 5.22% | 0.029 |
+| Whisper Tiny Q5_K_M · CPU Linux · FLEURS-ru | 100 | 34.65% | 8.95% | 0.018 |
+| Whisper Tiny Q5_K_M · CPU Windows · FLEURS-ru | 100 | 34.49% | 8.77% | 0.014 |
+| Whisper Tiny Q5_K_M · CUDA Windows · FLEURS-ru | 100 | 34.23% | 8.70% | 0.007 |
+| Whisper Tiny Q5_K_M · CPU Linux · FLEURS-en | 100 | 14.63% | 6.69% | 0.017 |
+| Whisper Tiny Q5_K_M · CPU Windows · FLEURS-en | 100 | 15.10% | 6.80% | 0.013 |
+| Whisper Tiny Q5_K_M · CUDA Windows · FLEURS-en | 100 | 15.42% | 7.05% | 0.006 |
+
+Строки Linux: виртуальная машина Ubuntu 26.04, 4 vCPU, CPU-бэкенд. Строки Windows: ПК на Windows, CPU-бэкенд и NVIDIA CUDA на RTX 4070 Ti 16 GB. В каждой строке — 100 тестовых фраз FLEURS на язык (зафиксированный корпус и раннер в [`benchmarks/README.md`](benchmarks/README.md)).
 
 ## Лицензии моделей
 
@@ -180,7 +211,10 @@ VoiceDeck не поставляет веса моделей в составе п
 
 | Документ | Содержимое |
 |---|---|
-| [Каталог моделей](src-tauri/src/catalog.json) | Все 91 записей каталога с оценками по языкам и бейджами Live / translate / language ID |
+| [Гайды на voicedeck.dev](https://voicedeck.dev/ru/blog/) | Оффлайн-диктовка на Windows и Linux, локальная полировка текста, выбор модели, локальный перевод, проверка сети и приватности |
+| [Сценарии на voicedeck.dev](https://voicedeck.dev/ru/workflows/) | Диктовка промптов в Claude Code / Codex / Cursor, оффлайн-совещания, голосовой ввод для авторов, локальный голосовой ассистент |
+| [Сравнения на voicedeck.dev](https://voicedeck.dev/ru/choose/) | VoiceDeck против Wispr Flow, Superwhisper, MacWhisper, Handy, Vibe, Speech Note и Windows Voice Access |
+| [Каталог моделей](src-tauri/src/catalog.json) | Все 91 записей каталога (90 ASR + 1 детектор языка) с оценками по языкам и бейджами Live / translate / language ID |
 | [CHANGELOG](CHANGELOG.md) | История релизов на английском и русском |
 | [THIRD_PARTY](THIRD_PARTY.md) | Сторонние компоненты и лицензии |
 | [CONTRIBUTING](CONTRIBUTING.md) | Как собрать, протестировать и внести вклад |
