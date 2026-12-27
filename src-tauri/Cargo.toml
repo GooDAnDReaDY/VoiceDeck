@@ -45,7 +45,7 @@ serde_json = "1"
 log = { version = "0.4", features = ["std"] }
 vd-core = { path = "crates/vd-core" }
 cleanup-core = { path = "crates/cleanup-core" }
-cpal = "0.15"
+cpal = "0.17"
 # Pinned to the revision that adds the current model families (GigaAM v4 and
 # the 2026 Cohere/Nemotron variants) while keeping the 0.5.x binding API.
 transcribe-cpp = { git = "https://github.com/handy-computer/transcribe.cpp", rev = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866" }
