@@ -1919,6 +1919,9 @@ pub fn paste_transcript_ex(
                 10_000,
             );
             let _ = app.emit("paste-error", msg);
+            if let Err(fallback) = crate::paste_fallback::open_fallback_app(text, &settings) {
+                log::warn!("paste fallback: {fallback}");
+            }
             PasteOutcome {
                 inserted: false,
                 post_insert_action: None,
@@ -1942,6 +1945,9 @@ pub fn paste_transcript_ex(
                 12_000,
             );
             let _ = app.emit("paste-error", msg);
+            if let Err(fallback) = crate::paste_fallback::open_fallback_app(text, &settings) {
+                log::warn!("paste fallback: {fallback}");
+            }
             PasteOutcome {
                 inserted: false,
                 post_insert_action: None,
@@ -1959,6 +1965,9 @@ pub fn paste_transcript_ex(
                 15_000,
             );
             let _ = app.emit("paste-error", e);
+            if let Err(fallback) = crate::paste_fallback::open_fallback_app(text, &settings) {
+                log::warn!("paste fallback: {fallback}");
+            }
             PasteOutcome {
                 inserted: false,
                 post_insert_action: None,

@@ -1043,7 +1043,9 @@ fn run_download(
             .timeout_per_read(Some(Duration::from_secs(60)))
             .build(),
     );
-    let target_url = crate::settings::hf_url(&crate::settings::load(app), &job.url);
+    let download_settings = crate::settings::load(app);
+    let target_url = crate::settings::hf_url(&download_settings, &job.url);
+    let mut throttle = crate::download_throttle::Throttle::from_settings(&download_settings);
     crate::egress::check_endpoint(&target_url, crate::egress::Mode::ModelDownload)?;
     let mut req = agent.get(&target_url);
     if start > 0 {
@@ -1100,6 +1102,9 @@ fn run_download(
         if written > cap {
             std::fs::remove_file(&partial).ok();
             return Err("download exceeds the expected size".into());
+        }
+        if let Some(limit) = throttle.as_mut() {
+            limit.throttle(n as u64);
         }
         if written >= next_emit {
             next_emit = written.saturating_add(2_000_000);

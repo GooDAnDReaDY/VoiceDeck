@@ -1138,7 +1138,9 @@ fn download_into(
             .timeout_per_read(Some(Duration::from_secs(120)))
             .build(),
     );
-    let target_url = crate::settings::hf_url(&crate::settings::load(app), url);
+    let download_settings = crate::settings::load(app);
+    let target_url = crate::settings::hf_url(&download_settings, url);
+    let mut throttle = crate::download_throttle::Throttle::from_settings(&download_settings);
     let mut req = agent.get(&target_url);
     if start > 0 {
         req = req.header("Range", &format!("bytes={start}-"));
@@ -1181,6 +1183,9 @@ fn download_into(
         if written > size.saturating_add(1024 * 1024) {
             let _ = std::fs::remove_file(&partial);
             return Err(format!("{id}: download exceeds the expected size"));
+        }
+        if let Some(limit) = throttle.as_mut() {
+            limit.throttle(n as u64);
         }
         if written >= next {
             next = written.saturating_add(2_000_000);

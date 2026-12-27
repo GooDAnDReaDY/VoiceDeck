@@ -145,12 +145,17 @@ pub struct Settings {
     pub stream_preview: Option<bool>,
     /// Check for updates automatically at startup (#141).
     pub update_checks_enabled: Option<bool>,
+    /// Download speed limit in KB/s (#481); 0 or missing = unlimited.
+    pub download_limit_kbps: Option<u32>,
     /// Show the What's New card after an update (#141).
     pub show_whats_new_on_update: Option<bool>,
     /// Launch app at login (autostart).
     pub autostart: Option<bool>,
     /// How transcripts are inserted: "clipboard" (Ctrl+V) or "direct" (typing).
     pub paste_method: Option<String>,
+    /// App opened with the transcript when pasting fails (#473): empty = off,
+    /// "notepad" = the system editor, otherwise an executable path.
+    pub paste_fallback_app: Option<String>,
     /// Capture source: "mic" or "system" (WASAPI loopback).
     pub source: Option<String>,
     /// Press the submit key after pasting (Handy's auto_submit, default off).
@@ -498,6 +503,11 @@ impl Settings {
         }
     }
 
+    /// Normalized download limit in KB/s (#481): 0 = unlimited.
+    pub fn download_limit_kbps_value(&self) -> u32 {
+        normalize_download_limit(self.download_limit_kbps)
+    }
+
     pub fn audio_storage_limit_bytes(&self) -> Option<u64> {
         let mb = self.audio_storage_limit_mb.unwrap_or(0);
         (mb > 0).then(|| (mb.clamp(16, 5120) as u64).saturating_mul(1024 * 1024))
@@ -709,6 +719,9 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     // Which track the app updates from is a device decision; a bundle must
     // not move it to another channel.
     "update_channel",
+    // Launching an executable on a failed paste is a local action: a bundle
+    // must never point it at an arbitrary program (#473).
+    "paste_fallback_app",
 ];
 
 /// Names of the executable settings a bundle tries to set.
@@ -1174,6 +1187,15 @@ pub fn normalize_number_style(style: Option<&str>) -> &'static str {
     }
 }
 
+/// Download limit in KB/s (#481): 0 means unlimited; a non-zero value is
+/// clamped to 32..=100 000 KB/s so a typo cannot stall downloads forever.
+pub fn normalize_download_limit(limit: Option<u32>) -> u32 {
+    match limit {
+        Some(value) if value > 0 => value.clamp(32, 100_000),
+        _ => 0,
+    }
+}
+
 /// Multiplier for the island window and its content (#401).
 pub fn island_scale_factor(scale: Option<&str>) -> f64 {
     match normalize_island_scale(scale) {
@@ -1434,6 +1456,19 @@ mod bundle_tests {
         assert_eq!(
             blocked_bundle_keys(&imported),
             vec!["autostart".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_bundle_cannot_set_a_paste_fallback_app() {
+        let imported = serde_json::json!({
+            "theme": "light",
+            "paste_fallback_app": "C:\\Windows\\System32\\cmd.exe",
+        });
+        let imported = imported.as_object().expect("object").clone();
+        assert_eq!(
+            blocked_bundle_keys(&imported),
+            vec!["paste_fallback_app".to_string()]
         );
     }
 
