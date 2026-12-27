@@ -1003,8 +1003,8 @@ fn transcribe_track(
             {
                 continue;
             }
-            let text = crate::engine_manager::transcribe_chunk_only(&manager, slice)?;
-            let text = text.trim();
+            let part = crate::engine_manager::transcribe_chunk_only(&manager, slice)?;
+            let text = part.text.trim();
             if text.is_empty() {
                 continue;
             }

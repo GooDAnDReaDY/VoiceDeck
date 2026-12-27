@@ -243,6 +243,7 @@ fn drain_chunks(
     live_priority: bool,
     total_samples: u64,
     chunks: &mut Vec<RawChunk>,
+    decoder_loops: &mut u32,
 ) -> Result<bool, String> {
     let mgr = app.state::<crate::engine_manager::EngineManager>();
     // `pending` is the tail of everything written to the WAV so far.
@@ -272,6 +273,11 @@ fn drain_chunks(
             prompt,
             temperature,
         )?;
+        if part.decoder_loop {
+            // The chunk is gone (#430); the transcript is flagged below.
+            *decoder_loops = decoder_loops.saturating_add(1);
+        }
+        let part = part.text;
         if !part.trim().is_empty() {
             let start_sample = base.saturating_add(a as u64);
             let end_sample = base.saturating_add(b as u64);
@@ -503,6 +509,7 @@ fn transcribe_stream(
     let mut text = String::new();
     let mut chunks: Vec<RawChunk> = Vec::new();
     let mut decode_errors = 0u32;
+    let mut decoder_loops = 0u32;
     let mut last_progress_ms = 0u64;
     let mut cancelled = false;
     loop {
@@ -578,6 +585,7 @@ fn transcribe_stream(
             live_priority,
             wav.samples,
             &mut chunks,
+            &mut decoder_loops,
         )? {
             cancelled = true;
             break;
@@ -598,6 +606,7 @@ fn transcribe_stream(
             live_priority,
             wav.samples,
             &mut chunks,
+            &mut decoder_loops,
         )?;
     }
     let decoded_ms = wav.samples * 1000 / SR as u64;
@@ -646,6 +655,13 @@ fn transcribe_stream(
         tags.push("decode-warning".to_string());
         let _ = app.emit("file-transcribe-warning", decode_errors);
     }
+    if decoder_loops > 0 {
+        // Same rule: a transcript with a dropped chunk is not complete
+        // (#430).
+        log::warn!("file transcription: dropped {decoder_loops} chunk(s) stuck in a decoder repetition loop");
+        tags.push("decode-warning".to_string());
+        let _ = app.emit("file-transcribe-warning", decoder_loops);
+    }
     let status = if cancelled { "cancelled" } else { "done" };
     let recorded_model = match model_label {
         Some(label) if !label.trim().is_empty() => label.to_string(),
@@ -673,6 +689,14 @@ fn transcribe_stream(
         if source == "file" { Some(status) } else { None },
     ) {
         Ok(mut entry) => {
+            if decoder_loops > 0 {
+                let warning = format!("decoder_loop_discarded: {decoder_loops}");
+                if let Err(error) = crate::history::add_warning(app, &entry.id, &warning) {
+                    log::warn!("file transcription: warning not stored: {error}");
+                } else {
+                    entry.warnings.push(warning);
+                }
+            }
             if let Some(segments) = diarized {
                 if let Err(error) =
                     crate::history::set_meeting_data(app, &entry.id, &segments, None)
