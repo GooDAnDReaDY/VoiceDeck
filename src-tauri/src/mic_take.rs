@@ -31,6 +31,10 @@ pub fn is_active() -> bool {
     TAKE_ACTIVE.load(Ordering::Relaxed)
 }
 
+/// Error of a take shorter than `MIN_TAKE_SECONDS`. `finish` has no app
+/// handle to localize with, so the command that owns the UI words it.
+pub const TAKE_TOO_SHORT: &str = "__take_too_short__";
+
 /// A running microphone take. `finish` writes the WAV, `cancel` deletes it;
 /// dropping without either still stops the stream and frees the flag.
 pub struct MicTake {
@@ -77,16 +81,32 @@ pub fn start(app: &AppHandle) -> Result<MicTake, String> {
     // session-start guard closes the window where both sides see "free" and
     // then open two streams; the flag below covers the take itself.
     let Some(_start_guard) = crate::audio_manager::try_begin_session_start() else {
-        return Err("another recording is starting; try again in a moment".into());
+        return Err(crate::overlay::localized_message(
+            app,
+            "Другая запись уже запускается — попробуйте через мгновение",
+            "Another recording is starting; try again in a moment",
+        ));
     };
     if crate::audio_manager::capture_active() {
-        return Err("stop the current dictation before recording a word".into());
+        return Err(crate::overlay::localized_message(
+            app,
+            "Завершите текущую диктовку перед записью слова",
+            "Stop the current dictation before recording a word",
+        ));
     }
     if crate::meeting::is_active(app) {
-        return Err("a meeting is recording; stop it before the word wizard".into());
+        return Err(crate::overlay::localized_message(
+            app,
+            "Идёт запись встречи — остановите её перед мастером слов",
+            "A meeting is recording; stop it before the word wizard",
+        ));
     }
     if TAKE_ACTIVE.swap(true, Ordering::SeqCst) {
-        return Err("a word take is already being recorded".into());
+        return Err(crate::overlay::localized_message(
+            app,
+            "Слово уже записывается",
+            "A word take is already being recorded",
+        ));
     }
     let dir = match take_dir(app) {
         Ok(dir) => dir,
@@ -163,7 +183,7 @@ impl MicTake {
         let min_samples = (TAKE_RATE as f32 * MIN_TAKE_SECONDS) as usize;
         if take.len() < min_samples {
             let _ = std::fs::remove_file(&self.path);
-            return Err("the take is too short; say the word and stop the recording".into());
+            return Err(TAKE_TOO_SHORT.into());
         }
         let mut wav = MonoWavWriter::new(&self.path)?;
         wav.write_samples(take)?;

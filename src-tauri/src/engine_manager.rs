@@ -1939,7 +1939,8 @@ pub(crate) fn transcribe_samples(
                 15_000,
             );
             let _ = app.emit("transcribe-error", e.clone());
-            crate::overlay::set_state(app, "error", None, Some(&e));
+            let shown = crate::overlay::localized_error(app, &e);
+            crate::overlay::set_state(app, "error", None, Some(&shown));
             Err(e)
         }
     }

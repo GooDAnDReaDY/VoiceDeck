@@ -111,7 +111,11 @@ pub async fn wizard_record_start(
             .lock()
             .map_err(|_| "wizard recording state is poisoned".to_string())?;
         if slot.is_some() {
-            return Err("a take is already being recorded".into());
+            return Err(crate::overlay::localized_message(
+                &handle,
+                "Слово уже записывается",
+                "A take is already being recorded",
+            ));
         }
         *slot = Some(crate::mic_take::start(&handle)?);
         let generation = TAKE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -139,16 +143,37 @@ pub async fn wizard_record_start(
 /// Stop the take, write its WAV and return the path. The file lives in the
 /// app temp directory and is removed once it has been transcribed.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn wizard_record_stop(window: tauri::Window) -> Result<String, String> {
+pub async fn wizard_record_stop(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+) -> Result<String, String> {
     crate::require_studio(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let take = ACTIVE_TAKE
             .lock()
             .map_err(|_| "wizard recording state is poisoned".to_string())?
             .take()
-            .ok_or_else(|| "no take is being recorded".to_string())?;
+            .ok_or_else(|| {
+                crate::overlay::localized_message(
+                    &app,
+                    "Сейчас ничего не записывается",
+                    "No take is being recorded",
+                )
+            })?;
         TAKE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        take.finish().map(|path| path.to_string_lossy().to_string())
+        take.finish()
+            .map(|path| path.to_string_lossy().to_string())
+            .map_err(|error| {
+                if error == crate::mic_take::TAKE_TOO_SHORT {
+                    crate::overlay::localized_message(
+                        &app,
+                        "Запись слишком короткая — произнесите слово и остановите запись",
+                        "The take is too short; say the word and stop the recording",
+                    )
+                } else {
+                    error
+                }
+            })
     })
     .await
     .map_err(|e| e.to_string())?

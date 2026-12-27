@@ -382,7 +382,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                         },
                         Err(e) => {
                             log::warn!("tray: fix-last failed: {e}");
-                            crate::overlay::set_state(&app2, "error", None, Some(&e));
+                            let shown = crate::overlay::localized_error(&app2, &e);
+                            crate::overlay::set_state(&app2, "error", None, Some(&shown));
                         }
                     }
                 });

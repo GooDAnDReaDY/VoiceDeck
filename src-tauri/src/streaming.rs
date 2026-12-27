@@ -1074,7 +1074,8 @@ fn run_stream(
                 Err(ce) => log::warn!("streaming: clipboard write failed: {ce}"),
             }
         }
-        crate::overlay::set_state(app, "error", None, Some(&e));
+        let shown = crate::overlay::localized_error(app, &e);
+        crate::overlay::set_state(app, "error", None, Some(&shown));
     } else {
         crate::overlay::set_state(app, "done", Some(text.chars().count() as u64), None);
     }
