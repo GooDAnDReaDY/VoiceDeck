@@ -21,6 +21,8 @@ const APP_COMMANDS: &[&str] = &[
     "use_model",
     "add_custom_model",
     "remove_custom_model",
+    "get_models_dir",
+    "set_models_dir",
     "list_runtime_packages",
     "install_runtime_package",
     "cancel_runtime_package",

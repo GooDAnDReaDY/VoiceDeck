@@ -191,6 +191,14 @@ export const fixtures: Record<string, unknown> = {
     show_whats_new_on_update: false,
     download_limit_kbps: 0,
   },
+  get_models_dir: {
+    current: "/data/models",
+    default_dir: "/data/models",
+    custom: false,
+    size_bytes: 1073741824,
+    free_bytes: 10737418240,
+    files: 2,
+  },
   get_context_status: {
     enabled: false,
     roots: [],

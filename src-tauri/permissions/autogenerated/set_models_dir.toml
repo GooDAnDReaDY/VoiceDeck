@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-models-dir"
+description = "Enables the set_models_dir command without any pre-configured scope."
+commands.allow = ["set_models_dir"]
+
+[[permission]]
+identifier = "deny-set-models-dir"
+description = "Denies the set_models_dir command without any pre-configured scope."
+commands.deny = ["set_models_dir"]

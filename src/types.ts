@@ -433,6 +433,15 @@ export interface AppBehaviorPrefs {
   download_limit_kbps: number;
 }
 
+export interface ModelsDirInfo {
+  current: string;
+  default_dir: string;
+  custom: boolean;
+  size_bytes: number;
+  free_bytes: number | null;
+  files: number;
+}
+
 export interface RecoveryItem {
   id: string;
   created_at: string;
