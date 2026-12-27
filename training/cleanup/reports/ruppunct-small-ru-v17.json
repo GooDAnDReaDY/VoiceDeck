@@ -1,7 +1,7 @@
 {
   "model": "ruppunct-small-ru-v17",
   "selected": true,
-  "checkpoint": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v17",
+  "checkpoint": "/mnt/c/Users/user/VoiceDeck-cleanup/ruppunct-small-ru-v17",
   "base_model": "ruppunct-small-ru-v9",
   "training": {
     "init_from": "ruppunct-small-ru-v9",
@@ -30,9 +30,9 @@
     "quantize": "int8",
     "opset": 17,
     "max_length": 192,
-    "fp32_path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v17-onnx/cleanup_fp32.onnx",
+    "fp32_path": "/mnt/c/Users/user/VoiceDeck-cleanup/ruppunct-small-ru-v17-onnx/cleanup_fp32.onnx",
     "fp32_size_mb": 111.11,
-    "final_path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v17-onnx/cleanup_int8.onnx",
+    "final_path": "/mnt/c/Users/user/VoiceDeck-cleanup/ruppunct-small-ru-v17-onnx/cleanup_int8.onnx",
     "final_size_mb": 27.93,
     "labels": {
       "delete": [
@@ -275,7 +275,7 @@
     "models": [
       {
         "model": "v17",
-        "path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v17-onnx/cleanup_int8.onnx",
+        "path": "/mnt/c/Users/user/VoiceDeck-cleanup/ruppunct-small-ru-v17-onnx/cleanup_int8.onnx",
         "size_mb": 27.93,
         "rss_after_load_mb": 184.0,
         "results": [

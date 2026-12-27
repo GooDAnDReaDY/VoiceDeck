@@ -4,6 +4,11 @@ dist/
 pages-dist/
 *.local
 
+# Playwright run output (never committed)
+test-results/
+playwright-report/
+.vd-evidence/
+
 # Rust / Tauri
 /target/
 src-tauri/target/

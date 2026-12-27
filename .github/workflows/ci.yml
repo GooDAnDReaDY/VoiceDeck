@@ -83,6 +83,8 @@ jobs:
           test ! -e "$public/openwiki"
           test ! -e "$public/.planning"
           test ! -e "$public/CLAUDE.md"
+      - name: Verify no personal paths or stray files are published
+        run: python3 scripts/check-public-tree.py "$RUNNER_TEMP/voicedeck-public"
 
   rust-linux:
     runs-on: ubuntu-22.04

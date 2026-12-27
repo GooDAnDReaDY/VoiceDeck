@@ -84,6 +84,14 @@ python3 training/cleanup/generate_benchmark.py
 
 The generator asserts all quotas, unique ids and do-no-harm equality.
 
+Privacy scrub (2026-12-27), the only edit ever made to the frozen file: eight
+rows (`bc1-ru-041`, `bc1-ru-159`, `bc1-ru-376`, `bc1-ru-377`, `bc1-en-008`,
+`bc1-en-079`, `bc1-en-176`, `bc1-en-285`) now carry a neutral user name in
+their paths and a documentation-range address (`192.0.2.x`) instead of the
+private values the templates started from. The SHA-256 above was updated to
+match; the generator's templates were changed the same way. Scores recorded
+before that date for these eight ids refer to the previous wording.
+
 ## Label schema
 
 Atoms are words or punctuation runs (`schema.atomize`), preserving every input
@@ -394,8 +402,8 @@ with `prepare_silero_scenarios.py` (private output outside git):
 
 ```bash
 python3 training/cleanup/prepare_silero_scenarios.py \
-  --input /mnt/c/Users/vadim/AppData/Local/Temp/vd-train/train_ru_v7.jsonl \
-  --out /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-scenarios/scenarios-ru-4000.jsonl \
+  --input /mnt/c/Users/user/AppData/Local/Temp/vd-train/train_ru_v7.jsonl \
+  --out /mnt/c/Users/user/VoiceDeck-cleanup/silero-scenarios/scenarios-ru-4000.jsonl \
   --count 4000 --seed 783
 ```
 
@@ -407,13 +415,13 @@ pad trailing silence in the synthesizer:
 
 ```bash
 python3 training/cleanup/prepare_silero_segments.py \
-  --input /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-scenarios/scenarios-ru-4000.jsonl \
-  --out /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-scenarios/segments-ru-5000.jsonl \
+  --input /mnt/c/Users/user/VoiceDeck-cleanup/silero-scenarios/scenarios-ru-4000.jsonl \
+  --out /mnt/c/Users/user/VoiceDeck-cleanup/silero-scenarios/segments-ru-5000.jsonl \
   --count 5000 --seed 783
-PYTHONPATH=/home/vadim/vd-silero-deps /opt/vd-cleanup-venv/bin/python \
+PYTHONPATH=/home/user/vd-silero-deps /opt/vd-cleanup-venv/bin/python \
   training/cleanup/synthesize_silero.py \
-  --input /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-scenarios/segments-ru-5000.jsonl \
-  --out-dir /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio-segments-5000 \
+  --input /mnt/c/Users/user/VoiceDeck-cleanup/silero-scenarios/segments-ru-5000.jsonl \
+  --out-dir /mnt/c/Users/user/VoiceDeck-cleanup/silero-audio-segments-5000 \
   --model-id v5_cis_base_nostress --voice random --stress auto --seed 783 \
   --skip-latin --pad-to-seconds 10
 ```
@@ -425,14 +433,14 @@ Add `--skip-over-pad` to skip rare slow-voice clips longer than 10 s instead
 of aborting (use extra candidates, e.g. 5300 scenarios for >=5000 valid clips).
 
 Put the private audio output **outside git** (for example
-`/mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio`). Dry-run does not load
+`/mnt/c/Users/user/VoiceDeck-cleanup/silero-audio`). Dry-run does not load
 torch/Silero and writes nothing:
 
 ```bash
-PYTHONPATH=/home/vadim/vd-silero-deps /opt/vd-cleanup-venv/bin/python \
+PYTHONPATH=/home/user/vd-silero-deps /opt/vd-cleanup-venv/bin/python \
   training/cleanup/synthesize_silero.py \
-  --input /mnt/c/Users/vadim/AppData/Local/Temp/vd-train/train_ru_v7.jsonl \
-  --out-dir /mnt/c/Users/vadim/VoiceDeck-cleanup/silero-audio-script \
+  --input /mnt/c/Users/user/AppData/Local/Temp/vd-train/train_ru_v7.jsonl \
+  --out-dir /mnt/c/Users/user/VoiceDeck-cleanup/silero-audio-script \
   --model-id v5_cis_base_nostress --voice random --stress auto --seed 783 \
   --skip-latin --dry-run
 ```
@@ -450,14 +458,14 @@ the owner PC. Use the actual exe and downloaded GGUF path:
 
 ```powershell
 python training/cleanup/transcribe_asr.py `
-  --manifest C:\Users\vadim\VoiceDeck-cleanup\silero-audio-script\manifest.jsonl `
-  --out C:\Users\vadim\VoiceDeck-cleanup\asr_gigaam_e2e.jsonl `
-  --model C:\Users\vadim\AppData\Roaming\com.goodandready.voicedeck\models\gigaam-v4-e2e-rnnt-Q5_K_M.gguf `
-  --voicedeck C:\Users\vadim\AppData\Local\VoiceDeck\voicedeck.exe `
+  --manifest C:\Users\user\VoiceDeck-cleanup\silero-audio-script\manifest.jsonl `
+  --out C:\Users\user\VoiceDeck-cleanup\asr_gigaam_e2e.jsonl `
+  --model C:\Users\user\AppData\Roaming\com.goodandready.voicedeck\models\gigaam-v4-e2e-rnnt-Q5_K_M.gguf `
+  --voicedeck C:\Users\user\AppData\Local\VoiceDeck\voicedeck.exe `
   --profile e2e --backend auto --limit 10 --dry-run
 python training/cleanup/build_stage1_pairs.py `
-  --transcripts C:\Users\vadim\VoiceDeck-cleanup\asr_gigaam_e2e.jsonl `
-  --out C:\Users\vadim\VoiceDeck-cleanup\stage1_pairs_ru.jsonl `
+  --transcripts C:\Users\user\VoiceDeck-cleanup\asr_gigaam_e2e.jsonl `
+  --out C:\Users\user\VoiceDeck-cleanup\stage1_pairs_ru.jsonl `
   --language ru
 ```
 

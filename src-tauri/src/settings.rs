@@ -1430,12 +1430,12 @@ mod bundle_tests {
         let path = dir.join("settings.json");
         let mut settings = Settings::default();
         settings.sync_code = Some("0123456789ab".into());
-        settings.sync_relay_url = Some("http://192.168.1.20:8443".into());
+        settings.sync_relay_url = Some("http://192.0.2.20:8443".into());
         export_bundle(&settings, &path).expect("export");
         let raw = std::fs::read_to_string(&path).expect("read bundle");
         assert!(!raw.contains("0123456789ab"));
         // The relay address is a setting, not a credential.
-        assert!(raw.contains("192.168.1.20"));
+        assert!(raw.contains("192.0.2.20"));
         let _ = std::fs::remove_dir_all(&dir);
 
         // Export and import share one rule, so a bundle exported by an older

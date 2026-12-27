@@ -1,14 +1,14 @@
 {
   "model": "rubert-tiny2-ru-v2",
-  "checkpoint": "/mnt/c/Users/vadim/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2",
+  "checkpoint": "/mnt/c/Users/user/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2",
   "onnx": {
     "base_name": "cointegrated/rubert-tiny2",
     "quantize": "int8",
     "opset": 17,
     "max_length": 192,
-    "fp32_path": "/mnt/c/Users/vadim/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2-onnx/cleanup_fp32.onnx",
+    "fp32_path": "/mnt/c/Users/user/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2-onnx/cleanup_fp32.onnx",
     "fp32_size_mb": 111.11,
-    "final_path": "/mnt/c/Users/vadim/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2-onnx/cleanup_int8.onnx",
+    "final_path": "/mnt/c/Users/user/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2-onnx/cleanup_int8.onnx",
     "final_size_mb": 27.93,
     "labels": {
       "delete": [
@@ -161,7 +161,7 @@
     "models": [
       {
         "model": "rubert-tiny2-ru-v2",
-        "path": "/mnt/c/Users/vadim/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2-onnx/cleanup_int8.onnx",
+        "path": "/mnt/c/Users/user/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2-onnx/cleanup_int8.onnx",
         "size_mb": 27.93,
         "rss_after_load_mb": 203.2,
         "results": [
@@ -312,7 +312,7 @@
     "models": [
       {
         "model": "rubert-tiny2-ru-v2",
-        "path": "/mnt/c/Users/vadim/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2-onnx/cleanup_int8.onnx",
+        "path": "/mnt/c/Users/user/AppData/Local/Temp/vd-train/models/rubert-tiny2-ru-v2-onnx/cleanup_int8.onnx",
         "size_mb": 27.93,
         "session_load_ms": 476.477,
         "gpu": [

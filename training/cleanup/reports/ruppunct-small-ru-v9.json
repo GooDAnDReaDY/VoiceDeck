@@ -1,6 +1,6 @@
 {
   "model": "ruppunct-small-ru-v9",
-  "checkpoint": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v9",
+  "checkpoint": "/mnt/c/Users/user/VoiceDeck-cleanup/ruppunct-small-ru-v9",
   "training": {
     "synthetic_pairs": 40000,
     "real_stage1_train_pairs": 2390,
@@ -16,9 +16,9 @@
     "quantize": "int8",
     "opset": 17,
     "max_length": 192,
-    "fp32_path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v9-onnx/cleanup_fp32.onnx",
+    "fp32_path": "/mnt/c/Users/user/VoiceDeck-cleanup/ruppunct-small-ru-v9-onnx/cleanup_fp32.onnx",
     "fp32_size_mb": 111.11,
-    "final_path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v9-onnx/cleanup_int8.onnx",
+    "final_path": "/mnt/c/Users/user/VoiceDeck-cleanup/ruppunct-small-ru-v9-onnx/cleanup_int8.onnx",
     "final_size_mb": 27.93,
     "labels": {
       "delete": [
@@ -264,7 +264,7 @@
     "models": [
       {
         "model": "ruppunct-small-ru-v9",
-        "path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v9-onnx/cleanup_int8.onnx",
+        "path": "/mnt/c/Users/user/VoiceDeck-cleanup/ruppunct-small-ru-v9-onnx/cleanup_int8.onnx",
         "size_mb": 27.93,
         "rss_after_load_mb": 181.8,
         "results": [
@@ -415,7 +415,7 @@
     "models": [
       {
         "model": "ruppunct-small-ru-v9",
-        "path": "/mnt/c/Users/vadim/VoiceDeck-cleanup/ruppunct-small-ru-v9-onnx/cleanup_int8.onnx",
+        "path": "/mnt/c/Users/user/VoiceDeck-cleanup/ruppunct-small-ru-v9-onnx/cleanup_int8.onnx",
         "size_mb": 27.93,
         "session_load_ms": 727.162,
         "gpu": [
