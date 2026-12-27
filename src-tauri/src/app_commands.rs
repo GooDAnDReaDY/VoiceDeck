@@ -278,6 +278,7 @@ pub struct AppBehaviorPrefs {
     pub stream_preview: bool,
     pub update_checks_enabled: bool,
     pub show_whats_new_on_update: bool,
+    pub download_limit_kbps: u32,
 }
 
 /// Effective log level from settings; startup and the settings command share
@@ -324,6 +325,7 @@ pub(crate) fn startup_log_level(app: &tauri::AppHandle) -> String {
 #[tauri::command]
 pub fn get_app_behavior(app: tauri::AppHandle) -> AppBehaviorPrefs {
     let s = crate::settings::load(&app);
+    let download_limit_kbps = s.download_limit_kbps_value();
     AppBehaviorPrefs {
         show_tray_icon: s.show_tray_icon.unwrap_or(true),
         start_hidden: s.start_hidden.unwrap_or(true),
@@ -338,6 +340,7 @@ pub fn get_app_behavior(app: tauri::AppHandle) -> AppBehaviorPrefs {
         stream_preview: s.stream_preview.unwrap_or(false),
         update_checks_enabled: s.update_checks_enabled.unwrap_or(true),
         show_whats_new_on_update: s.show_whats_new_on_update.unwrap_or(true),
+        download_limit_kbps,
     }
 }
 
@@ -359,6 +362,7 @@ pub fn set_app_behavior(
     stream_preview: bool,
     update_checks_enabled: bool,
     show_whats_new_on_update: bool,
+    download_limit_kbps: Option<u32>,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
     let level = normalize_log_level(&log_level).to_string();
@@ -391,6 +395,9 @@ pub fn set_app_behavior(
         s.stream_preview = Some(stream_preview);
         s.update_checks_enabled = Some(update_checks_enabled);
         s.show_whats_new_on_update = Some(show_whats_new_on_update);
+        if let Some(limit) = download_limit_kbps {
+            s.download_limit_kbps = Some(crate::settings::normalize_download_limit(Some(limit)));
+        }
     })?;
     apply_log_level(&level);
     crate::tray::apply_visibility(&app);
@@ -423,6 +430,7 @@ pub fn autostart_set(
 #[derive(serde::Serialize, Clone)]
 pub struct OutputPrefs {
     pub paste_method: String,
+    pub paste_fallback_app: String,
     pub auto_submit: bool,
     pub auto_submit_key: String,
     pub translate_to_english: bool,
@@ -446,6 +454,7 @@ pub fn get_output_prefs(app: tauri::AppHandle) -> OutputPrefs {
     let translate_selection_replace = s.translate_selection_mode_choice() == "replace";
     OutputPrefs {
         paste_method: s.paste_method.unwrap_or_else(|| "clipboard".into()),
+        paste_fallback_app: s.paste_fallback_app.clone().unwrap_or_default(),
         auto_submit: s.auto_submit.unwrap_or(false),
         auto_submit_key: s.auto_submit_key.unwrap_or_else(|| "enter".into()),
         translate_to_english: s.translate_to_english.unwrap_or(false),
@@ -486,9 +495,18 @@ pub fn set_output_prefs(
     terminal_direct: Option<bool>,
     streaming_dictation: Option<bool>,
     copy_only: Option<bool>,
+    paste_fallback_app: Option<String>,
 ) -> Result<(), String> {
     crate::settings::update(&app, |s| {
         s.paste_method = Some(paste_method);
+        if let Some(app_name) = paste_fallback_app {
+            let trimmed = app_name.trim();
+            s.paste_fallback_app = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
         s.auto_submit = Some(auto_submit);
         s.auto_submit_key = Some(auto_submit_key);
         if let Some(v) = translate_to_english {

@@ -522,6 +522,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
       const prev = output;
       const base: OutputPrefs = output ?? {
         paste_method: "clipboard",
+        paste_fallback_app: "",
         auto_submit: false,
         auto_submit_key: "enter",
         translate_to_english: false,

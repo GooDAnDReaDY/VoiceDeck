@@ -128,6 +128,7 @@ export interface LanguagePrefs {
 
 export interface OutputPrefs {
   paste_method: string;
+  paste_fallback_app: string;
   auto_submit: boolean;
   auto_submit_key: string;
   translate_to_english: boolean;
@@ -427,6 +428,7 @@ export interface AppBehaviorPrefs {
   stream_preview: boolean;
   update_checks_enabled: boolean;
   show_whats_new_on_update: boolean;
+  download_limit_kbps: number;
 }
 
 export interface RecoveryItem {

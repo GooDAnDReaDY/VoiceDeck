@@ -1819,6 +1819,19 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
       .catch(() => {});
   }, [appBehavior?.experimental_enabled]);
   const [statusFile, setStatusFile] = useState(appBehavior?.status_file ?? "auto");
+  const [downloadLimit, setDownloadLimit] = useState(String(appBehavior?.download_limit_kbps ?? 0));
+  useEffect(() => {
+    setDownloadLimit(String(appBehavior?.download_limit_kbps ?? 0));
+  }, [appBehavior?.download_limit_kbps]);
+  const commitDownloadLimit = () => {
+    const parsed = Number(downloadLimit);
+    const raw = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
+    const clamped = raw === 0 ? 0 : Math.min(100000, Math.max(32, raw));
+    setDownloadLimit(String(clamped));
+    if (clamped !== (appBehavior?.download_limit_kbps ?? 0)) {
+      saveAppBehavior({ download_limit_kbps: clamped });
+    }
+  };
   const [sync, setSync] = useState<import("../types").SyncState | null>(null);
   const [compute, setCompute] = useState<import("../types").ComputeInfo | null>(null);
   const [uiLanguage, setUiLanguage] = useState("auto");
@@ -2648,6 +2661,29 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             </div>
             <div className="text-[10px] leading-snug" style={{ color: "var(--vd-muted)" }}>
               {t("about.update_checks_hint")}
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex justify-between items-center">
+              <span>{t("about.download_limit")}</span>
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                step={64}
+                className="vd-input mono w-24 text-right"
+                aria-label={t("about.download_limit")}
+                value={downloadLimit}
+                onChange={(e) => setDownloadLimit(e.target.value)}
+                onBlur={commitDownloadLimit}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                }}
+              />
+            </div>
+            <div className="text-[10px] leading-snug" style={{ color: "var(--vd-muted)" }}>
+              {t("about.download_limit_hint")}
             </div>
           </div>
 

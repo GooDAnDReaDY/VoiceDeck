@@ -199,6 +199,7 @@ export function InputOutputTab({
   // The private-apps field edits a draft: splitting on every keystroke
   // would swallow the comma before the next entry is typed.
   const [appsDraft, setAppsDraft] = useState<string | null>(null);
+  const [fallbackAppDraft, setFallbackAppDraft] = useState<string | null>(null);
 
   const lang = language ?? {
     dictation_language: output?.dictation_language ?? "auto",
@@ -764,6 +765,28 @@ export function InputOutputTab({
                 { value: "leave", label: t("general.clipboard_leave") },
               ]}
               onChange={(clipboard_handling) => saveOutput({ clipboard_handling })}
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={t("general.paste_fallback_app")}
+            hidden={simple}
+            hint={t("general.hint_paste_fallback_app")}
+          >
+            <input
+              type="text"
+              className="vd-input mono w-44"
+              aria-label={t("general.paste_fallback_app")}
+              placeholder={t("general.paste_fallback_placeholder")}
+              value={fallbackAppDraft ?? output?.paste_fallback_app ?? ""}
+              onChange={(e) => setFallbackAppDraft(e.target.value)}
+              onBlur={() => {
+                saveOutput({ paste_fallback_app: (fallbackAppDraft ?? "").trim() });
+                setFallbackAppDraft(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+              }}
             />
           </SettingRow>
 

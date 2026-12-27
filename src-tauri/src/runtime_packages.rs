@@ -774,6 +774,8 @@ fn download_file(
         start = 0;
     }
     let url = package_url(base_url, id, spec.name);
+    let mut throttle =
+        crate::download_throttle::Throttle::from_settings(&crate::settings::load(app));
     crate::egress::check_endpoint(&url, crate::egress::Mode::ModelDownload)?;
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
@@ -821,6 +823,9 @@ fn download_file(
         file.write_all(&buf[..n])
             .map_err(|e| format!("write: {e}"))?;
         written += n as u64;
+        if let Some(limit) = throttle.as_mut() {
+            limit.throttle(n as u64);
+        }
         if written >= next_emit {
             next_emit = written.saturating_add(2_000_000);
             progress(app, id, base_done + written, total);

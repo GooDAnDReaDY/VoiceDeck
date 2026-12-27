@@ -130,6 +130,7 @@ export const fixtures: Record<string, unknown> = {
   },
   get_output_prefs: {
     paste_method: "clipboard",
+    paste_fallback_app: "",
     auto_submit: false,
     auto_submit_key: "enter",
     translate_to_english: false,
@@ -186,6 +187,7 @@ export const fixtures: Record<string, unknown> = {
     stream_preview: false,
     update_checks_enabled: true,
     show_whats_new_on_update: false,
+    download_limit_kbps: 0,
   },
   get_context_status: {
     enabled: false,
