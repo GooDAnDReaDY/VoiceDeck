@@ -162,6 +162,7 @@
     "allow-get-writing-prefs",
     "allow-set-writing-prefs",
     "allow-get-context-status",
+    "allow-get-term-sets",
     "allow-get-language-prefs",
     "allow-set-language-prefs",
     "allow-list-local-llm",

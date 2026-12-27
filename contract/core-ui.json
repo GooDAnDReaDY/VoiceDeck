@@ -67,6 +67,7 @@
     "get_setup_status",
     "get_snippets",
     "get_sync_state",
+    "get_term_sets",
     "get_theme",
     "get_translation_display",
     "get_ui_language",

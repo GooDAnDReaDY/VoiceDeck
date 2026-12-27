@@ -78,6 +78,7 @@ mod status;
 mod status_file;
 mod streaming;
 mod sync;
+mod term_sets;
 mod text_case;
 mod translation;
 mod translation_mt;
@@ -1782,6 +1783,7 @@ pub fn run() {
             app_commands::get_writing_prefs,
             app_commands::set_writing_prefs,
             project_context::get_context_status,
+            term_sets::get_term_sets,
             app_commands::export_dict_bundle,
             app_commands::import_dict_bundle,
             app_commands::get_language_prefs,

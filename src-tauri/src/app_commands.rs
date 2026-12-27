@@ -429,6 +429,7 @@ pub struct OutputPrefs {
     pub translate_to: String,
     pub translate_from: String,
     pub translate_style: String,
+    pub translate_selection_replace: bool,
     pub dictation_language: String,
     pub allow_remote_translate_fallback: bool,
     pub paste_delay_ms: u32,
@@ -442,6 +443,7 @@ pub struct OutputPrefs {
 #[tauri::command]
 pub fn get_output_prefs(app: tauri::AppHandle) -> OutputPrefs {
     let s = crate::settings::load(&app);
+    let translate_selection_replace = s.translate_selection_mode_choice() == "replace";
     OutputPrefs {
         paste_method: s.paste_method.unwrap_or_else(|| "clipboard".into()),
         auto_submit: s.auto_submit.unwrap_or(false),
@@ -450,6 +452,7 @@ pub fn get_output_prefs(app: tauri::AppHandle) -> OutputPrefs {
         translate_to: s.translate_to.unwrap_or_else(|| "en".into()),
         translate_from: s.translate_from.unwrap_or_else(|| "auto".into()),
         translate_style: s.translate_style.unwrap_or_else(|| "neutral".into()),
+        translate_selection_replace,
         dictation_language: s.dictation_language.unwrap_or_else(|| "auto".into()),
         allow_remote_translate_fallback: s.allow_remote_translate_fallback.unwrap_or(false),
         paste_delay_ms: s.paste_delay_ms.unwrap_or(0),
@@ -474,6 +477,7 @@ pub fn set_output_prefs(
     translate_to: Option<String>,
     translate_from: Option<String>,
     translate_style: Option<String>,
+    translate_selection_replace: Option<bool>,
     dictation_language: Option<String>,
     allow_remote_translate_fallback: Option<bool>,
     paste_delay_ms: Option<u32>,
@@ -498,6 +502,9 @@ pub fn set_output_prefs(
         }
         if let Some(v) = translate_style {
             s.translate_style = Some(v);
+        }
+        if let Some(v) = translate_selection_replace {
+            s.translate_selection_mode = Some(if v { "replace" } else { "window" }.into());
         }
         if let Some(v) = dictation_language {
             s.dictation_language = Some(v);

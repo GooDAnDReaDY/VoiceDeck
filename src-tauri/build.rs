@@ -151,6 +151,7 @@ const APP_COMMANDS: &[&str] = &[
     "get_writing_prefs",
     "set_writing_prefs",
     "get_context_status",
+    "get_term_sets",
     "get_language_prefs",
     "set_language_prefs",
     "list_local_llm",
