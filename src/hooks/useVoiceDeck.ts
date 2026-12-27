@@ -462,6 +462,8 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
           patch.extra_recording_buffer_ms !== undefined
             ? patch.extra_recording_buffer_ms
             : audio?.extra_recording_buffer_ms ?? 0,
+        pre_roll_ms:
+          patch.pre_roll_ms !== undefined ? patch.pre_roll_ms : audio?.pre_roll_ms ?? 500,
         auto_stop_silence_ms:
           patch.auto_stop_silence_ms !== undefined
             ? patch.auto_stop_silence_ms
@@ -503,6 +505,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         pause_media_while_recording: next.pause_media_while_recording,
         output_device: next.output_device,
         extra_recording_buffer_ms: next.extra_recording_buffer_ms,
+        pre_roll_ms: next.pre_roll_ms,
         auto_stop_silence_ms: next.auto_stop_silence_ms,
         vad_enabled: next.vad_enabled,
         vad_backend: next.vad_backend,
@@ -568,6 +571,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         auto_capitalize: false,
         yo_to_e: false,
         number_style: "as_spoken",
+        profanity_filter: false,
         auto_route: false,
         island_position: "bottom",
         island_margin_px: 52,

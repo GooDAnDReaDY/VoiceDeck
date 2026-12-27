@@ -836,6 +836,19 @@ export function InputOutputTab({
               onChange={(number_style) => saveWriting({ number_style })}
             />
           </SettingRow>
+          <SettingRow
+            label={t("general.profanity_filter")}
+            hint={t("general.hint_profanity_filter")}
+            hidden={simple}
+          >
+            <Switch
+              checked={!!writing?.profanity_filter}
+              label={t("general.profanity_filter")}
+              onToggle={() =>
+                saveWriting({ profanity_filter: !(writing?.profanity_filter ?? false) })
+              }
+            />
+          </SettingRow>
         </SettingsCard>
 
         <SettingsCard icon={Languages} title={t("general.card_language")}>
@@ -1197,6 +1210,17 @@ export function InputOutputTab({
             className="vd-input mono w-24 text-right"
             value={audio?.extra_recording_buffer_ms ?? 0}
             onCommit={(extra_recording_buffer_ms) => saveAudio({ extra_recording_buffer_ms })}
+          />
+        </SettingRow>
+
+        <SettingRow label={t("general.pre_roll")} hint={t("general.hint_pre_roll")}>
+          <NumberInput
+            min={0}
+            max={3000}
+            step={100}
+            className="vd-input mono w-24 text-right"
+            value={audio?.pre_roll_ms ?? 500}
+            onCommit={(pre_roll_ms) => saveAudio({ pre_roll_ms })}
           />
         </SettingRow>
 

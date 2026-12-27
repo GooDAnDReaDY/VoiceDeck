@@ -66,6 +66,7 @@ mod paste;
 mod paste_fallback;
 mod paths;
 mod postprocess;
+mod profanity;
 mod project_context;
 mod punct_rules;
 mod recovery;

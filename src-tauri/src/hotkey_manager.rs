@@ -101,9 +101,6 @@ fn default_translate_selection() -> String {
     "ctrl+alt+y".into()
 }
 
-/// Audio kept from just before the hotkey press (ms).
-const PRE_ROLL_MS: u32 = 500;
-
 fn default_paste_last() -> String {
     "ctrl+alt+v".into()
 }
@@ -1228,7 +1225,7 @@ fn begin(
     };
     cfg.device = settings.mic_device.clone();
     // Keeps the first word when the input stream was already open.
-    cfg.pre_roll_ms = PRE_ROLL_MS;
+    cfg.pre_roll_ms = settings.pre_roll_ms_value();
     cfg.input_gain = settings.input_gain.unwrap_or(1.0);
     cfg.always_on = settings.always_on_microphone.unwrap_or(false);
     cfg.lazy_close_secs = if settings.lazy_stream_close.unwrap_or(true) {

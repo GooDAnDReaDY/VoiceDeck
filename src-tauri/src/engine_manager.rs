@@ -3691,6 +3691,42 @@ fn apply_voice_commands_full(
             s = s.replace(&format!(" {close}"), close);
         }
     }
+    // Spoken emoji (#484): an explicit "эмодзи"/"смайлик" (or "emoji")
+    // marker followed by a fixed name becomes the symbol; unknown names
+    // stay words, ordinary speech is untouched.
+    const EMOJI_PHRASES: &[(&str, &str)] = &[
+        ("эмодзи улыбка", "🙂"),
+        ("смайлик улыбка", "🙂"),
+        ("эмодзи смех", "😂"),
+        ("смайлик смех", "😂"),
+        ("эмодзи грусть", "😢"),
+        ("смайлик грусть", "😢"),
+        ("эмодзи подмигивание", "😉"),
+        ("смайлик подмигивание", "😉"),
+        ("эмодзи сердце", "❤️"),
+        ("смайлик сердце", "❤️"),
+        ("эмодзи огонь", "🔥"),
+        ("смайлик огонь", "🔥"),
+        ("эмодзи палец вверх", "👍"),
+        ("эмодзи палец вниз", "👎"),
+        ("эмодзи аплодисменты", "👏"),
+        ("эмодзи хлопки", "👏"),
+        ("эмодзи праздник", "🎉"),
+        ("эмодзи ура", "🎉"),
+        ("emoji smile", "🙂"),
+        ("emoji laugh", "😂"),
+        ("emoji sad", "😢"),
+        ("emoji wink", "😉"),
+        ("emoji heart", "❤️"),
+        ("emoji fire", "🔥"),
+        ("emoji thumbs up", "👍"),
+        ("emoji thumbs down", "👎"),
+        ("emoji clap", "👏"),
+        ("emoji party", "🎉"),
+    ];
+    for (from, to) in EMOJI_PHRASES {
+        s = crate::snippets::replace_phrase(&s, from, to);
+    }
     for (from, to) in [
         ("точка с запятой", ";"),
         ("вопросительный знак", "?"),
@@ -5077,6 +5113,23 @@ mod cleanup_tests {
         let glued = apply_voice_commands("мир точка с запятой. всё конец");
         assert!(!glued.contains(";."), "{glued:?}");
         assert!(glued.contains(';'), "{glued:?}");
+    }
+
+    #[test]
+    fn spoken_emoji_phrases_become_symbols() {
+        assert_eq!(
+            apply_voice_commands("Спасибо, эмодзи улыбка и ещё эмодзи огонь"),
+            "Спасибо, 🙂 и ещё 🔥"
+        );
+        assert_eq!(
+            apply_voice_commands("thanks emoji heart and emoji thumbs up"),
+            "thanks ❤️ and 👍"
+        );
+        // Unknown names and the bare word stay untouched.
+        assert_eq!(
+            apply_voice_commands("эмодзи неизвестное и просто эмодзи"),
+            "эмодзи неизвестное и просто эмодзи"
+        );
     }
 
     #[test]
