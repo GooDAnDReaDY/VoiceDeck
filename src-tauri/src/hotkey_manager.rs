@@ -4,7 +4,8 @@
 //! to a JSON file in the app data dir; the capture UI builds on these
 //! commands in milestone #12.
 
-use std::path::PathBuf;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
@@ -281,9 +282,55 @@ pub(crate) fn registration_status(app: &tauri::AppHandle) -> (bool, Option<Strin
 }
 
 fn load_cfg(app: &tauri::AppHandle) -> HotkeyConfig {
-    match settings_path(app).and_then(|p| std::fs::read_to_string(p).ok()) {
-        Some(text) => serde_json::from_str(&text).unwrap_or_default(),
-        None => HotkeyConfig::default(),
+    let Some(path) = settings_path(app) else {
+        return HotkeyConfig::default();
+    };
+    let (cfg, corrupt_backup) = read_cfg(&path);
+    if let Some(backup) = corrupt_backup {
+        log::warn!(
+            "hotkey config was damaged; defaults loaded, the damaged file kept at {}",
+            backup.display()
+        );
+        let msg = crate::overlay::localized_message(
+            app,
+            "Файл горячих клавиш повреждён — восстановлены стандартные клавиши. Проверьте их в Studio.",
+            "The hotkey file was damaged — default shortcuts were restored. Check them in Studio.",
+        );
+        crate::notices::publish(
+            app,
+            "hotkey.corrupt",
+            "warn",
+            &msg,
+            serde_json::json!({ "backup": backup.to_string_lossy() }),
+            0,
+        );
+    }
+    cfg
+}
+
+/// Parse the hotkey config file. A damaged file (a crash or power loss while
+/// an older version wrote it non-atomically) is copied next to itself under
+/// `hotkey.json.corrupt-<hash>` and the defaults are returned, so the loss of
+/// the custom bindings is reported instead of passing silently.
+fn read_cfg(path: &Path) -> (HotkeyConfig, Option<PathBuf>) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return (HotkeyConfig::default(), None);
+    };
+    match serde_json::from_str(&text) {
+        Ok(cfg) => (cfg, None),
+        Err(e) => {
+            log::warn!("hotkey config unreadable ({e}); keeping a copy of the damaged file");
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            text.hash(&mut hasher);
+            let backup = path.with_extension(format!("json.corrupt-{:016x}", hasher.finish()));
+            if crate::atomic_file::write_atomic(&backup, text.as_bytes()).is_ok() {
+                // The copy exists, so the damaged original must not be reported again.
+                let _ = std::fs::remove_file(path);
+                (HotkeyConfig::default(), Some(backup))
+            } else {
+                (HotkeyConfig::default(), None)
+            }
+        }
     }
 }
 
@@ -293,7 +340,9 @@ fn save_cfg(app: &tauri::AppHandle, cfg: &HotkeyConfig) {
             let _ = std::fs::create_dir_all(dir);
         }
         if let Ok(json) = serde_json::to_string_pretty(cfg) {
-            let _ = std::fs::write(path, json);
+            if let Err(e) = crate::atomic_file::write_atomic(&path, json.as_bytes()) {
+                log::warn!("hotkey config save failed: {e}");
+            }
         }
     }
 }
@@ -475,7 +524,12 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
                     crate::paste::paste_transcript(app, &text, 0);
                 }
                 None => {
-                    crate::overlay::set_state(app, "error", Some(0), Some("Нет недавних диктовок"))
+                    let msg = crate::overlay::localized_message(
+                        app,
+                        "Нет недавних диктовок",
+                        "No recent dictations",
+                    );
+                    crate::overlay::set_state(app, "error", Some(0), Some(&msg))
                 }
             }
         });
@@ -755,12 +809,12 @@ pub(crate) fn portal_action(
                         crate::paste::paste_transcript(app, &text, 0);
                     }
                     None => {
-                        crate::overlay::set_state(
+                        let msg = crate::overlay::localized_message(
                             app,
-                            "error",
-                            Some(0),
-                            Some("Нет недавних диктовок"),
+                            "Нет недавних диктовок",
+                            "No recent dictations",
                         );
+                        crate::overlay::set_state(app, "error", Some(0), Some(&msg));
                     }
                 }
             }
@@ -1395,17 +1449,43 @@ fn end_with_reason(
             // Fire-and-forget: transcribe the finished clip if a model is loaded.
             let app2 = app.clone();
             std::thread::spawn(move || {
-                if let Err(e) = crate::engine_manager::transcribe_last_core(
-                    &app2,
-                    cap.force_postprocess,
-                    cap.force_translate,
-                    cap.command,
-                    cap.target_window,
-                    &cap.target_exe,
-                    cap.edit_selection,
-                ) {
-                    log::info!("auto-transcribe skipped: {e}");
-                    crate::overlay::set_state(&app2, "error", None, Some(&e));
+                // The island already says "transcribing": a panic in this
+                // thread must surface as an error instead of leaving it there.
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::engine_manager::transcribe_last_core(
+                        &app2,
+                        cap.force_postprocess,
+                        cap.force_translate,
+                        cap.command,
+                        cap.target_window,
+                        &cap.target_exe,
+                        cap.edit_selection,
+                    )
+                }));
+                match outcome {
+                    Ok(Ok(_text)) => {}
+                    Ok(Err(e)) => {
+                        log::info!("auto-transcribe skipped: {e}");
+                        let shown = crate::overlay::localized_error(&app2, &e);
+                        crate::overlay::set_state(&app2, "error", None, Some(&shown));
+                    }
+                    Err(_) => {
+                        log::error!("transcription thread panicked; the clip was not inserted");
+                        let msg = crate::overlay::localized_message(
+                            &app2,
+                            "Распознавание не удалось — повторите диктовку",
+                            "Transcription failed — please dictate again",
+                        );
+                        crate::overlay::set_state(&app2, "error", None, Some(&msg));
+                        crate::notices::publish(
+                            &app2,
+                            "transcribe.panic",
+                            "error",
+                            &msg,
+                            serde_json::json!({ "operation": "dictation" }),
+                            15_000,
+                        );
+                    }
                 }
             });
         }
@@ -1678,5 +1758,57 @@ mod auto_stop_tests {
         assert_eq!(auto_stop_for(Source::Mic, Some(u32::MAX)), 30_000);
         assert_eq!(auto_stop_for(Source::System, None), 0);
         assert_eq!(auto_stop_for(Source::System, Some(5_000)), 0);
+    }
+}
+
+#[cfg(test)]
+mod cfg_file_tests {
+    use super::{read_cfg, HotkeyConfig};
+
+    fn temp_cfg(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("vd-hotkey-cfg-{}-{}", std::process::id(), name));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir.join("hotkey.json")
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_as_a_copy_and_reported() {
+        let path = temp_cfg("damaged");
+        std::fs::write(&path, "{\"transcribe\": \"ctrl+sp").expect("write damaged file");
+        let (cfg, backup) = read_cfg(&path);
+        assert_eq!(cfg.transcribe, HotkeyConfig::default().transcribe);
+        let backup = backup.expect("a damaged file must be reported");
+        assert!(backup.to_string_lossy().contains("json.corrupt-"));
+        assert_eq!(
+            std::fs::read_to_string(&backup).expect("backup exists"),
+            "{\"transcribe\": \"ctrl+sp"
+        );
+        // Reported once: the damaged original is gone after the copy exists.
+        assert!(!path.exists());
+        let (_, again) = read_cfg(&path);
+        assert!(again.is_none());
+    }
+
+    #[test]
+    fn a_valid_file_keeps_its_bindings() {
+        let path = temp_cfg("valid");
+        let mut cfg = HotkeyConfig::default();
+        cfg.transcribe = "f9".into();
+        std::fs::write(&path, serde_json::to_string(&cfg).expect("json")).expect("write file");
+        let (loaded, backup) = read_cfg(&path);
+        assert_eq!(loaded.transcribe, "f9");
+        assert!(backup.is_none());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn a_missing_file_means_defaults_without_a_report() {
+        let path = temp_cfg("missing");
+        let _ = std::fs::remove_file(&path);
+        let (cfg, backup) = read_cfg(&path);
+        assert_eq!(cfg.transcribe, HotkeyConfig::default().transcribe);
+        assert!(backup.is_none());
     }
 }

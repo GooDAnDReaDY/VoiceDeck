@@ -7,7 +7,7 @@ no speech synthesis and no second ASR pass. Lists are deliberately absent —
 identical words can be either a list or a plain enumeration, and training
 lists taught the model to bullet ordinary speech.
 
-Usage: python3 training/cleanup/build_en_pairs.py --root /home/vadim/vd-data-en
+Usage: python3 training/cleanup/build_en_pairs.py --root /home/user/vd-data-en
 """
 import argparse
 import json

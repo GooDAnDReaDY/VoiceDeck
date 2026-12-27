@@ -41,6 +41,32 @@ the upstream license before use.
 | OPUS-MT (Helsinki-NLP) | CC-BY-4.0 | attribution required |
 | M2M100 418M | MIT | multilingual translation |
 | NLLB-200 distilled 600M | CC-BY-NC-4.0 | non-commercial use only; optional component |
+| NVIDIA Sortformer streaming 4-speaker v2.1 (Q8_0 GGUF by handy-computer) | NVIDIA Open Model License | speaker labels for transcribed files; optional component, downloaded on request |
+| VoxLingua107 ECAPA-TDNN language detector (GGUF by handy-computer) | Apache-2.0 | spoken-language detection for automatic model choice; downloaded on request |
+
+## Local language models (downloaded on demand)
+
+The curated list in Components offers these models for local polishing and
+assistant work. Each is downloaded from its Hugging Face repository only when
+you ask for it, under the upstream license of its maker:
+
+| Upstream license | Models |
+|---|---|
+| Apache-2.0 | Qwen2.5 0.5B / 1.5B / 3B / 7B Instruct; Qwen3 0.6B / 1.7B / 4B Instruct; Qwen3 4B Instruct 2507; SmolLM2 360M / 1.7B Instruct; SmolLM3 3B Instruct; Granite 3.1 2B Instruct; Granite 4.0 Micro Instruct; T-lite IT 1.0 8B; Vikhr Gemma 2B; Vikhr Qwen 2.5 1.5B; GRMR 2B; EuroLLM 1.7B Instruct |
+| MIT | Phi-3.5 Mini Instruct; Phi-4 Mini Instruct |
+| Qwen license | Qwen2.5 3B Instruct |
+| Llama 3.2 license | Llama 3.2 1B / 3B Instruct; Vikhr Llama 3.2 1B |
+| Llama 3 Community License | Saiga Llama 3 8B |
+| Gemma Terms of Use | Gemma 2 2B; Gemma 3 1B / 4B Instruct |
+| EXAONE AI Model License | EXAONE 3.5 2.4B Instruct |
+| MiniCPM Model License | MiniCPM3 4B |
+| NVIDIA Open Model License | Nemotron Mini 4B Instruct |
+| LFM-Open-1.0 | LFM2 350M; LFM2 8B A1B |
+| Falcon-3.0 license | Falcon 3 3B; Falcon3 1B Instruct |
+| Falcon H1 license | Falcon-H1 0.5B Instruct |
+
+VoiceDeck's own polish models are not third-party material; they are
+published on the `cleanup-*` release tags.
 
 ## Native runtime components (optional)
 
@@ -55,17 +81,22 @@ the upstream license before use.
 ## Runtime asset manifest
 
 The generated SBOM covers the source checkout. Assets downloaded at runtime are
-listed here so the public release documentation covers them as well:
+listed here so the public release documentation covers them as well. They are
+all attached to one GitHub release, `components-v1`, named
+`<package>__<file>`:
 
-| Release tag | Contents | License |
+| Package | Contents | License |
 |---|---|---|
-| `components-cuda-v1` | CUDA backend module and CUDA runtime DLLs | MIT (ggml module) / NVIDIA EULA (runtime) |
-| `components-vulkan-v1` | Vulkan backend module and loader | MIT / Apache-2.0 |
-| `components-mt-worker-v1` | CTranslate2 worker executable | MIT |
-| `components-mt-opus-v1` | OPUS-MT ru→en model | CC-BY-4.0 |
-| `components-mt-m2m100-v1` | M2M100 418M int8 model | MIT |
-| `components-mt-nllb-v1` | NLLB-200 600M int8 model | CC-BY-NC-4.0 |
-| `components-models-v1` | Silero VAD model | MIT |
+| `cuda-backend`, `cuda-runtime` | CUDA backend module and CUDA runtime DLLs | MIT (ggml module) / NVIDIA EULA (runtime) |
+| `vulkan-backend`, `vulkan-loader` | Vulkan backend module and loader | MIT / Apache-2.0 |
+| `mt-worker` | CTranslate2 worker executable (Windows, Linux) | MIT |
+| `mt-opus-ru-en` | OPUS-MT ru→en model | CC-BY-4.0 |
+| `mt-m2m100` | M2M100 418M int8 model | MIT |
+| `mt-nllb` | NLLB-200 600M int8 model | CC-BY-NC-4.0 |
+| `silero-vad` | Silero VAD model | MIT |
+
+The speaker-label and language-identification models above come directly
+from Hugging Face and are not part of that release.
 
 ## Model attribution
 

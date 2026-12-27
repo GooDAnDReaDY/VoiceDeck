@@ -1755,6 +1755,7 @@ async fn retranscribe_history_inner(
     let plan = crate::engine_manager::restore_plan(&mgr);
     let mut infer_ms = 0u64;
     let mut new_model: Option<String> = None;
+    let mut decoder_loops = 0u32;
     let transcription = (|| {
         if let Some(ref mid) = model_id {
             let model = crate::models::model_path_by_id(&app, mid)?;
@@ -1766,8 +1767,13 @@ async fn retranscribe_history_inner(
             crate::engine_manager::ensure_active_model(&app, &mgr)?;
         }
         let started = std::time::Instant::now();
-        let result =
-            crate::engine_manager::transcribe_clip_progress(&mgr, &samples, &cancel, &report);
+        let result = crate::engine_manager::transcribe_clip_progress(
+            &mgr,
+            &samples,
+            &cancel,
+            &report,
+            &mut decoder_loops,
+        );
         infer_ms = started.elapsed().as_millis() as u64;
         result
     })();
@@ -1841,6 +1847,12 @@ async fn retranscribe_history_inner(
         }
     } else {
         apply_retranscription(updated, text, new_model);
+    }
+    if decoder_loops > 0 {
+        // The new transcript is missing chunks (#430): keep that fact with it.
+        let warning = format!("decoder_loop_discarded: {decoder_loops}");
+        let _ = crate::history::add_warning(&app, &updated.id, &warning);
+        updated.warnings.push(warning);
     }
     let result = updated.clone();
     write_entries(&path, &entries)?;

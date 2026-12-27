@@ -23,6 +23,12 @@ function Download([string]$Uri, [string]$OutFile) {
   }
 }
 
+# The installer runs silently below, so it cannot ask: a running VoiceDeck
+# would stop it with nothing changed. Fail here, with a message, instead.
+if (Get-Process -Name "voicedeck" -ErrorAction SilentlyContinue) {
+  Fail "VoiceDeck is running. Quit it from its tray icon (Quit) and run this command again."
+}
+
 # Pinned VoiceDeck updater minisign key (the same key embedded in the app's
 # tauri.conf.json). Signatures are verified against this key, not against a
 # key fetched from the release page.

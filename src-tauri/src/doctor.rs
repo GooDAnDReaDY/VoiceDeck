@@ -77,12 +77,23 @@ fn write_stdout(text: &str) {
 /// Run the same checks in the background at startup and collapse failures
 /// into one notice with the first actionable fix (#308). The microphone
 /// probe is bounded by STARTUP_BUDGET_MS so a hung audio backend cannot
-/// delay or suppress the notice; a timeout is reported as the audio failure.
+/// delay or suppress the notice. A timeout is not reported right away: the
+/// audio server may still be waking up after login, so the probe runs once
+/// more with a larger budget before the failure is published (#450).
 pub fn spawn_startup_check(app: &tauri::AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
-        let input = collect_with_microphones(probe_microphones_bounded(STARTUP_BUDGET_MS));
+        let microphones = match classify_probe(probe_microphones_bounded(STARTUP_BUDGET_MS)) {
+            ProbeOutcome::Settled(result) => result,
+            ProbeOutcome::TimedOut => {
+                log::info!("doctor: microphone probe timed out at startup; checking again");
+                std::thread::sleep(std::time::Duration::from_millis(STARTUP_RECHECK_DELAY_MS));
+                let retry = probe_microphones_bounded(STARTUP_BUDGET_MS.saturating_mul(4));
+                resolve_probe(retry)
+            }
+        };
+        let input = collect_with_microphones(microphones);
         let findings = findings(&input);
         let report = report_from(&findings);
         let failed: Vec<&Check> = report
@@ -91,9 +102,19 @@ pub fn spawn_startup_check(app: &tauri::AppHandle) {
             .filter(|check| check.status == "fail")
             .collect();
         if let Some(first) = failed.first() {
+            // The notice is what the user reads: name the cause in the UI
+            // language (#441); the technical line stays in the CLI report.
+            let cause = match first.id {
+                "audio.microphones" => crate::overlay::localized_message(
+                    &app,
+                    "Микрофон не найден — проверьте подключение и настройки звука",
+                    "No working microphone — check the connection and system audio settings",
+                ),
+                _ => first.message.clone(),
+            };
             let message = match &first.fix_command {
-                Some(fix) => format!("{} — {fix}", first.message),
-                None => first.message.clone(),
+                Some(fix) => format!("{cause} — {fix}"),
+                None => cause,
             };
             crate::notices::publish(
                 &app,
@@ -139,12 +160,47 @@ where
     });
     match rx.recv_timeout(std::time::Duration::from_millis(budget_ms)) {
         Ok(result) => result,
-        Err(_) => Err(format!("audio device probe exceeded {budget_ms} ms")),
+        Err(_) => Err(format!("{PROBE_TIMEOUT_PREFIX}{budget_ms} ms")),
     }
 }
 
+/// Start of the error a probe produces when it runs out of time.
+const PROBE_TIMEOUT_PREFIX: &str = "audio device probe exceeded ";
+
 fn probe_microphones_bounded(budget_ms: u64) -> Result<Vec<String>, String> {
     run_probe_bounded(budget_ms, list_microphones)
+}
+
+/// Pause before the second startup probe: long enough for an audio server
+/// that is still starting after login (#450).
+const STARTUP_RECHECK_DELAY_MS: u64 = 10_000;
+
+/// What a bounded microphone probe came back with.
+#[derive(Debug, PartialEq)]
+enum ProbeOutcome {
+    /// A device list or a backend error: a fact to report.
+    Settled(Result<Vec<String>, String>),
+    /// The probe ran out of time: not a fact about the machine yet.
+    TimedOut,
+}
+
+fn classify_probe(probe: Result<Vec<String>, String>) -> ProbeOutcome {
+    match probe {
+        Err(error) if error.starts_with(PROBE_TIMEOUT_PREFIX) => ProbeOutcome::TimedOut,
+        other => ProbeOutcome::Settled(other),
+    }
+}
+
+/// The result of the second startup probe. A settled answer is used as is;
+/// a second timeout is reported as the audio failure, with a message that
+/// says the probe never answered (#450).
+fn resolve_probe(retry: Result<Vec<String>, String>) -> Result<Vec<String>, String> {
+    match classify_probe(retry) {
+        ProbeOutcome::Settled(result) => result,
+        ProbeOutcome::TimedOut => Err(format!(
+            "{PROBE_TIMEOUT_PREFIX}{STARTUP_BUDGET_MS} ms twice; the audio server did not answer"
+        )),
+    }
 }
 
 /// The capture inputs the audio layer records from. Without a working audio
@@ -656,6 +712,34 @@ mod tests {
         assert!(slow.unwrap_err().contains("exceeded 10 ms"));
         let fast = run_probe_bounded(500, || Ok(vec!["Mic".to_string()]));
         assert_eq!(fast.unwrap(), vec!["Mic".to_string()]);
+    }
+
+    #[test]
+    fn a_timed_out_startup_probe_is_not_a_reported_failure_yet() {
+        use super::{classify_probe, resolve_probe, ProbeOutcome, PROBE_TIMEOUT_PREFIX};
+        let timeout = || Err(format!("{PROBE_TIMEOUT_PREFIX}1500 ms"));
+        // A timeout says nothing about the machine; a list or a backend
+        // error does (#450).
+        assert_eq!(classify_probe(timeout()), ProbeOutcome::TimedOut);
+        assert_eq!(
+            classify_probe(Ok(vec!["Mic".to_string()])),
+            ProbeOutcome::Settled(Ok(vec!["Mic".to_string()]))
+        );
+        assert_eq!(
+            classify_probe(Err("audio: no server".to_string())),
+            ProbeOutcome::Settled(Err("audio: no server".to_string()))
+        );
+        // The second probe settles the question, or the failure is honest.
+        assert_eq!(
+            resolve_probe(Ok(vec!["Mic".to_string()])),
+            Ok(vec!["Mic".to_string()])
+        );
+        assert_eq!(
+            resolve_probe(Err("audio: no server".to_string())),
+            Err("audio: no server".to_string())
+        );
+        let twice = resolve_probe(timeout()).unwrap_err();
+        assert!(twice.contains("did not answer"), "{twice}");
     }
 
     #[test]

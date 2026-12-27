@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Activity, BookOpen, Cpu, History as HistoryIcon, Languages, LayoutGrid, MessageSquare, Package, Sliders, Sparkles, Users } from "lucide-react";
 import { LogoMark } from "./LogoMark";
 import { Segmented, StatusPill } from "./UiControls";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { HistoryTab, ModelsTab, OverviewTab } from "./StudioTabsPrimary";
 import { ChatTab, InputOutputTab, RulesTab, SystemTab, ComponentsTab, VocabTab } from "./StudioTabsConfig";
 import { MeetingsTab } from "./MeetingsTab";
@@ -239,17 +240,19 @@ export function StudioView({
               </button>
             </div>
           )}
-          {effectiveTab === "overview" && <OverviewTab deck={deck} onNavigate={setTab} />}
-          {effectiveTab === "meeting" && <MeetingsTab deck={deck} />}
-          {effectiveTab === "history" && <HistoryTab deck={deck} />}
-          {effectiveTab === "chat" && <ChatTab deck={deck} />}
-          {effectiveTab === "io" && <InputOutputTab deck={deck} onOpenComponents={openComponents} simple={simple} />}
-          {effectiveTab === "rules" && <RulesTab deck={deck} />}
-          {effectiveTab === "vocab" && <VocabTab deck={deck} />}
-          {effectiveTab === "models" && <ModelsTab deck={deck} />}
-          {effectiveTab === "slm" && <LocalLlmCard />}
-          {effectiveTab === "components" && <ComponentsTab />}
-          {effectiveTab === "system" && <SystemTab deck={deck} checkTick={checkTick} />}
+          <ErrorBoundary>
+            {effectiveTab === "overview" && <OverviewTab deck={deck} onNavigate={setTab} />}
+            {effectiveTab === "meeting" && <MeetingsTab deck={deck} />}
+            {effectiveTab === "history" && <HistoryTab deck={deck} />}
+            {effectiveTab === "chat" && <ChatTab deck={deck} />}
+            {effectiveTab === "io" && <InputOutputTab deck={deck} onOpenComponents={openComponents} simple={simple} />}
+            {effectiveTab === "rules" && <RulesTab deck={deck} />}
+            {effectiveTab === "vocab" && <VocabTab deck={deck} />}
+            {effectiveTab === "models" && <ModelsTab deck={deck} />}
+            {effectiveTab === "slm" && <LocalLlmCard />}
+            {effectiveTab === "components" && <ComponentsTab />}
+            {effectiveTab === "system" && <SystemTab deck={deck} checkTick={checkTick} />}
+          </ErrorBoundary>
         </div>
       </main>
     </div>

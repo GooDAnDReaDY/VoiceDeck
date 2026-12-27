@@ -1112,6 +1112,10 @@ fn finish_capture(
     }
     let pipeline = inner.pipeline.clone();
     let mut stored = 0usize;
+    // Decided under the lock, applied after it is released: the settings
+    // read/write behind the gain tuning is disk I/O and must not stall
+    // capture_state, the watchdog or the next start (audit 0.1.112, L15).
+    let mut tune_peak: Option<f32> = None;
     if let Some(p) = pipeline {
         let mut pl = p.lock().map_err(|_| "pipeline poisoned")?;
         pl.set_recording(false);
@@ -1121,7 +1125,7 @@ fn finish_capture(
         if keep_clip {
             // Quiet mics starve ASR: peak-normalize the finished clip.
             let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-            maybe_tune_input_gain(app, peak);
+            tune_peak = Some(peak);
             if peak > 0.0005 && peak < 0.7 {
                 let gain = (0.7 / peak).min(10.0);
                 for s in samples.iter_mut() {
@@ -1140,6 +1144,9 @@ fn finish_capture(
     // Joining the spool writer must not run under the audio lock: a slow
     // disk would otherwise block capture_state, pause and the next start.
     crate::recovery::discard();
+    if let Some(peak) = tune_peak {
+        maybe_tune_input_gain(app, peak);
+    }
 
     // Validation + fsync of the status file must stay outside the audio lock.
     crate::status_file::write(app, "idle");
@@ -1731,6 +1738,30 @@ mod tests {
         assert_eq!(
             got,
             vec![Some("Desk".to_string()), Some("Headset".to_string()), None]
+        );
+    }
+
+    #[test]
+    fn finish_capture_keeps_settings_io_outside_the_audio_lock() {
+        // Source-level invariant (audit 0.1.112, L15): between the lock taken
+        // for the finalization and its release there is no settings access.
+        let src = include_str!("audio_manager.rs");
+        let start = src
+            .find("fn finish_capture(")
+            .expect("finish_capture exists");
+        let body = &src[start..];
+        let lock_at = body
+            .find("let mut inner = manager.inner.lock()")
+            .expect("finalization lock");
+        let drop_at = body[lock_at..].find("drop(inner);").expect("lock release") + lock_at;
+        let under_lock = &body[lock_at..drop_at];
+        assert!(
+            !under_lock.contains("settings::"),
+            "settings I/O must stay outside the audio lock"
+        );
+        assert!(
+            body[drop_at..].contains("maybe_tune_input_gain(app, peak)"),
+            "the gain tuning still runs, after the lock is released"
         );
     }
 }

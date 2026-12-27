@@ -141,6 +141,13 @@ pub(crate) fn language_code(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether the text that follows the word "конспект" turns it into an
+/// ordinary sentence rather than a command.
+fn is_bare_noun(after: &str) -> bool {
+    let after = after.trim_start();
+    !(after.is_empty() || after.starts_with([':', '-', '—', '–']))
+}
+
 /// Detect a leading assistant command. Returns (action, remaining text, target).
 /// `rest` is empty for a standalone command ("сократи это"), in which case the
 /// caller should apply it to the previous transcript.
@@ -190,6 +197,12 @@ pub fn detect_command(text: &str) -> Option<(String, String, Option<String>)> {
     ] {
         for phrase in phrases {
             if let Some(len) = exact_or_prefix(phrase) {
+                // A bare noun is a statement, not an order: "Конспект готов"
+                // and "Конспект встречи отправил" are dictation. The word on
+                // its own, or in the colon/dash form, stays a command (#449).
+                if *phrase == "конспект" && is_bare_noun(&body[len..]) {
+                    continue;
+                }
                 return Some((action.to_string(), original_tail(len), None));
             }
         }
@@ -258,5 +271,28 @@ mod tests {
         assert_eq!(action, "translate");
         assert_eq!(rest, "привет мир");
         assert_eq!(target.as_deref(), Some("de"));
+    }
+
+    #[test]
+    fn a_bare_noun_is_a_statement_not_an_order() {
+        // The word at the head of an ordinary sentence is dictation (#449).
+        for text in [
+            "Конспект готов",
+            "конспект встречи отправил",
+            "Конспект этого документа слишком длинный",
+        ] {
+            assert!(detect_command(text).is_none(), "{text}");
+        }
+        // The word alone, an order, or the colon/dash form stays a command.
+        for text in [
+            "конспект",
+            "Конспект:",
+            "конспект — сделай короче",
+            "сделай конспект этого текста",
+            "summarize this",
+        ] {
+            let (action, _, _) = detect_command(text).expect(text);
+            assert_eq!(action, "summary", "{text}");
+        }
     }
 }

@@ -243,6 +243,7 @@ fn drain_chunks(
     live_priority: bool,
     total_samples: u64,
     chunks: &mut Vec<RawChunk>,
+    decoder_loops: &mut u32,
 ) -> Result<bool, String> {
     let mgr = app.state::<crate::engine_manager::EngineManager>();
     // `pending` is the tail of everything written to the WAV so far.
@@ -272,6 +273,11 @@ fn drain_chunks(
             prompt,
             temperature,
         )?;
+        if part.decoder_loop {
+            // The chunk is gone (#430); the transcript is flagged below.
+            *decoder_loops = decoder_loops.saturating_add(1);
+        }
+        let part = part.text;
         if !part.trim().is_empty() {
             let start_sample = base.saturating_add(a as u64);
             let end_sample = base.saturating_add(b as u64);
@@ -302,6 +308,12 @@ fn drain_chunks(
 /// Maximum file length that is sent through the diarizer (#402): the whole
 /// mono f32 PCM stays in RAM during a run (about 230 MB per hour).
 const MAX_DIARIZE_SECS: u64 = 3600;
+
+/// Whether a mono 16 kHz recording of `sample_count` samples fits the
+/// diarizer's 60-minute window (about 230 MB of f32 per hour in RAM).
+fn within_diarize_limit(sample_count: u64) -> bool {
+    sample_count > 0 && sample_count <= MAX_DIARIZE_SECS.saturating_mul(SR as u64)
+}
 
 /// Attribute chunks to speakers returned by the Sortformer diarizer: the
 /// speaker with the largest time overlap wins (nearest turn on a miss), then
@@ -375,20 +387,24 @@ fn attribute_speakers(
 /// Run the local Sortformer diarizer over a finished WAV and label the chunks.
 /// Every failure path (missing model, load error, panic, over-long file)
 /// returns `None` so the plain transcript survives (#402).
+///
+/// `sample_count` is the length the WAV writer already reported: the 60-minute
+/// limit is checked against it before the PCM is read, so a two-hour file
+/// never allocates its ~690 MB in RAM just to be refused.
 fn diarize_file(
     path: &std::path::Path,
     chunks: &[RawChunk],
+    sample_count: u64,
 ) -> Option<Vec<crate::history::TranscriptSegment>> {
-    if chunks.is_empty() {
+    if chunks.is_empty() || !within_diarize_limit(sample_count) {
+        if !chunks.is_empty() {
+            log::info!("diarization: skipped, {sample_count} samples outside the 60-minute limit");
+        }
         return None;
     }
     let model_path = crate::runtime_packages::diarization_model_path()?;
     let pcm = crate::history::read_wav_samples(path).ok()?;
-    if pcm.is_empty() || pcm.len() > MAX_DIARIZE_SECS as usize * SR {
-        log::info!(
-            "diarization: skipped, {} samples outside the 60-minute limit",
-            pcm.len()
-        );
+    if pcm.is_empty() {
         return None;
     }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_, String> {
@@ -503,6 +519,7 @@ fn transcribe_stream(
     let mut text = String::new();
     let mut chunks: Vec<RawChunk> = Vec::new();
     let mut decode_errors = 0u32;
+    let mut decoder_loops = 0u32;
     let mut last_progress_ms = 0u64;
     let mut cancelled = false;
     loop {
@@ -578,6 +595,7 @@ fn transcribe_stream(
             live_priority,
             wav.samples,
             &mut chunks,
+            &mut decoder_loops,
         )? {
             cancelled = true;
             break;
@@ -598,6 +616,7 @@ fn transcribe_stream(
             live_priority,
             wav.samples,
             &mut chunks,
+            &mut decoder_loops,
         )?;
     }
     let decoded_ms = wav.samples * 1000 / SR as u64;
@@ -646,6 +665,13 @@ fn transcribe_stream(
         tags.push("decode-warning".to_string());
         let _ = app.emit("file-transcribe-warning", decode_errors);
     }
+    if decoder_loops > 0 {
+        // Same rule: a transcript with a dropped chunk is not complete
+        // (#430).
+        log::warn!("file transcription: dropped {decoder_loops} chunk(s) stuck in a decoder repetition loop");
+        tags.push("decode-warning".to_string());
+        let _ = app.emit("file-transcribe-warning", decoder_loops);
+    }
     let status = if cancelled { "cancelled" } else { "done" };
     let recorded_model = match model_label {
         Some(label) if !label.trim().is_empty() => label.to_string(),
@@ -657,7 +683,7 @@ fn transcribe_stream(
         && !cancelled
         && crate::settings::load(app).diarize_files.unwrap_or(false)
     {
-        diarize_file(&path, &chunks)
+        diarize_file(&path, &chunks, samples)
     } else {
         None
     };
@@ -673,6 +699,14 @@ fn transcribe_stream(
         if source == "file" { Some(status) } else { None },
     ) {
         Ok(mut entry) => {
+            if decoder_loops > 0 {
+                let warning = format!("decoder_loop_discarded: {decoder_loops}");
+                if let Err(error) = crate::history::add_warning(app, &entry.id, &warning) {
+                    log::warn!("file transcription: warning not stored: {error}");
+                } else {
+                    entry.warnings.push(warning);
+                }
+            }
             if let Some(segments) = diarized {
                 if let Err(error) =
                     crate::history::set_meeting_data(app, &entry.id, &segments, None)
@@ -1205,5 +1239,14 @@ mod tests {
         std::fs::write(&valid, [0u8; 64]).expect("valid");
         assert!(validate_audio_path(&valid).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn diarize_limit_is_judged_by_the_reported_sample_count() {
+        // 60 minutes of 16 kHz mono fits; one sample more and a two-hour file do not.
+        assert!(super::within_diarize_limit(3600 * 16_000));
+        assert!(!super::within_diarize_limit(3600 * 16_000 + 1));
+        assert!(!super::within_diarize_limit(2 * 3600 * 16_000));
+        assert!(!super::within_diarize_limit(0));
     }
 }

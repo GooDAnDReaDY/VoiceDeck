@@ -670,6 +670,15 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     // stay a deliberate Studio action, never a side effect of opening a file.
     "autostart",
     "sync_last_envelope_ts",
+    // The loopback API opens a listening socket and MCP can drive the app:
+    // like the hook, they are switched on in Studio and nowhere else (#431).
+    "loopback_api_enabled",
+    "loopback_api_port",
+    "mcp_enabled",
+    "mcp_allow_control",
+    // Which track the app updates from is a device decision; a bundle must
+    // not move it to another channel.
+    "update_channel",
 ];
 
 /// Names of the executable settings a bundle tries to set.
@@ -1390,18 +1399,43 @@ mod bundle_tests {
     }
 
     #[test]
+    fn a_bundle_cannot_open_the_loopback_api_or_change_the_update_channel() {
+        let imported = serde_json::json!({
+            "theme": "light",
+            "loopback_api_enabled": true,
+            "loopback_api_port": 47893,
+            "mcp_enabled": true,
+            "mcp_allow_control": true,
+            "update_channel": "beta",
+        });
+        let imported = imported.as_object().expect("object").clone();
+        let mut skipped = blocked_bundle_keys(&imported);
+        skipped.sort();
+        assert_eq!(
+            skipped,
+            vec![
+                "loopback_api_enabled".to_string(),
+                "loopback_api_port".to_string(),
+                "mcp_allow_control".to_string(),
+                "mcp_enabled".to_string(),
+                "update_channel".to_string(),
+            ]
+        );
+    }
+
+    #[test]
     fn the_sync_pairing_code_never_leaves_the_device() {
         let dir = std::env::temp_dir().join(format!("vd-bundle-sync-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("settings.json");
         let mut settings = Settings::default();
         settings.sync_code = Some("0123456789ab".into());
-        settings.sync_relay_url = Some("http://192.168.1.20:8443".into());
+        settings.sync_relay_url = Some("http://192.0.2.20:8443".into());
         export_bundle(&settings, &path).expect("export");
         let raw = std::fs::read_to_string(&path).expect("read bundle");
         assert!(!raw.contains("0123456789ab"));
         // The relay address is a setting, not a credential.
-        assert!(raw.contains("192.168.1.20"));
+        assert!(raw.contains("192.0.2.20"));
         let _ = std::fs::remove_dir_all(&dir);
 
         // Export and import share one rule, so a bundle exported by an older

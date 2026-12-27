@@ -3,6 +3,7 @@
 //! in History as `source = "meeting"` (stereo WAV: left = you, right = them),
 //! and export SRT/VTT/Markdown or an optional LLM summary.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,9 @@ const MAX_SEGMENT_SECONDS: usize = 12;
 /// the dictation path so the two managers never lock each other in opposite
 /// order.
 static MEETING_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Mirror of "the meeting holds the microphone" (phase `Recording`), read
+/// by the audio arbitration without taking the state mutex (#445).
+static MEETING_RECORDING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Debug, Serialize)]
 pub struct MeetingStatus {
@@ -41,6 +45,10 @@ pub struct MeetingStatus {
 
 struct RunningCapture {
     session: u64,
+    /// Time-based file-name suffix: unique across app runs, so a meeting
+    /// started right after launch can never collide with the tracks a
+    /// previous run left behind (#437).
+    stamp: u64,
     started_at: Instant,
     stop: Arc<AtomicBool>,
     writer_stop: Arc<AtomicBool>,
@@ -61,6 +69,7 @@ struct RunningCapture {
 
 struct FinishedRecording {
     session: u64,
+    stamp: u64,
     mic_path: PathBuf,
     sys_path: PathBuf,
     tmp_dir: PathBuf,
@@ -138,6 +147,7 @@ impl RunningCapture {
         let capture_error = self.capture_error_text();
         Ok(FinishedRecording {
             session: self.session,
+            stamp: self.stamp,
             mic_path: self.mic_path,
             sys_path: self.sys_path,
             tmp_dir: self.tmp_dir,
@@ -155,6 +165,12 @@ fn now_unix_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// User-facing meeting text in the UI language (#441): the backend has no
+/// i18n runtime, so RU and EN are given side by side.
+fn local(app: &AppHandle, ru: &str, en: &str) -> String {
+    crate::overlay::localized_message(app, ru, en)
 }
 
 fn write_wav_header(file: &mut File, channels: u16, data_len: u32) -> Result<(), String> {
@@ -694,19 +710,12 @@ fn start_capture_session(app: &AppHandle, session: u64) -> Result<RunningCapture
         .join("meeting-tmp");
     std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
     let _ = crate::paths::ensure_private_dir(&tmp_dir);
-    if let Ok(entries) = std::fs::read_dir(&tmp_dir) {
-        for entry in entries.flatten() {
-            if entry
-                .file_type()
-                .map(|kind| kind.is_file())
-                .unwrap_or(false)
-            {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
-    }
-    let mic_path = tmp_dir.join(format!("mic-{session}.wav"));
-    let sys_path = tmp_dir.join(format!("system-{session}.wav"));
+    let stamp = now_unix_ms();
+    let mic_path = tmp_dir.join(format!("mic-{stamp}.wav"));
+    let sys_path = tmp_dir.join(format!("system-{stamp}.wav"));
+    // Only this session's files: anything else in the folder is a recording
+    // the previous run never closed, and the startup recovery owns it (#437).
+    cleanup_files(&[mic_path.clone(), sys_path.clone()]);
     let settings = crate::settings::load(app);
     let mic_config = vd_core::audio::CaptureConfig {
         input_gain: settings.input_gain.unwrap_or(1.0),
@@ -773,6 +782,7 @@ fn start_capture_session(app: &AppHandle, session: u64) -> Result<RunningCapture
     };
     Ok(RunningCapture {
         session,
+        stamp,
         started_at,
         stop,
         writer_stop,
@@ -848,8 +858,18 @@ fn preserve_failed_meeting(
             cleanup_files(&[mic.to_path_buf(), sys.to_path_buf()]);
             let _ = app.emit("history-updated", ());
             return format!(
-                "The audio was saved to History as a failed entry ({}) for retry.",
-                entry.id
+                "{} ({}) {}",
+                local(
+                    app,
+                    "Аудио сохранено в истории",
+                    "The audio was saved to History"
+                ),
+                entry.id,
+                local(
+                    app,
+                    "как запись для повторной обработки",
+                    "as a failed entry for retry"
+                )
             );
         }
     }
@@ -858,7 +878,11 @@ fn preserve_failed_meeting(
         .app_data_dir()
         .map(|base| base.join("meeting-recovery"))
     else {
-        return "Audio recovery folder is unavailable.".into();
+        return local(
+            app,
+            "Папка восстановления недоступна",
+            "Audio recovery folder is unavailable",
+        );
     };
     let _ = std::fs::create_dir_all(&dir);
     let _ = crate::paths::ensure_private_dir(&dir);
@@ -881,9 +905,21 @@ fn preserve_failed_meeting(
         }
     }
     if kept > 0 {
-        format!("Audio kept for recovery in {}.", dir.display())
+        format!(
+            "{} {}",
+            local(
+                app,
+                "Аудио сохранено для восстановления в",
+                "Audio kept for recovery in"
+            ),
+            dir.display()
+        )
     } else {
-        "No meeting audio could be preserved.".into()
+        local(
+            app,
+            "Сохранить аудио встречи не удалось",
+            "No meeting audio could be preserved",
+        )
     }
 }
 
@@ -942,25 +978,35 @@ fn transcribe_track(
     offset_ms: u64,
     vad: &mut Option<transcribe_cpp::VadSession>,
     cancel: &AtomicBool,
+    decoder_loops: &mut u32,
 ) -> Result<Vec<TranscriptSegment>, String> {
     let manager = app.state::<crate::engine_manager::EngineManager>();
     let mut file = File::open(path).map_err(|e| e.to_string())?;
     file.seek(SeekFrom::Start(44)).map_err(|e| e.to_string())?;
+    // Absolute position of `samples[0]` in this track.
     let mut window_start = 0u64;
+    // Audio left over from the previous window: the chunk that ran into its
+    // end, waiting for its continuation (#444).
+    let mut carry: Vec<i16> = Vec::new();
     let mut segments = Vec::new();
     let policy = vd_core::audio::utterance::UtterancePolicy::default();
     loop {
         if cancel.load(Ordering::Relaxed) {
-            return Err("Meeting transcription cancelled.".into());
+            return Err(local(
+                app,
+                "Распознавание встречи отменено",
+                "Meeting transcription cancelled.",
+            ));
         }
         let window_i16 = read_window(&mut file, WINDOW_SECONDS * SAMPLE_RATE as usize)?;
-        if window_i16.is_empty() {
+        if window_i16.is_empty() && carry.is_empty() {
             break;
         }
-        let samples: Vec<f32> = window_i16
-            .iter()
-            .map(|sample| *sample as f32 / 32768.0)
-            .collect();
+        // Audio may still follow only when the read filled a whole window.
+        let has_more = window_i16.len() >= WINDOW_SECONDS * SAMPLE_RATE as usize;
+        let mut pcm = std::mem::take(&mut carry);
+        pcm.extend_from_slice(&window_i16);
+        let samples: Vec<f32> = pcm.iter().map(|sample| *sample as f32 / 32768.0).collect();
         let mut chunks: Vec<(usize, usize)> = Vec::new();
         let vad_chunks = vad_ranges(vad, &samples);
         let used_vad = vad_chunks.is_some();
@@ -986,9 +1032,14 @@ fn transcribe_track(
         } else {
             chunks = crate::chunking::split_chunks(&samples, 0, None);
         }
+        let (chunks, deferred_from) = defer_tail_chunk(chunks, samples.len(), has_more);
         for (start, end) in chunks {
             if cancel.load(Ordering::Relaxed) {
-                return Err("Meeting transcription cancelled.".into());
+                return Err(local(
+                    app,
+                    "Распознавание встречи отменено",
+                    "Meeting transcription cancelled.",
+                ));
             }
             let pad = (SAMPLE_RATE as usize * 150 / 1000).min(samples.len());
             let a = start.saturating_sub(pad);
@@ -1003,8 +1054,13 @@ fn transcribe_track(
             {
                 continue;
             }
-            let text = crate::engine_manager::transcribe_chunk_only(&manager, slice)?;
-            let text = text.trim();
+            let part = crate::engine_manager::transcribe_chunk_only(&manager, slice)?;
+            if part.decoder_loop {
+                // The chunk is gone (#430); the transcript is flagged below.
+                *decoder_loops = decoder_loops.saturating_add(1);
+                continue;
+            }
+            let text = part.text.trim();
             if text.is_empty() {
                 continue;
             }
@@ -1021,9 +1077,41 @@ fn transcribe_track(
                 text: text.to_string(),
             });
         }
-        window_start += samples.len() as u64;
+        match deferred_from {
+            Some(from) => {
+                // The next window starts at the unfinished chunk and reads
+                // its continuation from the file.
+                carry = pcm[from..].to_vec();
+                window_start += from as u64;
+            }
+            None => window_start += samples.len() as u64,
+        }
     }
     Ok(segments)
+}
+
+/// Split the chunks of one window (#444). Every chunk is transcribed now,
+/// except the last one when it runs up to the window end and more audio
+/// follows: its start is returned instead, and the next window begins
+/// there, so a word straddling the boundary is decoded whole instead of
+/// being cut in two.
+fn defer_tail_chunk(
+    mut chunks: Vec<(usize, usize)>,
+    len: usize,
+    has_more: bool,
+) -> (Vec<(usize, usize)>, Option<usize>) {
+    let unfinished = if has_more {
+        chunks
+            .last()
+            .filter(|(_, end)| *end >= len)
+            .map(|(start, _)| *start)
+    } else {
+        None
+    };
+    if unfinished.is_some() {
+        chunks.pop();
+    }
+    (chunks, unfinished)
 }
 
 fn active_model_name(app: &AppHandle) -> String {
@@ -1037,13 +1125,6 @@ fn active_model_name(app: &AppHandle) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-fn speaker_label(speaker: &str) -> &'static str {
-    match speaker {
-        "you" => "You",
-        _ => "Them",
-    }
-}
-
 fn process_recording(
     app: &AppHandle,
     capture: RunningCapture,
@@ -1055,7 +1136,7 @@ fn process_recording(
         return Err(CANCELLED_SENTINEL.into());
     }
     let tmp_dir = finished.tmp_dir.clone();
-    let stereo_path = tmp_dir.join(format!("meeting-{}.wav", finished.session));
+    let stereo_path = tmp_dir.join(format!("meeting-{}.wav", finished.stamp));
     let base_ms = [finished.first_mic_ms, finished.first_sys_ms]
         .into_iter()
         .filter(|value| *value > 0)
@@ -1097,7 +1178,14 @@ fn process_recording(
                 0,
                 &error,
             );
-            return Err(format!("Could not prepare meeting audio: {error}. {kept}"));
+            return Err(format!(
+                "{} {error}. {kept}",
+                local(
+                    app,
+                    "Не удалось подготовить аудио встречи:",
+                    "Could not prepare meeting audio:",
+                )
+            ));
         }
     };
     let stereo_expected_len = 44u64.saturating_add(total_samples.saturating_mul(4));
@@ -1106,8 +1194,16 @@ fn process_recording(
         let _worker = manager.hold_worker_shared();
         crate::engine_manager::ensure_active_model(app, &manager)?;
         let mut vad = load_vad(app);
-        let mut segments =
-            transcribe_track(app, &finished.mic_path, "you", mic_offset, &mut vad, cancel)?;
+        let mut decoder_loops = 0u32;
+        let mut segments = transcribe_track(
+            app,
+            &finished.mic_path,
+            "you",
+            mic_offset,
+            &mut vad,
+            cancel,
+            &mut decoder_loops,
+        )?;
         segments.extend(transcribe_track(
             app,
             &finished.sys_path,
@@ -1115,17 +1211,32 @@ fn process_recording(
             sys_offset,
             &mut vad,
             cancel,
+            &mut decoder_loops,
         )?);
         if cancel.load(Ordering::Relaxed) {
             return Err(CANCELLED_SENTINEL.into());
         }
         segments.sort_by_key(|segment| segment.start_ms);
         if segments.is_empty() {
-            return Err("No speech detected in the meeting recording.".into());
+            return Err(local(
+                app,
+                "В записи встречи речь не обнаружена",
+                "No speech detected in the meeting recording.",
+            ));
         }
+        // The stored transcript names the speakers in the UI language (#441).
+        let you = local(app, "Вы", "You");
+        let them = local(app, "Собеседники", "Them");
         let combined = segments
             .iter()
-            .map(|segment| format!("{}: {}", speaker_label(&segment.speaker), segment.text))
+            .map(|segment| {
+                let label = if segment.speaker == "you" {
+                    &you
+                } else {
+                    &them
+                };
+                format!("{label}: {}", segment.text)
+            })
             .collect::<Vec<_>>()
             .join("\n");
         let partial_error = finished.writer_error.clone();
@@ -1155,6 +1266,24 @@ fn process_recording(
             let _ = crate::history::add_warning(app, &updated.id, &warning);
             updated.warnings.push(warning);
         }
+        if decoder_loops > 0 {
+            // Part of the recording has no text (#430): the entry says so.
+            let warning = format!("decoder_loop_discarded: {decoder_loops}");
+            let _ = crate::history::add_warning(app, &updated.id, &warning);
+            updated.warnings.push(warning.clone());
+            crate::notices::publish(
+                app,
+                "meeting.decoder_loop",
+                "warn",
+                &crate::overlay::localized_message(
+                    app,
+                    "Часть встречи не распознана: декодер зациклился, фрагменты пропущены",
+                    "Part of the meeting was not recognized: the decoder repeated itself, some fragments were skipped",
+                ),
+                serde_json::json!({"count": decoder_loops, "history_id": updated.id}),
+                20_000,
+            );
+        }
         if let Some(error) = partial_error {
             let warning = format!("recording_partial: {error}");
             let _ = crate::history::add_warning(app, &updated.id, &warning);
@@ -1163,7 +1292,11 @@ fn process_recording(
                 app,
                 "meeting.storage_failed",
                 "warn",
-                "Recording storage failed; the audio saved before the error was transcribed. Free up disk space for the next meeting.",
+                &local(
+                    app,
+                    "Запись на диск оборвалась; распознано аудио, сохранённое до сбоя. Освободите место перед следующей встречей",
+                    "Recording storage failed; the audio saved before the error was transcribed. Free up disk space for the next meeting.",
+                ),
                 serde_json::json!({"reason": error, "history_id": updated.id}),
                 20_000,
             );
@@ -1175,7 +1308,11 @@ fn process_recording(
                 app,
                 "meeting.truncated",
                 "warn",
-                "Meeting recording reached the 2-hour limit; the remaining audio was not recorded.",
+                &local(
+                    app,
+                    "Встреча достигла предела в 2 часа; оставшееся аудио не записано",
+                    "Meeting recording reached the 2-hour limit; the remaining audio was not recorded.",
+                ),
                 serde_json::json!({"history_id": updated.id}),
                 20_000,
             );
@@ -1188,7 +1325,17 @@ fn process_recording(
             if let Some(rest) = error.strip_prefix("__meeting_saved__") {
                 let (id, message) = rest.split_once('|').unwrap_or((rest, ""));
                 return Err(format!(
-                    "Meeting audio was saved in History ({id}), but the transcript metadata could not be updated: {message}"
+                    "{} ({id}) {} {message}",
+                    local(
+                        app,
+                        "Аудио встречи сохранено в истории",
+                        "Meeting audio was saved in History"
+                    ),
+                    local(
+                        app,
+                        "но метаданные расшифровки обновить не удалось:",
+                        "but the transcript metadata could not be updated:"
+                    )
                 ));
             }
             if error == CANCELLED_SENTINEL || cancel.load(Ordering::Relaxed) {
@@ -1274,33 +1421,270 @@ fn emit_status(app: &AppHandle) {
     }
 }
 
-/// True while a meeting is recording or being processed. Live dictation is
-/// paused during this window so two sessions never hold the microphone.
-/// Remove leftover meeting temp files from an earlier crash at startup.
-pub(crate) fn cleanup_stale_temp(app: &AppHandle) {
-    let Ok(dir) = app.path().app_data_dir().map(|dir| dir.join("meeting-tmp")) else {
+/// Leftover files of one meeting the app never closed, by file name.
+#[derive(Debug, Default, PartialEq)]
+struct AbandonedSession {
+    mic: Option<String>,
+    sys: Option<String>,
+    stereo: Option<String>,
+}
+
+/// Group `mic-<stamp>.wav`, `system-<stamp>.wav` and `meeting-<stamp>.wav`
+/// by their time stamp; anything else in the folder is left alone.
+fn group_abandoned(names: &[String]) -> BTreeMap<u64, AbandonedSession> {
+    let stamp_of = |name: &str, prefix: &str| -> Option<u64> {
+        name.strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(".wav"))
+            .and_then(|stamp| stamp.parse::<u64>().ok())
+    };
+    let mut sessions: BTreeMap<u64, AbandonedSession> = BTreeMap::new();
+    for name in names {
+        if let Some(stamp) = stamp_of(name, "mic-") {
+            sessions.entry(stamp).or_default().mic = Some(name.clone());
+        } else if let Some(stamp) = stamp_of(name, "system-") {
+            sessions.entry(stamp).or_default().sys = Some(name.clone());
+        } else if let Some(stamp) = stamp_of(name, "meeting-") {
+            sessions.entry(stamp).or_default().stereo = Some(name.clone());
+        }
+    }
+    sessions
+}
+
+/// Where a recovered recording ended up.
+#[derive(Debug, PartialEq)]
+enum RecoveryOutcome {
+    /// A failed (retryable) History entry now holds the audio.
+    History { id: String },
+    /// The audio could not be read; the files are kept here for the user.
+    Folder { path: PathBuf },
+}
+
+/// Move a file into `dir`, keeping its name. Returns the new path.
+fn move_into(path: &Path, dir: &Path) -> Option<PathBuf> {
+    let target = dir.join(path.file_name()?);
+    if std::fs::rename(path, &target).is_ok()
+        || (std::fs::copy(path, &target).is_ok() && std::fs::remove_file(path).is_ok())
+    {
+        Some(target)
+    } else {
+        None
+    }
+}
+
+fn stereo_duration_ms(stereo: &Path) -> u64 {
+    std::fs::metadata(stereo)
+        .map(|meta| meta.len().saturating_sub(44) / 4)
+        .unwrap_or(0)
+        .saturating_mul(1000)
+        / SAMPLE_RATE
+}
+
+/// Turn the abandoned files of one meeting into something the user can act
+/// on (#437): a failed, retryable History entry when the audio is readable,
+/// the recovery folder otherwise. Audio is never deleted unless it was
+/// accepted into History (or holds under a second of it).
+fn recover_session(
+    app: &AppHandle,
+    recovery_dir: &Path,
+    stamp: u64,
+    files: AbandonedSession,
+    tmp_dir: &Path,
+) -> Option<RecoveryOutcome> {
+    let paths = |name: &Option<String>| name.as_ref().map(|name| tmp_dir.join(name));
+    let mic = paths(&files.mic).filter(|path| path.is_file());
+    let sys = paths(&files.sys).filter(|path| path.is_file());
+    let stereo = paths(&files.stereo).filter(|path| path.is_file());
+    let count = |path: &Option<PathBuf>| {
+        path.as_deref()
+            .and_then(|path| wav_sample_count(path).ok())
+            .unwrap_or(0)
+    };
+    if stereo.is_none() && count(&mic).saturating_add(count(&sys)) < SAMPLE_RATE {
+        // Under a second of audio: nothing to recover.
+        cleanup_files(&[mic, sys].into_iter().flatten().collect::<Vec<_>>());
+        return None;
+    }
+    // Work away from meeting-tmp, so a meeting started in this very moment
+    // can never touch these files.
+    let work = unique_recovery_target(recovery_dir, &format!("{}-{stamp}", now_unix_ms()));
+    std::fs::create_dir_all(&work).ok()?;
+    let _ = crate::paths::ensure_private_dir(&work);
+    let mic = mic.and_then(|path| move_into(&path, &work));
+    let sys = sys.and_then(|path| move_into(&path, &work));
+    let stereo = stereo.and_then(|path| move_into(&path, &work));
+    let stereo = match stereo {
+        Some(path) => Some(path),
+        None => match (&mic, &sys) {
+            (Some(mic), Some(sys)) => {
+                let path = work.join(format!("meeting-{stamp}.wav"));
+                // The first-packet offsets of the two tracks are gone with
+                // the crashed run; both tracks start at zero.
+                match combine_stereo_wav(mic, sys, &path, 0, 0) {
+                    Ok(_) => Some(path),
+                    Err(error) => {
+                        log::warn!(
+                            "meeting recovery: tracks {stamp} could not be combined: {error}"
+                        );
+                        None
+                    }
+                }
+            }
+            _ => None,
+        },
+    };
+    let recorded = stereo.as_deref().and_then(|stereo| {
+        let tags = ["recovery".to_string(), "failed".to_string()];
+        // The History writer renames the file into recordings/ and deletes
+        // the source when that fails: the folder must exist first.
+        if let Ok(dir) = app.path().app_data_dir() {
+            let _ = std::fs::create_dir_all(dir.join("recordings"));
+        }
+        match crate::history::record_from_wav_with(
+            app,
+            stereo,
+            stereo_duration_ms(stereo),
+            "",
+            "meeting",
+            &active_model_name(app),
+            &tags,
+            None,
+            Some("failed"),
+        ) {
+            Ok(entry) => {
+                let _ = crate::history::add_warning(
+                    app,
+                    &entry.id,
+                    "meeting_interrupted: the app did not close this meeting; the audio was recovered on the next start",
+                );
+                let _ = app.emit("history-updated", ());
+                Some(entry.id)
+            }
+            Err(error) => {
+                log::warn!("meeting recovery: recording {stamp} not stored: {error}");
+                None
+            }
+        }
+    });
+    if let Some(id) = recorded {
+        let leftovers: Vec<PathBuf> = [mic, sys].into_iter().flatten().collect();
+        cleanup_files(&leftovers);
+        let _ = std::fs::remove_dir_all(&work);
+        return Some(RecoveryOutcome::History { id });
+    }
+    Some(RecoveryOutcome::Folder { path: work })
+}
+
+/// Recover the meetings the previous run never closed (#437: a crash, a
+/// kill, or quitting during a recording). Their tracks become retryable
+/// History entries, or are moved to the recovery folder when unreadable,
+/// and the user is told. Runs in the background right after startup.
+pub(crate) fn recover_abandoned_meetings(app: &AppHandle) {
+    let Ok(tmp_dir) = app.path().app_data_dir().map(|dir| dir.join("meeting-tmp")) else {
         return;
     };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
+    let Ok(entries) = std::fs::read_dir(&tmp_dir) else {
         return;
     };
-    for entry in entries.flatten() {
-        if entry
-            .file_type()
-            .map(|kind| kind.is_file())
-            .unwrap_or(false)
-        {
-            let _ = std::fs::remove_file(entry.path());
+    let names: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    let sessions = group_abandoned(&names);
+    if sessions.is_empty() {
+        return;
+    }
+    let Ok(recovery_dir) = app
+        .path()
+        .app_data_dir()
+        .map(|dir| dir.join("meeting-recovery"))
+    else {
+        return;
+    };
+    if std::fs::create_dir_all(&recovery_dir).is_err() {
+        // The tracks stay where they are for the next start.
+        log::warn!("meeting recovery: cannot create the recovery folder");
+        return;
+    }
+    let _ = crate::paths::ensure_private_dir(&recovery_dir);
+    let mut history = Vec::new();
+    let mut folders = Vec::new();
+    for (stamp, files) in sessions {
+        match recover_session(app, &recovery_dir, stamp, files, &tmp_dir) {
+            Some(RecoveryOutcome::History { id }) => history.push(id),
+            Some(RecoveryOutcome::Folder { path }) => folders.push(path),
+            None => {}
+        }
+    }
+    if history.is_empty() && folders.is_empty() {
+        return;
+    }
+    let message = if folders.is_empty() {
+        crate::overlay::localized_message(
+            app,
+            "Встреча не была завершена: аудио сохранено в истории, запись можно распознать повторно",
+            "A meeting was not finished: its audio was saved in History, the entry can be transcribed again",
+        )
+    } else {
+        crate::overlay::localized_message(
+            app,
+            "Встреча не была завершена: аудио сохранено в папке восстановления",
+            "A meeting was not finished: its audio was kept in the recovery folder",
+        )
+    };
+    crate::notices::publish(
+        app,
+        "meeting.recovered",
+        "warn",
+        &message,
+        serde_json::json!({
+            "history_ids": history,
+            "folders": folders.iter().map(|path| path.display().to_string()).collect::<Vec<_>>(),
+        }),
+        0,
+    );
+}
+
+/// Stop a recording meeting on exit so its WAV files are complete, and leave
+/// them for the next start, where they are recovered into History (#437).
+/// Safe to call more than once.
+pub(crate) fn preserve_on_shutdown(app: &AppHandle) {
+    let manager = app.state::<MeetingManager>();
+    let handle = {
+        let Ok(mut inner) = manager.inner.lock() else {
+            return;
+        };
+        match std::mem::replace(&mut inner.phase, MeetingPhase::Idle) {
+            MeetingPhase::Recording(handle) => {
+                inner.processing_cancel = None;
+                inner.error = None;
+                handle
+            }
+            other => {
+                inner.phase = other;
+                return;
+            }
+        }
+    };
+    MEETING_ACTIVE.store(false, Ordering::Relaxed);
+    MEETING_RECORDING.store(false, Ordering::Relaxed);
+    let stamp = handle.stamp;
+    match handle.stop_and_finish() {
+        Ok(_) => log::info!(
+            "meeting: recording {stamp} stopped on exit; it is recovered on the next start"
+        ),
+        Err(error) => {
+            log::warn!("meeting: recording {stamp} could not be finalized on exit: {error}")
         }
     }
 }
 
+/// True while a meeting is recording or being processed. Live dictation is
+/// paused during this window so two sessions never hold the microphone.
 pub(crate) fn is_active(_app: &AppHandle) -> bool {
     MEETING_ACTIVE.load(Ordering::Relaxed)
 }
 
-#[tauri::command]
-pub fn meeting_status(app: AppHandle) -> MeetingStatus {
+fn meeting_status_blocking(app: &AppHandle) -> MeetingStatus {
     let manager = app.state::<MeetingManager>();
     let Ok(inner) = manager.inner.lock() else {
         return MeetingStatus {
@@ -1316,6 +1700,16 @@ pub fn meeting_status(app: AppHandle) -> MeetingStatus {
     status_for(&inner)
 }
 
+/// The state mutex is held for the whole device start of a meeting, which
+/// can take seconds: the read must stay off the UI thread (#445).
+#[tauri::command]
+pub async fn meeting_status(app: AppHandle) -> Result<MeetingStatus, String> {
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || meeting_status_blocking(&app2))
+        .await
+        .map_err(|error| format!("meeting status task: {error}"))
+}
+
 fn start_meeting_blocking(app: &AppHandle) -> Result<MeetingStatus, String> {
     let manager = app.state::<MeetingManager>();
     let mut inner = manager
@@ -1324,15 +1718,27 @@ fn start_meeting_blocking(app: &AppHandle) -> Result<MeetingStatus, String> {
         .map_err(|_| "meeting state poisoned".to_string())?;
     match &inner.phase {
         MeetingPhase::Recording(_) => {
-            return Err("A meeting recording is already in progress.".into());
+            return Err(local(
+                app,
+                "Встреча уже записывается",
+                "A meeting recording is already in progress.",
+            ));
         }
         MeetingPhase::Processing | MeetingPhase::Cancelling => {
-            return Err("The previous meeting is still being processed.".into());
+            return Err(local(
+                app,
+                "Предыдущая встреча ещё обрабатывается",
+                "The previous meeting is still being processed.",
+            ));
         }
         MeetingPhase::Idle => {}
     }
     let Some(_start_guard) = crate::audio_manager::try_begin_session_start() else {
-        return Err("Another dictation or meeting is starting; try again.".into());
+        return Err(local(
+            app,
+            "Другая диктовка или встреча уже запускается — попробуйте снова",
+            "Another dictation or meeting is starting; try again.",
+        ));
     };
     let dictating = crate::audio_manager::capture_active()
         || crate::engine_manager::transcription_in_flight()
@@ -1343,10 +1749,18 @@ fn start_meeting_blocking(app: &AppHandle) -> Result<MeetingStatus, String> {
             .map(|state| state.recording || state.streaming)
             .unwrap_or(false);
     if dictating {
-        return Err("Finish the current dictation before starting a meeting.".into());
+        return Err(local(
+            app,
+            "Завершите текущую диктовку перед началом встречи",
+            "Finish the current dictation before starting a meeting.",
+        ));
     }
     if crate::mic_take::is_active() {
-        return Err("Finish the word take in Studio before starting a meeting.".into());
+        return Err(local(
+            app,
+            "Завершите запись слова в Studio перед началом встречи",
+            "Finish the word take in Studio before starting a meeting.",
+        ));
     }
     let settings = crate::settings::load(app);
     let has_model = settings
@@ -1355,15 +1769,21 @@ fn start_meeting_blocking(app: &AppHandle) -> Result<MeetingStatus, String> {
         .map(|path| Path::new(path).is_file())
         .unwrap_or(false);
     if !has_model {
-        return Err("Select and load a speech model first.".into());
+        return Err(local(
+            app,
+            "Сначала выберите и загрузите модель распознавания",
+            "Select and load a speech model first.",
+        ));
     }
     if let Ok(data_dir) = app.path().app_data_dir() {
         if let Some(free) = crate::app_commands::disk_free_bytes(&data_dir) {
             if free < MIN_MEETING_FREE_BYTES {
-                let message = format!(
-                    "Not enough free disk space to start a meeting (need at least {} MB, available {} MB).",
-                    MIN_MEETING_FREE_BYTES / (1024 * 1024),
-                    free / (1024 * 1024)
+                let need_mb = MIN_MEETING_FREE_BYTES / (1024 * 1024);
+                let free_mb = free / (1024 * 1024);
+                let message = local(
+                    app,
+                    &format!("Недостаточно места для записи встречи (нужно минимум {need_mb} МБ, свободно {free_mb} МБ)"),
+                    &format!("Not enough free disk space to start a meeting (need at least {need_mb} MB, available {free_mb} MB)."),
                 );
                 inner.error = Some(message.clone());
                 return Err(message);
@@ -1385,6 +1805,7 @@ fn start_meeting_blocking(app: &AppHandle) -> Result<MeetingStatus, String> {
             inner.error = None;
             inner.last_history_id = None;
             inner.phase = MeetingPhase::Recording(Box::new(handle));
+            MEETING_RECORDING.store(true, Ordering::Relaxed);
             let status = status_for(&inner);
             drop(inner);
             let _ = app.emit("meeting-updated", &status);
@@ -1407,82 +1828,105 @@ pub async fn meeting_start(app: AppHandle, window: tauri::Window) -> Result<Meet
         .map_err(|error| format!("meeting start task: {error}"))?
 }
 
+/// Taking the recording over waits on the same state mutex a starting
+/// meeting holds, so the swap runs off the UI thread (#445). The
+/// transcription itself continues on its own thread.
 #[tauri::command]
-pub fn meeting_stop(app: AppHandle, window: tauri::Window) -> Result<MeetingStatus, String> {
+pub async fn meeting_stop(app: AppHandle, window: tauri::Window) -> Result<MeetingStatus, String> {
     crate::require_studio(&window)?;
-    let manager = app.state::<MeetingManager>();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let (handle, status) = {
-        let mut inner = manager
-            .inner
-            .lock()
-            .map_err(|_| "meeting state poisoned".to_string())?;
-        match std::mem::replace(&mut inner.phase, MeetingPhase::Processing) {
-            MeetingPhase::Recording(handle) => {
-                inner.processing_cancel = Some(Arc::clone(&cancel));
-                let status = status_for(&inner);
-                (handle, status)
-            }
-            other => {
-                inner.phase = other;
-                return Err("No active meeting recording.".into());
-            }
-        }
-    };
-    let _ = app.emit("meeting-updated", &status);
     let app2 = app.clone();
-    std::thread::spawn(move || {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            process_recording(&app2, *handle, &cancel)
-        }))
-        .unwrap_or_else(|_| Err("Meeting transcription failed unexpectedly; try again.".into()));
+    tauri::async_runtime::spawn_blocking(move || {
         let manager = app2.state::<MeetingManager>();
-        match result {
-            Ok(entry) => {
-                if let Ok(mut inner) = manager.inner.lock() {
-                    inner.phase = MeetingPhase::Idle;
-                    inner.error = None;
-                    inner.last_history_id = Some(entry.id.clone());
-                    inner.processing_cancel = None;
-                    MEETING_ACTIVE.store(false, Ordering::Relaxed);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (handle, status) = {
+            let mut inner = manager
+                .inner
+                .lock()
+                .map_err(|_| "meeting state poisoned".to_string())?;
+            match std::mem::replace(&mut inner.phase, MeetingPhase::Processing) {
+                MeetingPhase::Recording(handle) => {
+                    inner.processing_cancel = Some(Arc::clone(&cancel));
+                    MEETING_RECORDING.store(false, Ordering::Relaxed);
+                    let status = status_for(&inner);
+                    (handle, status)
                 }
-                emit_status(&app2);
-                let _ = app2.emit(
-                    "meeting-finished",
-                    serde_json::json!({ "ok": true, "history_id": entry.id, "entry": entry }),
-                );
-                let _ = app2.emit("history-updated", ());
-            }
-            Err(error) if error == CANCELLED_SENTINEL => {
-                if let Ok(mut inner) = manager.inner.lock() {
-                    inner.phase = MeetingPhase::Idle;
-                    inner.error = None;
-                    inner.processing_cancel = None;
-                    MEETING_ACTIVE.store(false, Ordering::Relaxed);
+                other => {
+                    inner.phase = other;
+                    return Err(local(
+                        &app2,
+                        "Сейчас ни одна встреча не записывается",
+                        "No active meeting recording.",
+                    ));
                 }
-                emit_status(&app2);
-                let _ = app2.emit(
-                    "meeting-finished",
-                    serde_json::json!({ "ok": true, "cancelled": true }),
-                );
             }
-            Err(error) => {
-                if let Ok(mut inner) = manager.inner.lock() {
-                    inner.phase = MeetingPhase::Idle;
-                    inner.error = Some(error.clone());
-                    inner.processing_cancel = None;
-                    MEETING_ACTIVE.store(false, Ordering::Relaxed);
-                }
-                emit_status(&app2);
-                let _ = app2.emit("history-updated", ());
-                let _ = app2.emit(
-                    "meeting-finished",
-                    serde_json::json!({ "ok": false, "error": error }),
-                );
+        };
+        let _ = app2.emit("meeting-updated", &status);
+        std::thread::spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                process_recording(&app2, *handle, &cancel)
+            }))
+            .unwrap_or_else(|_| {
+                Err(local(
+                    &app2,
+                    "Распознавание встречи неожиданно прервалось — попробуйте снова",
+                    "Meeting transcription failed unexpectedly; try again.",
+                ))
+            });
+            finish_processing(&app2, result);
+        });
+        Ok(status)
+    })
+    .await
+    .map_err(|error| format!("meeting stop task: {error}"))?
+}
+
+/// Publish how a finished meeting processing ended and release the state.
+fn finish_processing(app2: &AppHandle, result: Result<HistoryEntry, String>) {
+    let manager = app2.state::<MeetingManager>();
+    match result {
+        Ok(entry) => {
+            if let Ok(mut inner) = manager.inner.lock() {
+                inner.phase = MeetingPhase::Idle;
+                inner.error = None;
+                inner.last_history_id = Some(entry.id.clone());
+                inner.processing_cancel = None;
+                MEETING_ACTIVE.store(false, Ordering::Relaxed);
             }
+            emit_status(app2);
+            let _ = app2.emit(
+                "meeting-finished",
+                serde_json::json!({ "ok": true, "history_id": entry.id, "entry": entry }),
+            );
+            let _ = app2.emit("history-updated", ());
         }
-    });
-    Ok(status)
+        Err(error) if error == CANCELLED_SENTINEL => {
+            if let Ok(mut inner) = manager.inner.lock() {
+                inner.phase = MeetingPhase::Idle;
+                inner.error = None;
+                inner.processing_cancel = None;
+                MEETING_ACTIVE.store(false, Ordering::Relaxed);
+            }
+            emit_status(app2);
+            let _ = app2.emit(
+                "meeting-finished",
+                serde_json::json!({ "ok": true, "cancelled": true }),
+            );
+        }
+        Err(error) => {
+            if let Ok(mut inner) = manager.inner.lock() {
+                inner.phase = MeetingPhase::Idle;
+                inner.error = Some(error.clone());
+                inner.processing_cancel = None;
+                MEETING_ACTIVE.store(false, Ordering::Relaxed);
+            }
+            emit_status(app2);
+            let _ = app2.emit("history-updated", ());
+            let _ = app2.emit(
+                "meeting-finished",
+                serde_json::json!({ "ok": false, "error": error }),
+            );
+        }
+    }
 }
 
 #[tauri::command]
@@ -1506,15 +1950,26 @@ pub async fn meeting_cancel(
                     }
                     return Ok(status_for(&inner));
                 }
-                MeetingPhase::Idle => return Err("No active meeting recording.".into()),
+                MeetingPhase::Idle => {
+                    return Err(local(
+                        &app2,
+                        "Сейчас ни одна встреча не записывается",
+                        "No active meeting recording.",
+                    ));
+                }
                 MeetingPhase::Cancelling => {
-                    return Err("Meeting cancellation is already in progress.".into());
+                    return Err(local(
+                        &app2,
+                        "Отмена встречи уже выполняется",
+                        "Meeting cancellation is already in progress.",
+                    ));
                 }
                 MeetingPhase::Recording(_) => {}
             }
             match std::mem::replace(&mut inner.phase, MeetingPhase::Cancelling) {
                 MeetingPhase::Recording(handle) => {
                     inner.error = None;
+                    MEETING_RECORDING.store(false, Ordering::Relaxed);
                     Some(handle)
                 }
                 _ => None,
@@ -1542,7 +1997,7 @@ pub async fn meeting_cancel(
             }
         }
         emit_status(&app2);
-        Ok(meeting_status(app2))
+        Ok(meeting_status_blocking(&app2))
     })
     .await
     .map_err(|error| format!("meeting cancel task: {error}"))?
@@ -1679,9 +2134,11 @@ fn format_markdown(entry: &HistoryEntry, you: &str, them: &str, voice: &str) -> 
     out
 }
 
-/// Whether a meeting recording is currently active (#382).
+/// Whether a meeting recording is currently active (#382). Lock-free, so it
+/// is safe to ask while a meeting is still opening its devices.
 pub fn is_recording(app: &tauri::AppHandle) -> bool {
-    meeting_status(app.clone()).state == "recording"
+    let _ = app;
+    MEETING_RECORDING.load(Ordering::Relaxed)
 }
 
 #[tauri::command]
@@ -1970,6 +2427,90 @@ mod tests {
         let right_last = i16::from_le_bytes([bytes[offset + 2], bytes[offset + 3]]);
         assert_eq!(left_last, 0);
         assert!(right_last > 3_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_chunk_running_into_the_window_end_waits_for_its_continuation() {
+        let len = 60 * 16_000;
+        let chunks = vec![(0, 160_000), (300_000, 420_000), (880_000, len)];
+        // More audio follows: the last chunk is held back for the next
+        // window, which starts where it starts (#444).
+        let (now, deferred) = defer_tail_chunk(chunks.clone(), len, true);
+        assert_eq!(now, vec![(0, 160_000), (300_000, 420_000)]);
+        assert_eq!(deferred, Some(880_000));
+        // The last window has no continuation: nothing is held back.
+        let (now, deferred) = defer_tail_chunk(chunks, len, false);
+        assert_eq!(deferred, None);
+        assert_eq!(now.len(), 3);
+        // A chunk that ends before the window end is complete.
+        let (now, deferred) = defer_tail_chunk(vec![(0, len - 1)], len, true);
+        assert_eq!(deferred, None);
+        assert_eq!(now, vec![(0, len - 1)]);
+        assert_eq!(defer_tail_chunk(Vec::new(), len, true), (Vec::new(), None));
+    }
+
+    #[test]
+    fn leftover_meeting_files_are_grouped_by_stamp() {
+        let names: Vec<String> = [
+            "mic-1700.wav",
+            "system-1700.wav",
+            "mic-1701.wav",
+            "meeting-1701.wav",
+            "notes.txt",
+            "mic-x.wav",
+        ]
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+        let sessions = group_abandoned(&names);
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(
+            sessions[&1700],
+            AbandonedSession {
+                mic: Some("mic-1700.wav".into()),
+                sys: Some("system-1700.wav".into()),
+                stereo: None,
+            }
+        );
+        assert_eq!(
+            sessions[&1701],
+            AbandonedSession {
+                mic: Some("mic-1701.wav".into()),
+                sys: None,
+                stereo: Some("meeting-1701.wav".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn tracks_of_a_crashed_run_are_combined_and_dated() {
+        // A run that never closed its meeting leaves tracks behind whose
+        // 44-byte header was never patched: the audio after it is intact.
+        let dir = std::env::temp_dir().join(format!(
+            "vd-meeting-crash-{}-{}",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let mic = dir.join("mic.wav");
+        let sys = dir.join("sys.wav");
+        let out = dir.join("meeting.wav");
+        let samples = 16_000usize;
+        let mut bytes = vec![0u8; 44];
+        for index in 0..samples {
+            let value = if index < 8_000 { 8_000i16 } else { 0 };
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        std::fs::write(&mic, &bytes).expect("mic track");
+        std::fs::write(&sys, vec![0u8; 44 + samples * 2]).expect("system track");
+        let (duration_ms, frames) = combine_stereo_wav(&mic, &sys, &out, 0, 0).expect("combine");
+        assert_eq!(frames, samples as u64);
+        assert_eq!(duration_ms, 1000);
+        assert_eq!(stereo_duration_ms(&out), 1000);
+        let written = std::fs::read(&out).expect("read output");
+        let first = i16::from_le_bytes([written[44], written[45]]);
+        assert!(first > 7_000);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -270,9 +270,54 @@ pub fn blocked(plan: &Plan, ready: &Readiness) -> Option<Blocked> {
 /// Bilingual requests can be a standalone instruction: "… и переведи на
 /// английский", "дай мне расшифровку … на русском и переведи …". The source
 /// is the previous transcript.
+/// The speaker says the translation is not wanted. Matching on the loose
+/// "перев-/translate" stem would otherwise turn such a sentence into an
+/// order (#449).
+fn refuses_translation(lower: &str) -> bool {
+    [
+        "не перев",
+        "не надо",
+        "не нужно",
+        "не нужен",
+        "не нужна",
+        "не необход",
+        "перевод не",
+        "переводить не",
+        "переведи не",
+        "no translation",
+        "not translate",
+        "don't translate",
+        "do not translate",
+        "without translat",
+        "no need",
+        "no thanks",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+/// Whether a detected leading command is really a refusal: "переведи не
+/// надо". Only the start of the rest counts, because the text to translate
+/// may itself talk about translations (#449).
+pub fn is_refusal(action: &str, rest: &str) -> bool {
+    if !matches!(action, "translate" | "translate_last") {
+        return false;
+    }
+    let head = rest
+        .to_lowercase()
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
+    refuses_translation(&head)
+}
+
 fn leading_bilingual(text: &str, settings: &Settings) -> Option<Plan> {
     let lower = text.trim().to_lowercase();
     let translate = lower.contains("перев") || lower.contains("translate");
+    if refuses_translation(&lower) {
+        return None;
+    }
     let two_languages = [
         "оригинал",
         "двух язык",
@@ -339,30 +384,35 @@ pub fn detect(text: &str, settings: &Settings) -> Option<Plan> {
     // Leading commands keep the historical behavior: the rest of the
     // utterance is the source, an empty rest means "the last dictation".
     if let Some((action, rest, target)) = crate::assistant::detect_command(text) {
-        let (kind, trigger) = match action.as_str() {
-            "letter" => (Kind::Letter, "letter"),
-            "short" => (Kind::Shorten, "shorten"),
-            "summary" => (Kind::Summary, "summary"),
-            "fix" => (Kind::Fix, "fix"),
-            "translate_last" => (Kind::TranslateLast, "translate"),
-            "translate" => {
-                if rest.trim().is_empty() {
-                    (Kind::TranslateLast, "translate")
-                } else {
-                    (Kind::Translate, "translate")
+        // "переведи не надо" and "переведи, не нужен перевод" are refusals,
+        // not orders (#449).
+        let refused = is_refusal(&action, &rest);
+        if !refused {
+            let (kind, trigger) = match action.as_str() {
+                "letter" => (Kind::Letter, "letter"),
+                "short" => (Kind::Shorten, "shorten"),
+                "summary" => (Kind::Summary, "summary"),
+                "fix" => (Kind::Fix, "fix"),
+                "translate_last" => (Kind::TranslateLast, "translate"),
+                "translate" => {
+                    if rest.trim().is_empty() {
+                        (Kind::TranslateLast, "translate")
+                    } else {
+                        (Kind::Translate, "translate")
+                    }
                 }
-            }
-            _ => (Kind::Fix, "fix"),
-        };
-        return Some(Plan {
-            kind,
-            source: rest,
-            target,
-            instruction: None,
-            result: None,
-            position: Position::Leading,
-            trigger: trigger.into(),
-        });
+                _ => (Kind::Fix, "fix"),
+            };
+            return Some(Plan {
+                kind,
+                source: rest,
+                target,
+                instruction: None,
+                result: None,
+                position: Position::Leading,
+                trigger: trigger.into(),
+            });
+        }
     }
 
     detect_trailing(text, settings)
@@ -460,8 +510,9 @@ fn detect_trailing(text: &str, settings: &Settings) -> Option<Plan> {
         || starts_command(tail, "show")
         || starts_command(tail, "дай")
         || starts_command(tail, "give");
-    let translate = starts_translate
-        || (starts_show && (tail.contains("переведи") || tail.contains("translate")));
+    let translate = (starts_translate
+        || (starts_show && (tail.contains("переведи") || tail.contains("translate"))))
+        && !refuses_translation(tail);
     if translate {
         let target = trailing_target(tail, settings);
         let (kind, trigger) = if bilingual {
@@ -597,6 +648,25 @@ mod tests {
         assert!(detect("Это черновик. It is a newsletter.", &cfg()).is_none());
         let plan = detect("Это черновик. Переведи на немецкий", &cfg()).unwrap();
         assert_eq!(plan.kind, Kind::Translate);
+    }
+
+    #[test]
+    fn everyday_phrases_do_not_become_orders() {
+        // Statements about a summary or a translation are dictation (#449).
+        for text in [
+            "Конспект готов",
+            "Перевод не нужен",
+            "покажи оригинал, перевод не нужен",
+            "Вот числа. Перевод не нужен.",
+            "переведи не надо, оставь как есть",
+            "посчитай 10-15 минут",
+        ] {
+            assert!(detect(text, &cfg()).is_none(), "{text}");
+        }
+        // Real orders still work.
+        assert!(detect("сделай конспект этого текста", &cfg()).is_some());
+        assert!(detect("Вот текст. Переведи на английский", &cfg()).is_some());
+        assert!(detect("посчитай 2 + 2", &cfg()).is_some());
     }
 
     #[test]

@@ -413,18 +413,45 @@ fn extract_identifiers(content: &str, out: &mut Vec<String>) {
     }
 }
 
-fn read_branch(root: &Path) -> Option<String> {
-    let head = std::fs::read_to_string(root.join(".git").join("HEAD")).ok()?;
+/// The branch a `HEAD` file describes: a symbolic ref to
+/// `refs/heads/<branch>`, or the short hash of a detached checkout. Anything
+/// else (an empty or unrelated file) yields nothing.
+fn branch_from_head(head: &str) -> Option<String> {
     let head = head.trim();
     if let Some(reference) = head.strip_prefix("ref: refs/heads/") {
         let branch = reference.trim();
-        if !branch.is_empty() && branch.len() <= 100 {
-            return Some(branch.to_string());
-        }
-    } else if !head.is_empty() && head.len() <= 64 {
-        return Some(head.chars().take(12).collect());
+        return (!branch.is_empty() && branch.len() <= 100).then(|| branch.to_string());
     }
-    None
+    let hash = head.split_whitespace().next().unwrap_or("");
+    let is_hash = hash.len() == 40 && hash.chars().all(|ch| ch.is_ascii_hexdigit());
+    is_hash.then(|| hash[..12].to_string())
+}
+
+/// Where the `HEAD` of a repository root lives: `.git/HEAD` in a normal
+/// checkout; a linked worktree keeps a `.git` *file* pointing at the real
+/// git directory with `gitdir: <path>` (#446).
+fn head_path(root: &Path) -> Option<PathBuf> {
+    let dot_git = root.join(".git");
+    let head = dot_git.join("HEAD");
+    if head.is_file() {
+        return Some(head);
+    }
+    let content = std::fs::read_to_string(&dot_git).ok()?;
+    let gitdir = content.trim().strip_prefix("gitdir:")?.trim();
+    if gitdir.is_empty() {
+        return None;
+    }
+    let gitdir = Path::new(gitdir);
+    let base = if gitdir.is_absolute() {
+        gitdir.to_path_buf()
+    } else {
+        root.join(gitdir)
+    };
+    Some(base.join("HEAD"))
+}
+
+fn read_branch(root: &Path) -> Option<String> {
+    branch_from_head(&std::fs::read_to_string(head_path(root)?).ok()?)
 }
 
 /// Scan one root with hard limits (files, per-file/total bytes, wall time).
@@ -776,6 +803,44 @@ fn is_branch_prefix(word: &str) -> bool {
     )
 }
 
+/// Words that announce a file, symbol or module by a single name ("открой
+/// тест", "файл датасет", "run test"). Anywhere else a lone everyday word
+/// is ordinary speech: "прогони тест" and "поставь дату" must keep their
+/// words (#438). Phrases of two or more words need no trigger.
+const IDENT_TRIGGERS: &[&str] = &[
+    "открой",
+    "открыть",
+    "запусти",
+    "запустить",
+    "покажи",
+    "показать",
+    "найди",
+    "найти",
+    "файл",
+    "функци",
+    "класс",
+    "команд",
+    "скрипт",
+    "модул",
+    "метод",
+    "open",
+    "run",
+    "show",
+    "file",
+    "function",
+    "class",
+    "command",
+    "script",
+    "module",
+];
+
+fn is_ident_trigger(word: &str) -> bool {
+    let word = word.to_lowercase();
+    IDENT_TRIGGERS
+        .iter()
+        .any(|trigger| word.starts_with(trigger))
+}
+
 fn replace_spans(text: &str, matches: &[(usize, usize, String)]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0usize;
@@ -846,6 +911,15 @@ pub(crate) fn apply_index(
             let mut best: Option<(usize, f32, u8, String)> = None;
             for len in (1..=4).rev() {
                 if i + len > words.len() {
+                    continue;
+                }
+                // A single word is replaced only right after a trigger
+                // word; on its own it is ordinary speech (#438).
+                if len == 1
+                    && (i == 0
+                        || !is_ident_trigger(&words[i - 1].text)
+                        || !words_between_is_space(text, words[i - 1].end, words[i].start))
+                {
                     continue;
                 }
                 let slice = &words[i..i + len];
@@ -1113,6 +1187,47 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_name_is_replaced_only_after_a_trigger_word() {
+        let mut index = sample_index();
+        index.add(&["test".to_string()], "test.py".into(), 0);
+        index.add(&["data".to_string()], "data.py".into(), 0);
+        // Ordinary speech keeps its words, whatever it talks about (#438).
+        for text in [
+            "прогони тест",
+            "тест упал",
+            "поставь дату",
+            "дата завтра",
+            "напиши тест",
+            "тест",
+        ] {
+            assert_eq!(apply_index(text, &index, false, false), text);
+        }
+        // The same words right after a trigger name the file.
+        assert_eq!(
+            apply_index("открой тест", &index, false, false),
+            "открой test.py"
+        );
+        assert_eq!(
+            apply_index("запусти тест", &index, false, false),
+            "запусти test.py"
+        );
+        assert_eq!(
+            apply_index("покажи дата", &index, false, false),
+            "покажи data.py"
+        );
+        // A trigger further back does not count.
+        assert_eq!(
+            apply_index("открой старый тест", &index, false, false),
+            "открой старый тест"
+        );
+        // Two-word phrases still work without any trigger.
+        assert_eq!(
+            apply_index("стрип филлерс", &index, false, false),
+            "strip_fillers"
+        );
+    }
+
+    #[test]
     fn branch_is_replaced_only_after_its_trigger_word() {
         let index = sample_index();
         assert_eq!(
@@ -1195,5 +1310,28 @@ mod tests {
         ));
         assert!(is_ide_exe("/usr/bin/code"));
         assert!(!is_ide_exe(r"C:\Windows\System32\notepad.exe"));
+    }
+
+    #[test]
+    fn branch_is_read_from_a_linked_worktree() {
+        // A linked worktree has a `.git` file instead of a directory (#446).
+        let root = temp_root("worktree");
+        let real = temp_root("worktree-git");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("HEAD"), "ref: refs/heads/feature/batch-next\n").unwrap();
+        std::fs::write(root.join(".git"), format!("gitdir: {}\n", real.display())).unwrap();
+        assert_eq!(read_branch(&root).as_deref(), Some("feature/batch-next"));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&real);
+
+        // A bare hash is a detached checkout; a pointer line is not a branch.
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(branch_from_head(hash), Some(hash[..12].to_string()));
+        assert_eq!(
+            branch_from_head("ref: refs/heads/main"),
+            Some("main".into())
+        );
+        assert_eq!(branch_from_head("gitdir: /repo/.git/worktrees/x"), None);
+        assert_eq!(branch_from_head(""), None);
     }
 }

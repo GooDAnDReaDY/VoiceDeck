@@ -132,7 +132,7 @@
     "island_scale_large": "Grand",
     "hotkey_single_key_hint": "Une touche seule doit être F1–F24, Verr Maj, Arrêt Défil, Verr Num, Pause, Impr écran ou Espace.",
     "hint_paste_method": "Presse-papiers utilise Ctrl+V et fonctionne presque partout. Direct tape les caractères et est plus fiable dans certains jeux et bureaux distants.",
-    "hint_streaming": "Insère les mots reconnus pendant que vous parlez avec les modèles compatibles. Les autres insèrent par phrases. Entrée n’est jamais pressée.",
+    "hint_streaming": "Insère les mots reconnus pendant que vous parlez avec les modèles compatibles. Les autres insèrent par phrases. Entrée n’est jamais pressée. Le texte en direct est inséré tel que reconnu, sans polissage ni traitement IA ; la copie de l’historique passe tout de même par le dictionnaire et les règles.",
     "hint_auto_submit": "Appuie sur Entrée ou Ctrl+Entrée après l’insertion. Utile pour les chats ; à désactiver pour les documents et le code.",
     "hint_paste_delay": "Attente avant le premier collage. À augmenter pour les applications lentes qui doivent prendre le focus.",
     "hint_clipboard": "Restaurer remet le presse-papiers précédent après le collage. Conserver laisse le texte dicté dans le presse-papiers.",
@@ -652,6 +652,13 @@
     "assistant": "Réponse",
     "sources": "Sources",
     "thinking": "Recherche dans l’historique…"
+  },
+  "error_boundary": {
+    "title": "Cette vue n’a pas pu s’afficher",
+    "body": "Un problème est survenu dans cette partie. Le reste continue de fonctionner : dictée, zone de notification et autres onglets.",
+    "retry": "Réessayer",
+    "reload": "Recharger la fenêtre",
+    "details": "Détails techniques"
   },
   "crash": {
     "title": "Plantages et retours",

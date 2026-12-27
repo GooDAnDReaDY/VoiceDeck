@@ -1690,7 +1690,7 @@ mod tests {
     fn technical_and_unbalanced_quotes_are_kept() {
         let json = "{\"name\": \"значение\"}";
         assert_eq!(unify_quotes(json), json);
-        let path = "Открой \"C:\\Users\\vadim\" и посмотри.";
+        let path = "Открой \"C:\\Users\\user\" и посмотри.";
         assert_eq!(unify_quotes(path), path);
         let identifier = "Проверь файл \"cleanup_int8\" завтра.";
         assert_eq!(unify_quotes(identifier), identifier);

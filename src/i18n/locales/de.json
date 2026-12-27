@@ -132,7 +132,7 @@
     "island_scale_large": "Groß",
     "hotkey_single_key_hint": "Eine einzelne Taste muss F1–F24, Feststelltaste, Rollen, Num, Pause, Druck oder Leertaste sein.",
     "hint_paste_method": "Die Zwischenablage nutzt Strg+V und funktioniert fast überall. „Zeichen tippen“ gibt Zeichen direkt ein und ist in manchen Spielen und Remotedesktops zuverlässiger.",
-    "hint_streaming": "Fügt bei streamingfähigen Modellen erkannte Wörter schon während des Sprechens ein. Andere Modelle fügen phrasenweise ein. Enter wird nie gedrückt.",
+    "hint_streaming": "Fügt bei streamingfähigen Modellen erkannte Wörter schon während des Sprechens ein. Andere Modelle fügen phrasenweise ein. Enter wird nie gedrückt. Live-Text wird so eingefügt, wie er erkannt wurde – ohne Polieren und KI-Verarbeitung; die Kopie im Verlauf durchläuft weiterhin Wörterbuch und Regeln.",
     "hint_auto_submit": "Drückt nach dem Einfügen Enter oder Strg+Enter. Praktisch für Chat-Felder; für Dokumente und Code ausschalten.",
     "hint_paste_delay": "Wartezeit vor dem ersten Einfügeversuch. Für langsame Apps erhöhen, die Zeit zum Fokussieren brauchen.",
     "hint_clipboard": "Wiederherstellen legt die vorherige Zwischenablage nach dem Einfügen zurück. Behalten lässt das Transkript in der Zwischenablage.",
@@ -652,6 +652,13 @@
     "assistant": "Antwort",
     "sources": "Quellen",
     "thinking": "Verlauf wird durchsucht…"
+  },
+  "error_boundary": {
+    "title": "Dieser Bereich konnte nicht angezeigt werden",
+    "body": "In diesem Teil ist etwas schiefgelaufen. Der Rest funktioniert weiter: Diktat, Tray und die anderen Tabs.",
+    "retry": "Erneut versuchen",
+    "reload": "Fenster neu laden",
+    "details": "Technische Details"
   },
   "crash": {
     "title": "Absturz & Feedback",

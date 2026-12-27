@@ -7995,7 +7995,7 @@
  },
  {
   "id": "bench-bc1-ru-159",
-  "raw": "Сделай бэкап папки /home/vadim/Documents в /mnt/backup/2026-12-16.",
+  "raw": "Сделай бэкап папки /home/user/Documents в /mnt/backup/2026-12-16.",
   "labels": [
    {
     "delete": "KEEP",
@@ -8028,7 +8028,7 @@
     "case": "keep"
    }
   ],
-  "expected": "Сделай бэкап папки /home/vadim/Documents в /mnt/backup/2026-12-16."
+  "expected": "Сделай бэкап папки /home/user/Documents в /mnt/backup/2026-12-16."
  },
  {
   "id": "bench-bc1-ru-164",
@@ -33617,7 +33617,7 @@
  },
  {
   "id": "m-protected-winpath",
-  "raw": "открой C:\\Users\\vadim\\report.txt в блокноте",
+  "raw": "открой C:\\Users\\user\\report.txt в блокноте",
   "labels": [
    {
     "delete": "KEEP",
@@ -33640,7 +33640,7 @@
     "case": "keep"
    }
   ],
-  "expected": "Открой C:\\Users\\vadim\\report.txt в блокноте."
+  "expected": "Открой C:\\Users\\user\\report.txt в блокноте."
  },
  {
   "id": "m-protected-unixpath",

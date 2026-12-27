@@ -25,6 +25,57 @@ pub fn localized_message(app: &tauri::AppHandle, ru: &str, en: &str) -> String {
     }
 }
 
+/// The known causes behind a backend error, as (RU, EN). `None` means the
+/// technical message is all there is.
+pub(crate) fn error_cause(error: &str) -> Option<(&'static str, &'static str)> {
+    let lower = error.to_lowercase();
+    if lower.contains("no model loaded") {
+        Some((
+            "Модель не загружена — выберите её в Studio",
+            "No model loaded — choose one in Studio",
+        ))
+    } else if lower.contains("decoder_stalled") || lower.contains("stopped responding") {
+        Some((
+            "Распознаватель перестал отвечать — движок перезапущен, повторите",
+            "The recognizer stopped responding — the engine was restarted, try again",
+        ))
+    } else if lower.contains("model load")
+        || lower.contains("failed to load")
+        || lower.contains("load model")
+    {
+        Some((
+            "Не удалось загрузить модель распознавания",
+            "The speech model could not be loaded",
+        ))
+    } else if lower.contains("microphone")
+        || lower.contains("no capture device")
+        || lower.contains("device in use")
+        || (lower.contains("device") && lower.contains("fail"))
+    {
+        Some((
+            "Не удалось начать запись с микрофона",
+            "Could not start recording from the microphone",
+        ))
+    } else if lower.contains("timed out") || lower.contains("timeout") {
+        Some((
+            "Распознавание заняло слишком много времени",
+            "Recognition took too long",
+        ))
+    } else {
+        None
+    }
+}
+
+/// A backend error as the island shows it (#441): a known cause is named
+/// in the UI language, anything else stays as it is. The log keeps the
+/// technical detail either way.
+pub fn localized_error(app: &tauri::AppHandle, error: &str) -> String {
+    match error_cause(error) {
+        Some((ru, en)) => localized_message(app, ru, en),
+        None => error.to_string(),
+    }
+}
+
 #[derive(Serialize, Clone)]
 pub struct OverlayState {
     pub state: String,

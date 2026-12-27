@@ -70,6 +70,16 @@ fn apply_at(text: &str, start: usize) -> Option<String> {
         end += ch.len_utf8();
     }
     let expression = text[start..end].trim();
+    // "10-15 минут" is a range with a unit, not a subtraction (#449): a bare
+    // `number-number` that runs into a word is left alone.
+    let runs_into_word = text[end..]
+        .trim_start()
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic());
+    if runs_into_word && is_bare_range(expression) {
+        return None;
+    }
     let value = evaluate(expression)?;
     let expression_end = start + text[start..end].trim_end().len();
     let mut out = String::with_capacity(text.len() + 12);
@@ -78,6 +88,20 @@ fn apply_at(text: &str, start: usize) -> Option<String> {
     out.push_str(&format_value(value));
     out.push_str(&text[expression_end..]);
     Some(out)
+}
+
+/// Whether the expression is nothing but `number-number`: the shape of a
+/// range ("10-15", "3 – 7") rather than of a subtraction someone asks for.
+fn is_bare_range(expression: &str) -> bool {
+    let joined = expression.split_whitespace().collect::<String>();
+    let numeric = |part: &str| {
+        !part.is_empty()
+            && !part.ends_with('.')
+            && part.chars().all(|c| c.is_ascii_digit() || c == '.')
+    };
+    let mut parts = joined.split(['-', '—', '–']);
+    let (first, second) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    parts.next().is_none() && numeric(first) && numeric(second)
 }
 
 /// Evaluate one arithmetic expression. Returns `None` for anything the
@@ -305,5 +329,22 @@ mod tests {
     #[test]
     fn triggers_need_word_boundaries() {
         assert_eq!(apply("перепосчитай 2+2"), None);
+    }
+
+    #[test]
+    fn a_number_range_with_a_unit_is_not_arithmetic() {
+        // "10-15 минут" names a span; only a subtraction is computed (#449).
+        assert_eq!(apply("посчитай 10-15 минут"), None);
+        assert_eq!(apply("посчитай 10 - 15 минут"), None);
+        assert_eq!(apply("займёт 10 – 15 минут, посчитай 10-15 минут"), None);
+        // A real subtraction, with or without a unit, still gets its result.
+        assert_eq!(
+            apply("посчитай 10-15").as_deref(),
+            Some("посчитай 10-15 = -5")
+        );
+        assert_eq!(
+            apply("посчитай 2+2 рубля").as_deref(),
+            Some("посчитай 2+2 = 4 рубля")
+        );
     }
 }

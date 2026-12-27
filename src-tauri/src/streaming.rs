@@ -274,6 +274,58 @@ fn strip_trailing_hallucination(text: &str) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The built-in text cleanup every streaming transcript gets before it is
+/// used: the user dictionary, filler removal, spoken punctuation, snippets
+/// and punctuation rules, each as `settings` switches it. Local and
+/// deterministic, so it is safe to run on the History copy too (#442).
+fn built_in_cleanup(app: &AppHandle, settings: &crate::settings::Settings, text: &str) -> String {
+    let words = settings.custom_words.clone().unwrap_or_default();
+    let fillers = settings.custom_filler_words.clone().unwrap_or_default();
+    let learned_fixes = settings.learned_fixes.clone().unwrap_or_default();
+    let date = crate::history::now_rfc3339();
+    let date = date.get(..10).unwrap_or("").to_string();
+    let snippets = settings.snippets.clone().unwrap_or_default();
+    let needs_clipboard = snippets
+        .iter()
+        .any(|snippet| snippet.replacement.contains("{{clipboard}}"));
+    let clipboard = if needs_clipboard {
+        crate::paste::current_clipboard_text()
+    } else {
+        None
+    };
+    let snippet_vars = crate::snippets::Variables {
+        clipboard: clipboard.as_deref(),
+        date: &date,
+        first_name: settings.profile_first_name.as_deref().unwrap_or(""),
+        email: settings.profile_email.as_deref().unwrap_or(""),
+    };
+    let punct_language = settings
+        .dictation_language
+        .clone()
+        .filter(|value| !value.trim().is_empty() && !value.eq_ignore_ascii_case("auto"))
+        .or_else(|| settings.model_language.clone());
+    let punct_rules = crate::punct_rules::load_for_language(app, punct_language.as_deref());
+    crate::engine_manager::postprocess(
+        text,
+        &crate::engine_manager::CleanupOptions {
+            custom_words: &words,
+            custom_filler_words: &fillers,
+            word_correction_threshold: settings
+                .word_correction_threshold
+                .unwrap_or(crate::engine_manager::DEFAULT_WORD_CORRECTION_THRESHOLD),
+            remove_fillers: settings.remove_fillers.unwrap_or(true),
+            trailing_space: false,
+            voice_commands: settings.voice_commands.unwrap_or(true),
+            snippets: &snippets,
+            snippet_vars: &snippet_vars,
+            punct_rules: &punct_rules,
+            keep_paragraphs: settings.keep_paragraphs(),
+            keep_bullets: settings.keep_bullets(),
+            learned_fixes: &learned_fixes,
+        },
+    )
+}
+
 fn finalize_segment(
     app: &AppHandle,
     pending: &mut Vec<f32>,
@@ -347,51 +399,7 @@ fn finalize_segment(
             return false;
         }
     };
-    let words = settings.custom_words.clone().unwrap_or_default();
-    let fillers = settings.custom_filler_words.clone().unwrap_or_default();
-    let learned_fixes = settings.learned_fixes.clone().unwrap_or_default();
-    let date = crate::history::now_rfc3339();
-    let date = date.get(..10).unwrap_or("").to_string();
-    let snippets = settings.snippets.clone().unwrap_or_default();
-    let needs_clipboard = snippets
-        .iter()
-        .any(|snippet| snippet.replacement.contains("{{clipboard}}"));
-    let clipboard = if needs_clipboard {
-        crate::paste::current_clipboard_text()
-    } else {
-        None
-    };
-    let snippet_vars = crate::snippets::Variables {
-        clipboard: clipboard.as_deref(),
-        date: &date,
-        first_name: settings.profile_first_name.as_deref().unwrap_or(""),
-        email: settings.profile_email.as_deref().unwrap_or(""),
-    };
-    let punct_language = settings
-        .dictation_language
-        .clone()
-        .filter(|value| !value.trim().is_empty() && !value.eq_ignore_ascii_case("auto"))
-        .or_else(|| settings.model_language.clone());
-    let punct_rules = crate::punct_rules::load_for_language(app, punct_language.as_deref());
-    let cleaned = crate::engine_manager::postprocess(
-        &text,
-        &crate::engine_manager::CleanupOptions {
-            custom_words: &words,
-            custom_filler_words: &fillers,
-            word_correction_threshold: settings
-                .word_correction_threshold
-                .unwrap_or(crate::engine_manager::DEFAULT_WORD_CORRECTION_THRESHOLD),
-            remove_fillers: settings.remove_fillers.unwrap_or(true),
-            trailing_space: false,
-            voice_commands: settings.voice_commands.unwrap_or(true),
-            snippets: &snippets,
-            snippet_vars: &snippet_vars,
-            punct_rules: &punct_rules,
-            keep_paragraphs: settings.keep_paragraphs(),
-            keep_bullets: settings.keep_bullets(),
-            learned_fixes: &learned_fixes,
-        },
-    );
+    let cleaned = built_in_cleanup(app, settings, &text);
     if is_short_hallucination(&cleaned, segment_len)
         && class == vd_core::audio::utterance::UtteranceClass::ShortSpeech
     {
@@ -462,18 +470,7 @@ fn finalize_segment(
         log::warn!("streaming: foreground changed; phrase not inserted");
         // The phrase was recognized, so it still belongs to the session
         // history; only the insertion is skipped.
-        if !cleaned.trim().is_empty() {
-            if !source_all.is_empty() {
-                source_all.push(' ');
-            }
-            source_all.push_str(cleaned.trim());
-            if let Some(t) = translated {
-                if !translation_all.is_empty() {
-                    translation_all.push(' ');
-                }
-                translation_all.push_str(t.trim());
-            }
-        }
+        append_history_pair(&cleaned, translated.as_deref(), source_all, translation_all);
         return false;
     }
     let (outcome, typed) = type_phrase_reliable(&format!("{out} "));
@@ -488,24 +485,36 @@ fn finalize_segment(
         }
     }
     let full = matches!(outcome, crate::paste::TypeOutcome::Full);
-    let inserted: String = if full {
-        cleaned.clone()
-    } else {
-        cleaned.chars().take(typed).collect()
-    };
-    if !inserted.trim().is_empty() {
-        if !source_all.is_empty() {
-            source_all.push(' ');
-        }
-        source_all.push_str(inserted.trim());
-        if let Some(t) = translated {
-            if !translation_all.is_empty() {
-                translation_all.push(' ');
-            }
-            translation_all.push_str(t.trim());
-        }
-    }
+    // History keeps what was recognized, both sides of a translation pair in
+    // full (#443); how much of it reached the app is the return value and is
+    // tracked separately.
+    append_history_pair(&cleaned, translated.as_deref(), source_all, translation_all);
     full
+}
+
+/// Add one recognized phrase to the session's History text: the whole
+/// phrase on both sides of a translation pair. What reached the app is
+/// tracked separately, so a partly typed phrase never stores a truncated
+/// source next to a complete translation (#443).
+fn append_history_pair(
+    cleaned: &str,
+    translated: Option<&str>,
+    source_all: &mut String,
+    translation_all: &mut String,
+) {
+    if cleaned.trim().is_empty() {
+        return;
+    }
+    if !source_all.is_empty() {
+        source_all.push(' ');
+    }
+    source_all.push_str(cleaned.trim());
+    if let Some(t) = translated.map(str::trim).filter(|t| !t.is_empty()) {
+        if !translation_all.is_empty() {
+            translation_all.push(' ');
+        }
+        translation_all.push_str(t);
+    }
 }
 
 /// How much of the recognition result reached the target app. Tracked
@@ -1002,6 +1011,19 @@ fn run_stream(
     }
 
     let text = strip_trailing_hallucination(committed.trim());
+    // The phrases were typed as the model produced them; the History copy
+    // still gets the built-in cleanup every other transcript receives
+    // (#442), with the raw words kept next to it.
+    let history_text = if text.is_empty() {
+        String::new()
+    } else {
+        built_in_cleanup(app, &settings, &text).trim().to_string()
+    };
+    let history_text = if history_text.is_empty() {
+        text.to_string()
+    } else {
+        history_text
+    };
     if !text.is_empty() && !all_samples.is_empty() {
         let source = settings.source.clone().unwrap_or_else(|| "mic".into());
         let duration_ms = total_samples * 1000 / 16_000;
@@ -1019,13 +1041,18 @@ fn run_stream(
                 app,
                 &all_samples,
                 duration_ms,
-                &text,
+                &history_text,
                 None,
                 &source,
                 "streaming",
                 &tags,
             ) {
                 Ok(entry) => {
+                    if history_text != text {
+                        if let Err(e) = crate::history::set_raw_text(app, &entry.id, &text) {
+                            log::warn!("streaming: history raw text failed: {e}");
+                        }
+                    }
                     if let Some(device) = crate::audio_manager::last_input_device(app) {
                         if let Err(e) = crate::history::set_device_id(app, &entry.id, &device) {
                             log::warn!("streaming history device id failed: {e}");
@@ -1074,7 +1101,8 @@ fn run_stream(
                 Err(ce) => log::warn!("streaming: clipboard write failed: {ce}"),
             }
         }
-        crate::overlay::set_state(app, "error", None, Some(&e));
+        let shown = crate::overlay::localized_error(app, &e);
+        crate::overlay::set_state(app, "error", None, Some(&shown));
     } else {
         crate::overlay::set_state(app, "done", Some(text.chars().count() as u64), None);
     }
@@ -1331,7 +1359,7 @@ mod local_agreement_tests {
 
 #[cfg(test)]
 mod salvage_plan_tests {
-    use super::{plan_after_salvage, InsertState, SalvagePlan};
+    use super::{append_history_pair, plan_after_salvage, InsertState, SalvagePlan};
 
     #[test]
     fn nothing_typed_delivers_the_whole_batch() {
@@ -1390,6 +1418,27 @@ mod salvage_plan_tests {
         // insertion.
         assert_ne!(InsertState::Full, InsertState::Partial);
         assert_ne!(InsertState::Full, InsertState::Failed);
+    }
+
+    #[test]
+    fn history_keeps_the_whole_phrase_on_both_sides() {
+        // A phrase that was only partly typed still lands in History in
+        // full, translation included (#443).
+        let mut source = String::new();
+        let mut translation = String::new();
+        append_history_pair(
+            "Привет мир",
+            Some("Hello world"),
+            &mut source,
+            &mut translation,
+        );
+        append_history_pair("второй", None, &mut source, &mut translation);
+        assert_eq!(source, "Привет мир второй");
+        assert_eq!(translation, "Hello world");
+        // Nothing recognized adds nothing.
+        append_history_pair("   ", Some("  "), &mut source, &mut translation);
+        assert_eq!(source, "Привет мир второй");
+        assert_eq!(translation, "Hello world");
     }
 }
 
