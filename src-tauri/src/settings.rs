@@ -100,6 +100,9 @@ pub struct Settings {
     pub output_device: Option<String>,
     /// Extra audio captured after stop, ms (#136).
     pub extra_recording_buffer_ms: Option<u32>,
+    /// Audio kept from just before the hotkey press, ms (#465, 0..=3000;
+    /// default 500).
+    pub pre_roll_ms: Option<u32>,
     /// Auto-stop a recording after this much silence, ms (0 = off).
     pub auto_stop_silence_ms: Option<u32>,
     /// Enable VAD segmentation/level detection (#136).
@@ -218,6 +221,8 @@ pub struct Settings {
     /// composite spoken numbers become digits), "digits" (every spoken
     /// number becomes digits) or "words" (digits are written out in words).
     pub number_style: Option<String>,
+    /// Mask Russian swear words in the finished text (#455).
+    pub profanity_filter: Option<bool>,
     /// Route dictation to the matching model by detected language.
     pub auto_route: Option<bool>,
     /// Island placement: "bottom" (default) or "top".
@@ -506,6 +511,11 @@ impl Settings {
     /// Normalized download limit in KB/s (#481): 0 = unlimited.
     pub fn download_limit_kbps_value(&self) -> u32 {
         normalize_download_limit(self.download_limit_kbps)
+    }
+
+    /// How much audio before the hotkey press is kept (#465), ms.
+    pub fn pre_roll_ms_value(&self) -> u32 {
+        self.pre_roll_ms.unwrap_or(500).min(3_000)
     }
 
     pub fn audio_storage_limit_bytes(&self) -> Option<u64> {

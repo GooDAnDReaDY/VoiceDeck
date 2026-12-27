@@ -305,7 +305,7 @@ fn built_in_cleanup(app: &AppHandle, settings: &crate::settings::Settings, text:
         .filter(|value| !value.trim().is_empty() && !value.eq_ignore_ascii_case("auto"))
         .or_else(|| settings.model_language.clone());
     let punct_rules = crate::punct_rules::load_for_language(app, punct_language.as_deref());
-    crate::engine_manager::postprocess(
+    let cleaned = crate::engine_manager::postprocess(
         text,
         &crate::engine_manager::CleanupOptions {
             custom_words: &words,
@@ -324,7 +324,12 @@ fn built_in_cleanup(app: &AppHandle, settings: &crate::settings::Settings, text:
             learned_fixes: &learned_fixes,
             numbers: crate::sentence_shape::NumberStyle::from_settings(settings),
         },
-    )
+    );
+    if settings.profanity_filter.unwrap_or(false) {
+        crate::profanity::mask(&cleaned)
+    } else {
+        cleaned
+    }
 }
 
 fn finalize_segment(

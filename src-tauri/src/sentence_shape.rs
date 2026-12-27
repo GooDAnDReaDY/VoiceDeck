@@ -39,6 +39,7 @@ pub struct ShapeOptions {
     pub auto_capitalize: bool,
     pub yo_to_e: bool,
     pub numbers: NumberStyle,
+    pub profanity: bool,
 }
 
 impl ShapeOptions {
@@ -49,6 +50,7 @@ impl ShapeOptions {
             auto_capitalize: s.auto_capitalize.unwrap_or(false),
             yo_to_e: s.yo_to_e.unwrap_or(false),
             numbers: NumberStyle::from_settings(s),
+            profanity: s.profanity_filter.unwrap_or(false),
         }
     }
 
@@ -58,6 +60,7 @@ impl ShapeOptions {
             || self.auto_capitalize
             || self.yo_to_e
             || self.numbers != NumberStyle::AsSpoken
+            || self.profanity
     }
 }
 
@@ -354,6 +357,9 @@ pub fn apply(text: &str, opts: &ShapeOptions) -> String {
         }
     }
     out.push_str(trailing);
+    if opts.profanity {
+        return crate::profanity::mask(&out);
+    }
     out
 }
 

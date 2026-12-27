@@ -112,9 +112,9 @@ pub struct AudioPipeline {
     pre_roll_cap: usize,
 }
 
-/// Pre-roll window in samples (0 = off), capped at one second.
+/// Pre-roll window in samples (0 = off), capped at three seconds (#465).
 fn pre_roll_capacity(cfg: &CaptureConfig) -> usize {
-    (TARGET_SAMPLE_RATE / 1000) as usize * cfg.pre_roll_ms.min(1_000) as usize
+    (TARGET_SAMPLE_RATE / 1000) as usize * cfg.pre_roll_ms.min(3_000) as usize
 }
 
 impl AudioPipeline {
@@ -411,6 +411,25 @@ mod tests {
         // The oldest 200 ms of idle audio are gone, the latest 100 ms are kept.
         assert!(stored[..1_500].iter().all(|s| s.abs() < 0.01));
         assert!(stored[1_800..].iter().all(|s| *s > 0.4));
+    }
+
+    #[test]
+    fn pre_roll_capacity_reaches_three_seconds_and_is_capped() {
+        let cfg = CaptureConfig {
+            pre_roll_ms: 3_000,
+            ..Default::default()
+        };
+        assert_eq!(pre_roll_capacity(&cfg), 48_000);
+        let more = CaptureConfig {
+            pre_roll_ms: 10_000,
+            ..Default::default()
+        };
+        assert_eq!(pre_roll_capacity(&more), 48_000);
+        let none = CaptureConfig {
+            pre_roll_ms: 0,
+            ..Default::default()
+        };
+        assert_eq!(pre_roll_capacity(&none), 0);
     }
 
     #[test]

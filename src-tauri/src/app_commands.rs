@@ -26,6 +26,8 @@ pub struct AudioPrefs {
     pub pause_media_while_recording: bool,
     pub output_device: Option<String>,
     pub extra_recording_buffer_ms: u32,
+    /// Audio kept from before the hotkey press, ms (0..=3000, default 500).
+    pub pre_roll_ms: u32,
     /// Silence auto-stop timeout in ms (0 = off); returned so the UI
     /// round-trips the stored value instead of the default.
     pub auto_stop_silence_ms: u32,
@@ -41,6 +43,7 @@ pub struct AudioPrefs {
 #[tauri::command]
 pub fn get_audio_prefs(app: tauri::AppHandle) -> AudioPrefs {
     let s = crate::settings::load(&app);
+    let pre_roll_ms = s.pre_roll_ms_value();
     AudioPrefs {
         mic_device: s.mic_device,
         mic_priority: s.mic_priority.unwrap_or_default(),
@@ -60,6 +63,7 @@ pub fn get_audio_prefs(app: tauri::AppHandle) -> AudioPrefs {
         pause_media_while_recording: s.pause_media_while_recording.unwrap_or(false),
         output_device: s.output_device,
         extra_recording_buffer_ms: s.extra_recording_buffer_ms.unwrap_or(0).min(2000),
+        pre_roll_ms,
         auto_stop_silence_ms: s.auto_stop_silence_ms.unwrap_or(5_000),
         vad_enabled: s.vad_enabled.unwrap_or(true),
         vad_backend: s.vad_backend.unwrap_or_else(|| "auto".into()),
@@ -92,6 +96,7 @@ pub fn set_audio_prefs(
     pause_media_while_recording: Option<bool>,
     output_device: Option<String>,
     extra_recording_buffer_ms: Option<u32>,
+    pre_roll_ms: Option<u32>,
     auto_stop_silence_ms: Option<u32>,
     vad_enabled: Option<bool>,
     vad_backend: Option<String>,
@@ -148,6 +153,9 @@ pub fn set_audio_prefs(
         s.output_device = output_device.filter(|v| !v.trim().is_empty());
         if let Some(v) = extra_recording_buffer_ms {
             s.extra_recording_buffer_ms = Some(v.min(2000));
+        }
+        if let Some(v) = pre_roll_ms {
+            s.pre_roll_ms = Some(v.min(3_000));
         }
         if let Some(v) = auto_stop_silence_ms {
             s.auto_stop_silence_ms = Some(v.min(30_000));
@@ -769,6 +777,7 @@ pub struct WritingPrefs {
     pub auto_capitalize: bool,
     pub yo_to_e: bool,
     pub number_style: String,
+    pub profanity_filter: bool,
     pub auto_route: bool,
     pub island_position: String,
     pub island_margin_px: u32,
@@ -805,6 +814,7 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
         yo_to_e: s.yo_to_e.unwrap_or(false),
         number_style: crate::settings::normalize_number_style(s.number_style.as_deref())
             .to_string(),
+        profanity_filter: s.profanity_filter.unwrap_or(false),
         auto_route: s.auto_route.unwrap_or(false),
         island_position: s.island_position.unwrap_or_else(|| "bottom".into()),
         island_margin_px: s.island_margin_px.unwrap_or(52).min(500),
@@ -956,6 +966,7 @@ pub fn set_writing_prefs(
     auto_capitalize: bool,
     yo_to_e: bool,
     number_style: String,
+    profanity_filter: bool,
     auto_route: bool,
     island_position: String,
     island_margin_px: u32,
@@ -1014,6 +1025,7 @@ pub fn set_writing_prefs(
         s.yo_to_e = Some(yo_to_e);
         s.number_style =
             Some(crate::settings::normalize_number_style(Some(&number_style)).to_string());
+        s.profanity_filter = Some(profanity_filter);
         s.auto_route = Some(auto_route);
         s.island_position = Some(island_position);
         s.island_margin_px = Some(island_margin_px.min(500));
