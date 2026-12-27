@@ -1311,6 +1311,8 @@ pub struct HistoryPrefs {
     pub retention_days: Option<u32>,
     pub save_dictation_audio: bool,
     pub audio_storage_limit_mb: u32,
+    /// Whether dictations are written to History at all (#452).
+    pub save_history: bool,
 }
 
 #[tauri::command]
@@ -1328,6 +1330,7 @@ pub fn get_history_prefs(app: tauri::AppHandle) -> HistoryPrefs {
                 limit.clamp(16, 5120)
             }
         },
+        save_history: s.save_history_enabled(),
     }
 }
 
@@ -1339,6 +1342,7 @@ pub async fn set_history_prefs(
     retention_days: Option<u32>,
     save_dictation_audio: Option<bool>,
     audio_storage_limit_mb: Option<u32>,
+    save_history: Option<bool>,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -1350,6 +1354,9 @@ pub async fn set_history_prefs(
             }
             if let Some(value) = audio_storage_limit_mb {
                 s.audio_storage_limit_mb = Some(if value == 0 { 0 } else { value.clamp(16, 5120) });
+            }
+            if let Some(value) = save_history {
+                s.save_history = Some(value);
             }
         })?;
         prune(

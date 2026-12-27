@@ -564,6 +564,8 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         final_period: false,
         sentence_newline: false,
         auto_capitalize: false,
+        yo_to_e: false,
+        number_style: "as_spoken",
         auto_route: false,
         island_position: "bottom",
         island_margin_px: 52,
@@ -686,6 +688,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         retention_days: null,
         save_dictation_audio: true,
         audio_storage_limit_mb: 0,
+        save_history: true,
       };
       const next = { ...base, ...patch };
       setHistoryPrefs(next);

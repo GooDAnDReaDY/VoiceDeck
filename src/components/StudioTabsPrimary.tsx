@@ -1552,6 +1552,19 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
             />
             <span>{t("history.save_audio")}</span>
           </div>
+          <div className="flex items-center gap-1.5 text-[11px]" style={{ color: "var(--vd-muted)" }}>
+            <Switch
+              checked={historyPrefs?.save_history ?? true}
+              disabled={historyPrefs === null}
+              onToggle={() =>
+                saveHistoryPrefs({
+                  save_history: !(historyPrefs?.save_history ?? true),
+                })
+              }
+              label={t("history.save_history")}
+            />
+            <span title={t("history.save_history_hint")}>{t("history.save_history")}</span>
+          </div>
           <select
             className="vd-input"
             aria-label={t("history.audio_limit")}

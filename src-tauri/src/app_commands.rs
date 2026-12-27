@@ -742,6 +742,8 @@ pub struct WritingPrefs {
     pub final_period: bool,
     pub sentence_newline: bool,
     pub auto_capitalize: bool,
+    pub yo_to_e: bool,
+    pub number_style: String,
     pub auto_route: bool,
     pub island_position: String,
     pub island_margin_px: u32,
@@ -775,6 +777,9 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
         final_period: s.final_period.unwrap_or(false),
         sentence_newline: s.sentence_newline.unwrap_or(false),
         auto_capitalize: s.auto_capitalize.unwrap_or(false),
+        yo_to_e: s.yo_to_e.unwrap_or(false),
+        number_style: crate::settings::normalize_number_style(s.number_style.as_deref())
+            .to_string(),
         auto_route: s.auto_route.unwrap_or(false),
         island_position: s.island_position.unwrap_or_else(|| "bottom".into()),
         island_margin_px: s.island_margin_px.unwrap_or(52).min(500),
@@ -924,6 +929,8 @@ pub fn set_writing_prefs(
     final_period: bool,
     sentence_newline: bool,
     auto_capitalize: bool,
+    yo_to_e: bool,
+    number_style: String,
     auto_route: bool,
     island_position: String,
     island_margin_px: u32,
@@ -979,6 +986,9 @@ pub fn set_writing_prefs(
         s.final_period = Some(final_period);
         s.sentence_newline = Some(sentence_newline);
         s.auto_capitalize = Some(auto_capitalize);
+        s.yo_to_e = Some(yo_to_e);
+        s.number_style =
+            Some(crate::settings::normalize_number_style(Some(&number_style)).to_string());
         s.auto_route = Some(auto_route);
         s.island_position = Some(island_position);
         s.island_margin_px = Some(island_margin_px.min(500));

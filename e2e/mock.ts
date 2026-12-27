@@ -64,6 +64,7 @@ export const fixtures: Record<string, unknown> = {
     retention_days: null,
     save_dictation_audio: true,
     audio_storage_limit_mb: 0,
+    save_history: true,
   },
   get_history_stats: {
     entries: 42,
@@ -156,6 +157,8 @@ export const fixtures: Record<string, unknown> = {
     final_period: false,
     sentence_newline: false,
     auto_capitalize: false,
+    yo_to_e: false,
+    number_style: "as_spoken",
     auto_route: true,
     island_position: "bottom",
     island_margin_px: 52,

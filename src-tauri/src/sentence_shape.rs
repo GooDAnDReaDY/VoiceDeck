@@ -1,17 +1,44 @@
 //! Optional sentence shaping (#394): final period, one sentence per line, and
-//! capitalising the first letter of every sentence.
+//! capitalising the first letter of every sentence. Also carries two text
+//! preferences that need the same protected spans: "ё" → "е" (#454) and the
+//! number style (#453).
 //!
-//! All three toggles are off by default, idempotent, and never touch URLs,
-//! code spans, paths, numbers or quoted content. Applied after voice commands
-//! and before hooks, history and insertion.
+//! All toggles are off by default (number style defaults to "as spoken"),
+//! idempotent, and never touch URLs, code spans, paths, numbers or quoted
+//! content. Applied after voice commands and before hooks, history and
+//! insertion.
 
 use crate::settings::Settings;
+
+/// How numbers appear in the final text (#453).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NumberStyle {
+    /// Only composite spoken numbers become digits (the existing behaviour).
+    #[default]
+    AsSpoken,
+    /// Every spoken number becomes digits.
+    Digits,
+    /// Digit tokens are written out in Russian words.
+    Words,
+}
+
+impl NumberStyle {
+    pub fn from_settings(s: &Settings) -> Self {
+        match s.number_style_choice() {
+            "digits" => Self::Digits,
+            "words" => Self::Words,
+            _ => Self::AsSpoken,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShapeOptions {
     pub final_period: bool,
     pub sentence_newline: bool,
     pub auto_capitalize: bool,
+    pub yo_to_e: bool,
+    pub numbers: NumberStyle,
 }
 
 impl ShapeOptions {
@@ -20,11 +47,25 @@ impl ShapeOptions {
             final_period: s.final_period.unwrap_or(false),
             sentence_newline: s.sentence_newline.unwrap_or(false),
             auto_capitalize: s.auto_capitalize.unwrap_or(false),
+            yo_to_e: s.yo_to_e.unwrap_or(false),
+            numbers: NumberStyle::from_settings(s),
         }
     }
 
     pub fn any(&self) -> bool {
-        self.final_period || self.sentence_newline || self.auto_capitalize
+        self.final_period
+            || self.sentence_newline
+            || self.auto_capitalize
+            || self.yo_to_e
+            || self.numbers != NumberStyle::AsSpoken
+    }
+}
+
+fn yo_char(ch: char) -> char {
+    match ch {
+        'ё' => 'е',
+        'Ё' => 'Е',
+        _ => ch,
     }
 }
 
@@ -154,6 +195,47 @@ fn ends_with_terminal(text: &str) -> bool {
     !saw_any
 }
 
+/// A standalone integer token at `chars[i]` (#453): the value, its length in
+/// chars. Decimals, times, dates, versions, identifiers and leading-zero
+/// codes are not converted.
+fn standalone_integer(chars: &[(usize, char)], i: usize) -> Option<(u64, usize)> {
+    let n = chars.len();
+    let mut j = i;
+    let mut value: u64 = 0;
+    let mut overflow = false;
+    while j < n && chars[j].1.is_ascii_digit() {
+        let digit = chars[j].1 as u64 - '0' as u64;
+        match value.checked_mul(10).and_then(|v| v.checked_add(digit)) {
+            Some(next) => value = next,
+            None => overflow = true,
+        }
+        j += 1;
+    }
+    let used = j - i;
+    if overflow {
+        return None;
+    }
+    if used > 1 && chars[i].1 == '0' {
+        return None;
+    }
+    let prev = i.checked_sub(1).map(|p| chars[p].1);
+    let next = chars.get(j).map(|(_, c)| *c);
+    if prev.is_some_and(|c| {
+        c.is_alphanumeric() || matches!(c, '.' | ',' | ':' | '-' | '/' | '_' | '#' | '№')
+    }) {
+        return None;
+    }
+    if let Some(c) = next {
+        if c.is_alphanumeric() || matches!(c, ':' | '-' | '/' | '_' | '#' | ',') {
+            return None;
+        }
+        if c == '.' && chars.get(j + 1).is_some_and(|(_, d)| d.is_ascii_digit()) {
+            return None;
+        }
+    }
+    Some((value, used))
+}
+
 pub fn apply(text: &str, opts: &ShapeOptions) -> String {
     if text.is_empty() || !opts.any() {
         return text.to_string();
@@ -174,9 +256,15 @@ pub fn apply(text: &str, opts: &ShapeOptions) -> String {
         if capitalize_next {
             if ch.is_alphabetic() {
                 if !in_ranges(index, &protected) && ch.is_lowercase() {
-                    out.extend(ch.to_uppercase());
+                    for up in ch.to_uppercase() {
+                        out.push(if opts.yo_to_e { yo_char(up) } else { up });
+                    }
                 } else {
-                    out.push(ch);
+                    out.push(if opts.yo_to_e && !in_ranges(index, &protected) {
+                        yo_char(ch)
+                    } else {
+                        ch
+                    });
                 }
                 capitalize_next = false;
                 i += 1;
@@ -227,7 +315,30 @@ pub fn apply(text: &str, opts: &ShapeOptions) -> String {
             }
             continue;
         }
-        out.push(ch);
+        if opts.numbers == NumberStyle::Words && ch.is_ascii_digit() {
+            if let Some((value, used)) = standalone_integer(&chars, i) {
+                // A bare integer is its own protected span (`\b\d+\b`), so
+                // only a span that reaches past the token (URL, code, quote)
+                // blocks the conversion.
+                let last = chars[i + used - 1];
+                let token_end = last.0 + last.1.len_utf8();
+                let inside_other = protected.iter().any(|(start, end)| {
+                    index >= *start && index < *end && !(*start == index && *end == token_end)
+                });
+                if !inside_other {
+                    if let Some(words) = crate::numwords::ru(value) {
+                        out.push_str(&words);
+                        i += used;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(if opts.yo_to_e && !in_ranges(index, &protected) {
+            yo_char(ch)
+        } else {
+            ch
+        });
         i += 1;
     }
     if opts.final_period && !ends_with_terminal(&out) {
@@ -255,7 +366,61 @@ mod tests {
             final_period: true,
             sentence_newline: true,
             auto_capitalize: true,
+            ..Default::default()
         }
+    }
+
+    #[test]
+    fn yo_to_e_replaces_yo_outside_protected_spans() {
+        let opts = ShapeOptions {
+            yo_to_e: true,
+            ..Default::default()
+        };
+        assert_eq!(apply("ещё и её ёлка", &opts), "еще и ее елка");
+        assert_eq!(apply("Всё Ёжик", &opts), "Все Ежик");
+        // URLs and code spans stay intact.
+        assert_eq!(
+            apply("Открой https://ёлка.рф/путь", &opts),
+            "Открой https://ёлка.рф/путь"
+        );
+        // Off by default, idempotent.
+        assert_eq!(apply("ещё", &ShapeOptions::default()), "ещё");
+        let once = apply("ещё", &opts);
+        assert_eq!(apply(&once, &opts), once);
+    }
+
+    #[test]
+    fn number_style_words_writes_digits_out() {
+        let opts = ShapeOptions {
+            numbers: NumberStyle::Words,
+            ..Default::default()
+        };
+        assert_eq!(apply("цена 150 рублей", &opts), "цена сто пятьдесят рублей");
+        assert_eq!(
+            apply("в 2024 году 2 раза", &opts),
+            "в две тысячи двадцать четыре году два раза"
+        );
+        // Decimals, times, dates, versions, codes and identifiers stay digits.
+        assert_eq!(apply("версия 3.5 в 14:30", &opts), "версия 3.5 в 14:30");
+        assert_eq!(apply("код 0109 и 0x1F", &opts), "код 0109 и 0x1F");
+        assert_eq!(apply("файл payload2.json", &opts), "файл payload2.json");
+        // A number inside a URL or code span is never rewritten.
+        assert_eq!(
+            apply("https://example.com/42", &opts),
+            "https://example.com/42"
+        );
+        // Idempotent: the words are not numbers any more.
+        let once = apply("150", &opts);
+        assert_eq!(apply(&once, &opts), once);
+    }
+
+    #[test]
+    fn number_style_as_spoken_changes_nothing() {
+        let opts = ShapeOptions {
+            ..Default::default()
+        };
+        assert_eq!(apply("цена 150 рублей", &opts), "цена 150 рублей");
+        assert_eq!(apply("семьдесят девять", &opts), "семьдесят девять");
     }
 
     #[test]

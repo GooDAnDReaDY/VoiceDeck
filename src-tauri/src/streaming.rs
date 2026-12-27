@@ -322,6 +322,7 @@ fn built_in_cleanup(app: &AppHandle, settings: &crate::settings::Settings, text:
             keep_paragraphs: settings.keep_paragraphs(),
             keep_bullets: settings.keep_bullets(),
             learned_fixes: &learned_fixes,
+            numbers: crate::sentence_shape::NumberStyle::from_settings(settings),
         },
     )
 }
