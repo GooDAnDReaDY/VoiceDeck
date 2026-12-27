@@ -89,7 +89,7 @@ export function InputOutputTab({
 }) {
   const { t, hotkey, saveHotkey, mics, audio, saveAudio, output, saveOutput, writing, saveWriting } = deck;
   const [capturing, setCapturing] = useState<
-    null | "transcribe" | "postprocess" | "paste_last" | "translate" | "command" | "search" | "edit" | "undo"
+    null | "transcribe" | "postprocess" | "paste_last" | "translate" | "command" | "search" | "edit" | "undo" | "translate_selection"
   >(null);
   const [captureNotice, setCaptureNotice] = useState("");
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
@@ -253,10 +253,10 @@ export function InputOutputTab({
         setCapturing(null);
         return;
       }
-      // A modifier alone is not a shortcut: ignore it instead of storing
-      // "ctrl+control" (audit 0.1.113).
+      // A modifier alone is not a shortcut: keep listening instead of storing
+      // "ctrl+control" (audit 0.1.113) or dropping the capture — a real chord
+      // always delivers the modifier keydown before the main key.
       if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) {
-        setCapturing(null);
         return;
       }
       const key = e.key === " " ? "space" : e.key.toLowerCase();
@@ -289,6 +289,8 @@ export function InputOutputTab({
         saveHotkey({ ...hotkey, edit: combo });
       } else if (target === "undo") {
         saveHotkey({ ...hotkey, undo: combo });
+      } else if (target === "translate_selection") {
+        saveHotkey({ ...hotkey, translate_selection: combo });
       } else {
         saveHotkey({ ...hotkey, transcribe: combo });
       }
@@ -406,6 +408,27 @@ export function InputOutputTab({
               }
             >
               {capturing === "edit" ? t("general.press_keys") : hotkey?.edit || "—"}
+            </button>
+          </SettingRow>
+
+          <SettingRow
+            label={t("general.translate_selection")}
+            hidden={simple}
+            hint={t("general.hint_translate_selection")}
+          >
+            <button
+              type="button"
+              onClick={() => setCapturing("translate_selection")}
+              className="vd-btn mono font-semibold min-w-[118px] justify-center"
+              style={
+                capturing === "translate_selection"
+                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
+                  : undefined
+              }
+            >
+              {capturing === "translate_selection"
+                ? t("general.press_keys")
+                : hotkey?.translate_selection || "—"}
             </button>
           </SettingRow>
 
@@ -1052,6 +1075,21 @@ export function InputOutputTab({
                 ))}
               </select>
             </div>
+          </SettingRow>
+
+          <SettingRow
+            label={t("general.translate_selection_replace")}
+            hint={t("general.hint_translate_selection_replace")}
+          >
+            <Switch
+              checked={!!output?.translate_selection_replace}
+              label={t("general.translate_selection_replace")}
+              onToggle={() =>
+                saveOutput({
+                  translate_selection_replace: !(output?.translate_selection_replace ?? false),
+                })
+              }
+            />
           </SettingRow>
 
           <SettingRow

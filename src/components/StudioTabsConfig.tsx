@@ -14,6 +14,7 @@ import type {
   HistoryStats,
   ProviderPreset,
   Snippet,
+  TermSet,
 } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 
@@ -118,6 +119,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   };
   const [newWord, setNewWord] = useState("");
   const [dictStatus, setDictStatus] = useState("");
+  const [termSets, setTermSets] = useState<TermSet[]>([]);
   const [newFiller, setNewFiller] = useState("");
   const [thresholdInput, setThresholdInput] = useState(
     String(writing?.word_correction_threshold ?? 0.18),
@@ -295,6 +297,12 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   }, [writing?.custom_words]);
 
   useEffect(() => {
+    invoke<TermSet[]>("get_term_sets")
+      .then((sets) => setTermSets(Array.isArray(sets) ? sets : []))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     invoke<{ from: string; to: string }[]>("get_punctuation_rules")
       .then((rules) => setPunctRules(Array.isArray(rules) ? rules : []))
       .catch(() => {});
@@ -332,6 +340,30 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const removeWord = (w: string) => {
     const current = writing?.custom_words ?? [];
     saveWriting({ custom_words: current.filter((x) => x !== w) });
+  };
+
+  // Ready-made term sets (#456): a toggle adds the missing words of a set
+  // or removes all of them; matching is case-insensitive like the list.
+  const termSetLabel = (id: string) =>
+    id === "it_ru"
+      ? t("general.term_set_it_ru")
+      : id === "tech_en"
+        ? t("general.term_set_tech_en")
+        : id;
+  const termSetActive = (set: TermSet) => {
+    const current = new Set((writing?.custom_words ?? []).map((w) => w.toLowerCase()));
+    return set.words.length > 0 && set.words.every((w) => current.has(w.toLowerCase()));
+  };
+  const toggleTermSet = (set: TermSet) => {
+    const current = writing?.custom_words ?? [];
+    const lower = new Set(set.words.map((w) => w.toLowerCase()));
+    if (termSetActive(set)) {
+      saveWriting({ custom_words: current.filter((w) => !lower.has(w.toLowerCase())) });
+      return;
+    }
+    const present = new Set(current.map((w) => w.toLowerCase()));
+    const missing = set.words.filter((w) => !present.has(w.toLowerCase()));
+    saveWriting({ custom_words: [...current, ...missing] });
   };
 
   const exportDictionary = async () => {
@@ -609,6 +641,38 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 </span>
               )}
             </div>
+            {termSets.length > 0 && (
+              <div className="pt-2 border-t space-y-1.5" style={{ borderColor: "var(--vd-border)" }}>
+                <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                  <HintLabel
+                    text={t("general.term_sets_title")}
+                    hint={t("general.hint_term_sets")}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {termSets.map((set) => {
+                    const active = termSetActive(set);
+                    return (
+                      <button
+                        key={set.id}
+                        type="button"
+                        className="vd-btn text-[11px]"
+                        aria-pressed={active}
+                        onClick={() => toggleTermSet(set)}
+                      >
+                        <span>{termSetLabel(set.id)}</span>
+                        <span className="mono text-[10px]" style={{ color: "var(--vd-muted)" }}>
+                          {set.words.length}
+                        </span>
+                        <span>
+                          {active ? t("general.term_set_remove") : t("general.term_set_add")}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <div className="pt-2 border-t space-y-1.5" style={{ borderColor: "var(--vd-border)" }}>
               <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
                 {t("punct.title")}

@@ -284,6 +284,9 @@ pub struct Settings {
     pub translate_from: Option<String>,
     /// Translation style: "neutral" | "formal" | "informal" (#48).
     pub translate_style: Option<String>,
+    /// Where the translate-selection hotkey puts its result (#458):
+    /// "window" (default) or "replace".
+    pub translate_selection_mode: Option<String>,
     /// Explicit consent to send dictation to a remote LLM when local MT is
     /// unavailable (#119). Off by default.
     pub allow_remote_translate_fallback: Option<bool>,
@@ -485,6 +488,14 @@ impl Settings {
     /// Normalized "number style" setting (#453).
     pub fn number_style_choice(&self) -> &'static str {
         normalize_number_style(self.number_style.as_deref())
+    }
+
+    /// Normalized translate-selection result mode (#458).
+    pub fn translate_selection_mode_choice(&self) -> &'static str {
+        match self.translate_selection_mode.as_deref() {
+            Some("replace") => "replace",
+            _ => "window",
+        }
     }
 
     pub fn audio_storage_limit_bytes(&self) -> Option<u64> {

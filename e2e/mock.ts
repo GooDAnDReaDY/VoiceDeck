@@ -136,6 +136,7 @@ export const fixtures: Record<string, unknown> = {
     translate_to: "en",
     translate_from: "auto",
     translate_style: "neutral",
+    translate_selection_replace: false,
     dictation_language: "auto",
     allow_remote_translate_fallback: false,
     paste_delay_ms: 0,
@@ -196,6 +197,10 @@ export const fixtures: Record<string, unknown> = {
     skipped_secrets: 0,
     error: null,
   },
+  get_term_sets: [
+    { id: "it_ru", words: ["коммит", "пуш", "пул-реквест"] },
+    { id: "tech_en", words: ["Ollama", "GitHub", "Kubernetes"] },
+  ],
   get_app_modes: [],
   get_snippets: [],
   get_postprocess_prefs: {

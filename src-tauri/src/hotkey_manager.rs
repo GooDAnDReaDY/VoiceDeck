@@ -60,6 +60,9 @@ pub struct HotkeyConfig {
     /// Undo the last insertion with Ctrl+Z (#324).
     #[serde(default = "default_undo")]
     pub undo: String,
+    /// Translate the text selected in the focused window (#458).
+    #[serde(default = "default_translate_selection")]
+    pub translate_selection: String,
 }
 
 fn default_mouse_button() -> String {
@@ -94,6 +97,10 @@ fn default_undo() -> String {
     "ctrl+alt+z".into()
 }
 
+fn default_translate_selection() -> String {
+    "ctrl+alt+y".into()
+}
+
 /// Audio kept from just before the hotkey press (ms).
 const PRE_ROLL_MS: u32 = 500;
 
@@ -117,6 +124,7 @@ impl Default for HotkeyConfig {
             paste_last: default_paste_last(),
             edit: default_edit(),
             undo: default_undo(),
+            translate_selection: default_translate_selection(),
         }
     }
 }
@@ -441,6 +449,7 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
     let translate = cfg.translate.trim();
     let edit = cfg.edit.trim();
     let undo = cfg.undo.trim();
+    let translate_sel = cfg.translate_selection.trim();
     let command = cfg.command.trim();
     let paste_last = cfg.paste_last.trim();
     let search = cfg.search.trim();
@@ -494,6 +503,26 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
                     crate::overlay::localized_message(app, "Нечего отменять", "Nothing to undo");
                 crate::overlay::set_state(app, "error", Some(0), Some(&msg));
             }
+        });
+    }
+
+    // Translate the text selected in the focused window (#458).
+    if !translate_sel.is_empty()
+        && translate_sel != transcribe
+        && translate_sel != post
+        && translate_sel != translate
+        && translate_sel != edit
+        && translate_sel != undo
+        && translate_sel != command
+        && translate_sel != paste_last
+        && translate_sel != search
+        && translate_sel != pause
+    {
+        register_optional(app, "translate_selection", translate_sel, |app, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            translate_selection_now(app);
         });
     }
 
@@ -819,7 +848,126 @@ pub(crate) fn portal_action(
                 }
             }
         }
+        "translate_selection" => {
+            if pressed {
+                translate_selection_now(app);
+            }
+        }
         other => log::debug!("wayland portal: unknown shortcut action {other}"),
+    }
+}
+
+/// Translate the text selected in the focused window (#458): copy the
+/// selection, translate it into the configured target and show the
+/// translation window or replace the selection, depending on the setting.
+pub(crate) fn translate_selection_now(app: &tauri::AppHandle) {
+    let handle = app.clone();
+    std::thread::spawn(move || translate_selection_worker(&handle));
+}
+
+fn translate_selection_worker(app: &tauri::AppHandle) {
+    let selection = match crate::paste::copy_selection() {
+        Ok(text) if !text.trim().is_empty() => text,
+        Ok(_) => {
+            selection_notice(app);
+            return;
+        }
+        Err(e) => {
+            log::info!("translate selection: nothing to copy: {e}");
+            selection_notice(app);
+            return;
+        }
+    };
+    let settings = crate::settings::load(app);
+    match translate_selected_text(&selection, &settings) {
+        Some(translation) => {
+            if settings.translate_selection_mode_choice() == "replace" {
+                crate::paste::paste_transcript(app, &translation, 0);
+                log::info!("translate selection: selection replaced");
+            } else {
+                crate::translation::show(app, &selection, &translation);
+                log::info!("translate selection: shown in the translation window");
+            }
+        }
+        None => {
+            log::warn!("translate selection: no translator available");
+            let msg = crate::overlay::localized_message(
+                app,
+                "Перевод недоступен: установите языковой пакет или настройте провайдера",
+                "Translation is unavailable: install a language pack or set up a provider",
+            );
+            crate::overlay::set_state(app, "error", Some(0), Some(&msg));
+        }
+    }
+}
+
+fn selection_notice(app: &tauri::AppHandle) {
+    let msg = crate::overlay::localized_message(
+        app,
+        "Выделите текст для перевода",
+        "Select some text to translate",
+    );
+    crate::overlay::set_state(app, "error", Some(0), Some(&msg));
+}
+
+/// Script-based source guess for local MT: Cyrillic text is treated as
+/// Russian, Latin text as English. Only used when `translate_from` is
+/// "auto"; anything else without alphabetic characters stays unknown.
+fn guess_source_language(text: &str) -> Option<&'static str> {
+    let mut cyrillic = 0usize;
+    let mut latin = 0usize;
+    for ch in text.chars() {
+        if !ch.is_alphabetic() {
+            continue;
+        }
+        if ('\u{0400}'..='\u{04FF}').contains(&ch) {
+            cyrillic += 1;
+        } else if ch.is_ascii_alphabetic() {
+            latin += 1;
+        }
+    }
+    if cyrillic > 0 && cyrillic >= latin {
+        Some("ru")
+    } else if latin > 0 {
+        Some("en")
+    } else {
+        None
+    }
+}
+
+/// Translate the selected text: local MT first when a source language is
+/// known (configured or guessed by script), then the configured LLM.
+pub(crate) fn translate_selected_text(
+    text: &str,
+    settings: &crate::settings::Settings,
+) -> Option<String> {
+    let source_text = text.trim();
+    if source_text.is_empty() {
+        return None;
+    }
+    let target = settings
+        .translate_to
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "en".into());
+    let configured = settings
+        .translate_from
+        .clone()
+        .filter(|value| !value.trim().is_empty() && !value.eq_ignore_ascii_case("auto"));
+    let source = configured.or_else(|| guess_source_language(source_text).map(str::to_string));
+    if let Some(source) = source.as_deref() {
+        if let Some(translated) = crate::translation_mt::translate(source_text, source, &target) {
+            log::info!("translate selection: local MT {source} -> {target}");
+            return Some(translated);
+        }
+    }
+    match crate::assistant::transform(source_text, "translate", &target, 0, settings) {
+        Ok(reply) if !reply.trim().is_empty() => Some(reply.trim().to_string()),
+        Ok(_) => None,
+        Err(e) => {
+            log::warn!("translate selection: {e}");
+            None
+        }
     }
 }
 
@@ -1288,6 +1436,11 @@ fn changed_shortcut_roles(old: &HotkeyConfig, new: &HotkeyConfig) -> Vec<&'stati
         ("pause", old.pause.trim(), new.pause.trim()),
         ("edit", old.edit.trim(), new.edit.trim()),
         ("undo", old.undo.trim(), new.undo.trim()),
+        (
+            "translate_selection",
+            old.translate_selection.trim(),
+            new.translate_selection.trim(),
+        ),
     ];
     roles
         .iter()
@@ -1553,6 +1706,7 @@ pub fn set_hotkey_config(
         ("translate", &config.translate),
         ("edit", &config.edit),
         ("undo", &config.undo),
+        ("translate-selection", &config.translate_selection),
         ("command", &config.command),
         ("paste-last", &config.paste_last),
         ("search", &config.search),
@@ -1625,6 +1779,7 @@ mod rebind_tests {
                 "pause" => cfg.pause = value.to_string(),
                 "edit" => cfg.edit = value.to_string(),
                 "undo" => cfg.undo = value.to_string(),
+                "translate_selection" => cfg.translate_selection = value.to_string(),
                 other => panic!("unknown field {other}"),
             }
         }
@@ -1663,14 +1818,16 @@ mod rebind_tests {
             ("pause", "ctrl+shift+6"),
             ("edit", "ctrl+shift+7"),
             ("undo", "ctrl+shift+8"),
+            ("translate_selection", "ctrl+shift+9"),
         ]);
         let changed = changed_shortcut_roles(&old, &new);
-        assert_eq!(changed.len(), 8, "{changed:?}");
+        assert_eq!(changed.len(), 9, "{changed:?}");
         assert!(changed.contains(&"pause"));
         assert!(changed.contains(&"search"));
         assert!(changed.contains(&"command"));
         assert!(changed.contains(&"edit"));
         assert!(changed.contains(&"undo"));
+        assert!(changed.contains(&"translate_selection"));
     }
 
     #[test]
@@ -1708,6 +1865,61 @@ mod rebind_tests {
             );
         }
         assert!(super::validate_shortcut("transcribe", "  ").is_err());
+    }
+}
+
+#[cfg(test)]
+mod translate_selection_tests {
+    use super::{guess_source_language, translate_selected_text, HotkeyConfig};
+    use crate::settings::Settings;
+
+    #[test]
+    fn source_language_is_guessed_by_script() {
+        assert_eq!(guess_source_language("Привет, как дела?"), Some("ru"));
+        assert_eq!(guess_source_language("Hello, how are you?"), Some("en"));
+        // A Russian sentence with an English word stays Russian.
+        assert_eq!(
+            guess_source_language("Открой GitHub и посмотри пул-реквест"),
+            Some("ru")
+        );
+        assert_eq!(guess_source_language("12345 !!!"), None);
+        assert_eq!(guess_source_language(""), None);
+    }
+
+    #[test]
+    fn empty_selection_has_no_translation() {
+        let settings = Settings::default();
+        assert_eq!(translate_selected_text("   ", &settings), None);
+    }
+
+    #[test]
+    fn selection_result_mode_defaults_to_the_window() {
+        let settings = Settings::default();
+        assert_eq!(settings.translate_selection_mode_choice(), "window");
+        let replace = Settings {
+            translate_selection_mode: Some("replace".into()),
+            ..Default::default()
+        };
+        assert_eq!(replace.translate_selection_mode_choice(), "replace");
+        let unknown = Settings {
+            translate_selection_mode: Some("other".into()),
+            ..Default::default()
+        };
+        assert_eq!(unknown.translate_selection_mode_choice(), "window");
+    }
+
+    #[test]
+    fn default_selection_hotkey_is_present_when_the_file_has_no_field() {
+        let cfg: HotkeyConfig = serde_json::from_str(
+            r#"{"transcribe":"ctrl+space","cancel":"escape","mode":"toggle","hold_threshold_ms":300}"#,
+        )
+        .expect("deserialize defaults");
+        assert_eq!(
+            cfg.translate_selection,
+            HotkeyConfig::default().translate_selection
+        );
+        assert_eq!(cfg.translate_selection, "ctrl+alt+y");
+        assert!(super::validate_shortcut("translate-selection", &cfg.translate_selection).is_ok());
     }
 }
 

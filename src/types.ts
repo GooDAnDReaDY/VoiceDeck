@@ -53,6 +53,7 @@ export interface HotkeyConfig {
   pause?: string;
   edit?: string;
   undo?: string;
+  translate_selection?: string;
 }
 
 export interface Capabilities {
@@ -133,6 +134,7 @@ export interface OutputPrefs {
   translate_to: string;
   translate_from: string;
   translate_style: string;
+  translate_selection_replace: boolean;
   dictation_language: string;
   allow_remote_translate_fallback: boolean;
   paste_delay_ms: number;
@@ -152,6 +154,12 @@ export interface WordMeta {
   count: number;
   contradictions: number;
   last_seen: number;
+}
+
+/** Ready-made term set from the backend catalog (#456). */
+export interface TermSet {
+  id: string;
+  words: string[];
 }
 
 /** One installed polish model; the app picks it by the text language. */

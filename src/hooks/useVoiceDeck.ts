@@ -528,6 +528,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         translate_to: "en",
         translate_from: "auto",
         translate_style: "neutral",
+        translate_selection_replace: false,
         dictation_language: "auto",
         allow_remote_translate_fallback: false,
         paste_delay_ms: 0,
