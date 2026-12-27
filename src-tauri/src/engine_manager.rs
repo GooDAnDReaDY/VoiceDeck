@@ -1414,9 +1414,11 @@ pub(crate) fn transcribe_samples(
                 && edit_selection.is_none()
                 && settings.ai_commands_enabled()
             {
-                if let Some((action, rest, target)) = crate::assistant::detect_command(&text)
+                let command = crate::assistant::detect_command(&text)
                     .or_else(|| crate::assistant::detect_command(&final_text))
-                {
+                    // "переведи не надо" is a refusal, not an order (#449).
+                    .filter(|(action, rest, _)| !crate::ai_intent::is_refusal(action, rest));
+                if let Some((action, rest, target)) = command {
                     if action == "translate_last" {
                         if let Some((entry_id, source)) = crate::history::latest_source_entry(app) {
                             let tgt = target
