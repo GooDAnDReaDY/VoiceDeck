@@ -670,6 +670,15 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     // stay a deliberate Studio action, never a side effect of opening a file.
     "autostart",
     "sync_last_envelope_ts",
+    // The loopback API opens a listening socket and MCP can drive the app:
+    // like the hook, they are switched on in Studio and nowhere else (#431).
+    "loopback_api_enabled",
+    "loopback_api_port",
+    "mcp_enabled",
+    "mcp_allow_control",
+    // Which track the app updates from is a device decision; a bundle must
+    // not move it to another channel.
+    "update_channel",
 ];
 
 /// Names of the executable settings a bundle tries to set.
@@ -1386,6 +1395,31 @@ mod bundle_tests {
         assert_eq!(
             blocked_bundle_keys(&imported),
             vec!["autostart".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_bundle_cannot_open_the_loopback_api_or_change_the_update_channel() {
+        let imported = serde_json::json!({
+            "theme": "light",
+            "loopback_api_enabled": true,
+            "loopback_api_port": 47893,
+            "mcp_enabled": true,
+            "mcp_allow_control": true,
+            "update_channel": "beta",
+        });
+        let imported = imported.as_object().expect("object").clone();
+        let mut skipped = blocked_bundle_keys(&imported);
+        skipped.sort();
+        assert_eq!(
+            skipped,
+            vec![
+                "loopback_api_enabled".to_string(),
+                "loopback_api_port".to_string(),
+                "mcp_allow_control".to_string(),
+                "mcp_enabled".to_string(),
+                "update_channel".to_string(),
+            ]
         );
     }
 
