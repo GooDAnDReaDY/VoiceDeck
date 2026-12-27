@@ -442,6 +442,7 @@
     "cleanup_model": "نماذج التنقيح",
     "cleanup_models_empty": "لا توجد نماذج مثبتة",
     "cleanup_models_hint": "يُختار تلقائيًا حسب لغة النص",
+    "cleanup_rules_fallback": "المعالج بلا SSE4.2: يعمل التنظيف القائم على القواعد دون النموذج العصبي",
     "cleanup_lang_ru": "الروسية",
     "cleanup_lang_en": "الإنجليزية",
     "cleanup_lang_multi": "متعدد اللغات",

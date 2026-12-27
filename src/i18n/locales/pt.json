@@ -442,6 +442,7 @@
     "cleanup_model": "Modelos de polimento",
     "cleanup_models_empty": "Nenhum modelo instalado",
     "cleanup_models_hint": "Escolhido automaticamente pelo idioma do texto",
+    "cleanup_rules_fallback": "CPU sem SSE4.2: a limpeza por regras funciona sem o modelo neural",
     "cleanup_lang_ru": "Russo",
     "cleanup_lang_en": "Inglês",
     "cleanup_lang_multi": "Multilíngue",

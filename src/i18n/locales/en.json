@@ -442,6 +442,7 @@
     "cleanup_model": "Text polish models",
     "cleanup_models_empty": "No models installed",
     "cleanup_models_hint": "Chosen automatically by the text language",
+    "cleanup_rules_fallback": "CPU without SSE4.2: rule-based Polish runs without the neural model",
     "cleanup_lang_ru": "Russian",
     "cleanup_lang_en": "English",
     "cleanup_lang_multi": "Multilingual",

@@ -245,7 +245,7 @@ export const fixtures: Record<string, unknown> = {
   get_vocabulary_suggestions: [],
   postprocess_providers: [],
   get_word_meta: {},
-  cleanup_model_status: { installed: null, bundled: null, last_check: null, error: null, models: [] },
+  cleanup_model_status: { installed: null, bundled: null, last_check: null, error: null, models: [], neural_supported: true },
   get_onboarding_state: {
     onboarded: true,
     last_seen_version: "0.2.3",

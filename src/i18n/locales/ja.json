@@ -442,6 +442,7 @@
     "cleanup_model": "校正モデル",
     "cleanup_models_empty": "モデルがインストールされていません",
     "cleanup_models_hint": "テキストの言語に応じて自動で選ばれます",
+    "cleanup_rules_fallback": "SSE4.2 非対応の CPU：ニューラルモデルなしでルールベースのクリーニングを実行します",
     "cleanup_lang_ru": "ロシア語",
     "cleanup_lang_en": "英語",
     "cleanup_lang_multi": "多言語",

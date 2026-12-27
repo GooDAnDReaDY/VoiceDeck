@@ -184,6 +184,8 @@ export interface CleanupModelStatus {
   models?: CleanupModelInfo[];
   last_check: number | null;
   error: string | null;
+  /** False on x86 CPUs below SSE4.2: rule-based Polish runs instead. */
+  neural_supported?: boolean;
 }
 
 /** One pair learned from the user's own corrections (#393). */

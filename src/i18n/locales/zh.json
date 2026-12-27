@@ -442,6 +442,7 @@
     "cleanup_model": "润色模型",
     "cleanup_models_empty": "未安装模型",
     "cleanup_models_hint": "按文本语言自动选择",
+    "cleanup_rules_fallback": "CPU 不支持 SSE4.2：使用规则清理，不加载神经网络模型",
     "cleanup_lang_ru": "俄语",
     "cleanup_lang_en": "英语",
     "cleanup_lang_multi": "多语言",

@@ -442,6 +442,7 @@
     "cleanup_model": "Модели полировки",
     "cleanup_models_empty": "Модели не установлены",
     "cleanup_models_hint": "Подставляется автоматически по языку текста",
+    "cleanup_rules_fallback": "Процессор без SSE4.2: работает режим правил без нейросети",
     "cleanup_lang_ru": "Русский",
     "cleanup_lang_en": "Английский",
     "cleanup_lang_multi": "Мультиязычная",
