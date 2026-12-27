@@ -14,6 +14,7 @@ export default defineConfig({
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
         overlay: fileURLToPath(new URL("./overlay.html", import.meta.url)),
         translation: fileURLToPath(new URL("./translation.html", import.meta.url)),
+        preview: fileURLToPath(new URL("./preview.html", import.meta.url)),
       },
     },
   },

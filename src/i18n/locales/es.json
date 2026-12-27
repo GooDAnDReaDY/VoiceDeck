@@ -201,6 +201,8 @@
     "hint_search_hotkey": "Abre el panel rápido con el campo de búsqueda de dictados enfocado.",
     "copy_only": "Solo copiar al portapapeles",
     "hint_copy_only": "Cada dictado va al portapapeles y no se inserta en el cursor. Con esto activo, el streaming en vivo pasa a insertar por frases.",
+    "preview_before_insert": "Mostrar antes de pegar",
+    "hint_preview_before_insert": "Cuando la limpieza o la IA cambian el texto, mostrar una ventana para elegir Pegar corregido o Pegar original. Sin respuesta, a los 8 segundos se pega el corregido.",
     "hint_record_translate": "Dicta y pega el texto traducido una sola vez sin cambiar el modo de traducción habitual.",
     "edit_selection": "Editar la selección por voz",
     "hint_edit_selection": "Selecciona texto, pulsa el atajo y di qué cambiar. El texto editado sustituye la selección; repite para afinarlo.",
@@ -903,6 +905,15 @@
     "hint_mt_worker": "Motor local CTranslate2 (~6 MB). Instálalo antes de un modelo de traducción.",
     "hint_mt_nllb": "Traducción multilingüe (~623 MB, CC-BY-NC — solo uso no comercial). Requiere el motor.",
     "hint_silero_vad": "VAD neuronal (~2 MB) para límites de voz precisos; si falta se usa el detector de energía."
+  },
+  "preview": {
+    "title": "¿Insertar texto?",
+    "corrected": "Corregido",
+    "original": "Original",
+    "insert_corrected": "Insertar corregido",
+    "insert_original": "Insertar original",
+    "cancel": "Cancelar",
+    "timeout": "Sin respuesta: corregido en {{sec}} s"
   },
   "translation": {
     "title": "Traducción",

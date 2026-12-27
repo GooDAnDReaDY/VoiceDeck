@@ -1,0 +1,13 @@
+{
+  "identifier": "preview",
+  "windows": [
+    "preview"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-get-theme",
+    "allow-get-preview-display",
+    "allow-preview-choose",
+    "allow-get-ui-language"
+  ]
+}

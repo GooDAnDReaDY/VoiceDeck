@@ -163,6 +163,7 @@ export const fixtures: Record<string, unknown> = {
     yo_to_e: false,
     number_style: "as_spoken",
     profanity_filter: false,
+    preview_before_insert: false,
     auto_route: true,
     island_position: "bottom",
     island_margin_px: 52,
@@ -276,6 +277,11 @@ export const fixtures: Record<string, unknown> = {
     history_id: null,
   },
   get_translation_display: null,
+  get_preview_display: {
+    original: "raw text",
+    corrected: "Raw text.",
+    timeout_ms: 8000,
+  },
 };
 
 /**
@@ -285,7 +291,7 @@ export const fixtures: Record<string, unknown> = {
  */
 export async function installTauriMock(
   page: Page,
-  label: "studio" | "main" | "overlay",
+  label: "studio" | "main" | "overlay" | "preview",
   overrides: Record<string, unknown> = {},
 ) {
   await page.addInitScript(

@@ -201,6 +201,8 @@
     "hint_search_hotkey": "Opens the flyout with the dictation search field focused.",
     "copy_only": "Only copy to clipboard",
     "hint_copy_only": "Every dictation goes to the clipboard and is not inserted at the cursor. Live streaming falls back to phrase mode while enabled.",
+    "preview_before_insert": "Preview before inserting",
+    "hint_preview_before_insert": "When cleanup or AI changed the text, show a window to pick Insert corrected or Insert original. Without an answer, the corrected text is inserted after 8 seconds.",
     "hint_record_translate": "Dictate and paste the translated text once without changing the regular translation mode.",
     "edit_selection": "Edit selection by voice",
     "hint_edit_selection": "Select text, press the shortcut, say what to change. The edited text replaces the selection; repeat to refine it.",
@@ -903,6 +905,15 @@
     "hint_mt_worker": "Local CTranslate2 engine (~6 MB). Install it before a translation model.",
     "hint_mt_nllb": "Multilingual translation (~623 MB, CC-BY-NC — non-commercial use only). Requires the engine.",
     "hint_silero_vad": "Neural VAD (~2 MB) for precise speech boundaries; the energy detector is used without it."
+  },
+  "preview": {
+    "title": "Insert text?",
+    "corrected": "Corrected",
+    "original": "Original",
+    "insert_corrected": "Insert corrected",
+    "insert_original": "Insert original",
+    "cancel": "Cancel",
+    "timeout": "No answer: corrected in {{sec}} s"
   },
   "translation": {
     "title": "Translation",

@@ -1789,6 +1789,39 @@ pub(crate) fn transcribe_samples(
                 );
             }
             reset_silent_asr();
+            // Preview before insertion (#459): when cleanup or AI changed the
+            // transcript, the user can pick the corrected or original text;
+            // no answer within the timeout inserts the corrected text.
+            let out_text = if settings.preview_before_insert.unwrap_or(false)
+                && !assistant_applied
+                && !translated_last
+                && !translate_enabled
+                && out_text.trim() != text.trim()
+                && !text.trim().is_empty()
+            {
+                let choice = crate::preview::request(app, &text, &out_text);
+                if target_window != 0 {
+                    let _ = crate::paste::focus_window(target_window);
+                }
+                // Give the target window a moment to return to the front
+                // before the paste lands.
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                match choice {
+                    crate::preview::PreviewChoice::Corrected => out_text,
+                    crate::preview::PreviewChoice::Original => text.clone(),
+                    crate::preview::PreviewChoice::Cancel => {
+                        let msg = crate::overlay::localized_message(
+                            app,
+                            "Вставка отменена",
+                            "Insertion cancelled",
+                        );
+                        crate::overlay::set_state(app, "done", Some(0), Some(&msg));
+                        return Ok(String::new());
+                    }
+                }
+            } else {
+                out_text
+            };
             let mut history_id: Option<String> = None;
             // History: translate-last updates the previous entry instead of
             // creating a duplicate for the spoken command.

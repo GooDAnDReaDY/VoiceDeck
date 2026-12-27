@@ -201,6 +201,8 @@
     "hint_search_hotkey": "Öffnet das Flyout mit fokussiertem Suchfeld für Diktate.",
     "copy_only": "Nur in die Zwischenablage kopieren",
     "hint_copy_only": "Jedes Diktat geht in die Zwischenablage und wird nicht am Cursor eingefügt. Live-Streaming fällt währenddessen auf den Phrasenmodus zurück.",
+    "preview_before_insert": "Vor dem Einfügen anzeigen",
+    "hint_preview_before_insert": "Wenn Bereinigung oder KI den Text geändert haben, ein Fenster mit „Korrigiertes einfügen“ oder „Original einfügen“ zeigen. Ohne Antwort wird nach 8 Sekunden das Korrigierte eingefügt.",
     "hint_record_translate": "Diktieren und den übersetzten Text einmal einfügen, ohne den regulären Übersetzungsmodus zu ändern.",
     "edit_selection": "Auswahl per Stimme bearbeiten",
     "hint_edit_selection": "Text auswählen, das Kürzel drücken und ansagen, was geändert werden soll. Der bearbeitete Text ersetzt die Auswahl; zum Verfeinern wiederholen.",
@@ -903,6 +905,15 @@
     "hint_mt_worker": "Lokale CTranslate2-Engine (~6 MB). Vor einem Übersetzungsmodell installieren.",
     "hint_mt_nllb": "Mehrsprachige Übersetzung (~623 MB, CC-BY-NC — nur für nicht-kommerzielle Nutzung). Benötigt die Engine.",
     "hint_silero_vad": "Neuronales VAD (~2 MB) für genaue Sprachgrenzen; sonst wird der Energie-Detektor verwendet."
+  },
+  "preview": {
+    "title": "Text einfügen?",
+    "corrected": "Korrigiert",
+    "original": "Original",
+    "insert_corrected": "Korrigiertes einfügen",
+    "insert_original": "Original einfügen",
+    "cancel": "Abbrechen",
+    "timeout": "Keine Antwort: korrigiert in {{sec}} s"
   },
   "translation": {
     "title": "Übersetzung",

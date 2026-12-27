@@ -69,6 +69,20 @@
         "resizable": false,
         "visible": false,
         "shadow": false
+      },
+      {
+        "label": "preview",
+        "title": "VoiceDeck Preview",
+        "url": "preview.html",
+        "width": 520,
+        "height": 260,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "visible": false,
+        "shadow": false
       }
     ],
     "security": {

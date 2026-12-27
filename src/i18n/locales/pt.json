@@ -201,6 +201,8 @@
     "hint_search_hotkey": "Abre o painel com o campo de busca de ditados em foco.",
     "copy_only": "Apenas copiar para a área de transferência",
     "hint_copy_only": "Cada ditado vai para a área de transferência e não é inserido no cursor. O streaming ao vivo cai para o modo por frases enquanto isso estiver ativo.",
+    "preview_before_insert": "Mostrar antes de colar",
+    "hint_preview_before_insert": "Quando a limpeza ou a IA alteram o texto, mostrar uma janela para escolher Colar corrigido ou Colar original. Sem resposta, o corrigido é colado após 8 segundos.",
     "hint_record_translate": "Dita e cola o texto traduzido uma vez, sem alterar o modo de tradução normal.",
     "edit_selection": "Editar seleção por voz",
     "hint_edit_selection": "Selecione o texto, pressione o atalho e diga o que mudar. O texto editado substitui a seleção; repita para refinar.",
@@ -903,6 +905,15 @@
     "hint_mt_worker": "Motor CTranslate2 local (~6 MB). Instale-o antes de um modelo de tradução.",
     "hint_mt_nllb": "Tradução multilíngue (~623 MB, CC-BY-NC — apenas uso não comercial). Requer o motor.",
     "hint_silero_vad": "VAD neural (~2 MB) para limites de fala precisos; sem ele, usa-se o detector de energia."
+  },
+  "preview": {
+    "title": "Inserir texto?",
+    "corrected": "Corrigido",
+    "original": "Original",
+    "insert_corrected": "Colar corrigido",
+    "insert_original": "Colar original",
+    "cancel": "Cancelar",
+    "timeout": "Sem resposta: corrigido em {{sec}} s"
   },
   "translation": {
     "title": "Tradução",

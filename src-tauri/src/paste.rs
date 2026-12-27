@@ -1611,6 +1611,29 @@ mod linux_imp {
             })
             .unwrap_or(0) as isize
     }
+
+    pub fn focus_window(handle: isize) -> bool {
+        if handle == 0 {
+            return false;
+        }
+        let Some(xdotool) = in_path("xdotool") else {
+            return false;
+        };
+        let target = handle.to_string();
+        let activated = Command::new(&xdotool)
+            .args(["windowactivate", "--sync", &target])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if activated {
+            return true;
+        }
+        Command::new(&xdotool)
+            .args(["windowfocus", "--sync", &target])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
 }
 
 /// Windows handle of the current foreground window, captured so streaming
@@ -1618,6 +1641,32 @@ mod linux_imp {
 #[cfg(windows)]
 pub(crate) fn foreground_window() -> isize {
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
+}
+
+/// Bring a previously captured window back to the foreground (#459). Needed
+/// after the preview window took focus; a preview choice is pasted into the
+/// target window the session started in.
+#[cfg(windows)]
+pub(crate) fn focus_window(handle: isize) -> bool {
+    if handle == 0 {
+        return false;
+    }
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
+            windows::Win32::Foundation::HWND(handle as *mut core::ffi::c_void),
+        )
+        .as_bool()
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn focus_window(handle: isize) -> bool {
+    linux_imp::focus_window(handle)
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+pub(crate) fn focus_window(_handle: isize) -> bool {
+    false
 }
 
 #[cfg(target_os = "linux")]
