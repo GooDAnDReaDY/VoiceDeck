@@ -192,10 +192,17 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         with:
           tool: cargo-audit
+      - name: Audit exception guard tests
+        run: python3 scripts/test-audit-exceptions.py
+      # audit-exception: RUSTSEC-2026-0724 expires 2027-01-31
+      # The reason and the date live in deny.toml; the guard fails this job
+      # once the date has passed or an ignore has no date.
+      - name: Audit exceptions are dated and unexpired
+        run: python3 scripts/check-audit-exceptions.py
       - name: Audit Windows dependency graph
-        run: cargo audit --file src-tauri/Cargo.lock --target-os windows
+        run: cargo audit --file src-tauri/Cargo.lock --target-os windows --ignore RUSTSEC-2026-0724
       - name: Audit Linux dependency graph
-        run: cargo audit --file src-tauri/Cargo.lock
+        run: cargo audit --file src-tauri/Cargo.lock --ignore RUSTSEC-2026-0724
       - name: Audit translation worker
         run: cargo audit --file src-tauri/translate-worker/Cargo.lock
 
