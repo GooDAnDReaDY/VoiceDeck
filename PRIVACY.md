@@ -22,6 +22,9 @@ directory unless you change the settings:
 - downloaded speech models, local translation models, and local LLM files;
 - local logs, and optional recovery-buffer entries while a dictation is in
   progress;
+- audio of meeting recordings that could not be processed, kept in a
+  `meeting-recovery` subfolder of the application data directory until you
+  delete it;
 - when the optional loopback API is enabled, an owner-only `local-api.json`
   discovery file with its local port and bearer token (removed when the API
   is disabled or the app exits).
@@ -30,10 +33,29 @@ Recording history, audio-retention limits, and favorites are user-configurable.
 New dictation audio can be disabled in History settings; when a storage limit
 is set, the oldest non-favorite recordings lose their audio while transcript
 text stays.
-Removing the application data directory or uninstalling the application
-removes these local files. OS-level credential storage (Windows Credential
-Manager or Linux Secret Service) holds API keys you explicitly enter; keys are
-not written to `settings.json`.
+
+### What uninstalling removes
+
+Uninstalling VoiceDeck removes the program files, its shortcuts, its startup
+entry and the file associations it registered. It does not delete your data:
+settings, history, recordings, downloaded models, runtime components, logs
+and crash reports stay where they are, so installing VoiceDeck again brings
+them back. To delete them too, remove these folders after uninstalling:
+
+- Windows: `%APPDATA%\com.goodandready.voicedeck` (settings, history,
+  recordings, downloaded speech models, crash reports, meeting recovery) and
+  `%LOCALAPPDATA%\VoiceDeck` (runtime components, polish, AI and translation
+  models, logs);
+- Linux: `~/.local/share/com.goodandready.voicedeck` and
+  `~/.local/share/VoiceDeck`;
+- macOS: `~/Library/Application Support/com.goodandready.voicedeck` and
+  `~/Library/Application Support/VoiceDeck`.
+
+OS-level credential storage (Windows Credential Manager or Linux Secret
+Service) holds API keys you explicitly enter; keys are not written to
+`settings.json`. Uninstalling does not touch them either: remove the keys in
+Studio before uninstalling, or with your operating system's credential
+manager.
 
 ## Network connections
 
