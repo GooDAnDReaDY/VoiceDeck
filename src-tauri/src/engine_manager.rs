@@ -1572,6 +1572,7 @@ pub(crate) fn transcribe_samples(
                         keep_paragraphs: settings.keep_paragraphs(),
                         keep_bullets: settings.keep_bullets(),
                         learned_fixes: &learned_fixes,
+                        numbers: crate::sentence_shape::NumberStyle::from_settings(&settings),
                     },
                 )
             };
@@ -1770,6 +1771,23 @@ pub(crate) fn transcribe_samples(
                 cleanup_skip_warning =
                     crate::cleanup_policy::quality_warning(&out_text).map(str::to_string);
             }
+            if quiet_mic_warning(&utterance) {
+                // Recognized, but so quiet that the next word may not come
+                // through: a one-shot hint instead of silently getting worse (#466).
+                let msg = crate::overlay::localized_message(
+                    app,
+                    "Тихий микрофон: сигнал очень слабый — проверьте устройство или включите автоусиление входа",
+                    "Microphone signal is very quiet — check the device or turn on input auto gain",
+                );
+                crate::notices::publish(
+                    app,
+                    "audio.quiet_mic",
+                    "warn",
+                    &msg,
+                    serde_json::json!({ "peak": utterance.peak, "active_ms": utterance.active_ms }),
+                    10_000,
+                );
+            }
             reset_silent_asr();
             let mut history_id: Option<String> = None;
             // History: translate-last updates the previous entry instead of
@@ -1789,7 +1807,8 @@ pub(crate) fn transcribe_samples(
                 // Privacy: the app the session was started in decides, not
                 // the one that has the focus by now.
                 let session_app = session_app_exe(target_exe, target_window);
-                let skip_history = crate::app_modes::is_private_app(&settings, &session_app);
+                let skip_history = crate::app_modes::is_private_app(&settings, &session_app)
+                    || !settings.save_history_enabled();
                 let (hist_text, translation) =
                     if let Some((source, translation)) = assistant_translation.as_ref() {
                         (source.clone(), Some(translation.clone()))
@@ -1802,7 +1821,11 @@ pub(crate) fn transcribe_samples(
                     };
                 if skip_history {
                     // Skip recording entirely: no entry, no audio file.
-                    log::info!("history: private app, not recorded");
+                    if settings.save_history_enabled() {
+                        log::info!("history: private app, not recorded");
+                    } else {
+                        log::info!("history: saving is turned off, not recorded");
+                    }
                 } else {
                     match crate::history::record(
                         app,
@@ -3025,6 +3048,17 @@ fn short_utterance_warning(
     })
 }
 
+/// Peak level below which a recognised recording counts as "too quiet"
+/// (#466). Speech is normally well above 0.05; 0.03 still lets a deliberate
+/// whisper through without a false hint on every normal sentence.
+const QUIET_MIC_PEAK: f32 = 0.03;
+
+/// True when the recognizer got words out of an utterance whose peak level
+/// stayed very low — the microphone works, but barely.
+fn quiet_mic_warning(analysis: &vd_core::audio::utterance::UtteranceAnalysis) -> bool {
+    analysis.active_ms >= 300 && analysis.peak > 0.0 && analysis.peak < QUIET_MIC_PEAK
+}
+
 /// Roughly -40 dBFS: a recording above this carries something audible.
 #[cfg_attr(not(test), allow(dead_code))]
 fn audible(samples: &[f32]) -> bool {
@@ -3095,6 +3129,8 @@ pub(crate) struct CleanupOptions<'a> {
     /// Corrections learned from the user's own edits; only the pairs whose
     /// evidence is strong enough are applied.
     pub learned_fixes: &'a [crate::word_learning::LearnedFix],
+    /// How spoken numbers are written (#453).
+    pub numbers: crate::sentence_shape::NumberStyle,
 }
 
 /// Optional output cleanup: vocabulary correction, filler removal, trailing space.
@@ -3148,7 +3184,7 @@ pub(crate) fn postprocess_with_model(
 ) -> (String, Vec<crate::dictionary::DictionaryEdit>) {
     let snipped = crate::snippets::apply_with(text, opts.snippets, opts.snippet_vars);
     let commanded = if opts.voice_commands {
-        apply_voice_commands_with(&snipped, opts.punct_rules)
+        apply_voice_commands_full(&snipped, opts.punct_rules, opts.numbers)
     } else {
         snipped
     };
@@ -3585,6 +3621,11 @@ fn apply_voice_commands(text: &str) -> String {
     apply_voice_commands_with(text, &[])
 }
 
+#[cfg(test)]
+fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]) -> String {
+    apply_voice_commands_full(text, rules, crate::sentence_shape::NumberStyle::AsSpoken)
+}
+
 /// Spoken punctuation: "привет запятая мир" -> "привет, мир". User rules
 /// from the punctuation folder are applied first; the built-in table stays
 /// as a fallback so the feature works before any file exists.
@@ -3600,7 +3641,11 @@ fn protect_newlines(value: &str) -> String {
         .replace('\n', &format!(" {LINE_BREAK} "))
 }
 
-fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]) -> String {
+fn apply_voice_commands_full(
+    text: &str,
+    rules: &[crate::punct_rules::PunctRule],
+    numbers: crate::sentence_shape::NumberStyle,
+) -> String {
     let mut s = text.to_string();
     // Brackets, quotes and ellipsis (#395). Quotes follow the script: Russian
     // keeps «ёлочки», Latin text takes “curly” marks.
@@ -3737,8 +3782,17 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
         // Number words become digits only for a composite value (20 and
         // up: tens, hundreds, thousands and their units). A bare unit or a
         // run of units keeps its prose form ("пять причин", "раз два три").
-        if let Some((value, used)) = number_run(&tokens, i) {
-            if value >= 20 {
+        // #453: "digits" converts every spoken number; "words" leaves the
+        // spoken numbers as words (digits in the text are handled later by
+        // sentence shaping).
+        let numbers_enabled = numbers != crate::sentence_shape::NumberStyle::Words;
+        let all_numbers = numbers == crate::sentence_shape::NumberStyle::Digits;
+        if let Some((value, used)) = if numbers_enabled {
+            number_run(&tokens, i)
+        } else {
+            None
+        } {
+            if value >= 20 || all_numbers {
                 if !out.is_empty() && !out.ends_with('\n') && (pending_space || !out.ends_with(' '))
                 {
                     out.push(' ');
@@ -3814,7 +3868,60 @@ fn apply_voice_commands_with(text: &str, rules: &[crate::punct_rules::PunctRule]
         pending_space = false;
         i += 1;
     }
-    collapse_low_mark_runs(&out)
+    apply_delete_word_command(collapse_low_mark_runs(&out))
+}
+
+/// Trailing "удали слово" / "delete word" commands (#460): the command and
+/// the word before it are removed from the transcript. Only a command at the
+/// very end of the text counts; trailing sentence punctuation after the
+/// command ("… удали слово.") is allowed and dropped with it. A user who
+/// literally dictates the phrase at the end means the command.
+fn apply_delete_word_command(text: String) -> String {
+    const COMMANDS: [&str; 6] = [
+        "удали последнее слово",
+        "удали предыдущее слово",
+        "удали это слово",
+        "удали слово",
+        "delete last word",
+        "delete word",
+    ];
+    let trimmed_end = text.trim_end();
+    let trailing = &text[trimmed_end.len()..];
+    // Trailing sentence punctuation belongs to the spoken sentence; strip it
+    // before matching so "удали слово." still counts as the command.
+    let core_len = trimmed_end
+        .trim_end_matches(['.', '!', '?', '…', ',', ';', ':'])
+        .len();
+    let core = &trimmed_end[..core_len];
+    let lower = core.to_lowercase();
+    // The phrases are Cyrillic/Latin in both cases, so lowercasing keeps the
+    // byte length and the cut index can be reused on the original text.
+    let mut cut: Option<usize> = None;
+    for command in COMMANDS {
+        if lower.ends_with(command) {
+            let start = core.len() - command.len();
+            let boundary_ok = start == 0
+                || core[..start].chars().next_back().is_some_and(|c| {
+                    c.is_whitespace() || matches!(c, '.' | ',' | ';' | ':' | '—' | '!' | '?')
+                });
+            if boundary_ok {
+                cut = Some(start);
+                break;
+            }
+        }
+    }
+    let Some(cut) = cut else {
+        return text;
+    };
+    let body = core[..cut].trim_end();
+    let body = body.trim_end_matches(|c: char| {
+        c.is_whitespace() || matches!(c, ',' | ';' | ':' | '—' | '–' | '.' | '!' | '?')
+    });
+    let kept = match body.rfind(char::is_whitespace) {
+        Some(pos) => body[..pos].trim_end(),
+        None => "",
+    };
+    format!("{kept}{trailing}")
 }
 
 /// A spoken mark lands next to whatever the ASR already punctuated:
@@ -4196,6 +4303,59 @@ world"
         );
         assert_eq!(strip_stop_word("hello", Some("over")), "hello");
         assert_eq!(strip_stop_word("hello", None), "hello");
+    }
+
+    #[test]
+    fn delete_word_command_removes_the_previous_word() {
+        use super::apply_delete_word_command;
+        let call = |s: &str| apply_delete_word_command(s.to_string());
+        assert_eq!(call("привет мир удали слово"), "привет");
+        assert_eq!(call("привет мир удали слово."), "привет");
+        assert_eq!(call("один два три, удали последнее слово"), "один два");
+        assert_eq!(call("hello brave world delete last word"), "hello brave");
+        // Alone the command leaves nothing.
+        assert_eq!(call("удали слово"), "");
+        // Not at the end — ordinary text stays as dictated.
+        assert_eq!(
+            call("удали слово из текста потом"),
+            "удали слово из текста потом"
+        );
+        assert_eq!(call("мир без команды"), "мир без команды");
+        // Idempotent: the command is gone, a second pass changes nothing.
+        let once = call("привет мир удали слово");
+        assert_eq!(call(&once), once);
+    }
+
+    #[test]
+    fn quiet_mic_needs_short_speech_and_a_low_peak() {
+        use super::quiet_mic_warning;
+        use vd_core::audio::utterance::{UtteranceAnalysis, UtteranceClass};
+        let make = |active_ms: u32, peak: f32| UtteranceAnalysis {
+            class: UtteranceClass::Speech,
+            active_ms,
+            rms: peak / 2.0,
+            peak,
+        };
+        assert!(quiet_mic_warning(&make(500, 0.012)));
+        // Normal speech and silence-like peaks are not hinted.
+        assert!(!quiet_mic_warning(&make(500, 0.2)));
+        assert!(!quiet_mic_warning(&make(500, 0.0)));
+        // Too short to be a dictation worth a hint.
+        assert!(!quiet_mic_warning(&make(150, 0.012)));
+    }
+
+    #[test]
+    fn number_style_digits_turns_bare_numbers_into_digits() {
+        use super::apply_voice_commands_full;
+        use crate::sentence_shape::NumberStyle;
+        let call = |text: &str, style: NumberStyle| apply_voice_commands_full(text, &[], style);
+        // Default: bare units and teens stay words, composites become digits.
+        assert_eq!(call("пять причин", NumberStyle::AsSpoken), "пять причин");
+        assert_eq!(call("сто сорок два", NumberStyle::AsSpoken), "142");
+        assert_eq!(call("пять причин", NumberStyle::Digits), "5 причин");
+        assert_eq!(call("двадцать пять", NumberStyle::Digits), "25");
+        // Words: spoken numbers are left as words.
+        assert_eq!(call("сто сорок два", NumberStyle::Words), "сто сорок два");
     }
 }
 
@@ -4724,6 +4884,7 @@ mod cleanup_tests {
                 keep_paragraphs: true,
                 keep_bullets: true,
                 learned_fixes: &[],
+                numbers: crate::sentence_shape::NumberStyle::AsSpoken,
             },
         )
     }
@@ -4781,6 +4942,7 @@ mod cleanup_tests {
                 keep_paragraphs: true,
                 keep_bullets: true,
                 learned_fixes: &[],
+                numbers: crate::sentence_shape::NumberStyle::AsSpoken,
             },
         );
         assert_eq!(off, "позвони +7 4 9 5 1 2 3 4 5 6 7 сегодня");
@@ -4806,6 +4968,7 @@ mod cleanup_tests {
                 keep_paragraphs: true,
                 keep_bullets: true,
                 learned_fixes: &[],
+                numbers: crate::sentence_shape::NumberStyle::AsSpoken,
             },
         );
         assert_eq!(off, input);
@@ -4866,6 +5029,7 @@ mod cleanup_tests {
                 keep_paragraphs: true,
                 keep_bullets: true,
                 learned_fixes: &[],
+                numbers: crate::sentence_shape::NumberStyle::AsSpoken,
             },
         );
         assert_eq!(out, "Voicedeck привет ");
@@ -4895,6 +5059,7 @@ mod cleanup_tests {
                 keep_paragraphs: true,
                 keep_bullets: true,
                 learned_fixes: &[],
+                numbers: crate::sentence_shape::NumberStyle::AsSpoken,
             },
         );
         assert_eq!(out, "это как бы тест");
@@ -4930,6 +5095,7 @@ mod cleanup_tests {
             keep_paragraphs: true,
             keep_bullets: true,
             learned_fixes: &[],
+            numbers: crate::sentence_shape::NumberStyle::AsSpoken,
         };
         let mut model = |_input: &str| Some("модель всё переписала".to_string());
         let (out, _) =
@@ -5009,6 +5175,7 @@ mod cleanup_tests {
             keep_paragraphs: true,
             keep_bullets: true,
             learned_fixes: &[],
+            numbers: crate::sentence_shape::NumberStyle::AsSpoken,
         };
         // The model only ever sees words and answers with a plain sentence.
         let mut model = |input: &str| Some(format!("{input}."));
@@ -5036,6 +5203,7 @@ mod cleanup_tests {
             keep_paragraphs,
             keep_bullets,
             learned_fixes: &[],
+            numbers: crate::sentence_shape::NumberStyle::AsSpoken,
         };
         let mut model =
             |_input: &str| Some("Купи продукты:\n• хлеб\n• молоко\n\nПотом позвони.".to_string());
@@ -5111,6 +5279,7 @@ mod cleanup_tests {
             keep_paragraphs: true,
             keep_bullets: true,
             learned_fixes: &[],
+            numbers: crate::sentence_shape::NumberStyle::AsSpoken,
         };
         let mut out = String::new();
         let cases = std::fs::read_to_string(&cases_path).expect("cases file");

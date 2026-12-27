@@ -171,6 +171,9 @@ pub struct Settings {
     pub retention_days: Option<u32>,
     /// Keep WAV recordings in History (text is always kept). Default true.
     pub save_dictation_audio: Option<bool>,
+    /// Write dictation entries to History at all (text and audio). Default
+    /// true; false leaves no trace of dictation in history.jsonl (#452).
+    pub save_history: Option<bool>,
     /// Maximum total size of stored recordings in MB (0/unset = no cap).
     /// Never enabled implicitly for existing users (avoids silent eviction).
     pub audio_storage_limit_mb: Option<u32>,
@@ -204,6 +207,12 @@ pub struct Settings {
     pub sentence_newline: Option<bool>,
     /// Capitalise the first letter of every sentence (#394).
     pub auto_capitalize: Option<bool>,
+    /// Replace "ё"/"Ё" with "е"/"Е" in the final text (#454).
+    pub yo_to_e: Option<bool>,
+    /// How numbers appear in the text (#453): "as_spoken" (default: only
+    /// composite spoken numbers become digits), "digits" (every spoken
+    /// number becomes digits) or "words" (digits are written out in words).
+    pub number_style: Option<String>,
     /// Route dictation to the matching model by detected language.
     pub auto_route: Option<bool>,
     /// Island placement: "bottom" (default) or "top".
@@ -466,6 +475,16 @@ impl Settings {
     /// Validated short-utterance policy shared by dictation and streaming.
     pub fn save_dictation_audio_enabled(&self) -> bool {
         self.save_dictation_audio.unwrap_or(true)
+    }
+
+    /// Whether dictations create History entries at all (#452).
+    pub fn save_history_enabled(&self) -> bool {
+        self.save_history.unwrap_or(true)
+    }
+
+    /// Normalized "number style" setting (#453).
+    pub fn number_style_choice(&self) -> &'static str {
+        normalize_number_style(self.number_style.as_deref())
     }
 
     pub fn audio_storage_limit_bytes(&self) -> Option<u64> {
@@ -1132,6 +1151,15 @@ pub fn normalize_island_scale(scale: Option<&str>) -> &'static str {
         Some("compact") => "compact",
         Some("large") => "large",
         _ => "normal",
+    }
+}
+
+/// Clamp the number-style key to its three values (#453).
+pub fn normalize_number_style(style: Option<&str>) -> &'static str {
+    match style {
+        Some("digits") => "digits",
+        Some("words") => "words",
+        _ => "as_spoken",
     }
 }
 
