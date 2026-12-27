@@ -225,6 +225,9 @@ pub struct Settings {
     pub number_style: Option<String>,
     /// Mask Russian swear words in the finished text (#455).
     pub profanity_filter: Option<bool>,
+    /// Show a preview window with "Insert corrected / Insert original"
+    /// before inserting when cleanup or AI changed the text (#459).
+    pub preview_before_insert: Option<bool>,
     /// Route dictation to the matching model by detected language.
     pub auto_route: Option<bool>,
     /// Island placement: "bottom" (default) or "top".

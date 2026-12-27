@@ -711,6 +711,19 @@ export function InputOutputTab({
             />
           </SettingRow>
 
+          <SettingRow
+            label={t("general.preview_before_insert")}
+            hint={t("general.hint_preview_before_insert")}
+          >
+            <Switch
+              checked={!!writing?.preview_before_insert}
+              label={t("general.preview_before_insert")}
+              onToggle={() =>
+                saveWriting({ preview_before_insert: !(writing?.preview_before_insert ?? false) })
+              }
+            />
+          </SettingRow>
+
           <SettingRow label={t("general.streaming_dictation")} hint={t("general.hint_streaming")}>
             <Switch
               checked={!!output?.streaming_dictation}

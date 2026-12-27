@@ -479,6 +479,40 @@ body.translation-root { background: transparent; overflow: hidden; }
   cursor: pointer;
 }
 .translation-close:hover { background: var(--vd-hover); color: var(--vd-text); }
+/* Preview-before-insert window (#459). */
+.preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+.preview-block { min-width: 0; }
+.preview-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--vd-muted);
+}
+.preview-text {
+  font-size: 13px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.preview-original .preview-text { color: var(--vd-muted); }
+.preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.preview-timeout {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--vd-muted);
+}
 .bilingual-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

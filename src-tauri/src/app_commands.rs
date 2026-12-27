@@ -778,6 +778,7 @@ pub struct WritingPrefs {
     pub yo_to_e: bool,
     pub number_style: String,
     pub profanity_filter: bool,
+    pub preview_before_insert: bool,
     pub auto_route: bool,
     pub island_position: String,
     pub island_margin_px: u32,
@@ -815,6 +816,7 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
         number_style: crate::settings::normalize_number_style(s.number_style.as_deref())
             .to_string(),
         profanity_filter: s.profanity_filter.unwrap_or(false),
+        preview_before_insert: s.preview_before_insert.unwrap_or(false),
         auto_route: s.auto_route.unwrap_or(false),
         island_position: s.island_position.unwrap_or_else(|| "bottom".into()),
         island_margin_px: s.island_margin_px.unwrap_or(52).min(500),
@@ -967,6 +969,7 @@ pub fn set_writing_prefs(
     yo_to_e: bool,
     number_style: String,
     profanity_filter: bool,
+    preview_before_insert: bool,
     auto_route: bool,
     island_position: String,
     island_margin_px: u32,
@@ -1026,6 +1029,7 @@ pub fn set_writing_prefs(
         s.number_style =
             Some(crate::settings::normalize_number_style(Some(&number_style)).to_string());
         s.profanity_filter = Some(profanity_filter);
+        s.preview_before_insert = Some(preview_before_insert);
         s.auto_route = Some(auto_route);
         s.island_position = Some(island_position);
         s.island_margin_px = Some(island_margin_px.min(500));

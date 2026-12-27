@@ -572,6 +572,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         yo_to_e: false,
         number_style: "as_spoken",
         profanity_filter: false,
+        preview_before_insert: false,
         auto_route: false,
         island_position: "bottom",
         island_margin_px: 52,

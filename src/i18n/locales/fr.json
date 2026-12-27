@@ -201,6 +201,8 @@
     "hint_search_hotkey": "Ouvre le panneau avec le champ de recherche des dictées actif.",
     "copy_only": "Copier uniquement dans le presse-papiers",
     "hint_copy_only": "Chaque dictée va dans le presse-papiers et n’est pas insérée au curseur. La saisie en direct repasse en mode phrase tant que l’option est active.",
+    "preview_before_insert": "Afficher avant l'insertion",
+    "hint_preview_before_insert": "Quand le nettoyage ou l'IA ont modifié le texte, afficher une fenêtre pour choisir Insérer le corrigé ou Insérer l'original. Sans réponse, le corrigé est inséré au bout de 8 secondes.",
     "hint_record_translate": "Dicte et colle une fois le texte traduit sans changer le mode de traduction habituel.",
     "edit_selection": "Modifier la sélection à la voix",
     "hint_edit_selection": "Sélectionnez du texte, appuyez sur le raccourci, dites quoi changer. Le texte modifié remplace la sélection ; répétez pour affiner.",
@@ -903,6 +905,15 @@
     "hint_mt_worker": "Moteur local CTranslate2 (~6 Mo). À installer avant un modèle de traduction.",
     "hint_mt_nllb": "Traduction multilingue (~623 Mo, CC-BY-NC — usage non commercial uniquement). Nécessite le moteur.",
     "hint_silero_vad": "VAD neuronal (~2 Mo) pour des limites de parole précises ; sinon le détecteur d’énergie est utilisé."
+  },
+  "preview": {
+    "title": "Insérer le texte ?",
+    "corrected": "Corrigé",
+    "original": "Original",
+    "insert_corrected": "Insérer le corrigé",
+    "insert_original": "Insérer l'original",
+    "cancel": "Annuler",
+    "timeout": "Sans réponse : le corrigé dans {{sec}} s"
   },
   "translation": {
     "title": "Traduction",

@@ -29,6 +29,8 @@ const APP_COMMANDS: &[&str] = &[
     "remove_runtime_package",
     "translation_hide",
     "get_translation_display",
+    "get_preview_display",
+    "preview_choose",
     "mt_translate",
     "overlay_hide",
     "get_audio_prefs",

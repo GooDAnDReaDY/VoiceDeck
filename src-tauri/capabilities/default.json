@@ -40,6 +40,8 @@
     "allow-remove-runtime-package",
     "allow-translation-hide",
     "allow-get-translation-display",
+    "allow-get-preview-display",
+    "allow-preview-choose",
     "allow-mt-translate",
     "allow-overlay-hide",
     "allow-get-audio-prefs",

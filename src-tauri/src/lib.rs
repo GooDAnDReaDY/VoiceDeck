@@ -66,6 +66,7 @@ mod paste;
 mod paste_fallback;
 mod paths;
 mod postprocess;
+mod preview;
 mod profanity;
 mod project_context;
 mod punct_rules;
@@ -1617,6 +1618,7 @@ pub fn run() {
         .manage(models::ModelsManager::default())
         .manage(runtime_packages::RuntimePackagesManager::default())
         .manage(translation::TranslationState::default())
+        .manage(preview::PreviewState::default())
         .manage(local_llm::LocalLlmManager::default())
         .manage(streaming::StreamingManager::default())
         .manage(media_pause::MediaPause::new())
@@ -1650,6 +1652,8 @@ pub fn run() {
             runtime_packages::install_runtime_package,
             runtime_packages::cancel_runtime_package,
             runtime_packages::remove_runtime_package,
+            preview::get_preview_display,
+            preview::preview_choose,
             translation::translation_hide,
             translation::get_translation_display,
             translation_mt::mt_translate,
