@@ -37,6 +37,7 @@ the upstream license before use.
 | NB-Whisper Medium / KB-Whisper Medium | Apache-2.0 | Norwegian and Swedish Whisper medium fine-tunes by NbAiLab and KBLab; downloaded on request. |
 | Underdog Bark 3.0 / Pro / Clean | CC-BY-4.0 | Conway Research Parakeet TDT fine-tunes; GGUF by joshthomasdev; downloaded on request. |
 | Granite Speech 5.0 470M TurboCTC Multilingual | Apache-2.0 | IBM multilingual release; GGUF by 17slever17; downloaded on request. |
+| Moonshine Base/Tiny Ukrainian | Moonshine AI Community License | Ukrainian Moonshine fine-tunes by UsefulSensors; GGUF by handy-computer; downloaded on request. |
 | Parakeet TDT v3 / Unified EN | CC-BY-4.0 | NVIDIA; attribution required |
 | OPUS-MT (Helsinki-NLP) | CC-BY-4.0 | attribution required |
 | M2M100 418M | MIT | multilingual translation |

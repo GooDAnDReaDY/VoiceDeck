@@ -4152,6 +4152,70 @@
       "quality_score": {
         "ru": 7
       }
+    },
+    {
+      "id": "moonshine-base-uk",
+      "name": "Moonshine Base Ukrainian",
+      "description": "Compact Ukrainian model with low latency.",
+      "family": "moonshine",
+      "license": "other",
+      "parameters": "62M",
+      "languages": [
+        "uk"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false,
+        "punctuation": false,
+        "capitalization": false
+      },
+      "quality_wer_pct": {
+        "uk": 14.4
+      },
+      "quality_score": {
+        "uk": 5
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-base-uk-gguf",
+        "revision": "ab049e2593f5752db27e12d5d560a60082f1be8f",
+        "filename": "moonshine-base-uk-Q8_0.gguf",
+        "size": 77476544,
+        "sha256": "186ca7089ee0606cb9952c73a130f7ba54895fd3053a34278aa0082ecb3c50ec"
+      }
+    },
+    {
+      "id": "moonshine-tiny-uk",
+      "name": "Moonshine Tiny Ukrainian",
+      "description": "Tiny Ukrainian model for low-end machines.",
+      "family": "moonshine",
+      "license": "other",
+      "parameters": "27M",
+      "languages": [
+        "uk"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false,
+        "punctuation": false,
+        "capitalization": false
+      },
+      "quality_wer_pct": {
+        "uk": 18.8
+      },
+      "quality_score": {
+        "uk": 4
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "handy-computer/moonshine-tiny-uk-gguf",
+        "revision": "da669450485c6ba60a2e33cf7d0d17e85c2dd523",
+        "filename": "moonshine-tiny-uk-Q8_0.gguf",
+        "size": 35466976,
+        "sha256": "748eeee3a5892022e47c9fb30fd5d4089e335851fbd5728c2991bc6f3836353f"
+      }
     }
   ]
 }
