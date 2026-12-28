@@ -765,8 +765,8 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
 
   const pickAudioFile = useCallback(async () => {
     try {
-      const path = await open({
-        multiple: false,
+      const picked = await open({
+        multiple: true,
         filters: [
           {
             name: "Audio",
@@ -789,11 +789,24 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
           },
         ],
       });
-      if (typeof path !== "string") return;
+      const paths = Array.isArray(picked)
+        ? picked.filter((value): value is string => typeof value === "string")
+        : typeof picked === "string"
+          ? [picked]
+          : [];
+      if (paths.length === 0) return;
       setFileEnqueueing(true);
       setError("");
-      await invoke<FileJob>("enqueue_file_transcription", { path });
+      const failures: string[] = [];
+      for (const path of paths) {
+        try {
+          await invoke<FileJob>("enqueue_file_transcription", { path });
+        } catch (err) {
+          failures.push(`${path}: ${String(err)}`);
+        }
+      }
       refreshFileJobs();
+      if (failures.length > 0) setError(failures.join("; "));
     } catch (err) {
       setError(String(err));
     } finally {

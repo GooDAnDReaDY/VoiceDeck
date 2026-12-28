@@ -10,7 +10,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 
-const MAX_JOBS: usize = 50;
+/// Large enough for a batch of 50+ lectures (#483) while still bounding the
+/// in-memory queue listing.
+const MAX_JOBS: usize = 500;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileJob {

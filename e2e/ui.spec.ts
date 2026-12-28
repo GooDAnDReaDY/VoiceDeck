@@ -811,3 +811,18 @@ test("preload model switch reaches the audio prefs", async ({ page }) => {
     )
     .toBe(true);
 });
+
+
+test("file picker queues every selected file in one batch", async ({ page }) => {
+  await installTauriMock(page, "studio", {
+    "plugin:dialog|open": ["/tmp/lecture-1.mp3", "/tmp/lecture-2.m4a", "/tmp/lecture-3.wav"],
+  });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Choose file…" }).click();
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).filter((call) => call.cmd === "enqueue_file_transcription")
+        .length,
+    )
+    .toBe(3);
+});
