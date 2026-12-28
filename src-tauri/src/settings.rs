@@ -118,6 +118,9 @@ pub struct Settings {
     /// VRAM staying reserved. Unset follows the machine's RAM (on from
     /// 8 GB). Device-local: not part of a settings bundle.
     pub model_keep_loaded: Option<bool>,
+    /// Preload the active speech model in the background after app start
+    /// (#482). Default true; off keeps RAM/VRAM free until the first dictation.
+    pub preload_model: Option<bool>,
     /// Split long audio on VAD pauses instead of only energy (#142).
     pub long_form_chunking: Option<bool>,
     /// Audio overlap between long-form chunks, seconds 0..5 (#142).
@@ -488,6 +491,11 @@ impl Settings {
 
     pub fn cleanup_warmup_enabled(&self) -> bool {
         self.cleanup_warmup.unwrap_or(true)
+    }
+
+    /// Whether the active model is loaded in the background at startup (#482).
+    pub fn preload_model_enabled(&self) -> bool {
+        self.preload_model.unwrap_or(true)
     }
 
     /// Validated short-utterance policy shared by dictation and streaming.
@@ -1671,6 +1679,19 @@ mod ai_migration_tests {
         // Older settings files leave the switch to the RAM-based default.
         let legacy: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.model_keep_loaded, None);
+    }
+
+    #[test]
+    fn preload_model_defaults_on_and_persists_when_turned_off() {
+        let mut s = Settings::default();
+        assert_eq!(s.preload_model, None);
+        assert!(s.preload_model_enabled());
+        s.preload_model = Some(false);
+        let stored: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(stored.preload_model, Some(false));
+        assert!(!stored.preload_model_enabled());
+        let legacy: Settings = serde_json::from_str("{}").unwrap();
+        assert!(legacy.preload_model_enabled());
     }
 
     #[test]

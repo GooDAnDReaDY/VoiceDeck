@@ -2013,24 +2013,41 @@ pub fn run() {
                     open_files_from_argv(&handle, &args);
                 });
             }
-            // Auto-load the persisted model in the background so the app is
-            // dictation-ready without clicks.
+            // Preload the persisted model in the background so the app is
+            // dictation-ready without clicks (#482). Users can turn this off
+            // to keep RAM/VRAM free until their first dictation.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let settings = settings::load(&handle);
+                if !settings.preload_model_enabled() {
+                    log::info!("model preload disabled; waiting for the first dictation");
+                    return;
+                }
                 if let Some(path) = settings.active_model {
                     if std::path::Path::new(&path).exists() {
+                        let started = std::time::Instant::now();
                         let em = handle.state::<engine_manager::EngineManager>();
                         let mgr = handle.state::<models::ModelsManager>();
-                        match models::activate_model_path(
+                        let result = models::activate_model_path(
                             &handle,
                             &mgr,
                             &em,
                             std::path::Path::new(&path),
-                        ) {
-                            Ok(()) => log::info!("active model auto-loaded"),
-                            Err(e) => log::warn!("model auto-load failed: {e}"),
+                        );
+                        let elapsed_ms = started.elapsed().as_millis() as u64;
+                        let ok = result.is_ok();
+                        match result {
+                            Ok(()) => log::info!("active model preloaded in {elapsed_ms} ms"),
+                            Err(e) => log::warn!("model preload failed after {elapsed_ms} ms: {e}"),
                         }
+                        let _ = tauri::Emitter::emit(
+                            &handle,
+                            "model-preload",
+                            serde_json::json!({
+                                "ok": ok,
+                                "elapsed_ms": elapsed_ms
+                            }),
+                        );
                     }
                 }
             });
