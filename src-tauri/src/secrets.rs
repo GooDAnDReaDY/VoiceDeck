@@ -18,9 +18,12 @@ fn provider_account(provider: &str) -> String {
 pub fn set_llm_key_for(provider: &str, key: Option<&str>) -> Result<(), String> {
     let entry = entry_for(&provider_account(provider))?;
     match key.map(str::trim).filter(|k| !k.is_empty()) {
-        Some(key) => entry
-            .set_password(key)
-            .map_err(|e| format!("store credential: {e}")),
+        Some(key) => {
+            crate::redact::register_secret(key);
+            entry
+                .set_password(key)
+                .map_err(|e| format!("store credential: {e}"))
+        }
         None => {
             if let Err(e) = entry.delete_credential() {
                 log::warn!("credential delete: {e}");
@@ -31,20 +34,24 @@ pub fn set_llm_key_for(provider: &str, key: Option<&str>) -> Result<(), String> 
 }
 
 pub fn get_llm_key_for(provider: &str) -> Option<String> {
-    entry_for(&provider_account(provider))
+    let key = entry_for(&provider_account(provider))
         .ok()?
         .get_password()
         .ok()
-        .filter(|k| !k.trim().is_empty())
+        .filter(|k| !k.trim().is_empty())?;
+    crate::redact::register_secret(&key);
+    Some(key)
 }
 
 /// The loopback API token lives in the credential store as well.
 pub fn loopback_token() -> Option<String> {
-    entry_for(LOOPBACK_ACCOUNT)
+    let token = entry_for(LOOPBACK_ACCOUNT)
         .ok()?
         .get_password()
         .ok()
-        .filter(|token| !token.trim().is_empty())
+        .filter(|token| !token.trim().is_empty())?;
+    crate::redact::register_secret(&token);
+    Some(token)
 }
 
 pub fn ensure_loopback_token() -> Result<String, String> {
@@ -53,6 +60,7 @@ pub fn ensure_loopback_token() -> Result<String, String> {
     }
     let bytes: [u8; 24] = rand::random();
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    crate::redact::register_secret(&token);
     entry_for(LOOPBACK_ACCOUNT)?
         .set_password(&token)
         .map_err(|e| format!("store loopback token: {e}"))?;

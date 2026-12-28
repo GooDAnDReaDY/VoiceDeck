@@ -5537,6 +5537,7 @@ dependencies = [
  "log",
  "minisign-verify",
  "rand",
+ "regex",
  "serde",
  "serde_json",
  "sha2",
