@@ -71,6 +71,8 @@
     "allow-export-history",
     "allow-export-dict-bundle",
     "allow-import-dict-bundle",
+    "allow-preview-dict-import",
+    "allow-undo-dict-import",
     "allow-get-history-stats",
     "allow-enqueue-file-transcription",
     "allow-get-file-jobs",

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "dictionary": "benchmarks/vocabulary/dictionary.json",
+  "fixtures": "benchmarks/vocabulary/fixtures.jsonl",
+  "cases": 11,
+  "exact_matches": 11,
+  "exact_match_rate": 1.0,
+  "term_cases": 6,
+  "term_recalled": 6,
+  "term_recall": 1.0,
+  "guard_cases": 2,
+  "guard_violations": 0,
+  "false_replacement_rate": 0.0,
+  "failures": []
+}

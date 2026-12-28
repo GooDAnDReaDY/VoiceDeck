@@ -60,6 +60,8 @@ const APP_COMMANDS: &[&str] = &[
     "export_history",
     "export_dict_bundle",
     "import_dict_bundle",
+    "preview_dict_import",
+    "undo_dict_import",
     "get_history_stats",
     "enqueue_file_transcription",
     "get_file_jobs",

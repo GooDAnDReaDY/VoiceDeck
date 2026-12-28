@@ -216,6 +216,7 @@ export interface WritingPrefs {
   stop_word: string;
   custom_filler_words: string[];
   word_correction_threshold: number;
+  vocabulary_bias: string;
   long_form_chunking: boolean;
   chunk_overlap_secs: number;
   trailing_space: boolean;

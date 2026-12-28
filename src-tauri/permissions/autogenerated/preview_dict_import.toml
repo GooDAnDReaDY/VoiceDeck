@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-dict-import"
+description = "Enables the preview_dict_import command without any pre-configured scope."
+commands.allow = ["preview_dict_import"]
+
+[[permission]]
+identifier = "deny-preview-dict-import"
+description = "Denies the preview_dict_import command without any pre-configured scope."
+commands.deny = ["preview_dict_import"]

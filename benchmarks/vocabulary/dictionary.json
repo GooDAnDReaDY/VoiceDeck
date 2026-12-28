@@ -1,0 +1,44 @@
+{
+  "format": "voicedeck-dictionary",
+  "version": 1,
+  "terms": [
+    {
+      "term": "Docker",
+      "soundsLike": ["докер", "доккер", "доктор"]
+    },
+    {
+      "term": "Kubernetes",
+      "soundsLike": ["кайбернетес", "кубернетес"]
+    },
+    {
+      "term": "VoiceDeck",
+      "soundsLike": ["войсдэк"]
+    },
+    {
+      "term": "PostgreSQL",
+      "soundsLike": ["постгрес", "постгрис"]
+    },
+    {
+      "term": "语音台",
+      "soundsLike": ["语音泰"]
+    },
+    {
+      "term": "Тестер",
+      "soundsLike": ["тест"]
+    }
+  ],
+  "replacements": [
+    {
+      "heard": "конфиг ямл",
+      "write": "config.yaml"
+    },
+    {
+      "heard": "мусор",
+      "write": ""
+    }
+  ],
+  "fillers": [],
+  "dismissed": [],
+  "snippets": [],
+  "prompts": []
+}
