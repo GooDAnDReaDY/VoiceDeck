@@ -24,6 +24,9 @@ pub struct FileJob {
     pub progress: u8,
     pub duration_ms: u64,
     pub error: Option<String>,
+    /// Stable input/decode error code such as `no_audio_stream` (#485).
+    #[serde(default)]
+    pub error_code: Option<String>,
     pub history_id: Option<String>,
     /// Sidecar transcript next to the source (#399), when written.
     pub txt_path: Option<String>,
@@ -167,18 +170,30 @@ fn worker_loop(app: tauri::AppHandle) {
         }));
 
         let cancelled = cancel.load(Ordering::Relaxed);
-        let (action, error, history_id, duration_ms, txt_path) = match outcome {
+        let (action, error, error_code, history_id, duration_ms, txt_path) = match outcome {
             Ok(Ok(outcome)) => (
                 if outcome.cancelled { "cancel" } else { "done" },
+                None,
                 None,
                 outcome.history.map(|entry| entry.id),
                 outcome.duration_ms,
                 outcome.txt_path,
             ),
-            Ok(Err(error)) => ("fail", Some(error), None, 0, None),
+            Ok(Err(error)) => {
+                let code = error.code_str().map(str::to_string);
+                if let Some(code) = code.as_deref() {
+                    if let Err(record_error) =
+                        crate::history::record_file_failed(&app, &filename, code)
+                    {
+                        log::warn!("file queue: failed history entry not stored: {record_error}");
+                    }
+                }
+                ("fail", Some(error.to_string()), code, None, 0, None)
+            }
             Err(_) => (
                 "fail",
                 Some("file transcription panicked".to_string()),
+                None,
                 None,
                 0,
                 None,
@@ -198,6 +213,7 @@ fn worker_loop(app: tauri::AppHandle) {
                         entry.job.progress = 100;
                     }
                     entry.job.error = error.clone();
+                    entry.job.error_code = error_code.clone();
                     entry.job.history_id = history_id;
                     entry.job.duration_ms = duration_ms;
                     entry.job.txt_path = txt_path.clone();
@@ -211,18 +227,61 @@ fn worker_loop(app: tauri::AppHandle) {
         };
         if let Some(job) = updated {
             if action == "fail" {
+                let code = job.error_code.as_deref();
+                let message = code
+                    .map(|code| file_error_notice(&app, code))
+                    .unwrap_or_else(|| {
+                        job.error
+                            .clone()
+                            .unwrap_or_else(|| "File transcription failed".to_string())
+                    });
                 crate::notices::publish(
                     &app,
                     "file.failed",
                     "error",
-                    job.error.as_deref().unwrap_or("file transcription failed"),
-                    serde_json::json!({"id": job.id, "file": job.original_filename}),
+                    &message,
+                    serde_json::json!({
+                        "id": job.id,
+                        "file": job.original_filename,
+                        "error_code": code,
+                    }),
                     15_000,
                 );
             }
             emit_job(&app, &job);
             let _ = app.emit("history-updated", ());
         }
+    }
+}
+
+/// Localized notice text for the stable file error codes (#485).
+fn file_error_notice(app: &tauri::AppHandle, code: &str) -> String {
+    match code {
+        "no_audio_stream" => crate::overlay::localized_message(
+            app,
+            "В файле нет звуковой дорожки",
+            "The file has no audio stream",
+        ),
+        "decode_failed" => crate::overlay::localized_message(
+            app,
+            "Не удалось декодировать аудиофайл",
+            "The audio file could not be decoded",
+        ),
+        "empty_audio" => crate::overlay::localized_message(
+            app,
+            "Аудиофайл пуст, слишком короткий или без речи",
+            "The audio file is empty, too short or has no speech",
+        ),
+        "unsupported_container" => crate::overlay::localized_message(
+            app,
+            "Формат контейнера не поддерживается",
+            "The audio container is not supported",
+        ),
+        _ => crate::overlay::localized_message(
+            app,
+            "Не удалось расшифровать файл",
+            "File transcription failed",
+        ),
     }
 }
 
@@ -247,6 +306,7 @@ pub fn enqueue(app: &tauri::AppHandle, path: PathBuf) -> Result<FileJob, String>
         progress: 0,
         duration_ms: 0,
         error: None,
+        error_code: None,
         history_id: None,
         txt_path: None,
         created_at: crate::history::now_rfc3339(),
@@ -389,6 +449,7 @@ mod tests {
             progress: 0,
             duration_ms: 0,
             error: None,
+            error_code: None,
             history_id: None,
             txt_path: None,
             created_at: "2026-12-14T12:00:00Z".into(),
@@ -399,8 +460,14 @@ mod tests {
         assert_eq!(value["original_filename"], "meeting.m4a");
         assert_eq!(value["status"], "queued");
         assert_eq!(value["progress"], 0);
+        assert!(value.get("error_code").is_some());
         assert!(value.get("history_id").is_some());
         assert!(value.get("path").is_none());
+        let mut failed = job.clone();
+        failed.status = "failed".into();
+        failed.error_code = Some("no_audio_stream".into());
+        let failed_json = serde_json::to_value(&failed).expect("json");
+        assert_eq!(failed_json["error_code"], "no_audio_stream");
         let encoded = serde_json::to_string(&job).expect("encode");
         let decoded: FileJob = serde_json::from_str(&encoded).expect("decode");
         assert_eq!(decoded, job);

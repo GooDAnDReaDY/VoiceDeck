@@ -314,6 +314,7 @@ fn extension_from_mime(mime: &str) -> Option<&'static str> {
         "audio/aiff" | "audio/x-aiff" => Some("aiff"),
         "audio/x-caf" => Some("caf"),
         "video/mp4" => Some("mp4"),
+        "video/quicktime" => Some("mov"),
         _ => None,
     }
 }
@@ -745,6 +746,16 @@ mod tests {
         assert_eq!(parsed["words"][0]["word"], "Привет,");
         assert!((parsed["words"][0]["start"].as_f64().unwrap() - 0.1).abs() < 1e-6);
         assert!((parsed["segments"][0]["end"].as_f64().unwrap() - 1.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn quicktime_mime_maps_to_mov_extension() {
+        let body = multipart(
+            "b",
+            &[("file", Some("meeting"), Some("video/quicktime"), b"mov")],
+        );
+        let req = parse_request("multipart/form-data; boundary=b", &body).expect("request");
+        assert_eq!(req.extension, "mov");
     }
 
     #[test]

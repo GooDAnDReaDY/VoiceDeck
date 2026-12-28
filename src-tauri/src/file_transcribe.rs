@@ -7,9 +7,9 @@ use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use tauri::{Emitter, Manager};
@@ -27,9 +27,216 @@ const MAX_DURATION_MS: u64 = 3 * 60 * 60 * 1000;
 fn within_duration_limit(duration_ms: u64) -> bool {
     duration_ms <= MAX_DURATION_MS
 }
+
+/// Files shorter than this are treated as empty (#485).
+const MIN_AUDIO_MS: u64 = 200;
+
+/// Stable error codes exposed by file transcription and the OpenAI-compatible
+/// endpoint (#485). They are also stored in the failed History entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileErrorCode {
+    NoAudioStream,
+    DecodeFailed,
+    EmptyAudio,
+    UnsupportedContainer,
+}
+
+impl FileErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoAudioStream => "no_audio_stream",
+            Self::DecodeFailed => "decode_failed",
+            Self::EmptyAudio => "empty_audio",
+            Self::UnsupportedContainer => "unsupported_container",
+        }
+    }
+
+    /// HTTP status used by the OpenAI-compatible transcription endpoint.
+    pub fn http_status(self) -> u16 {
+        400
+    }
+}
+
+/// File transcription error: `code` is present for input/decode failures;
+/// uncoded errors are engine or storage failures and keep the old mapping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileError {
+    pub code: Option<FileErrorCode>,
+    pub message: String,
+}
+
+impl FileError {
+    pub fn coded(code: FileErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code: Some(code),
+            message: message.into(),
+        }
+    }
+
+    pub fn other(message: impl Into<String>) -> Self {
+        Self {
+            code: None,
+            message: message.into(),
+        }
+    }
+
+    pub fn code_str(&self) -> Option<&'static str> {
+        self.code.map(FileErrorCode::as_str)
+    }
+}
+
+impl std::fmt::Display for FileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.code {
+            Some(code) => write!(f, "{}: {}", code.as_str(), self.message),
+            None => f.write_str(&self.message),
+        }
+    }
+}
+
+impl std::error::Error for FileError {}
+
+impl From<String> for FileError {
+    fn from(message: String) -> Self {
+        Self::other(message)
+    }
+}
+
+impl From<&str> for FileError {
+    fn from(message: &str) -> Self {
+        Self::other(message.to_string())
+    }
+}
+
+impl From<FileError> for String {
+    fn from(error: FileError) -> Self {
+        error.to_string()
+    }
+}
+
+/// A probed container with its first audio track and decoder ready (#485).
+/// The seekable `MediaSourceStream` behind `format` lets MP4/M4A/MOV readers
+/// resolve a moov atom stored at the end of the file.
+pub(crate) struct ProbedStream<'a> {
+    pub(crate) format: Box<dyn FormatReader + 'a>,
+    pub(crate) decoder: Box<dyn AudioDecoder>,
+    pub(crate) track_id: u32,
+    pub(crate) sample_rate: u32,
+    pub(crate) total_ms: u64,
+}
+
+fn probe_stream<'a>(
+    mss: MediaSourceStream<'a>,
+    ext: Option<&str>,
+) -> Result<ProbedStream<'a>, FileError> {
+    let mut hint = Hint::new();
+    if let Some(ext) = ext {
+        hint.with_extension(ext);
+    }
+    let format = symphonia::default::get_probe()
+        .probe(
+            &hint,
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .map_err(|e| match e {
+            symphonia::core::errors::Error::Unsupported(msg) => FileError::coded(
+                FileErrorCode::UnsupportedContainer,
+                format!("unsupported audio container: {msg}"),
+            ),
+            other => FileError::coded(
+                FileErrorCode::DecodeFailed,
+                format!("audio container could not be read: {other}"),
+            ),
+        })?;
+    let track = format
+        .default_track(symphonia::core::formats::TrackType::Audio)
+        .ok_or_else(|| {
+            FileError::coded(
+                FileErrorCode::NoAudioStream,
+                "no audio stream found in the file",
+            )
+        })?;
+    let track_id = track.id;
+    let codec_params = track
+        .codec_params
+        .as_ref()
+        .and_then(|p| p.audio())
+        .ok_or_else(|| {
+            FileError::coded(
+                FileErrorCode::DecodeFailed,
+                "no codec parameters for the audio track",
+            )
+        })?;
+    let initial_rate = codec_params.sample_rate.unwrap_or(16_000);
+    if !(4_000..=192_000).contains(&initial_rate) {
+        return Err(FileError::coded(
+            FileErrorCode::UnsupportedContainer,
+            format!("unsupported sample rate {initial_rate} Hz (expected 4000..192000)"),
+        ));
+    }
+    let decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(codec_params, &AudioDecoderOptions::default())
+        .map_err(|e| match e {
+            symphonia::core::errors::Error::Unsupported(_) => FileError::coded(
+                FileErrorCode::UnsupportedContainer,
+                format!("unsupported audio codec: {e}"),
+            ),
+            other => FileError::coded(
+                FileErrorCode::DecodeFailed,
+                format!("could not create audio decoder: {other}"),
+            ),
+        })?;
+    let (media_time_base, media_duration) = {
+        let info = format.media_info();
+        (info.time_base, info.duration)
+    };
+    if media_duration.is_some_and(|duration| duration.is_zero()) {
+        return Err(FileError::coded(
+            FileErrorCode::EmptyAudio,
+            "audio stream has zero duration",
+        ));
+    }
+    let total_ms = media_time_base
+        .and_then(|tb| media_duration.and_then(|duration| tb.calc_duration(duration)))
+        .map(|time| time.as_millis().max(0) as u64)
+        .unwrap_or(0);
+    if !within_duration_limit(total_ms) {
+        return Err(FileError::other("audio file exceeds the 3 hour limit"));
+    }
+    Ok(ProbedStream {
+        format,
+        decoder,
+        track_id,
+        sample_rate: initial_rate,
+        total_ms,
+    })
+}
+
+/// Decide whether decoded audio is too short or produced no transcript (#485).
+fn validate_decoded_audio(decoded_ms: u64, text: &str, cancelled: bool) -> Result<(), FileError> {
+    if cancelled {
+        return Ok(());
+    }
+    if decoded_ms < MIN_AUDIO_MS {
+        return Err(FileError::coded(
+            FileErrorCode::EmptyAudio,
+            format!("audio is too short or empty ({decoded_ms} ms)"),
+        ));
+    }
+    if text.trim().is_empty() {
+        return Err(FileError::coded(
+            FileErrorCode::EmptyAudio,
+            "no speech was recognized in the audio file",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "wav", "mp3", "m4a", "flac", "ogg", "opus", "webm", "mp4", "aac", "wma", "aiff", "aif", "caf",
-    "mkv",
+    "wav", "mp3", "m4a", "flac", "ogg", "opus", "webm", "mp4", "mov", "aac", "wma", "aiff", "aif",
+    "caf", "mkv",
 ];
 
 pub(crate) fn is_supported_extension(ext: &str) -> bool {
@@ -500,48 +707,14 @@ fn transcribe_stream(
     prompt: Option<&str>,
     temperature: Option<f32>,
     model_label: Option<&str>,
-) -> Result<FileJobOutcome, String> {
-    let mut hint = Hint::new();
-    if let Some(ext) = ext {
-        hint.with_extension(ext);
-    }
-    let mut format = symphonia::default::get_probe()
-        .probe(
-            &hint,
-            mss,
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        )
-        .map_err(|e| e.to_string())?;
-    let track = format
-        .default_track(symphonia::core::formats::TrackType::Audio)
-        .ok_or("no audio track")?;
-    let track_id = track.id;
-    let codec_params = track
-        .codec_params
-        .as_ref()
-        .and_then(|p| p.audio())
-        .ok_or("no codec parameters for the audio track")?;
-    let mut decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(codec_params, &AudioDecoderOptions::default())
-        .map_err(|e| e.to_string())?;
-    let initial_rate = codec_params.sample_rate.unwrap_or(16_000);
-    if !(4_000..=192_000).contains(&initial_rate) {
-        return Err(format!(
-            "unsupported sample rate {initial_rate} Hz (expected 4000..192000)"
-        ));
-    }
-    let (media_time_base, media_duration) = {
-        let info = format.media_info();
-        (info.time_base, info.duration)
-    };
-    let total_ms = media_time_base
-        .and_then(|tb| media_duration.and_then(|duration| tb.calc_duration(duration)))
-        .map(|time| time.as_millis().max(0) as u64)
-        .unwrap_or(0);
-    if !within_duration_limit(total_ms) {
-        return Err("audio file exceeds the 3 hour limit".into());
-    }
+) -> Result<FileJobOutcome, FileError> {
+    let ProbedStream {
+        mut format,
+        mut decoder,
+        track_id,
+        sample_rate: initial_rate,
+        total_ms,
+    } = probe_stream(mss, ext)?;
     let mut resampler = vd_core::audio::resample::Resampler::new(initial_rate, SR as u32);
     let settings = crate::settings::load(app);
     let long_form = settings.long_form_chunking.unwrap_or(true);
@@ -579,9 +752,17 @@ fn transcribe_stream(
                 break;
             }
             Err(symphonia::core::errors::Error::ResetRequired) => {
-                return Err("decoder reset required; unsupported stream".into());
+                return Err(FileError::coded(
+                    FileErrorCode::DecodeFailed,
+                    "decoder reset required; unsupported stream",
+                ));
             }
-            Err(e) => return Err(format!("format read: {e}")),
+            Err(e) => {
+                return Err(FileError::coded(
+                    FileErrorCode::DecodeFailed,
+                    format!("format read: {e}"),
+                ))
+            }
         };
         if packet.track_id != track_id {
             continue;
@@ -591,11 +772,19 @@ fn transcribe_stream(
             Err(symphonia::core::errors::Error::DecodeError(msg)) => {
                 decode_errors += 1;
                 if decode_errors > 8 {
-                    return Err(format!("too many decode errors: {msg}"));
+                    return Err(FileError::coded(
+                        FileErrorCode::DecodeFailed,
+                        format!("too many decode errors: {msg}"),
+                    ));
                 }
                 continue;
             }
-            Err(e) => return Err(format!("decode: {e}")),
+            Err(e) => {
+                return Err(FileError::coded(
+                    FileErrorCode::DecodeFailed,
+                    format!("decode: {e}"),
+                ))
+            }
         };
         let spec = decoded.spec();
         let mut interleaved: Vec<f32> = Vec::new();
@@ -611,7 +800,7 @@ fn transcribe_stream(
         pending.extend_from_slice(&resampled);
         let decoded_ms = wav.samples * 1000 / SR as u64;
         if !within_duration_limit(decoded_ms) {
-            return Err("audio file exceeds the 3 hour limit".into());
+            return Err(FileError::other("audio file exceeds the 3 hour limit"));
         }
         if decoded_ms.saturating_sub(last_progress_ms) >= 500 {
             last_progress_ms = decoded_ms;
@@ -661,18 +850,16 @@ fn transcribe_stream(
     if let Some(report) = progress {
         report(decoded_ms, total_ms.max(decoded_ms));
     }
+    validate_decoded_audio(decoded_ms, &text, cancelled)?;
     if text.trim().is_empty() {
-        if cancelled {
-            return Ok(FileJobOutcome {
-                history: None,
-                cancelled: true,
-                duration_ms: decoded_ms,
-                text: String::new(),
-                words: Vec::new(),
-                txt_path: None,
-            });
-        }
-        return Err("empty transcript".into());
+        return Ok(FileJobOutcome {
+            history: None,
+            cancelled: true,
+            duration_ms: decoded_ms,
+            text: String::new(),
+            words: Vec::new(),
+            txt_path: None,
+        });
     }
     let text = text.trim().to_string();
     // Optional sentence shaping (#394) for files and the loopback API; the
@@ -786,7 +973,7 @@ fn transcribe_stream(
         }
         Err(error) => {
             let _ = std::fs::remove_file(&path);
-            return Err(error);
+            return Err(FileError::other(error));
         }
     };
     Ok(FileJobOutcome {
@@ -843,7 +1030,7 @@ pub fn transcribe_job(
     original_filename: &str,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
-) -> Result<FileJobOutcome, String> {
+) -> Result<FileJobOutcome, FileError> {
     validate_audio_path(path)?;
     // A file job owns the worker like a live dictation: a History model
     // swap must fail (not race) while chunks are being sent.
@@ -871,8 +1058,10 @@ pub fn transcribe_job(
     Ok(outcome)
 }
 
-fn media_source(path: &Path) -> Result<MediaSourceStream<'_>, String> {
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+/// Open a file as a seekable source. Seekability is required for MP4/M4A/MOV
+/// files whose moov atom sits at the end (#485).
+fn media_source(path: &Path) -> Result<MediaSourceStream<'_>, FileError> {
+    let file = std::fs::File::open(path).map_err(|e| FileError::other(e.to_string()))?;
     Ok(MediaSourceStream::new(Box::new(file), Default::default()))
 }
 
@@ -968,6 +1157,7 @@ pub async fn wizard_transcribe_take(
             None,
         )
         .map(|outcome| outcome.text.trim().to_string())
+        .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string());
@@ -1102,6 +1292,22 @@ fn map_api_engine_error(message: String) -> crate::openai_api::ApiError {
     }
 }
 
+/// Map an input/decode error to the OpenAI-style 400 envelope (#485); engine
+/// and storage errors keep their previous status mapping.
+fn map_api_file_error(error: FileError) -> crate::openai_api::ApiError {
+    use crate::openai_api::ApiError;
+    match error.code {
+        Some(code) => ApiError::new(
+            code.http_status(),
+            "Bad Request",
+            "invalid_request_error",
+            code.as_str(),
+            error.message,
+        ),
+        None => map_api_engine_error(error.message),
+    }
+}
+
 /// OpenAI-compatible loopback transcription: decode uploaded bytes through the
 /// same streaming ASR path as file transcription. Unlike normal dictation it
 /// honors the request model (temporarily, without changing the active model),
@@ -1177,7 +1383,7 @@ pub fn transcribe_api_request(
             temperature,
             Some(&actual_name),
         )
-        .map_err(map_api_engine_error)
+        .map_err(map_api_file_error)
     };
     let outcome = if selection.active {
         let _worker = engine.hold_worker_shared();
@@ -1212,7 +1418,52 @@ pub fn transcribe_api_request(
 
 #[cfg(test)]
 mod tests {
-    use super::{attribute_speakers, is_supported_extension, validate_audio_path, RawChunk};
+    use super::{
+        attribute_speakers, is_supported_extension, map_api_file_error, media_source, probe_stream,
+        validate_audio_path, validate_decoded_audio, FileError, FileErrorCode, ProbedStream,
+        RawChunk, SR,
+    };
+    use std::io::Cursor;
+    use std::path::{Path, PathBuf};
+    use symphonia::core::io::MediaSource;
+    use symphonia::core::io::MediaSourceStream;
+
+    fn fixture_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file-audio")
+    }
+
+    /// Decode a probed stream the same way file transcription does and
+    /// return the resampled 16 kHz duration in milliseconds.
+    fn decode_duration_ms(mut stream: ProbedStream<'_>) -> Result<u64, FileError> {
+        use symphonia::core::errors::Error;
+        let mut resampler = vd_core::audio::resample::Resampler::new(stream.sample_rate, SR as u32);
+        let mut samples = 0usize;
+        loop {
+            let packet = match stream.format.next_packet() {
+                Ok(Some(p)) => p,
+                Ok(None) => break,
+                Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(FileError::coded(FileErrorCode::DecodeFailed, e.to_string())),
+            };
+            if packet.track_id != stream.track_id {
+                continue;
+            }
+            let decoded = stream.decoder.decode(&packet).map_err(|e| {
+                FileError::coded(FileErrorCode::DecodeFailed, format!("decode: {e}"))
+            })?;
+            let mut interleaved: Vec<f32> = Vec::new();
+            decoded.copy_to_vec_interleaved(&mut interleaved);
+            let channels = decoded.spec().channels().count().max(1);
+            let mut mono: Vec<f32> = Vec::with_capacity(interleaved.len() / channels);
+            for frame in interleaved.chunks(channels) {
+                mono.push(frame.iter().sum::<f32>() / channels as f32);
+            }
+            let mut out = Vec::new();
+            resampler.process(&mono, &mut out);
+            samples += out.len();
+        }
+        Ok(samples as u64 * 1000 / SR as u64)
+    }
 
     fn turn(t0_ms: i64, t1_ms: i64, speaker_id: i32) -> transcribe_cpp::SpeakerSegment {
         let mut turn = transcribe_cpp::SpeakerSegment::default();
@@ -1279,8 +1530,109 @@ mod tests {
         assert!(is_supported_extension("WAV"));
         assert!(is_supported_extension("m4a"));
         assert!(is_supported_extension("MP4"));
+        assert!(is_supported_extension("MOV"));
         assert!(!is_supported_extension("txt"));
         assert!(!is_supported_extension(""));
+    }
+
+    #[test]
+    fn seekable_file_sources_decode_moov_at_end_containers_to_full_length() {
+        let dir = fixture_dir();
+        let reference_path = dir.join("reference.wav");
+        let reference_source = media_source(&reference_path).expect("wav source");
+        assert!(reference_source.is_seekable());
+        let reference =
+            decode_duration_ms(probe_stream(reference_source, Some("wav")).expect("wav probe"))
+                .expect("wav decode");
+        assert!(
+            (1_100..=1_350).contains(&reference),
+            "reference WAV decoded to {reference} ms"
+        );
+        for (name, ext) in [
+            ("moov_end.m4a", "m4a"),
+            ("moov_end.mp4", "mp4"),
+            ("moov_end.mov", "mov"),
+        ] {
+            let path = dir.join(name);
+            let mss = media_source(&path).expect("file source");
+            assert!(mss.is_seekable(), "{name} must use a seekable source");
+            let probed = probe_stream(mss, Some(ext)).expect(name);
+            let decoded_ms = decode_duration_ms(probed).expect(name);
+            assert!(
+                decoded_ms >= reference.saturating_sub(120) && decoded_ms <= reference + 180,
+                "{name} decoded to {decoded_ms} ms vs {reference} ms WAV"
+            );
+        }
+    }
+
+    #[test]
+    fn video_only_mp4_reports_no_audio_stream() {
+        let path = fixture_dir().join("video_only.mp4");
+        let mss = media_source(&path).expect("source");
+        let error = probe_stream(mss, Some("mp4"))
+            .err()
+            .expect("video-only file must fail");
+        assert_eq!(error.code, Some(FileErrorCode::NoAudioStream));
+        assert_eq!(error.code_str(), Some("no_audio_stream"));
+        assert_eq!(
+            error.to_string(),
+            "no_audio_stream: no audio stream found in the file"
+        );
+    }
+
+    #[test]
+    fn truncated_container_reports_a_stable_error_code() {
+        let bytes = std::fs::read(fixture_dir().join("moov_end.m4a")).expect("fixture");
+        let cut = bytes[..bytes.len() / 2].to_vec();
+        let mss = MediaSourceStream::new(Box::new(Cursor::new(cut)), Default::default());
+        let error = probe_stream(mss, Some("m4a"))
+            .err()
+            .expect("truncated container must fail");
+        assert!(
+            matches!(
+                error.code,
+                Some(FileErrorCode::DecodeFailed) | Some(FileErrorCode::UnsupportedContainer)
+            ),
+            "unexpected code {:?}: {error}",
+            error.code
+        );
+        assert!(!error.message.is_empty());
+    }
+
+    #[test]
+    fn empty_or_silent_audio_maps_to_empty_audio() {
+        let short = validate_decoded_audio(199, "hello", false).unwrap_err();
+        assert_eq!(short.code, Some(FileErrorCode::EmptyAudio));
+        let silent = validate_decoded_audio(1_000, "   ", false).unwrap_err();
+        assert_eq!(silent.code, Some(FileErrorCode::EmptyAudio));
+        assert!(validate_decoded_audio(200, "hello", false).is_ok());
+        // Cancellation is not an error, even with no decoded audio yet.
+        assert!(validate_decoded_audio(0, "", true).is_ok());
+    }
+
+    #[test]
+    fn decode_error_codes_map_to_openai_400_envelopes() {
+        for code in [
+            FileErrorCode::NoAudioStream,
+            FileErrorCode::DecodeFailed,
+            FileErrorCode::EmptyAudio,
+            FileErrorCode::UnsupportedContainer,
+        ] {
+            let api = map_api_file_error(FileError::coded(code, format!("bad {}", code.as_str())));
+            assert_eq!(api.status, 400);
+            assert_eq!(api.status, code.http_status());
+            let envelope: serde_json::Value =
+                serde_json::from_str(&api.json()).expect("openai error json");
+            assert_eq!(envelope["error"]["type"], "invalid_request_error");
+            assert_eq!(envelope["error"]["code"], code.as_str());
+            assert!(envelope["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("bad"));
+        }
+        let engine = map_api_file_error(FileError::other("worker unavailable"));
+        assert_eq!(engine.status, 500);
+        assert_eq!(engine.code, "internal_error");
     }
 
     #[test]

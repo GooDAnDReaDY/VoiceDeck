@@ -92,6 +92,10 @@ pub struct HistoryEntry {
     /// Cancel shortcut policy active when cancelled (#380): instant | double | off.
     #[serde(default)]
     pub cancel_mode: Option<String>,
+    /// Stable file-processing error code (#485): no_audio_stream |
+    /// decode_failed | empty_audio | unsupported_container.
+    #[serde(default)]
+    pub error_code: Option<String>,
     pub model: String,
     pub text: String,
     #[serde(default)]
@@ -605,6 +609,7 @@ pub fn record_with_duration(
         status: None,
         cancel_reason: None,
         cancel_mode: None,
+        error_code: None,
         model: model.to_string(),
         text: text.to_string(),
         translation: translation.map(|t| t.to_string()),
@@ -748,6 +753,7 @@ pub fn record_from_wav_with(
         status: status.map(str::to_string),
         cancel_reason: None,
         cancel_mode: None,
+        error_code: None,
         model: model.to_string(),
         text: text.to_string(),
         translation: None,
@@ -1237,6 +1243,7 @@ pub(crate) fn meeting_event_entry(
         status: None,
         cancel_reason: None,
         cancel_mode: None,
+        error_code: None,
         model: String::new(),
         text: String::new(),
         translation: None,
@@ -1315,6 +1322,7 @@ pub(crate) fn dictation_cancelled_entry(
         status: Some("cancelled".into()),
         cancel_reason: Some(reason.to_string()),
         cancel_mode: Some(mode.to_string()),
+        error_code: None,
         model: model.to_string(),
         text: String::new(),
         translation: None,
@@ -1360,6 +1368,88 @@ pub fn record_dictation_cancelled(
     let (id, created_at) = new_id();
     let entry =
         dictation_cancelled_entry(&id, &created_at, source, model, duration_ms, reason, mode);
+    let mut entries = read_entries(&path);
+    entries.push(entry);
+    write_entries(&path, &entries)?;
+    Ok(id)
+}
+
+/// Build a failed file-processing History entry (#485): no audio or text,
+/// only the stable error code and the original file name.
+pub(crate) fn file_failed_entry(
+    id: &str,
+    created_at: &str,
+    original_filename: &str,
+    model: &str,
+    error_code: &str,
+) -> HistoryEntry {
+    HistoryEntry {
+        id: id.to_string(),
+        created_at: created_at.to_string(),
+        duration_ms: 0,
+        source: "file".into(),
+        app: None,
+        app_bundle_id: None,
+        host: None,
+        profile_id: None,
+        matched_by: None,
+        applied_steps: None,
+        trigger: None,
+        confirmed: None,
+        original_filename: Some(original_filename.to_string()),
+        status: Some("failed".into()),
+        cancel_reason: None,
+        cancel_mode: None,
+        error_code: Some(error_code.to_string()),
+        model: model.to_string(),
+        text: String::new(),
+        translation: None,
+        audio_file: String::new(),
+        favorite: false,
+        tags: Vec::new(),
+        warnings: Vec::new(),
+        summary: None,
+        segments: None,
+        words: None,
+        original_text: None,
+        raw_text: None,
+        assistant_action: None,
+        cleanup_skipped: false,
+        cleanup_skip_reason: None,
+        cleanup_skip_warning: None,
+        stop_reason: None,
+        post_insert_action: None,
+        post_insert_result: None,
+        language: None,
+        language_source: None,
+        previous_text: None,
+        previous_model: None,
+        dictionary_applied: false,
+        applied_dictionary_rules: Vec::new(),
+        device_id: None,
+        variants: Vec::new(),
+    }
+}
+
+/// Append a failed file-transcription event with its stable error code
+/// (#485) and return its id.
+pub fn record_file_failed(
+    app_handle: &tauri::AppHandle,
+    original_filename: &str,
+    error_code: &str,
+) -> Result<String, String> {
+    let path = index_path(app_handle)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let (id, created_at) = new_id();
+    let model = crate::settings::load(app_handle)
+        .active_model
+        .and_then(|path| {
+            std::path::Path::new(&path)
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+        })
+        .unwrap_or_default();
+    let entry = file_failed_entry(&id, &created_at, original_filename, &model, error_code);
     let mut entries = read_entries(&path);
     entries.push(entry);
     write_entries(&path, &entries)?;
@@ -3055,9 +3145,26 @@ fn restore_history_text_impl(app: tauri::AppHandle, id: String) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_meeting_meta, apply_profile_context, dictation_cancelled_entry, meeting_event_entry,
-        HistoryEntry,
+        apply_meeting_meta, apply_profile_context, dictation_cancelled_entry, file_failed_entry,
+        meeting_event_entry, HistoryEntry,
     };
+
+    #[test]
+    fn failed_file_entry_carries_error_code_and_no_audio() {
+        let entry = file_failed_entry(
+            "f-fail",
+            "2026-12-28T12:00:00Z",
+            "meeting.m4a",
+            "m",
+            "no_audio_stream",
+        );
+        assert_eq!(entry.source, "file");
+        assert_eq!(entry.status.as_deref(), Some("failed"));
+        assert_eq!(entry.error_code.as_deref(), Some("no_audio_stream"));
+        assert_eq!(entry.original_filename.as_deref(), Some("meeting.m4a"));
+        assert!(entry.audio_file.is_empty());
+        assert!(entry.text.is_empty());
+    }
 
     #[test]
     fn cancelled_dictation_records_reason_and_mode_without_audio() {
@@ -3178,6 +3285,7 @@ mod tests {
                 status: None,
                 cancel_reason: None,
                 cancel_mode: None,
+                error_code: None,
                 model: "m".into(),
                 text: format!("text {i}"),
                 translation: None,
@@ -3234,6 +3342,7 @@ mod tests {
             status: None,
             cancel_reason: None,
             cancel_mode: None,
+            error_code: None,
             model: "test".into(),
             text: id.into(),
             translation: None,
@@ -3586,6 +3695,7 @@ mod recovery_buffer_tests {
             status: None,
             cancel_reason: None,
             cancel_mode: None,
+            error_code: None,
             model: "test".into(),
             text: text.into(),
             translation: None,

@@ -780,6 +780,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
               "opus",
               "webm",
               "mp4",
+              "mov",
               "aac",
               "wma",
               "aiff",
