@@ -73,6 +73,7 @@ mod profanity;
 mod project_context;
 mod punct_rules;
 mod recovery;
+mod redact;
 mod runtime_packages;
 mod secrets;
 mod sentence_shape;
@@ -1215,6 +1216,18 @@ struct VoiceLogger {
 
 const LOG_ROTATE_BYTES: u64 = 5 * 1024 * 1024;
 
+/// Format one log record and scrub credentials before it reaches stderr or
+/// the log file (#403).
+fn format_log_line(ts: u128, record: &log::Record<'_>) -> String {
+    let raw = format!(
+        "[{ts} {} {}] {}",
+        record.level(),
+        record.target(),
+        record.args()
+    );
+    crate::redact::redact_text(&raw)
+}
+
 /// Rotate an append-only log at open time so a long session cannot grow it
 /// without bound (audit 0.1.112).
 pub(crate) fn rotate_if_large(path: &std::path::Path) {
@@ -1260,12 +1273,7 @@ impl log::Log for VoiceLogger {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        let line = format!(
-            "[{ts} {} {}] {}",
-            record.level(),
-            record.target(),
-            record.args()
-        );
+        let line = format_log_line(ts, record);
         eprintln!("{line}");
         if let Ok(mut guard) = self.file.lock() {
             if let Some(f) = guard.as_mut() {
@@ -2362,5 +2370,55 @@ mod backend_sanitize_tests {
                 "{name} is not a module the ggml loader would pick up"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod logger_redaction_tests {
+    use super::{format_log_line, VoiceLogger};
+
+    #[test]
+    fn logger_redacts_secrets_in_line_and_file() {
+        let secret = "sk-logger-secret-403-test-value";
+        let dir = std::env::temp_dir().join(format!(
+            "vd-logger-redact-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("voice.log");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .expect("log file");
+        let message = format!(
+            "POST /v1/audio/transcriptions?token={secret}&limit=5 Authorization: Bearer {secret}"
+        );
+        let arguments = format_args!("{message}");
+        let record = log::Record::builder()
+            .args(arguments)
+            .level(log::Level::Info)
+            .target("logger_test")
+            .build();
+        let line = format_log_line(0, &record);
+        assert!(!line.contains(secret), "{line}");
+        assert!(line.contains("token=***"), "{line}");
+        assert!(line.contains("Authorization: ***"), "{line}");
+        assert!(line.contains("limit=5"), "{line}");
+
+        let logger = VoiceLogger {
+            file: std::sync::Mutex::new(Some(file)),
+            path: path.clone(),
+            bytes: std::sync::atomic::AtomicU64::new(0),
+        };
+        log::Log::log(&logger, &record);
+        let written = std::fs::read_to_string(&path).expect("log content");
+        assert!(!written.contains(secret), "{written}");
+        assert!(written.contains("***"), "{written}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
