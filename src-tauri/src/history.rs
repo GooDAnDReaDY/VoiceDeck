@@ -542,6 +542,15 @@ pub fn prune(app: &tauri::AppHandle, limit: Option<u32>, retention_days: Option<
     }
 }
 
+/// Single storage policy for dictation paths (#488): history is written only
+/// when saving is enabled and the target application is not private.
+pub(crate) fn dictation_history_allowed(
+    settings: &crate::settings::Settings,
+    target_exe: &str,
+) -> bool {
+    settings.save_history_enabled() && !crate::app_modes::is_private_app(settings, target_exe)
+}
+
 /// Store one finished dictation; returns the created entry.
 pub fn record(
     app: &tauri::AppHandle,
@@ -580,6 +589,9 @@ pub fn record_with_duration(
 ) -> Result<HistoryEntry, String> {
     let dir = data_dir(app)?;
     let settings = crate::settings::load(app);
+    if !settings.save_history_enabled() {
+        return Err("history saving is disabled".into());
+    }
     let keep_audio = settings.save_dictation_audio_enabled();
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let (id, created_at) = new_id();
@@ -921,6 +933,9 @@ pub fn record_recovered(
     samples: &[f32],
     source: &str,
 ) -> Result<HistoryEntry, String> {
+    if !crate::settings::load(app).save_history_enabled() {
+        return Err("history saving is disabled".into());
+    }
     let dir = data_dir(app)?;
     let (id, _) = new_id();
     let tmp = dir.join(format!("vd-{id}-recovered.wav"));
@@ -2195,30 +2210,70 @@ fn apply_retranscription(entry: &mut HistoryEntry, text: String, model: Option<S
     }
 }
 
-static RETRANSCRIBE_CANCEL: Mutex<Option<HashMap<String, Arc<AtomicBool>>>> = Mutex::new(None);
-const MAX_RETRANSCRIBE_MS: u64 = 60 * 60 * 1000;
-const MAX_TRANSCRIPT_VARIANTS: usize = 8;
+struct RetranscribeCancelEntry {
+    owner: u64,
+    flag: Arc<AtomicBool>,
+}
 
-struct RetranscribeCancelGuard(String);
+struct RetranscribeCancelGuard {
+    id: String,
+    owner: u64,
+}
 
 impl Drop for RetranscribeCancelGuard {
     fn drop(&mut self) {
         if let Ok(mut guard) = RETRANSCRIBE_CANCEL.lock() {
             if let Some(map) = guard.as_mut() {
-                map.remove(&self.0);
+                if map
+                    .get(&self.id)
+                    .is_some_and(|entry| entry.owner == self.owner)
+                {
+                    map.remove(&self.id);
+                }
             }
         }
     }
 }
 
-fn register_retranscribe_cancel(id: &str) -> Arc<AtomicBool> {
+static RETRANSCRIBE_CANCEL: Mutex<Option<HashMap<String, RetranscribeCancelEntry>>> =
+    Mutex::new(None);
+static RETRANSCRIBE_OWNER: AtomicU64 = AtomicU64::new(1);
+const MAX_RETRANSCRIBE_MS: u64 = 60 * 60 * 1000;
+const MAX_TRANSCRIPT_VARIANTS: usize = 8;
+
+/// Register a cancellation flag for one re-transcription owner (#492). If
+/// another operation already owns the same history id, the existing entry is
+/// left untouched (Cancel keeps addressing the owner); the extra guard simply
+/// does not own it and its Drop cannot remove the active operation.
+fn register_retranscribe_cancel(id: &str) -> (Arc<AtomicBool>, RetranscribeCancelGuard) {
+    let owner = RETRANSCRIBE_OWNER.fetch_add(1, Ordering::Relaxed);
     let flag = Arc::new(AtomicBool::new(false));
     if let Ok(mut guard) = RETRANSCRIBE_CANCEL.lock() {
-        guard
-            .get_or_insert_with(HashMap::new)
-            .insert(id.to_string(), Arc::clone(&flag));
+        let map = guard.get_or_insert_with(HashMap::new);
+        map.entry(id.to_string())
+            .or_insert_with(|| RetranscribeCancelEntry {
+                owner,
+                flag: Arc::clone(&flag),
+            });
     }
-    flag
+    (
+        flag,
+        RetranscribeCancelGuard {
+            id: id.to_string(),
+            owner,
+        },
+    )
+}
+
+fn cancel_registered_retranscription(id: &str) -> bool {
+    let mut found = false;
+    if let Ok(guard) = RETRANSCRIBE_CANCEL.lock() {
+        if let Some(entry) = guard.as_ref().and_then(|map| map.get(id)) {
+            entry.flag.store(true, Ordering::Relaxed);
+            found = true;
+        }
+    }
+    found
 }
 
 /// Cancel an in-flight history re-transcription (#309).
@@ -2229,14 +2284,7 @@ pub fn cancel_retranscribe(
     id: String,
 ) -> Result<bool, String> {
     crate::require_studio(&window)?;
-    let mut found = false;
-    if let Ok(guard) = RETRANSCRIBE_CANCEL.lock() {
-        if let Some(flag) = guard.as_ref().and_then(|map| map.get(&id)) {
-            flag.store(true, Ordering::Relaxed);
-            found = true;
-        }
-    }
-    Ok(found)
+    Ok(cancel_registered_retranscription(&id))
 }
 
 fn progress_percent(done: usize, total: usize) -> u32 {
@@ -2307,8 +2355,13 @@ async fn retranscribe_history_inner(
     if samples.is_empty() {
         return Err("recording is empty".into());
     }
-    let cancel = register_retranscribe_cancel(&id);
-    let _cancel_guard = RetranscribeCancelGuard(id.clone());
+    let mgr = app.state::<crate::engine_manager::EngineManager>();
+    // Own the worker for the whole swap: a parallel dictation must never
+    // meet the substituted model, and a running dictation wins (this call
+    // never waits on it). Register the cancel flag only after this operation
+    // owns the worker so a rejected parallel request cannot touch it (#492).
+    let _exclusive = mgr.take_worker_exclusive()?;
+    let (cancel, _cancel_guard) = register_retranscribe_cancel(&id);
     let total = samples.len();
     let _ = app.emit(
         "history-retranscribe-progress",
@@ -2321,11 +2374,6 @@ async fn retranscribe_history_inner(
             serde_json::json!({"id": id, "progress": percent, "status": "running"}),
         );
     };
-    let mgr = app.state::<crate::engine_manager::EngineManager>();
-    // Own the worker for the whole swap: a parallel dictation must never
-    // meet the substituted model, and a running dictation wins (this call
-    // never waits on it).
-    let _exclusive = mgr.take_worker_exclusive()?;
     let plan = crate::engine_manager::restore_plan(&mgr);
     let mut infer_ms = 0u64;
     let mut new_model: Option<String> = None;
@@ -3145,9 +3193,40 @@ fn restore_history_text_impl(app: tauri::AppHandle, id: String) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_meeting_meta, apply_profile_context, dictation_cancelled_entry, file_failed_entry,
-        meeting_event_entry, HistoryEntry,
+        apply_meeting_meta, apply_profile_context, cancel_registered_retranscription,
+        dictation_cancelled_entry, dictation_history_allowed, file_failed_entry,
+        meeting_event_entry, register_retranscribe_cancel, HistoryEntry,
     };
+
+    #[test]
+    fn second_retranscription_registration_keeps_first_cancel_owner() {
+        let id = format!("retranscribe-owner-{}", std::process::id());
+        let (first_flag, first_guard) = register_retranscribe_cancel(&id);
+        let (second_flag, second_guard) = register_retranscribe_cancel(&id);
+        drop(second_guard);
+        assert!(cancel_registered_retranscription(&id));
+        assert!(first_flag.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!second_flag.load(std::sync::atomic::Ordering::Relaxed));
+        drop(first_guard);
+        assert!(!cancel_registered_retranscription(&id));
+    }
+
+    #[test]
+    fn dictation_history_allowed_follows_save_history_and_private_apps() {
+        let defaults = crate::settings::Settings::default();
+        assert!(dictation_history_allowed(&defaults, "notepad.exe"));
+        let off = crate::settings::Settings {
+            save_history: Some(false),
+            ..Default::default()
+        };
+        assert!(!dictation_history_allowed(&off, "notepad.exe"));
+        let private = crate::settings::Settings {
+            private_apps: Some(vec!["telegram".into()]),
+            ..Default::default()
+        };
+        assert!(!dictation_history_allowed(&private, "telegram.exe"));
+        assert!(dictation_history_allowed(&private, "notepad.exe"));
+    }
 
     #[test]
     fn failed_file_entry_carries_error_code_and_no_audio() {

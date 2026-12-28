@@ -1898,8 +1898,8 @@ pub(crate) fn transcribe_samples(
                 // Privacy: the app the session was started in decides, not
                 // the one that has the focus by now.
                 let session_app = session_app_exe(target_exe, target_window);
-                let skip_history = crate::app_modes::is_private_app(&settings, &session_app)
-                    || !settings.save_history_enabled();
+                let skip_history =
+                    !crate::history::dictation_history_allowed(&settings, &session_app);
                 let (hist_text, translation) =
                     if let Some((source, translation)) = assistant_translation.as_ref() {
                         (source.clone(), Some(translation.clone()))
@@ -2123,12 +2123,13 @@ pub(crate) fn transcribe_samples(
             // be retried with "transcribe again".
             // A private app keeps a failed dictation out of History as
             // well: no entry and no audio file.
-            let private = crate::app_modes::is_private_app(
-                &settings,
-                &session_app_exe(target_exe, target_window),
-            );
+            let session_app = session_app_exe(target_exe, target_window);
+            let private = crate::app_modes::is_private_app(&settings, &session_app);
+            let history_allowed =
+                crate::history::dictation_history_allowed(&settings, &session_app);
             let outcome = crate::session_outcome::SessionOutcome::AsrFailed;
-            if outcome.should_salvage(!samples.is_empty(), private)
+            if history_allowed
+                && outcome.should_salvage(!samples.is_empty(), private)
                 && outcome.may_record_history(!samples.is_empty(), private)
             {
                 let source = settings.source.clone().unwrap_or_else(|| "mic".into());

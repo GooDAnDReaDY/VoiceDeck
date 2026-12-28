@@ -1040,9 +1040,12 @@ fn run_stream(
         } else {
             Vec::new()
         };
-        let recorded = if crate::app_modes::is_private_app(&settings, &target_exe) {
-            // Private app: no entry and no audio file.
-            log::info!("history: private app, streaming dictation not recorded");
+        let recorded = if !crate::history::dictation_history_allowed(&settings, &target_exe) {
+            if settings.save_history_enabled() {
+                log::info!("history: private app, streaming dictation not recorded");
+            } else {
+                log::info!("history: saving is turned off, streaming dictation not recorded");
+            }
             None
         } else {
             match crate::history::record_with_duration(
@@ -1277,8 +1280,12 @@ fn run_phrases(
         } else {
             Vec::new()
         };
-        if crate::app_modes::is_private_app(&settings, &target_exe) {
-            log::info!("history: private app, streaming translation not recorded");
+        if !crate::history::dictation_history_allowed(&settings, &target_exe) {
+            if settings.save_history_enabled() {
+                log::info!("history: private app, streaming translation not recorded");
+            } else {
+                log::info!("history: saving is turned off, streaming translation not recorded");
+            }
         } else {
             match crate::history::record_with_duration(
                 &app,

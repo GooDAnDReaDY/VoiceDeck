@@ -134,15 +134,16 @@ fn spawn_writer(
 
 /// Arm the spool for one dictation session. Any previous spool is discarded
 /// first: a stop and a new start can never share a file. A private-app
-/// session is never armed, so a crash cannot persist its audio.
-pub fn begin(session: u64, source: &str, private: bool) {
+/// session or a session with history saving off is never armed, so a crash
+/// cannot persist its audio (#488).
+pub fn begin(session: u64, source: &str, suppress: bool) {
     discard();
     if session == 0 {
         return;
     }
-    if private {
+    if suppress {
         CURRENT_SESSION.store(0, Ordering::SeqCst);
-        log::info!("recovery: private session ({source}); crash spool disabled");
+        log::info!("recovery: session suppressed ({source}); crash spool disabled");
         return;
     }
     CURRENT_SESSION.store(session, Ordering::SeqCst);
@@ -299,11 +300,35 @@ fn decode_spool(path: &std::path::Path, meta: &Meta) -> Option<Vec<f32>> {
     Some(mono.into_iter().collect())
 }
 
+fn purge_spools(dir: &std::path::Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if (ext == "json" || ext == "pcm") && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Turn leftover spools into History entries. Runs once at startup.
 pub fn recover_on_startup(app: &tauri::AppHandle) {
     let Some(dir) = dir(app) else {
         return;
     };
+    if !crate::settings::load(app).save_history_enabled() {
+        let removed = purge_spools(&dir);
+        if removed > 0 {
+            log::info!(
+                "recovery: history saving is off; discarded {removed} leftover spool file(s)"
+            );
+        }
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
     };
@@ -411,6 +436,45 @@ mod privacy_tests {
             0,
             "a private session must not create a recovery file"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_history_off_session_leaves_no_spool_after_a_simulated_crash() {
+        let _serial = SERIAL.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("vd-history-off-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        begin(9_003, "mic", true);
+        assert_eq!(CURRENT_SESSION.load(Ordering::SeqCst), 0);
+        append_to(
+            Some(dir.clone()),
+            9_003,
+            "mic",
+            &vec![0.25f32; 3_200],
+            16_000,
+            1,
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            0,
+            "a suppressed session must not create a recovery file"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn history_off_startup_purges_leftover_spools() {
+        let dir = std::env::temp_dir().join(format!("vd-recovery-purge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.json"), b"{}").unwrap();
+        std::fs::write(dir.join("a.pcm"), b"pcm").unwrap();
+        std::fs::write(dir.join("keep.txt"), b"keep").unwrap();
+        assert_eq!(purge_spools(&dir), 2);
+        assert!(!dir.join("a.json").exists());
+        assert!(!dir.join("a.pcm").exists());
+        assert!(dir.join("keep.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
