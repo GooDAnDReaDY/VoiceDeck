@@ -101,6 +101,9 @@ pub struct AppMode {
     /// Optional path prefix (`/room` matches `/room` and `/room/42`).
     #[serde(default)]
     pub path_prefix: Option<String>,
+    /// Per-app output pipeline override (#359); None = inherit global.
+    #[serde(default)]
+    pub output_steps: Option<Vec<crate::output_pipeline::PipelineStep>>,
     #[serde(default)]
     pub translate_to_english: Option<bool>,
     #[serde(default)]
@@ -480,6 +483,9 @@ fn apply_mode(s: &mut crate::settings::Settings, m: &AppMode) {
     }
     if let Some(post) = &m.post_insert {
         s.post_insert = Some(post.clone());
+    }
+    if let Some(steps) = &m.output_steps {
+        s.output_steps = Some(crate::output_pipeline::normalize_steps(steps));
     }
 }
 
@@ -1241,6 +1247,26 @@ mod tests {
         assert!(old.bundle_ids.is_empty());
         assert!(old.host_patterns.is_empty());
         assert_eq!(old.match_, "telegram");
+    }
+
+    #[test]
+    fn app_mode_carries_per_app_output_pipeline() {
+        let mut s = Settings::default();
+        let mode = AppMode {
+            match_: "code".into(),
+            output_steps: Some(vec![crate::output_pipeline::PipelineStep {
+                id: "dictionary".into(),
+                enabled: true,
+            }]),
+            ..Default::default()
+        };
+        apply_mode(&mut s, &mode);
+        let steps = s.output_steps.expect("steps");
+        assert_eq!(steps[0].id, "dictionary");
+        assert!(steps[0].enabled);
+        assert!(steps
+            .iter()
+            .any(|step| step.id == "cleanup" && !step.enabled));
     }
 
     #[test]

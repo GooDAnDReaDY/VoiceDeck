@@ -1015,5 +1015,17 @@
     "allow_session": "السماح لهذه الجلسة",
     "allow_always": "السماح دائمًا",
     "deny": "رفض"
+  },
+  "pipeline": {
+    "title": "Output pipeline",
+    "hint": "Order and enable processing steps. The Try field shows each step result without touching History.",
+    "try_placeholder": "Try text…",
+    "try_button": "Preview",
+    "preview_result": "Result",
+    "step_snippets": "Snippets",
+    "step_voice_commands": "Voice commands",
+    "step_cleanup": "Cleanup & fillers",
+    "step_dictionary": "Dictionary",
+    "step_trailing_space": "Trailing space"
   }
 }

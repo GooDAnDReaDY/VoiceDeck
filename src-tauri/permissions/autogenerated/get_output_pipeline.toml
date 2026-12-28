@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-output-pipeline"
+description = "Enables the get_output_pipeline command without any pre-configured scope."
+commands.allow = ["get_output_pipeline"]
+
+[[permission]]
+identifier = "deny-get-output-pipeline"
+description = "Denies the get_output_pipeline command without any pre-configured scope."
+commands.deny = ["get_output_pipeline"]

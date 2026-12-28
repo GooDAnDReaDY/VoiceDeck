@@ -64,6 +64,7 @@ mod mouse_hook;
 mod notices;
 mod numwords;
 mod openai_api;
+mod output_pipeline;
 mod overlay;
 mod paste;
 mod paste_fallback;
@@ -1838,6 +1839,9 @@ pub fn run() {
             app_commands::clear_llm_key,
             app_commands::get_writing_prefs,
             app_commands::set_writing_prefs,
+            app_commands::get_output_pipeline,
+            app_commands::set_output_pipeline,
+            app_commands::preview_output_pipeline,
             project_context::get_context_status,
             term_sets::get_term_sets,
             app_commands::export_dict_bundle,

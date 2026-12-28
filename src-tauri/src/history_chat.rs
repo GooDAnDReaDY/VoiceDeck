@@ -268,6 +268,7 @@ mod tests {
             host: None,
             profile_id: None,
             matched_by: None,
+            applied_steps: None,
             trigger: None,
             confirmed: None,
             original_filename: None,

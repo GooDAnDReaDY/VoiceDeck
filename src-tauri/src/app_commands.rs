@@ -1271,6 +1271,100 @@ pub fn set_writing_prefs(
     Ok(())
 }
 
+#[derive(Serialize)]
+pub struct OutputStepPreview {
+    pub id: String,
+    pub output: String,
+}
+
+#[derive(Serialize)]
+pub struct OutputPreview {
+    pub original: String,
+    pub output: String,
+    pub steps: Vec<OutputStepPreview>,
+}
+
+#[tauri::command]
+pub fn get_output_pipeline(app: tauri::AppHandle) -> Vec<crate::output_pipeline::PipelineStep> {
+    crate::output_pipeline::resolved_steps(crate::settings::load(&app).output_steps.as_deref())
+}
+
+#[tauri::command]
+pub fn set_output_pipeline(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    steps: Vec<crate::output_pipeline::PipelineStep>,
+) -> Result<Vec<crate::output_pipeline::PipelineStep>, String> {
+    crate::require_studio(&window)?;
+    let normalized = crate::output_pipeline::normalize_steps(&steps);
+    crate::settings::update(&app, |s| s.output_steps = Some(normalized.clone()))?;
+    Ok(normalized)
+}
+
+/// Deterministic Try preview: run the selected output steps on arbitrary text
+/// without touching History or the clipboard (#359).
+#[tauri::command]
+pub fn preview_output_pipeline(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    text: String,
+    steps: Option<Vec<crate::output_pipeline::PipelineStep>>,
+) -> Result<OutputPreview, String> {
+    crate::require_studio(&window)?;
+    if text.chars().count() > 20_000 {
+        return Err("preview text is limited to 20000 characters".into());
+    }
+    let settings = crate::settings::load(&app);
+    let steps = match steps {
+        Some(steps) if !steps.is_empty() => crate::output_pipeline::normalize_steps(&steps),
+        _ => crate::output_pipeline::resolved_steps(settings.output_steps.as_deref()),
+    };
+    let words = settings.custom_words.clone().unwrap_or_default();
+    let fillers = settings.custom_filler_words.clone().unwrap_or_default();
+    let learned_fixes = settings.learned_fixes.clone().unwrap_or_default();
+    let snippets = settings.snippets.clone().unwrap_or_default();
+    let punct_rules = crate::punct_rules::load_for_language(&app, None);
+    let date = crate::history::now_rfc3339();
+    let date = date.get(..10).unwrap_or("").to_string();
+    let snippet_vars = crate::snippets::Variables {
+        clipboard: None,
+        date: &date,
+        first_name: settings.profile_first_name.as_deref().unwrap_or(""),
+        email: settings.profile_email.as_deref().unwrap_or(""),
+    };
+    let opts = crate::engine_manager::CleanupOptions {
+        custom_words: &words,
+        custom_filler_words: &fillers,
+        word_correction_threshold: settings
+            .word_correction_threshold
+            .unwrap_or(crate::engine_manager::DEFAULT_WORD_CORRECTION_THRESHOLD),
+        remove_fillers: settings.remove_fillers.unwrap_or(true),
+        trailing_space: settings.trailing_space.unwrap_or(false),
+        voice_commands: settings.voice_commands.unwrap_or(true),
+        snippets: &snippets,
+        snippet_vars: &snippet_vars,
+        punct_rules: &punct_rules,
+        keep_paragraphs: settings.keep_paragraphs(),
+        keep_bullets: settings.keep_bullets(),
+        learned_fixes: &learned_fixes,
+        numbers: crate::sentence_shape::NumberStyle::from_settings(&settings),
+    };
+    let mut model = crate::cleanup_engine::cleanup_text;
+    let preview = crate::engine_manager::preview_pipeline(&text, &opts, Some(&steps), &mut model);
+    let output = preview
+        .last()
+        .map(|(_, text)| text.clone())
+        .unwrap_or_else(|| text.clone());
+    Ok(OutputPreview {
+        original: text,
+        output,
+        steps: preview
+            .into_iter()
+            .map(|(id, output)| OutputStepPreview { id, output })
+            .collect(),
+    })
+}
+
 #[tauri::command]
 pub fn get_app_modes(app: tauri::AppHandle) -> Vec<crate::app_modes::AppMode> {
     crate::settings::load(&app).app_modes.unwrap_or_default()
