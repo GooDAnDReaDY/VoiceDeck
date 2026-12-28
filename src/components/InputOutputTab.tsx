@@ -96,6 +96,7 @@ export function InputOutputTab({
   const [detectorBusy, setDetectorBusy] = useState(false);
   const [detectorError, setDetectorError] = useState("");
   const detectorStartedAt = useRef(0);
+  const captureMods = useRef<Set<string>>(new Set());
   const [outputs, setOutputs] = useState<DeviceInfo[]>([]);
   const [endWordsText, setEndWordsText] = useState("");
   const [endWordsStatus, setEndWordsStatus] = useState("");
@@ -247,11 +248,29 @@ export function InputOutputTab({
   useEffect(() => {
     if (!capturing) return;
     setCaptureNotice("");
+    captureMods.current.clear();
+    const modifierCodes = [
+      "ControlLeft",
+      "ControlRight",
+      "ShiftLeft",
+      "ShiftRight",
+      "AltLeft",
+      "AltRight",
+      "MetaLeft",
+      "MetaRight",
+    ];
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       const target = capturing;
       if (e.key === "Escape" || !hotkey) {
+        captureMods.current.clear();
         setCapturing(null);
+        return;
+      }
+      // Remember which side of each modifier is held so the combo can use
+      // lctrl/rctrl/lshift/rshift/lalt/ralt (#476).
+      if (modifierCodes.includes(e.code)) {
+        captureMods.current.add(e.code);
         return;
       }
       // A modifier alone is not a shortcut: keep listening instead of storing
@@ -261,10 +280,26 @@ export function InputOutputTab({
         return;
       }
       const key = e.key === " " ? "space" : e.key.toLowerCase();
+      const held = captureMods.current;
+      const sideToken = (
+        pressed: boolean,
+        left: string,
+        right: string,
+        leftToken: string,
+        rightToken: string,
+        generic: string,
+      ): string | null => {
+        if (!pressed) return null;
+        const hasLeft = held.has(left);
+        const hasRight = held.has(right);
+        if (hasRight && !hasLeft) return rightToken;
+        if (hasLeft && !hasRight) return leftToken;
+        return generic;
+      };
       const mods = [
-        e.ctrlKey && "ctrl",
-        e.altKey && "alt",
-        e.shiftKey && "shift",
+        sideToken(e.ctrlKey, "ControlLeft", "ControlRight", "lctrl", "rctrl", "ctrl"),
+        sideToken(e.altKey, "AltLeft", "AltRight", "lalt", "ralt", "alt"),
+        sideToken(e.shiftKey, "ShiftLeft", "ShiftRight", "lshift", "rshift", "shift"),
         e.metaKey && "super",
       ].filter(Boolean) as string[];
       // Single keys without a modifier are limited to non-typing keys (#401:
@@ -274,6 +309,7 @@ export function InputOutputTab({
         setCaptureNotice(t("general.hotkey_single_key_hint"));
         return;
       }
+      captureMods.current.clear();
       setCapturing(null);
       const combo = [...mods, key].join("+");
       if (target === "postprocess") {
@@ -296,8 +332,15 @@ export function InputOutputTab({
         saveHotkey({ ...hotkey, transcribe: combo });
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      captureMods.current.delete(e.code);
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+    };
   }, [capturing, hotkey, saveHotkey, t]);
 
   const submitValue = !output?.auto_submit
