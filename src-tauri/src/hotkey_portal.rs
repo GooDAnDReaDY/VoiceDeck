@@ -234,7 +234,12 @@ async fn bind_and_listen(
         .map_err(|e| format!("portal session path is invalid: {e}"))?;
 
     let mut shortcuts: Vec<(String, HashMap<String, Variant<'static>>)> = Vec::new();
+    let mut active_actions = 0usize;
     for (id, description) in ACTIONS {
+        if *id == "cancel" && !crate::hotkey_manager::cancel_shortcut_enabled(cfg) {
+            continue;
+        }
+        active_actions += 1;
         let mut props: HashMap<String, Variant<'static>> = HashMap::new();
         props.insert("description".into(), Variant::from(*description));
         if let Some(trigger) = xdg_trigger(configured_shortcut(cfg, id)) {
@@ -276,11 +281,8 @@ async fn bind_and_listen(
     }
     BOUND.store(true, Ordering::SeqCst);
     set_error(None);
-    if bound_count < ACTIONS.len() {
-        log::warn!(
-            "wayland portal: only {bound_count} of {} shortcuts were bound",
-            ACTIONS.len()
-        );
+    if bound_count < active_actions {
+        log::warn!("wayland portal: only {bound_count} of {active_actions} shortcuts were bound");
     }
     log::info!("wayland portal: {bound_count} shortcuts bound (portal version {version})");
     crate::hotkey_manager::record_portal_registration(app, &Ok(()));

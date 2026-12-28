@@ -6,9 +6,9 @@
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -32,10 +32,120 @@ pub enum HotkeyMode {
     HoldOrToggle,
 }
 
+/// Escape cancel policy (#380). `Instant` keeps the original one-press
+/// behavior; `Double` requires two presses inside the window; `Off` leaves
+/// the cancel key to the focused application.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum CancelMode {
+    #[default]
+    Instant,
+    Double,
+    Off,
+}
+
+impl CancelMode {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            // "single" is the wording used by the issue for one-press cancel.
+            "instant" | "single" => Some(Self::Instant),
+            "double" => Some(Self::Double),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Instant => "instant",
+            Self::Double => "double",
+            Self::Off => "off",
+        }
+    }
+
+    fn code(self) -> u8 {
+        match self {
+            Self::Instant => 0,
+            Self::Double => 1,
+            Self::Off => 2,
+        }
+    }
+
+    fn from_code(code: u8) -> Self {
+        match code {
+            1 => Self::Double,
+            2 => Self::Off,
+            _ => Self::Instant,
+        }
+    }
+}
+
+/// Outcome of one cancel-shortcut press.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CancelAction {
+    Ignore,
+    Armed,
+    Trigger,
+}
+
+/// Two-press window for `CancelMode::Double`.
+pub(crate) const CANCEL_DOUBLE_WINDOW_MS: u64 = 700;
+
+/// Decide what a cancel-shortcut press does. Returns the action and the new
+/// remembered press timestamp (0 means no press is armed).
+pub(crate) fn cancel_press(
+    mode: CancelMode,
+    last_ms: u64,
+    now_ms: u64,
+    window_ms: u64,
+) -> (CancelAction, u64) {
+    match mode {
+        CancelMode::Off => (CancelAction::Ignore, 0),
+        CancelMode::Instant => (CancelAction::Trigger, 0),
+        CancelMode::Double => {
+            let stamp = now_ms.max(1);
+            if last_ms != 0 && now_ms.saturating_sub(last_ms) <= window_ms {
+                (CancelAction::Trigger, 0)
+            } else {
+                (CancelAction::Armed, stamp)
+            }
+        }
+    }
+}
+
+const CANCEL_MODE_INSTANT: u8 = 0;
+static CANCEL_MODE: AtomicU8 = AtomicU8::new(CANCEL_MODE_INSTANT);
+static LAST_CANCEL_MS: AtomicU64 = AtomicU64::new(0);
+static CANCEL_CLOCK: OnceLock<Instant> = OnceLock::new();
+
+fn cancel_clock_ms() -> u64 {
+    CANCEL_CLOCK.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+pub(crate) fn current_cancel_mode() -> CancelMode {
+    CancelMode::from_code(CANCEL_MODE.load(Ordering::Relaxed))
+}
+
+fn set_cancel_mode(mode: CancelMode) {
+    CANCEL_MODE.store(mode.code(), Ordering::Relaxed);
+    LAST_CANCEL_MS.store(0, Ordering::Relaxed);
+}
+
+fn default_cancel_mode() -> String {
+    "instant".into()
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn cancel_shortcut_enabled(cfg: &HotkeyConfig) -> bool {
+    CancelMode::parse(&cfg.cancel_mode).unwrap_or_default() != CancelMode::Off
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct HotkeyConfig {
     pub transcribe: String,
     pub cancel: String,
+    /// Cancel shortcut policy (#380): instant | double | off.
+    #[serde(default = "default_cancel_mode")]
+    pub cancel_mode: String,
     pub mode: HotkeyMode,
     pub hold_threshold_ms: u64,
     #[serde(default = "default_mouse_button")]
@@ -114,6 +224,7 @@ impl Default for HotkeyConfig {
         Self {
             transcribe: "ctrl+space".into(),
             cancel: "escape".into(),
+            cancel_mode: default_cancel_mode(),
             mode: HotkeyMode::default(),
             hold_threshold_ms: 300,
             mouse_button: default_mouse_button(),
@@ -170,7 +281,10 @@ enum HotkeyEvent {
     Button {
         pressed: bool,
     },
-    Cancel,
+    Cancel {
+        reason: &'static str,
+        mode: &'static str,
+    },
     Toggle,
     Start,
     /// End a session. `session` binds the stop to the session it was armed
@@ -211,6 +325,8 @@ pub struct HotkeyInner {
     /// Executable of the target app, resolved at the session start: the
     /// window may be gone by the time transcription finishes.
     pub target_exe: String,
+    /// Capture source of the active session: mic | system (#380).
+    pub source: String,
     /// Monotonic id of the current session, bumped by every begin. Stops
     /// armed for one session never end the next one.
     pub session: u64,
@@ -232,6 +348,7 @@ impl Default for HotkeyManager {
                 edit_selection: None,
                 target_window: 0,
                 target_exe: String::new(),
+                source: "mic".into(),
                 session: 0,
             }),
             events: Mutex::new(None),
@@ -325,8 +442,15 @@ fn read_cfg(path: &Path) -> (HotkeyConfig, Option<PathBuf>) {
     let Ok(text) = std::fs::read_to_string(path) else {
         return (HotkeyConfig::default(), None);
     };
-    match serde_json::from_str(&text) {
-        Ok(cfg) => (cfg, None),
+    let parsed: Result<HotkeyConfig, _> = serde_json::from_str(&text);
+    match parsed {
+        Ok(mut cfg) => {
+            cfg.cancel_mode = CancelMode::parse(&cfg.cancel_mode)
+                .unwrap_or_default()
+                .as_str()
+                .to_string();
+            (cfg, None)
+        }
         Err(e) => {
             log::warn!("hotkey config unreadable ({e}); keeping a copy of the damaged file");
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -360,6 +484,7 @@ fn save_cfg(app: &tauri::AppHandle, cfg: &HotkeyConfig) {
 /// closure-based `on_shortcut` keeps the binding alive for the app lifetime.
 pub fn init(app: &tauri::AppHandle) -> Result<(), String> {
     let cfg = load_cfg(app);
+    set_cancel_mode(CancelMode::parse(&cfg.cancel_mode).unwrap_or_default());
     let hm = app.state::<HotkeyManager>();
     let (tx, rx) = mpsc::channel();
     *hm.events
@@ -746,9 +871,9 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
         HotkeyEvent::Button { pressed } => {
             handle_main_worker(app, pressed, false, false, false, false)
         }
-        HotkeyEvent::Cancel => {
+        HotkeyEvent::Cancel { reason, mode } => {
             let hm = app.state::<HotkeyManager>();
-            end(app, &hm, EndMode::Cancel);
+            end_with_reason(app, &hm, EndMode::Cancel { reason, mode }, "cancel");
         }
         HotkeyEvent::Toggle => {
             let hm = app.state::<HotkeyManager>();
@@ -832,7 +957,13 @@ pub(crate) fn abort_session(app: &tauri::AppHandle) -> bool {
     if had_session {
         log::warn!("hotkey: aborting session after capture failure");
     }
-    enqueue(app, HotkeyEvent::Cancel);
+    enqueue(
+        app,
+        HotkeyEvent::Cancel {
+            reason: "discard",
+            mode: current_cancel_mode().as_str(),
+        },
+    );
     had_session
 }
 
@@ -887,7 +1018,13 @@ pub(crate) fn stop_from_cli(app: &tauri::AppHandle) {
 
 /// Cancel the active session from a launcher (`voicedeck --cancel`).
 pub(crate) fn cancel_from_cli(app: &tauri::AppHandle) {
-    enqueue(app, HotkeyEvent::Cancel);
+    enqueue(
+        app,
+        HotkeyEvent::Cancel {
+            reason: "cancel",
+            mode: current_cancel_mode().as_str(),
+        },
+    );
 }
 
 /// Dispatch an action triggered by the Wayland GlobalShortcuts portal.
@@ -925,7 +1062,7 @@ pub(crate) fn portal_action(
         "edit" => key(pressed, false, false, false, true),
         "cancel" => {
             if pressed {
-                enqueue(app, HotkeyEvent::Cancel);
+                trigger_cancel_from_shortcut(app, current_cancel_mode());
             }
         }
         "pause" => {
@@ -1376,6 +1513,11 @@ fn begin(
     let is_mic = cfg.source == vd_core::audio::Source::Mic;
     let private = crate::app_modes::is_private_app(&settings, &inner.target_exe);
     let am = app.state::<AudioManager>();
+    inner.source = match cfg.source {
+        vd_core::audio::Source::System => "system",
+        vd_core::audio::Source::Mic => "mic",
+    }
+    .to_string();
     match start_capture(app, &am, cfg, private) {
         Ok(_) => {
             inner.recording = true;
@@ -1499,10 +1641,61 @@ fn restore_session_cancel(app: &tauri::AppHandle) {
     }
 }
 
+/// Apply the configured cancel policy to a cancel-shortcut press (#380).
+/// Instant triggers on the first press; double requires two presses inside
+/// `CANCEL_DOUBLE_WINDOW_MS`; off leaves the shortcut alone.
+fn trigger_cancel_from_shortcut(app: &tauri::AppHandle, mode: CancelMode) {
+    match mode {
+        CancelMode::Off => {}
+        CancelMode::Instant => enqueue(
+            app,
+            HotkeyEvent::Cancel {
+                reason: "cancel",
+                mode: mode.as_str(),
+            },
+        ),
+        CancelMode::Double => {
+            let now = cancel_clock_ms();
+            let last = LAST_CANCEL_MS.load(Ordering::Relaxed);
+            let (action, next) = cancel_press(mode, last, now, CANCEL_DOUBLE_WINDOW_MS);
+            LAST_CANCEL_MS.store(next, Ordering::Relaxed);
+            match action {
+                CancelAction::Trigger => enqueue(
+                    app,
+                    HotkeyEvent::Cancel {
+                        reason: "cancel",
+                        mode: mode.as_str(),
+                    },
+                ),
+                CancelAction::Armed => {
+                    let msg = crate::overlay::localized_message(
+                        app,
+                        "Нажмите отмену ещё раз, чтобы отменить диктовку",
+                        "Press cancel again to discard the dictation",
+                    );
+                    crate::notices::publish(
+                        app,
+                        "dictation.cancel_armed",
+                        "info",
+                        &msg,
+                        serde_json::json!({ "mode": mode.as_str() }),
+                        1_500,
+                    );
+                }
+                CancelAction::Ignore => {}
+            }
+        }
+    }
+}
+
 /// Register the session-scoped cancel key (Escape by default). Only while
 /// recording, so Escape keeps working system-wide outside sessions.
 fn register_session_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
     if inner.cancel_active {
+        return;
+    }
+    let mode = CancelMode::parse(&inner.cfg.cancel_mode).unwrap_or_default();
+    if mode == CancelMode::Off {
         return;
     }
     #[cfg(target_os = "linux")]
@@ -1520,11 +1713,12 @@ fn register_session_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
             // The UI labels Escape as cancel: discard the clip and
             // do not transcribe/paste it. Queue it so the main
             // thread never waits on the hotkey state lock.
-            enqueue(app, HotkeyEvent::Cancel);
+            trigger_cancel_from_shortcut(app, current_cancel_mode());
         }
     });
     if started.is_ok() {
         inner.cancel_active = true;
+        LAST_CANCEL_MS.store(0, Ordering::Relaxed);
     }
 }
 
@@ -1562,7 +1756,68 @@ fn changed_shortcut_roles(old: &HotkeyConfig, new: &HotkeyConfig) -> Vec<&'stati
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum EndMode {
     Finish,
-    Cancel,
+    Cancel {
+        reason: &'static str,
+        mode: &'static str,
+    },
+}
+
+impl EndMode {
+    fn is_cancel(self) -> bool {
+        matches!(self, Self::Cancel { .. })
+    }
+}
+
+#[derive(Clone)]
+struct CancelInfo {
+    reason: &'static str,
+    mode: &'static str,
+    duration_ms: u64,
+    target_exe: String,
+    source: String,
+}
+
+fn finish_cancelled(app: &tauri::AppHandle, info: CancelInfo) {
+    crate::notices::dismiss_code(app, "dictation.cancel_armed");
+    let msg = crate::overlay::localized_message(app, "Диктовка отменена", "Dictation cancelled");
+    crate::notices::publish(
+        app,
+        "dictation.cancelled",
+        "info",
+        &msg,
+        serde_json::json!({
+            "reason": info.reason,
+            "mode": info.mode,
+            "duration_ms": info.duration_ms,
+        }),
+        2_500,
+    );
+    let settings = crate::settings::load(app);
+    if !settings.save_history_enabled()
+        || crate::app_modes::is_private_app(&settings, &info.target_exe)
+    {
+        return;
+    }
+    let model = settings.active_model.clone().unwrap_or_default();
+    match crate::history::record_dictation_cancelled(
+        app,
+        &info.source,
+        &model,
+        info.duration_ms,
+        info.reason,
+        info.mode,
+    ) {
+        Ok(_) => {
+            let _ = app.emit("history-updated", ());
+            log::info!(
+                "cancelled dictation recorded: reason={} mode={} source={}",
+                info.reason,
+                info.mode,
+                info.source
+            );
+        }
+        Err(e) => log::warn!("cancelled dictation history entry failed: {e}"),
+    }
 }
 
 fn release_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
@@ -1595,10 +1850,14 @@ struct CaptureEnd {
     edit_selection: Option<String>,
     target_window: isize,
     target_exe: String,
+    cancel: Option<CancelInfo>,
 }
 
 enum EndPlan {
-    Streaming { held: u64 },
+    Streaming {
+        held: u64,
+        cancel: Option<CancelInfo>,
+    },
     Capture(CaptureEnd),
 }
 
@@ -1617,7 +1876,7 @@ fn end_with_reason(
         };
         if !inner.recording {
             release_cancel(app, &mut inner);
-            if mode == EndMode::Cancel {
+            if mode.is_cancel() {
                 crate::overlay::set_state(app, "hidden", None, None);
             }
             return;
@@ -1626,7 +1885,17 @@ fn end_with_reason(
             .press_at
             .map(|t| t.elapsed().as_millis() as u64)
             .unwrap_or(0);
-        if mode == EndMode::Cancel {
+        let cancel = match mode {
+            EndMode::Cancel { reason, mode } => Some(CancelInfo {
+                reason,
+                mode,
+                duration_ms: held,
+                target_exe: inner.target_exe.clone(),
+                source: inner.source.clone(),
+            }),
+            EndMode::Finish => None,
+        };
+        if mode.is_cancel() {
             crate::local_llm::cancel_warm_start(app);
         }
         if inner.streaming {
@@ -1638,7 +1907,7 @@ fn end_with_reason(
             inner.edit = false;
             inner.edit_selection = None;
             release_cancel(app, &mut inner);
-            EndPlan::Streaming { held }
+            EndPlan::Streaming { held, cancel }
         } else {
             let plan = CaptureEnd {
                 held,
@@ -1649,6 +1918,7 @@ fn end_with_reason(
                 edit_selection: inner.edit_selection.take(),
                 target_window: inner.target_window,
                 target_exe: inner.target_exe.clone(),
+                cancel,
             };
             inner.recording = false;
             inner.force_postprocess = false;
@@ -1661,32 +1931,35 @@ fn end_with_reason(
     };
     let am = app.state::<AudioManager>();
     match plan {
-        EndPlan::Streaming { held } => {
+        EndPlan::Streaming { held, cancel } => {
             log::info!("streaming session end: {:?} held={}ms", mode, held);
-            if mode == EndMode::Cancel {
+            if mode.is_cancel() {
                 crate::streaming::cancel(app);
             } else {
                 crate::streaming::stop_with_reason(app, reason);
             }
             // The stream thread may have aborted before closing capture. Always
             // close the audio session and dismiss a stuck island in that case.
-            let stored = if mode == EndMode::Cancel {
+            let stored = if mode.is_cancel() {
                 crate::audio_manager::cancel_capture(app, &am).unwrap_or(0)
             } else {
                 crate::audio_manager::stop_capture(app, &am).unwrap_or(0)
             };
-            if mode == EndMode::Cancel || stored > 0 {
+            if mode.is_cancel() || stored > 0 {
                 crate::overlay::set_state(app, "hidden", None, None);
             }
             crate::audio_mute::restore(app);
             if crate::settings::load(app).audio_feedback.unwrap_or(false) {
                 crate::audio_cue::play(app, false);
             }
+            if let Some(info) = cancel {
+                finish_cancelled(app, info);
+            }
         }
         EndPlan::Capture(cap) => {
             let res = match mode {
                 EndMode::Finish => stop_capture(app, &am),
-                EndMode::Cancel => cancel_capture(app, &am),
+                EndMode::Cancel { .. } => cancel_capture(app, &am),
             };
             match &res {
                 Ok(stored) => log::info!(
@@ -1704,7 +1977,10 @@ fn end_with_reason(
             if res.is_ok() && crate::settings::load(app).audio_feedback.unwrap_or(false) {
                 crate::audio_cue::play(app, false);
             }
-            if mode != EndMode::Finish {
+            if mode.is_cancel() {
+                if let Some(info) = cap.cancel {
+                    finish_cancelled(app, info);
+                }
                 return;
             }
             crate::overlay::set_state(app, "transcribing", None, None);
@@ -1817,6 +2093,10 @@ pub fn set_hotkey_config(
     config: HotkeyConfig,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
+    let cancel_mode = CancelMode::parse(&config.cancel_mode)
+        .ok_or_else(|| format!("invalid cancel mode '{}'", config.cancel_mode))?;
+    let mut config = config;
+    config.cancel_mode = cancel_mode.as_str().to_string();
     // Validate every shortcut before touching the live registration.
     validate_shortcut("transcribe", &config.transcribe)?;
     validate_shortcut("cancel", &config.cancel)?;
@@ -1837,6 +2117,9 @@ pub fn set_hotkey_config(
     }
 
     let old = get_hotkey_config(app.clone());
+    let old_cancel_mode = CancelMode::parse(&old.cancel_mode).unwrap_or_default();
+    let cancel_changed =
+        old.cancel.trim() != config.cancel.trim() || old_cancel_mode != cancel_mode;
     // Mode/threshold changes do not touch the registered shortcuts. Re-
     // registering unconditionally made a transient "already registered" error
     // (or a second instance) reject a simple mode switch.
@@ -1871,9 +2154,26 @@ pub fn set_hotkey_config(
         restore_session_cancel(&app);
     }
     save_cfg(&app, &config);
+    set_cancel_mode(cancel_mode);
     let mouse_code = mouse_button_code(&config.mouse_button);
+    #[cfg(target_os = "linux")]
+    let portal_cfg = config.clone();
     if let Ok(mut inner) = app.state::<HotkeyManager>().inner.lock() {
-        inner.cfg = config;
+        if cancel_changed {
+            if inner.cancel_active {
+                release_cancel(&app, &mut inner);
+            }
+            inner.cfg = config;
+            if inner.recording || inner.streaming {
+                register_session_cancel(&app, &mut inner);
+            }
+        } else {
+            inner.cfg = config;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if cancel_changed && crate::wayland::is_wayland() {
+        crate::hotkey_portal::bind(&app, &portal_cfg);
     }
     app.state::<HotkeyManager>()
         .mouse_button
@@ -2171,6 +2471,77 @@ mod cfg_file_tests {
         let _ = std::fs::remove_file(&path);
         let (cfg, backup) = read_cfg(&path);
         assert_eq!(cfg.transcribe, HotkeyConfig::default().transcribe);
+        assert!(backup.is_none());
+    }
+}
+
+#[cfg(test)]
+mod cancel_policy_tests {
+    use super::{
+        cancel_press, read_cfg, CancelAction, CancelMode, HotkeyConfig, CANCEL_DOUBLE_WINDOW_MS,
+    };
+
+    #[test]
+    fn modes_parse_case_insensitively_and_keep_default_instant() {
+        assert_eq!(CancelMode::parse("instant"), Some(CancelMode::Instant));
+        assert_eq!(CancelMode::parse(" SINGLE "), Some(CancelMode::Instant));
+        assert_eq!(CancelMode::parse("Double"), Some(CancelMode::Double));
+        assert_eq!(CancelMode::parse("off"), Some(CancelMode::Off));
+        assert_eq!(CancelMode::parse("sometimes"), None);
+        assert_eq!(CancelMode::default().as_str(), "instant");
+        assert_eq!(HotkeyConfig::default().cancel_mode, "instant");
+    }
+
+    #[test]
+    fn legacy_hotkey_config_without_cancel_mode_defaults_to_instant() {
+        let cfg: HotkeyConfig = serde_json::from_str(
+            r#"{"transcribe":"ctrl+space","cancel":"escape","mode":"toggle","hold_threshold_ms":300}"#,
+        )
+        .expect("deserialize legacy config");
+        assert_eq!(cfg.cancel_mode, "instant");
+    }
+
+    #[test]
+    fn cancel_press_matrix() {
+        assert_eq!(
+            cancel_press(CancelMode::Instant, 0, 1000, 700),
+            (CancelAction::Trigger, 0)
+        );
+        assert_eq!(
+            cancel_press(CancelMode::Off, 0, 1000, 700),
+            (CancelAction::Ignore, 0)
+        );
+        // First press arms, second inside the window triggers and clears.
+        let (action, armed) = cancel_press(CancelMode::Double, 0, 1000, CANCEL_DOUBLE_WINDOW_MS);
+        assert_eq!((action, armed), (CancelAction::Armed, 1000));
+        let (action, after) =
+            cancel_press(CancelMode::Double, armed, 1500, CANCEL_DOUBLE_WINDOW_MS);
+        assert_eq!((action, after), (CancelAction::Trigger, 0));
+        // Exactly on the boundary still counts.
+        let (action, _) = cancel_press(CancelMode::Double, 1000, 1700, CANCEL_DOUBLE_WINDOW_MS);
+        assert_eq!(action, CancelAction::Trigger);
+        // Too late: treated as a fresh first press.
+        let (action, armed) = cancel_press(CancelMode::Double, 1000, 1701, CANCEL_DOUBLE_WINDOW_MS);
+        assert_eq!((action, armed), (CancelAction::Armed, 1701));
+        // After a trigger the next press arms again.
+        let (action, armed) = cancel_press(CancelMode::Double, 0, 9000, CANCEL_DOUBLE_WINDOW_MS);
+        assert_eq!((action, armed), (CancelAction::Armed, 9000));
+    }
+
+    #[test]
+    fn reading_a_config_normalizes_unknown_cancel_mode_to_instant() {
+        let dir =
+            std::env::temp_dir().join(format!("vd-hotkey-cancel-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("hotkey.json");
+        std::fs::write(
+            &path,
+            r#"{"transcribe":"ctrl+space","cancel":"escape","cancel_mode":"bogus","mode":"toggle","hold_threshold_ms":300}"#,
+        )
+        .expect("write config");
+        let (cfg, backup) = read_cfg(&path);
+        assert_eq!(cfg.cancel_mode, "instant");
         assert!(backup.is_none());
     }
 }
