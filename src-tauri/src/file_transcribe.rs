@@ -19,7 +19,14 @@ const SR: usize = 16_000;
 const MAX_BUFFER: usize = 21 * SR;
 /// Keep one file from exhausting disk or memory in the first release.
 pub(crate) const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-const MAX_DURATION_MS: u64 = 2 * 60 * 60 * 1000;
+/// File transcription accepts lectures up to three hours (#483); the PCM is
+/// streamed in chunks, so this is a time cap, not a memory cap.
+const MAX_DURATION_MS: u64 = 3 * 60 * 60 * 1000;
+
+/// Whether a file of `duration_ms` fits the three-hour transcription cap.
+fn within_duration_limit(duration_ms: u64) -> bool {
+    duration_ms <= MAX_DURATION_MS
+}
 pub(crate) const SUPPORTED_EXTENSIONS: &[&str] = &[
     "wav", "mp3", "m4a", "flac", "ogg", "opus", "webm", "mp4", "aac", "wma", "aiff", "aif", "caf",
     "mkv",
@@ -532,8 +539,8 @@ fn transcribe_stream(
         .and_then(|tb| media_duration.and_then(|duration| tb.calc_duration(duration)))
         .map(|time| time.as_millis().max(0) as u64)
         .unwrap_or(0);
-    if total_ms > MAX_DURATION_MS {
-        return Err("audio file exceeds the 2 hour limit".into());
+    if !within_duration_limit(total_ms) {
+        return Err("audio file exceeds the 3 hour limit".into());
     }
     let mut resampler = vd_core::audio::resample::Resampler::new(initial_rate, SR as u32);
     let settings = crate::settings::load(app);
@@ -603,8 +610,8 @@ fn transcribe_stream(
         wav.write(&resampled)?;
         pending.extend_from_slice(&resampled);
         let decoded_ms = wav.samples * 1000 / SR as u64;
-        if decoded_ms > MAX_DURATION_MS {
-            return Err("audio file exceeds the 2 hour limit".into());
+        if !within_duration_limit(decoded_ms) {
+            return Err("audio file exceeds the 3 hour limit".into());
         }
         if decoded_ms.saturating_sub(last_progress_ms) >= 500 {
             last_progress_ms = decoded_ms;
@@ -719,10 +726,11 @@ fn transcribe_stream(
     };
     // Experimental file diarization (#402): only when the user enabled it and
     // the model component is installed; failures keep the plain transcript.
-    let diarized = if source == "file"
-        && !cancelled
-        && crate::settings::load(app).diarize_files.unwrap_or(false)
-    {
+    let diarization_enabled =
+        source == "file" && crate::settings::load(app).diarize_files.unwrap_or(false);
+    let diarization_too_long =
+        diarization_enabled && !chunks.is_empty() && !within_diarize_limit(samples);
+    let diarized = if diarization_enabled && !cancelled {
         diarize_file(&path, &chunks, samples)
     } else {
         None
@@ -744,6 +752,14 @@ fn transcribe_stream(
                     log::warn!("file transcription: word timings not stored: {error}");
                 } else {
                     entry.words = Some(aligned_words.clone());
+                }
+            }
+            if diarization_too_long {
+                let warning = "diarization_skipped_long: files longer than 60 minutes are transcribed without speaker labels".to_string();
+                if let Err(error) = crate::history::add_warning(app, &entry.id, &warning) {
+                    log::warn!("diarization: warning not stored: {error}");
+                } else {
+                    entry.warnings.push(warning);
                 }
             }
             if decoder_loops > 0 {
@@ -1289,6 +1305,14 @@ mod tests {
         std::fs::write(&valid, [0u8; 64]).expect("valid");
         assert!(validate_audio_path(&valid).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duration_limit_allows_three_hour_lectures() {
+        assert!(super::within_duration_limit(2 * 60 * 60 * 1000));
+        assert!(super::within_duration_limit(3 * 60 * 60 * 1000));
+        assert!(!super::within_duration_limit(3 * 60 * 60 * 1000 + 1));
+        assert!(!super::within_duration_limit(4 * 60 * 60 * 1000));
     }
 
     #[test]
