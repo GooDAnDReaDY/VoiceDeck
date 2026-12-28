@@ -1004,6 +1004,8 @@
     "warnings": "Avertissements",
     "reload": "Recharger",
     "voice": "Voix {{n}}",
-    "voice_base": "Voix"
+    "voice_base": "Voix",
+    "confirm_title": "Appel détecté",
+    "confirm_countdown": "L’enregistrement démarre dans {{seconds}} s"
   }
 }

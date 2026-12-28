@@ -1004,6 +1004,8 @@
     "warnings": "تحذيرات",
     "reload": "إعادة التحميل",
     "voice": "الصوت {{n}}",
-    "voice_base": "الصوت"
+    "voice_base": "الصوت",
+    "confirm_title": "تم اكتشاف مكالمة",
+    "confirm_countdown": "سيبدأ التسجيل خلال {{seconds}} ثانية"
   }
 }

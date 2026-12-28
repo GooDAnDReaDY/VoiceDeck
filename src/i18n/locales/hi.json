@@ -1004,6 +1004,8 @@
     "warnings": "चेतावनी",
     "reload": "रीलोड करें",
     "voice": "आवाज़ {{n}}",
-    "voice_base": "आवाज़"
+    "voice_base": "आवाज़",
+    "confirm_title": "कॉल पहचाना गया",
+    "confirm_countdown": "रिकॉर्डिंग {{seconds}} सेकंड में शुरू होगी"
   }
 }

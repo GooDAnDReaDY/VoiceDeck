@@ -215,6 +215,12 @@ pub struct Settings {
     /// Dictionary biasing strength during decoding (#358):
     /// "off" | "normal" (default) | "strong".
     pub vocabulary_bias: Option<String>,
+    /// Require a cancelable countdown before an auto-detected meeting starts
+    /// (#422). Default true; false starts immediately after detection.
+    pub meeting_auto_confirm: Option<bool>,
+    /// Countdown seconds before an auto-detected meeting starts (#422),
+    /// clamped to 1..=30, default 5.
+    pub meeting_confirm_seconds: Option<u32>,
     /// Append a trailing space after each pasted transcript.
     pub trailing_space: Option<bool>,
     /// Add a final period when the last sentence has no terminal mark (#394).
@@ -467,6 +473,14 @@ impl Settings {
 
     pub fn vocabulary_bias_strength(&self) -> &'static str {
         normalize_vocabulary_bias(self.vocabulary_bias.as_deref())
+    }
+
+    pub fn meeting_auto_confirm_enabled(&self) -> bool {
+        self.meeting_auto_confirm.unwrap_or(true)
+    }
+
+    pub fn meeting_confirm_countdown_secs(&self) -> u32 {
+        self.meeting_confirm_seconds.unwrap_or(5).clamp(1, 30)
     }
 
     pub fn cleanup_skip_enabled(&self) -> bool {

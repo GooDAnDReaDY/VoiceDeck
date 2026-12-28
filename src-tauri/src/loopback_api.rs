@@ -551,6 +551,7 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
                     "api_version": API_VERSION,
                     "recording": recording,
                     "streaming": streaming,
+                    "meeting": crate::meeting::status_snapshot(app),
                 })
                 .to_string(),
             )
@@ -666,6 +667,28 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
             crate::hotkey_manager::toggle_from_cli(app);
             closed(202, "Accepted")
         }
+        ("POST", "/meeting/auto-detect") => match crate::meeting::auto_meeting_detected(app) {
+            Ok(status) => json_response(&serde_json::json!({ "meeting": status }).to_string()),
+            Err(error) => json_response_status(
+                409,
+                "Conflict",
+                &serde_json::json!({ "error": error }).to_string(),
+            ),
+        },
+        ("POST", "/meeting/cancel") => match crate::meeting::cancel_awaiting_from_api(app) {
+            Ok(cancelled) => json_response(
+                &serde_json::json!({
+                    "cancelled": cancelled,
+                    "meeting": crate::meeting::status_snapshot(app),
+                })
+                .to_string(),
+            ),
+            Err(error) => json_response_status(
+                500,
+                "Internal Server Error",
+                &serde_json::json!({ "error": error }).to_string(),
+            ),
+        },
         ("POST", "/mcp") => {
             let settings = crate::settings::load(app);
             if !settings.mcp_enabled.unwrap_or(false) {
@@ -687,6 +710,8 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
                 | "/dictation/stop"
                 | "/dictation/cancel"
                 | "/dictation/toggle"
+                | "/meeting/cancel"
+                | "/meeting/auto-detect"
         ) =>
         {
             closed(405, "Method Not Allowed")
@@ -833,6 +858,7 @@ fn mcp_handle(app: &tauri::AppHandle, body: &str, control: bool) -> Value {
                             "version": app.package_info().version.to_string(),
                             "recording": recording,
                             "streaming": streaming,
+                            "meeting": crate::meeting::status_snapshot(app),
                         })
                         .to_string(),
                         false,

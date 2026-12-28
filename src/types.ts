@@ -330,6 +330,8 @@ export interface HistoryEntry {
     after: string;
   }[];
   device_id?: string | null;
+  trigger?: string | null;
+  confirmed?: string | null;
   variants?: TranscriptVariant[];
 }
 
