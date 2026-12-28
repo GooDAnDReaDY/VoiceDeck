@@ -43,17 +43,26 @@ jobs:
               exit 1
             }
           done
+      - name: Check SourceForge configuration
+        id: config
+        env:
+          KEY: ${{ secrets.SOURCEFORGE_SSH_KEY }}
+        run: |
+          if [ -n "$KEY" ] && [ -n "$SOURCEFORGE_USER" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SourceForge cleanup skipped: set vars.SOURCEFORGE_USER and secrets.SOURCEFORGE_SSH_KEY"
+          fi
       - name: Configure SSH key
+        if: steps.config.outputs.enabled == 'true'
         run: |
           set -euo pipefail
-          test -n "${SOURCEFORGE_SSH_KEY:-}" && test -n "${SOURCEFORGE_USER:-}" || {
-            echo "SourceForge credentials are not configured" >&2
-            exit 1
-          }
           install -d -m 700 "$HOME/.ssh"
           printf '%s\n' "$SOURCEFORGE_SSH_KEY" > "$HOME/.ssh/id_ed25519"
           chmod 600 "$HOME/.ssh/id_ed25519"
       - name: Remove asset folders
+        if: steps.config.outputs.enabled == 'true'
         env:
           FOLDERS: ${{ inputs.folders }}
         run: bash scripts/purge-sourceforge.sh $FOLDERS
