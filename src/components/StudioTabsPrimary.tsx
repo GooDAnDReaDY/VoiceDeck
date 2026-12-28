@@ -2260,17 +2260,21 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                       {copiedId === activeEntry.id ? <Check size={12} /> : <Copy size={12} />}
                       <span>{copiedId === activeEntry.id ? t("history.copied") : t("history.copy")}</span>
                     </button>
-                    {activeEntry.segments && activeEntry.segments.length > 0 &&
-                      (["md", "srt", "vtt"] as const).map((format) => (
-                        <button
-                          key={format}
-                          type="button"
-                          className="vd-btn"
-                          onClick={() => void exportSegments(format)}
-                        >
-                          {format.toUpperCase()}
-                        </button>
-                      ))}
+                    {(activeEntry.segments && activeEntry.segments.length > 0
+                      ? (["md", "srt", "vtt"] as const)
+                      : activeEntry.words && activeEntry.words.length > 0
+                        ? (["srt", "vtt"] as const)
+                        : []
+                    ).map((format) => (
+                      <button
+                        key={format}
+                        type="button"
+                        className="vd-btn"
+                        onClick={() => void exportSegments(format)}
+                      >
+                        {format.toUpperCase()}
+                      </button>
+                    ))}
                     {((activeEntry.raw_text ?? activeEntry.original_text) ?? "").trim() !==
                       "" && (
                       <button

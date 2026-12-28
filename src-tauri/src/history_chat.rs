@@ -275,6 +275,7 @@ mod tests {
             warnings: Vec::new(),
             summary: None,
             segments: None,
+            words: None,
             original_text: None,
             raw_text: None,
             assistant_action: None,
