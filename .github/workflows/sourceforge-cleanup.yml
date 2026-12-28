@@ -1,0 +1,59 @@
+name: SourceForge cleanup
+
+# Removes obsolete asset-channel folders from the SourceForge mirror. App
+# release folders (v*) are not touched: the script refuses any folder outside
+# the cleanup-* and components-* channels.
+on:
+  workflow_dispatch:
+    inputs:
+      folders:
+        description: "Space-separated asset folders to remove, e.g. cleanup-v37 components-v1"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    environment:
+      name: SourceForge
+      url: https://sourceforge.net/projects/${{ vars.SOURCEFORGE_PROJECT || 'voicedeck' }}/files/
+    env:
+      SOURCEFORGE_SSH_KEY: ${{ secrets.SOURCEFORGE_SSH_KEY }}
+      SOURCEFORGE_USER: ${{ vars.SOURCEFORGE_USER }}
+      SOURCEFORGE_PROJECT: ${{ vars.SOURCEFORGE_PROJECT || 'voicedeck' }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Validate folder list
+        env:
+          FOLDERS: ${{ inputs.folders }}
+        run: |
+          set -euo pipefail
+          test -n "$FOLDERS" || {
+            echo "no folders given" >&2
+            exit 1
+          }
+          for folder in $FOLDERS; do
+            [[ "$folder" =~ ^(cleanup|components)-[A-Za-z0-9._-]+$ ]] || {
+              echo "invalid asset folder: $folder" >&2
+              exit 1
+            }
+          done
+      - name: Configure SSH key
+        run: |
+          set -euo pipefail
+          test -n "${SOURCEFORGE_SSH_KEY:-}" && test -n "${SOURCEFORGE_USER:-}" || {
+            echo "SourceForge credentials are not configured" >&2
+            exit 1
+          }
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SOURCEFORGE_SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+      - name: Remove asset folders
+        env:
+          FOLDERS: ${{ inputs.folders }}
+        run: bash scripts/purge-sourceforge.sh $FOLDERS
