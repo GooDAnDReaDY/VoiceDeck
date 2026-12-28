@@ -71,6 +71,9 @@ pub struct HistoryEntry {
     pub profile_id: Option<String>,
     #[serde(default)]
     pub matched_by: Option<String>,
+    /// Ordered deterministic output steps applied to this dictation (#359).
+    #[serde(default)]
+    pub applied_steps: Option<Vec<String>>,
     /// Meeting confirmation metadata (#422): manual | auto-detected trigger
     /// and manual | countdown | cancelled | auto confirmation.
     #[serde(default)]
@@ -589,6 +592,7 @@ pub fn record_with_duration(
         host: None,
         profile_id: None,
         matched_by: None,
+        applied_steps: None,
         trigger: None,
         confirmed: None,
         original_filename: None,
@@ -729,6 +733,7 @@ pub fn record_from_wav_with(
         host: None,
         profile_id: None,
         matched_by: None,
+        applied_steps: None,
         trigger: None,
         confirmed: None,
         original_filename: original_filename.map(str::to_string),
@@ -1106,6 +1111,31 @@ pub fn set_app(app_handle: &tauri::AppHandle, id: &str, target_app: &str) -> Res
     write_entries(&path, &entries)
 }
 
+/// Store the ordered output steps applied to a dictation (#359).
+pub fn set_applied_steps(
+    app_handle: &tauri::AppHandle,
+    id: &str,
+    steps: &[String],
+) -> Result<(), String> {
+    if steps.is_empty() {
+        return Ok(());
+    }
+    let path = index_path(app_handle)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.applied_steps = Some(
+        steps
+            .iter()
+            .filter(|step| crate::output_pipeline::STEP_IDS.contains(&step.as_str()))
+            .map(|step| step.chars().take(40).collect())
+            .collect(),
+    );
+    write_entries(&path, &entries)
+}
+
 /// Copy a resolved profile context onto a History entry (#409). Only the
 /// normalized host is stored; a full URL never reaches History.
 pub(crate) fn apply_profile_context(
@@ -1190,6 +1220,7 @@ pub(crate) fn meeting_event_entry(
         host: None,
         profile_id: None,
         matched_by: None,
+        applied_steps: None,
         trigger: None,
         confirmed: None,
         original_filename: None,
@@ -3027,6 +3058,7 @@ mod tests {
                 host: None,
                 profile_id: None,
                 matched_by: None,
+                applied_steps: None,
                 trigger: None,
                 confirmed: None,
                 original_filename: None,
@@ -3080,6 +3112,7 @@ mod tests {
             host: None,
             profile_id: None,
             matched_by: None,
+            applied_steps: None,
             trigger: None,
             confirmed: None,
             original_filename: None,
@@ -3429,6 +3462,7 @@ mod recovery_buffer_tests {
             host: None,
             profile_id: None,
             matched_by: None,
+            applied_steps: None,
             trigger: None,
             confirmed: None,
             original_filename: None,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-output-pipeline"
+description = "Enables the preview_output_pipeline command without any pre-configured scope."
+commands.allow = ["preview_output_pipeline"]
+
+[[permission]]
+identifier = "deny-preview-output-pipeline"
+description = "Denies the preview_output_pipeline command without any pre-configured scope."
+commands.deny = ["preview_output_pipeline"]

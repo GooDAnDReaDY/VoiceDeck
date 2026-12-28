@@ -356,6 +356,7 @@ export interface AppMode {
   bundle_ids?: string[];
   host_patterns?: string[];
   path_prefix?: string | null;
+  output_steps?: { id: string; enabled: boolean }[] | null;
   translate_to_english?: boolean | null;
   paste_method?: string | null;
   auto_submit?: boolean | null;

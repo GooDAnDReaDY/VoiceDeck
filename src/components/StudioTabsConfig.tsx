@@ -8,6 +8,7 @@ import { StyleOptions } from "./StyleOptions";
 import { BUILTIN_STYLES } from "../lib/styles";
 import { HintLabel } from "./SettingsPrimitives";
 import { LearningCard, WordWizard } from "./WordWizard";
+import { OutputPipelineCard } from "./OutputPipelineCard";
 import type {
   AiStatus,
   AppMode,
@@ -596,6 +597,8 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-bold tracking-tight m-0">{t("nav.rules")}</h1>
+
+      <OutputPipelineCard />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
         <div className="space-y-4">

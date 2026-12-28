@@ -1585,12 +1585,12 @@ pub(crate) fn transcribe_samples(
                 .or_else(|| language_hint.clone())
                 .or_else(|| settings.model_language.clone());
             let punct_rules = crate::punct_rules::load_for_language(app, punct_language.as_deref());
-            let (mut out_text, dictionary_edits) = if assistant_applied {
+            let (mut out_text, dictionary_edits, applied_steps) = if assistant_applied {
                 let mut t = final_text.trim().to_string();
                 if settings.trailing_space.unwrap_or(false) && !t.is_empty() && !t.ends_with(' ') {
                     t.push(' ');
                 }
-                (t, Vec::new())
+                (t, Vec::new(), Vec::new())
             } else {
                 let words = settings.custom_words.clone().unwrap_or_default();
                 let fillers = settings.custom_filler_words.clone().unwrap_or_default();
@@ -1612,7 +1612,7 @@ pub(crate) fn transcribe_samples(
                     first_name: settings.profile_first_name.as_deref().unwrap_or(""),
                     email: settings.profile_email.as_deref().unwrap_or(""),
                 };
-                postprocess_with_edits(
+                postprocess_with_edits_steps(
                     &final_text,
                     &CleanupOptions {
                         custom_words: &words,
@@ -1631,6 +1631,7 @@ pub(crate) fn transcribe_samples(
                         learned_fixes: &learned_fixes,
                         numbers: crate::sentence_shape::NumberStyle::from_settings(&settings),
                     },
+                    settings.output_steps.as_deref(),
                 )
             };
             // Optional LLM polish after the built-in local cleanup model.
@@ -2006,6 +2007,11 @@ pub(crate) fn transcribe_samples(
                                 &profile_selection.context,
                             ) {
                                 log::warn!("history profile context failed: {e}");
+                            }
+                            if let Err(e) =
+                                crate::history::set_applied_steps(app, &entry.id, &applied_steps)
+                            {
+                                log::warn!("history applied steps failed: {e}");
                             }
                             if cleanup_skipped {
                                 if let Err(e) = crate::history::set_cleanup_meta(
@@ -3324,24 +3330,118 @@ fn strip_for_cleanup(text: &str) -> String {
 /// `model` cleans one prepared transcript with the built-in model and
 /// returns `None` when the model is unavailable; the pipeline then keeps the
 /// rule-based cleanup.
+fn pipeline_word_rules(opts: &CleanupOptions<'_>) -> Vec<String> {
+    let mut word_rules: Vec<String> = opts.custom_words.to_vec();
+    word_rules.extend(crate::word_learning::resolved_rules(opts.learned_fixes));
+    word_rules
+}
+
 pub(crate) fn postprocess_with_model(
     text: &str,
     opts: &CleanupOptions<'_>,
     model: &mut dyn FnMut(&str) -> Option<String>,
 ) -> (String, Vec<crate::dictionary::DictionaryEdit>) {
-    let snipped = crate::snippets::apply_with(text, opts.snippets, opts.snippet_vars);
-    let commanded = if opts.voice_commands {
-        apply_voice_commands_full(&snipped, opts.punct_rules, opts.numbers)
-    } else {
-        snipped
-    };
+    let (out, edits, _) = run_pipeline(text, opts, model, None, None);
+    (out, edits)
+}
+
+/// Run the ordered deterministic pipeline with the built-in cleanup model and
+/// return the applied step ids (used by History and the Studio Try preview).
+pub(crate) fn postprocess_with_edits_steps(
+    text: &str,
+    opts: &CleanupOptions<'_>,
+    steps: Option<&[crate::output_pipeline::PipelineStep]>,
+) -> (String, Vec<crate::dictionary::DictionaryEdit>, Vec<String>) {
+    let mut model = crate::cleanup_engine::cleanup_text;
+    run_pipeline(text, opts, &mut model, steps, None)
+}
+
+/// Preview each enabled step's output without touching History/paste (#359).
+pub(crate) fn preview_pipeline(
+    text: &str,
+    opts: &CleanupOptions<'_>,
+    steps: Option<&[crate::output_pipeline::PipelineStep]>,
+    model: &mut dyn FnMut(&str) -> Option<String>,
+) -> Vec<(String, String)> {
+    let mut preview = Vec::new();
+    let _ = run_pipeline(text, opts, model, steps, Some(&mut preview));
+    preview
+}
+
+#[allow(clippy::collapsible_match)]
+fn run_pipeline(
+    text: &str,
+    opts: &CleanupOptions<'_>,
+    model: &mut dyn FnMut(&str) -> Option<String>,
+    steps: Option<&[crate::output_pipeline::PipelineStep]>,
+    mut preview: Option<&mut Vec<(String, String)>>,
+) -> (String, Vec<crate::dictionary::DictionaryEdit>, Vec<String>) {
+    let steps = crate::output_pipeline::resolved_steps(steps);
+    let word_rules = pipeline_word_rules(opts);
     let spoken_marks = opts.voice_commands && spoken_punctuation_used(text);
-    if !commanded.contains('\n') {
-        return clean_segment(&commanded, opts, model, spoken_marks);
+    let mut current = text.to_string();
+    let mut edits: Vec<crate::dictionary::DictionaryEdit> = Vec::new();
+    let mut applied: Vec<String> = Vec::new();
+    let enabled = steps.iter().filter(|step| step.enabled).count();
+    let mut done = 0usize;
+    for step in &steps {
+        if !step.enabled {
+            continue;
+        }
+        done += 1;
+        match step.id.as_str() {
+            "snippets" => {
+                current = crate::snippets::apply_with(&current, opts.snippets, opts.snippet_vars);
+            }
+            "voice_commands" => {
+                if opts.voice_commands {
+                    current = apply_voice_commands_full(&current, opts.punct_rules, opts.numbers);
+                }
+            }
+            "cleanup" => {
+                current = cleanup_only(&current, opts, model, spoken_marks);
+            }
+            "dictionary" => {
+                let applied_result =
+                    crate::dictionary::apply(&current, &word_rules, opts.word_correction_threshold);
+                current = applied_result.text;
+                let dictionary_is_last = !steps
+                    .iter()
+                    .skip_while(|item| item.id != "dictionary")
+                    .skip(1)
+                    .any(|item| item.enabled && item.id != "trailing_space");
+                if dictionary_is_last || done == enabled {
+                    edits = applied_result.edits;
+                }
+            }
+            "trailing_space" => {
+                if opts.trailing_space
+                    && !current.is_empty()
+                    && !current.ends_with(char::is_whitespace)
+                {
+                    current.push(' ');
+                }
+            }
+            _ => {}
+        }
+        applied.push(step.id.clone());
+        if let Some(out) = preview.as_deref_mut() {
+            out.push((step.id.clone(), current.clone()));
+        }
     }
-    // A spoken "new paragraph" or "new line" must survive the cleanup model,
-    // which only ever receives words. Clean every part on its own and join
-    // them with the break the user asked for.
+    (current, edits, applied)
+}
+
+/// Cleanup-only step (newline segments preserved and joined as before).
+fn cleanup_only(
+    commanded: &str,
+    opts: &CleanupOptions<'_>,
+    model: &mut dyn FnMut(&str) -> Option<String>,
+    spoken_marks: bool,
+) -> String {
+    if !commanded.contains('\n') {
+        return clean_segment_core(commanded, opts, model, spoken_marks);
+    }
     let segment_opts = CleanupOptions {
         trailing_space: false,
         ..*opts
@@ -3364,37 +3464,24 @@ pub(crate) fn postprocess_with_model(
     parts.push((current, ""));
     let last = parts.iter().rposition(|(text, _)| !text.trim().is_empty());
     let mut out = String::new();
-    let mut edits: Vec<crate::dictionary::DictionaryEdit> = Vec::new();
-    let mut offset = 0usize;
     let mut first = true;
     for (index, (segment, separator)) in parts.into_iter().enumerate() {
         let segment = segment.trim();
         if segment.is_empty() {
             continue;
         }
-        let (mut cleaned, mut part_edits) =
-            clean_segment(segment, &segment_opts, model, spoken_marks);
-        cleaned = cleaned.trim().to_string();
+        let cleaned = clean_segment_core(segment, &segment_opts, model, spoken_marks);
+        let mut cleaned = cleaned.trim().to_string();
         if !first {
             cleaned = capitalize_first(&cleaned);
         }
         first = false;
-        for edit in &mut part_edits {
-            edit.start += offset;
-            edit.end += offset;
-        }
         out.push_str(&cleaned);
-        offset += cleaned.chars().count();
         if Some(index) != last {
             out.push_str(separator);
-            offset += separator.chars().count();
         }
-        edits.extend(part_edits);
     }
-    if opts.trailing_space && !out.is_empty() && !out.ends_with(char::is_whitespace) {
-        out.push(' ');
-    }
-    (out, edits)
+    out
 }
 
 /// Upper-case the first letter of a part that follows a spoken break.
@@ -3430,14 +3517,13 @@ fn spelling_protected_tokens(rules: &[String]) -> Vec<String> {
     set.into_iter().collect()
 }
 
-fn clean_segment(
+fn clean_segment_core(
     commanded: &str,
     opts: &CleanupOptions<'_>,
     model: &mut dyn FnMut(&str) -> Option<String>,
     spoken_marks: bool,
-) -> (String, Vec<crate::dictionary::DictionaryEdit>) {
-    let mut word_rules: Vec<String> = opts.custom_words.to_vec();
-    word_rules.extend(crate::word_learning::resolved_rules(opts.learned_fixes));
+) -> String {
+    let word_rules = pipeline_word_rules(opts);
     let protected_spelling = spelling_protected_tokens(&word_rules);
     let cleaned = if opts.remove_fillers {
         // Normalize before the cleanup model too: it can otherwise insert
@@ -3492,14 +3578,7 @@ fn clean_segment(
     } else {
         strip_repetitions(commanded).trim().to_string()
     };
-    // Apply the dictionary after fillers/commands/snippets: the recorded edit
-    // offsets must point into the final history text, not an intermediate one.
-    let applied = crate::dictionary::apply(&cleaned, &word_rules, opts.word_correction_threshold);
-    let mut out = applied.text;
-    if opts.trailing_space && !out.is_empty() && !out.ends_with(char::is_whitespace) {
-        out.push(' ');
-    }
-    (out, applied.edits)
+    cleaned
 }
 
 /// Drop standalone hesitation sounds plus the user's custom fillers (#138).
@@ -5092,6 +5171,77 @@ mod cleanup_tests {
                 numbers: crate::sentence_shape::NumberStyle::AsSpoken,
             },
         )
+    }
+
+    #[test]
+    fn output_pipeline_reorders_and_disables_steps() {
+        use crate::output_pipeline::PipelineStep;
+        let words = vec!["докер => изСловаря".to_string()];
+        let snippets = vec![crate::snippets::Snippet {
+            trigger: "докер".into(),
+            replacement: "изСниппета".into(),
+        }];
+        let opts = CleanupOptions {
+            custom_words: &words,
+            custom_filler_words: &[],
+            word_correction_threshold: 0.18,
+            remove_fillers: false,
+            trailing_space: false,
+            voice_commands: false,
+            snippets: &snippets,
+            snippet_vars: &crate::snippets::Variables::default(),
+            punct_rules: &[],
+            keep_paragraphs: true,
+            keep_bullets: true,
+            learned_fixes: &[],
+            numbers: crate::sentence_shape::NumberStyle::AsSpoken,
+        };
+        let mut model = |_text: &str| None;
+        let dictionary_first = vec![
+            PipelineStep {
+                id: "dictionary".into(),
+                enabled: true,
+            },
+            PipelineStep {
+                id: "snippets".into(),
+                enabled: true,
+            },
+        ];
+        let preview = preview_pipeline("докер", &opts, Some(&dictionary_first), &mut model);
+        assert_eq!(
+            preview.last().map(|(_, text)| text.as_str()),
+            Some("изСловаря")
+        );
+        let snippets_first = vec![
+            PipelineStep {
+                id: "snippets".into(),
+                enabled: true,
+            },
+            PipelineStep {
+                id: "dictionary".into(),
+                enabled: true,
+            },
+        ];
+        let preview = preview_pipeline("докер", &opts, Some(&snippets_first), &mut model);
+        assert_eq!(
+            preview.last().map(|(_, text)| text.as_str()),
+            Some("изСниппета")
+        );
+        let disabled = vec![
+            PipelineStep {
+                id: "snippets".into(),
+                enabled: false,
+            },
+            PipelineStep {
+                id: "dictionary".into(),
+                enabled: true,
+            },
+        ];
+        let preview = preview_pipeline("докер", &opts, Some(&disabled), &mut model);
+        assert_eq!(
+            preview.last().map(|(_, text)| text.as_str()),
+            Some("изСловаря")
+        );
     }
 
     #[test]

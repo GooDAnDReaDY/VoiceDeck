@@ -215,6 +215,8 @@ pub struct Settings {
     /// Dictionary biasing strength during decoding (#358):
     /// "off" | "normal" (default) | "strong".
     pub vocabulary_bias: Option<String>,
+    /// Ordered deterministic output pipeline (#359); None = default order.
+    pub output_steps: Option<Vec<crate::output_pipeline::PipelineStep>>,
     /// Require a cancelable countdown before an auto-detected meeting starts
     /// (#422). Default true; false starts immediately after detection.
     pub meeting_auto_confirm: Option<bool>,
