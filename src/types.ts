@@ -268,6 +268,7 @@ export interface FileJob {
   progress: number;
   duration_ms: number;
   error: string | null;
+  error_code?: string | null;
   history_id: string | null;
   txt_path: string | null;
   created_at: string;
@@ -301,6 +302,7 @@ export interface HistoryEntry {
   status?: string | null;
   cancel_reason?: string | null;
   cancel_mode?: string | null;
+  error_code?: string | null;
   model: string;
   text: string;
   translation?: string | null;

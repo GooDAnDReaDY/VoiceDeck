@@ -275,6 +275,7 @@ mod tests {
             status: None,
             cancel_reason: None,
             cancel_mode: None,
+            error_code: None,
             model: "test".into(),
             text: text.into(),
             translation: None,
