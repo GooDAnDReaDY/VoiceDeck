@@ -62,9 +62,12 @@ UninstPage instfiles
 ; work: on a user machine that path is the build host directory and does not
 ; exist, so no CPU module ever reached the manifest. A compile-time check also
 ; keeps the payload independent of how the host makensis expands wildcards.
+; The separator must be a backslash: Windows makensis does not resolve the
+; mixed slash form against a drive-letter DLL_DIR, which silently dropped every
+; ggml-cpu-*.dll from the 0.2.8-0.2.10 installers (issue #318).
 !macro INSTALL_CPU_MODULE NAME
-  !if /FileExists "${DLL_DIR}/${NAME}"
-    File "${DLL_DIR}/${NAME}"
+  !if /FileExists "${DLL_DIR}\${NAME}"
+    File "${DLL_DIR}\${NAME}"
     !insertmacro RECORD_INSTALLED "${NAME}"
   !endif
 !macroend
