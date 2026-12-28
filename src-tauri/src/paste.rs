@@ -1864,11 +1864,35 @@ pub fn paste_transcript_ex(
     text: &str,
     expected_window: isize,
 ) -> PasteOutcome {
+    paste_transcript_with_selection(app, text, expected_window, None)
+}
+
+/// Paste using the profile already resolved for this dictation (#409), so
+/// site rules apply the same cleanup style and post-insert gate.
+pub fn paste_transcript_ex_with_profile(
+    app: &tauri::AppHandle,
+    text: &str,
+    expected_window: isize,
+    selection: Option<&crate::app_modes::ProfileSelection>,
+) -> PasteOutcome {
+    paste_transcript_with_selection(app, text, expected_window, selection)
+}
+
+fn paste_transcript_with_selection(
+    app: &tauri::AppHandle,
+    text: &str,
+    expected_window: isize,
+    selection: Option<&crate::app_modes::ProfileSelection>,
+) -> PasteOutcome {
     use tauri::Emitter;
     let target_exe = crate::app_modes::target_exe(expected_window);
     let (_, title) = crate::app_modes::foreground_app();
     let mut settings = crate::settings::load(app);
-    crate::app_modes::apply_overrides_for(&mut settings, &target_exe, &title);
+    if let Some(selection) = selection {
+        crate::app_modes::apply_selection(&mut settings, selection);
+    } else {
+        crate::app_modes::apply_overrides_for(&mut settings, &target_exe, &title);
+    }
     let method = settings
         .paste_method
         .clone()

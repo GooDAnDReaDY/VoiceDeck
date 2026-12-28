@@ -471,7 +471,16 @@
     "context_remove": "Quitar carpeta de proyecto",
     "context_at_prefix": "Prefijo @ para rutas de archivo",
     "hint_context_at_prefix": "Para Cursor, Claude Code, Codex y herramientas similares: inserta @src/archivo.rs para que el editor adjunte el archivo.",
-    "context_status": "Raíz: {{root}} · rama: {{branch}} · archivos: {{files}} · símbolos: {{symbols}}"
+    "context_status": "Raíz: {{root}} · rama: {{branch}} · archivos: {{files}} · símbolos: {{symbols}}",
+    "add_site": "Añadir perfil de sitio",
+    "profile_type": "Tipo de perfil",
+    "profile_type_app": "Aplicación",
+    "profile_type_domain": "Sitio web",
+    "profile_bundle_ids": "ID de apps (separados por comas)",
+    "profile_hosts": "Sitios, uno por línea",
+    "profile_path_prefix": "Prefijo de ruta (opcional)",
+    "profile_domain_hint": "Los perfiles de sitio funcionan en navegadores de Windows mediante accesibilidad. Si la dirección de la página no está disponible, se usa el perfil de la aplicación.",
+    "profile_conflict": "{{pattern}} queda tapado: gana {{winner}}"
   },
   "models": {
     "custom_no_sha_warn": "Aviso: sin suma de comprobación SHA-256 — la integridad del archivo no se verifica durante la descarga.",
@@ -591,7 +600,6 @@
     "audio_storage_hint": "Si se supera el límite, las grabaciones no favoritas más antiguas pierden el audio; los textos permanecen. Si está desactivado, no se guardan nuevas grabaciones.",
     "stats_summary": "Palabras: {{words}} · ppm: {{wpm}} · Días activos: {{days}} · Racha: {{streak}} días",
     "audio_removed": "No se guardó audio para esta entrada",
-    "play": "Reproducir",
     "other_busy": "Se está transcribiendo otra entrada…",
     "search_failed": "Error de búsqueda: {{error}}",
     "clear_filters": "Limpiar filtros",
@@ -607,7 +615,8 @@
     "proc_assistant": "Asistente",
     "proc_translation": "Traducción",
     "proc_post_insert": "Tras insertar",
-    "proc_asr_time": "Reconocimiento"
+    "proc_asr_time": "Reconocimiento",
+    "proc_profile": "Perfil"
   },
   "backup": {
     "title": "Copia de seguridad de los ajustes",

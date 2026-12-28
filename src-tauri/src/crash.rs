@@ -44,7 +44,7 @@ fn valid_id(id: &str) -> bool {
 
 /// Remove the user's home path, e-mail addresses and long tokens from any
 /// text that is about to leave the machine.
-fn sanitize(text: &str) -> String {
+pub(crate) fn sanitize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.lines() {
         let mut line = line.to_string();

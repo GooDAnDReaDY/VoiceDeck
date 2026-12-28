@@ -471,7 +471,16 @@
     "context_remove": "Projektordner entfernen",
     "context_at_prefix": "@-Präfix für Dateipfade",
     "hint_context_at_prefix": "Für Cursor, Claude Code, Codex und ähnliche Werkzeuge: fügt @src/datei.rs ein, damit der Editor die Datei anhängt.",
-    "context_status": "Wurzel: {{root}} · Branch: {{branch}} · Dateien: {{files}} · Symbole: {{symbols}}"
+    "context_status": "Wurzel: {{root}} · Branch: {{branch}} · Dateien: {{files}} · Symbole: {{symbols}}",
+    "add_site": "Website-Profil hinzufügen",
+    "profile_type": "Profiltyp",
+    "profile_type_app": "Anwendung",
+    "profile_type_domain": "Website",
+    "profile_bundle_ids": "App-IDs (kommagetrennt)",
+    "profile_hosts": "Seiten, eine pro Zeile",
+    "profile_path_prefix": "Pfadpräfix (optional)",
+    "profile_domain_hint": "Website-Profile funktionieren in Windows-Browsern über Bedienungshilfen. Ist die Seitenadresse nicht verfügbar, gilt das App-Profil.",
+    "profile_conflict": "{{pattern}} wird überlagert: {{winner}} gewinnt"
   },
   "models": {
     "custom_no_sha_warn": "Warnung: keine SHA-256-Prüfsumme — die Dateiintegrität wird beim Download nicht geprüft.",
@@ -591,7 +600,6 @@
     "audio_storage_hint": "Übersteigt der Speicher das Limit, verlieren die ältesten Nicht-Favoriten ihr Audio; Transkripte bleiben. Wenn deaktiviert, werden neue Aufnahmen nicht gespeichert.",
     "stats_summary": "Wörter: {{words}} · WPM: {{wpm}} · Aktive Tage: {{days}} · Serie: {{streak}} Tage",
     "audio_removed": "Für diesen Eintrag ist kein Audio gespeichert",
-    "play": "Abspielen",
     "other_busy": "Ein anderer Eintrag wird transkribiert…",
     "search_failed": "Suche fehlgeschlagen: {{error}}",
     "clear_filters": "Filter zurücksetzen",
@@ -607,7 +615,8 @@
     "proc_assistant": "Assistent",
     "proc_translation": "Übersetzung",
     "proc_post_insert": "Nach dem Einfügen",
-    "proc_asr_time": "Erkennung"
+    "proc_asr_time": "Erkennung",
+    "proc_profile": "Profil"
   },
   "backup": {
     "title": "Einstellungssicherung",

@@ -958,7 +958,8 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
             *limit = (*limit).clamp(crate::budgets::MIN_MS, crate::budgets::MAX_MS);
         }
     }
-    if let Some(modes) = next.app_modes.as_mut() {
+    if let Some(modes) = next.app_modes.take() {
+        let mut modes = crate::app_modes::sanitize_modes(modes);
         for mode in modes.iter_mut() {
             if mode.post_insert.is_some() {
                 mode.post_insert = None;
@@ -972,6 +973,7 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
                 mode.cleanup_skip_max_chars = Some(limit.clamp(10, 2000));
             }
         }
+        next.app_modes = Some(modes);
     }
 
     if let Some(level) = next.log_level.take() {

@@ -61,6 +61,16 @@ pub struct HistoryEntry {
     /// Application the dictation was inserted into (normalized exe name, #361).
     #[serde(default)]
     pub app: Option<String>,
+    /// Resolved profile context (#409): app bundle id, normalized page host,
+    /// selected profile id and the matching source.
+    #[serde(default)]
+    pub app_bundle_id: Option<String>,
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub matched_by: Option<String>,
     /// Original file name for `source == "file"` records (#345).
     #[serde(default)]
     pub original_filename: Option<String>,
@@ -569,6 +579,10 @@ pub fn record_with_duration(
         duration_ms,
         source: source.to_string(),
         app: None,
+        app_bundle_id: None,
+        host: None,
+        profile_id: None,
+        matched_by: None,
         original_filename: None,
         status: None,
         model: model.to_string(),
@@ -703,6 +717,10 @@ pub fn record_from_wav_with(
         duration_ms,
         source: source.to_string(),
         app: None,
+        app_bundle_id: None,
+        host: None,
+        profile_id: None,
+        matched_by: None,
         original_filename: original_filename.map(str::to_string),
         status: status.map(str::to_string),
         model: model.to_string(),
@@ -1075,6 +1093,55 @@ pub fn set_app(app_handle: &tauri::AppHandle, id: &str, target_app: &str) -> Res
         return Err("history entry not found".into());
     };
     entry.app = Some(name.chars().take(120).collect());
+    write_entries(&path, &entries)
+}
+
+/// Copy a resolved profile context onto a History entry (#409). Only the
+/// normalized host is stored; a full URL never reaches History.
+pub(crate) fn apply_profile_context(
+    entry: &mut HistoryEntry,
+    resolution: &crate::app_modes::ProfileResolution,
+) {
+    let bundle = resolution.app_bundle_id.trim();
+    entry.app_bundle_id = if bundle.is_empty() {
+        None
+    } else {
+        Some(bundle.chars().take(80).collect())
+    };
+    entry.host = resolution
+        .host
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.chars().take(255).collect());
+    entry.profile_id = resolution
+        .profile_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.chars().take(64).collect());
+    let matched = resolution.matched_by.trim();
+    entry.matched_by = if matched.is_empty() {
+        None
+    } else {
+        Some(matched.chars().take(32).collect())
+    };
+}
+
+/// Store the resolved profile context (#409). Only the normalized host is
+/// persisted; the full URL never reaches History.
+pub fn set_profile_context(
+    app_handle: &tauri::AppHandle,
+    id: &str,
+    resolution: &crate::app_modes::ProfileResolution,
+) -> Result<(), String> {
+    let path = index_path(app_handle)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    apply_profile_context(entry, resolution);
     write_entries(&path, &entries)
 }
 
@@ -2749,6 +2816,51 @@ fn restore_history_text_impl(app: tauri::AppHandle, id: String) -> Result<(), St
 
 #[cfg(test)]
 mod tests {
+    use super::{apply_profile_context, HistoryEntry};
+
+    #[test]
+    fn profile_context_serializes_host_without_full_url() {
+        let mut entry: HistoryEntry = serde_json::from_value(serde_json::json!({
+            "id": "p1",
+            "created_at": "1700000000",
+            "duration_ms": 1000,
+            "source": "mic",
+            "model": "m1",
+            "text": "hi",
+            "audio_file": "a.wav",
+        }))
+        .unwrap();
+        let resolution = crate::app_modes::ProfileResolution {
+            app_bundle_id: "chrome".into(),
+            host: Some("chat.example.com".into()),
+            profile_id: Some("site-chat".into()),
+            matched_by: "domain".into(),
+            reason: None,
+        };
+        apply_profile_context(&mut entry, &resolution);
+        let json = serde_json::to_string(&entry).unwrap();
+        assert!(json.contains("\"host\":\"chat.example.com\""));
+        assert!(json.contains("\"profile_id\":\"site-chat\""));
+        assert!(json.contains("\"matched_by\":\"domain\""));
+        assert!(json.contains("\"app_bundle_id\":\"chrome\""));
+        for secret in ["https://", "token=", "User:Pass", "/room/"] {
+            assert!(!json.contains(secret), "leaked {secret}: {json}");
+        }
+        // Legacy entries without the context fields still deserialize.
+        let legacy: HistoryEntry = serde_json::from_value(serde_json::json!({
+            "id": "old",
+            "created_at": "1700000000",
+            "duration_ms": 1000,
+            "source": "mic",
+            "model": "m1",
+            "text": "hi",
+            "audio_file": "a.wav",
+        }))
+        .unwrap();
+        assert_eq!(legacy.host, None);
+        assert_eq!(legacy.matched_by, None);
+    }
+
     #[test]
     fn default_limit_prunes_oldest_and_keeps_favorites() {
         let mut entries: Vec<HistoryEntry> = (0..2005)
@@ -2758,6 +2870,10 @@ mod tests {
                 duration_ms: 1000,
                 source: "mic".into(),
                 app: None,
+                app_bundle_id: None,
+                host: None,
+                profile_id: None,
+                matched_by: None,
                 original_filename: None,
                 status: None,
                 model: "m".into(),
@@ -2805,6 +2921,10 @@ mod tests {
             duration_ms: 1_000,
             source: "mic".into(),
             app: None,
+            app_bundle_id: None,
+            host: None,
+            profile_id: None,
+            matched_by: None,
             original_filename: None,
             status: None,
             model: "test".into(),
@@ -3148,6 +3268,10 @@ mod recovery_buffer_tests {
             duration_ms: 1_000,
             source: "mic".into(),
             app: None,
+            app_bundle_id: None,
+            host: None,
+            profile_id: None,
+            matched_by: None,
             original_filename: None,
             status: None,
             model: "test".into(),

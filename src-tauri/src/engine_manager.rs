@@ -830,7 +830,15 @@ pub(crate) fn transcribe_samples(
         let _ = load_id;
     }
     let mut settings = crate::settings::load(app);
-    crate::app_modes::apply_overrides(app, &mut settings);
+    let session_exe = session_app_exe(target_exe, target_window);
+    let session_title = crate::app_modes::window_title(target_window);
+    let profile_selection = crate::app_modes::apply_overrides_for_window(
+        &mut settings,
+        &session_exe,
+        &session_title,
+        target_window,
+        crate::app_modes::page_url_for_window,
+    );
     let utterance_policy = settings.utterance_policy();
     let utterance = vd_core::audio::utterance::analyze_utterance(samples, utterance_policy);
     if force_postprocess {
@@ -1992,6 +2000,13 @@ pub(crate) fn transcribe_samples(
                                     log::warn!("history app meta failed: {e}");
                                 }
                             }
+                            if let Err(e) = crate::history::set_profile_context(
+                                app,
+                                &entry.id,
+                                &profile_selection.context,
+                            ) {
+                                log::warn!("history profile context failed: {e}");
+                            }
                             if cleanup_skipped {
                                 if let Err(e) = crate::history::set_cleanup_meta(
                                     app,
@@ -2054,7 +2069,12 @@ pub(crate) fn transcribe_samples(
                     Err(e) => log::warn!("copy-only: clipboard write failed: {e}"),
                 }
             } else {
-                let paste = crate::paste::paste_transcript_ex(app, &out_text, target_window);
+                let paste = crate::paste::paste_transcript_ex_with_profile(
+                    app,
+                    &out_text,
+                    target_window,
+                    Some(&profile_selection),
+                );
                 if let (Some(id), Some(action)) =
                     (history_id.as_deref(), paste.post_insert_action.as_deref())
                 {
