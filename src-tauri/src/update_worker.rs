@@ -61,10 +61,20 @@ fn channel_generation() -> u64 {
 
 /// A check result is publishable only when both the configured channel and
 /// the channel generation are unchanged since the check started.
-fn check_result_current(app: &AppHandle, checked_channel: &str, generation: u64) -> bool {
+fn check_result_current_with(
+    current: &crate::settings::Settings,
+    checked_channel: &str,
+    generation: u64,
+) -> bool {
     channel_generation() == generation
-        && channel_from_value(crate::settings::load(app).update_channel.as_deref())
-            == checked_channel
+        && channel_from_value(current.update_channel.as_deref()) == checked_channel
+}
+
+fn check_result_current(app: &AppHandle, checked_channel: &str, generation: u64) -> bool {
+    crate::settings::with_current(app, |current| {
+        check_result_current_with(current, checked_channel, generation)
+    })
+    .unwrap_or(false)
 }
 
 struct CheckGuard;
@@ -342,6 +352,34 @@ fn write_pending(
     Ok(())
 }
 
+/// Installs verified package bytes only while the selected channel and its
+/// generation still match the check that produced them. Holding the settings
+/// lock across the install call linearizes the final check with channel
+/// writes, so a switch either lands before the check (and aborts) or waits
+/// until the installer has started (#493).
+fn install_verified_bytes(
+    app: &AppHandle,
+    update: &tauri_plugin_updater::Update,
+    bytes: &[u8],
+    checked_channel: &str,
+    checked_generation: u64,
+) -> Result<(), String> {
+    let Ok(_guard) = STAGING_LOCK.lock() else {
+        return Err("updater state is locked; try again".into());
+    };
+    crate::settings::with_current(app, |current| {
+        if !check_result_current_with(current, checked_channel, checked_generation) {
+            log::info!(
+                "update install: channel changed while preparing {}; discarding",
+                update.version
+            );
+            return Err("update channel changed; try again".into());
+        }
+        log::info!("update install: installing {}", update.version);
+        update.install(bytes).map_err(|e| format!("install: {e}"))
+    })?
+}
+
 /// Installs a staged package. `Ok(false)` means there is nothing valid to
 /// install (caller may download); `Err` carries a terminal install failure.
 /// On Windows the updater exits the process and the installer relaunches
@@ -353,10 +391,11 @@ fn install_staged(app: &AppHandle) -> Result<bool, String> {
     let Some(meta) = read_meta(app) else {
         return Ok(false);
     };
-    let current_channel = channel(app);
-    if !channel_matches(&meta, &current_channel) {
+    let checked_channel = channel(app);
+    let checked_generation = channel_generation();
+    if !channel_matches(&meta, &checked_channel) {
         log::info!(
-            "auto update: discarding staged {} from channel {:?} (current {current_channel})",
+            "auto update: discarding staged {} from channel {:?} (current {checked_channel})",
             meta.version,
             meta.channel
         );
@@ -386,13 +425,11 @@ fn install_staged(app: &AppHandle) -> Result<bool, String> {
     // cannot install the same package again.
     let _ = std::fs::remove_file(&meta_path);
     let _ = std::fs::remove_file(&pkg_path);
-    log::info!("auto update: installing staged {}", update.version);
+    log::info!("auto update: preparing staged {}", update.version);
     // Windows exits the process inside install(); stop llama-server/MT
     // workers and restore audio state first so nothing is orphaned.
     crate::shutdown_cleanup(app);
-    update
-        .install(&bytes)
-        .map_err(|e| format!("install: {e}"))?;
+    install_verified_bytes(app, &update, &bytes, &checked_channel, checked_generation)?;
     #[cfg(not(windows))]
     {
         app.restart();
@@ -438,14 +475,17 @@ fn install_remote_now(app: &AppHandle) -> Result<(), String> {
             }
         }
     };
-    log::info!("update install: installing {}", update.version);
-    // Windows exits inside the install step of download_and_install(); clean
-    // up children and audio state before that can terminate the process.
+    log::info!("update install: downloading {}", update.version);
+    // Windows exits inside the install step; clean up children and audio state
+    // before that can terminate the process.
     crate::shutdown_cleanup(app);
-    tauri::async_runtime::block_on(
-        update.download_and_install(|_chunk: usize, _total: Option<u64>| {}, || {}),
+    let bytes = tauri::async_runtime::block_on(
+        update.download(|_chunk: usize, _total: Option<u64>| {}, || {}),
     )
-    .map_err(|e| format!("download/install: {e}"))?;
+    .map_err(|e| format!("download: {e}"))?;
+    // A manual install without a staged package must re-check the channel
+    // after the download, before handing bytes to the installer (#493).
+    install_verified_bytes(app, &update, &bytes, &checked_channel, checked_generation)?;
     #[cfg(not(windows))]
     {
         app.restart();
