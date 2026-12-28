@@ -15,6 +15,7 @@ fn is_cli_mode() -> bool {
                     | "--doctor"
                     | "--json"
                     | "--reset-gpu-quarantine"
+                    | "--mcp-stdio"
             )
         })
 }

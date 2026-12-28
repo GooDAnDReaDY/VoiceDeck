@@ -275,6 +275,10 @@ pub struct Settings {
     pub mcp_enabled: Option<bool>,
     /// Allow MCP tools to start/stop dictation, not just read status.
     pub mcp_allow_control: Option<bool>,
+    /// Domains granted to MCP tools without an approval prompt (#317).
+    pub mcp_granted_domains: Option<Vec<String>>,
+    /// MCP approval policy: "prompt" (default), "session" or "deny" (#317).
+    pub mcp_approval_mode: Option<String>,
     /// Delay before sending the paste chord, ms (#43).
     pub paste_delay_ms: Option<u32>,
     /// Delay after the paste chord before restoring/submitting, ms (#143).
@@ -760,6 +764,8 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     "loopback_api_port",
     "mcp_enabled",
     "mcp_allow_control",
+    "mcp_granted_domains",
+    "mcp_approval_mode",
     // Which track the app updates from is a device decision; a bundle must
     // not move it to another channel.
     "update_channel",

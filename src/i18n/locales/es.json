@@ -1007,5 +1007,13 @@
     "voice_base": "Voz",
     "confirm_title": "Llamada detectada",
     "confirm_countdown": "La grabación empieza en {{seconds}} s"
+  },
+  "mcp": {
+    "approval_title": "Una herramienta MCP pide permiso",
+    "approval_request": "¿Permitir {{tool}} ({{domain}})?",
+    "allow_once": "Permitir una vez",
+    "allow_session": "Permitir esta sesión",
+    "allow_always": "Permitir siempre",
+    "deny": "Denegar"
   }
 }

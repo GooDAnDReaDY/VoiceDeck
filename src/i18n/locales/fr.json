@@ -1007,5 +1007,13 @@
     "voice_base": "Voix",
     "confirm_title": "Appel détecté",
     "confirm_countdown": "L’enregistrement démarre dans {{seconds}} s"
+  },
+  "mcp": {
+    "approval_title": "Un outil MCP demande une autorisation",
+    "approval_request": "Autoriser {{tool}} ({{domain}}) ?",
+    "allow_once": "Autoriser une fois",
+    "allow_session": "Pour cette session",
+    "allow_always": "Toujours autoriser",
+    "deny": "Refuser"
   }
 }

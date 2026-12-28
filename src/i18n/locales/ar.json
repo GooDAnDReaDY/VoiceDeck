@@ -1007,5 +1007,13 @@
     "voice_base": "الصوت",
     "confirm_title": "تم اكتشاف مكالمة",
     "confirm_countdown": "سيبدأ التسجيل خلال {{seconds}} ثانية"
+  },
+  "mcp": {
+    "approval_title": "أداة MCP تطلب الإذن",
+    "approval_request": "هل تسمح لـ {{tool}} ({{domain}})؟",
+    "allow_once": "السماح مرة واحدة",
+    "allow_session": "السماح لهذه الجلسة",
+    "allow_always": "السماح دائمًا",
+    "deny": "رفض"
   }
 }

@@ -1007,5 +1007,13 @@
     "voice_base": "Voice",
     "confirm_title": "Call detected",
     "confirm_countdown": "Recording starts in {{seconds}} s"
+  },
+  "mcp": {
+    "approval_title": "MCP tool requests permission",
+    "approval_request": "Allow {{tool}} ({{domain}})?",
+    "allow_once": "Allow once",
+    "allow_session": "Allow this session",
+    "allow_always": "Always allow",
+    "deny": "Deny"
   }
 }

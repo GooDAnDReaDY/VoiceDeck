@@ -1007,5 +1007,13 @@
     "voice_base": "話者",
     "confirm_title": "通話を検出しました",
     "confirm_countdown": "{{seconds}} 秒後に録音を開始します"
+  },
+  "mcp": {
+    "approval_title": "MCP ツールが権限を要求しています",
+    "approval_request": "{{tool}}（{{domain}}）を許可しますか？",
+    "allow_once": "今回のみ許可",
+    "allow_session": "このセッションで許可",
+    "allow_always": "常に許可",
+    "deny": "拒否"
   }
 }

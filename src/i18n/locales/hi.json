@@ -1007,5 +1007,13 @@
     "voice_base": "आवाज़",
     "confirm_title": "कॉल पहचाना गया",
     "confirm_countdown": "रिकॉर्डिंग {{seconds}} सेकंड में शुरू होगी"
+  },
+  "mcp": {
+    "approval_title": "MCP टूल अनुमति माँग रहा है",
+    "approval_request": "क्या {{tool}} ({{domain}}) की अनुमति दें?",
+    "allow_once": "एक बार अनुमति दें",
+    "allow_session": "इस सत्र के लिए",
+    "allow_always": "हमेशा अनुमति दें",
+    "deny": "अस्वीकार करें"
   }
 }
