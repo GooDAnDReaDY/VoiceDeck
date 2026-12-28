@@ -33,6 +33,10 @@ test("island follows audio and preserves live preview and status messages", asyn
   await expect(island).toHaveText("Live text");
   await state("transcribing");
   await expect(island).toHaveText("");
+  await emit("overlay-state", { state: "transcribing", msg: "", progress: 42 });
+  await expect(island).toHaveText("42%");
+  await state("transcribing");
+  await expect(island).toHaveText("");
   await expect(bars.first()).toHaveCSS("animation-name", "none");
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await expect(bars.first()).toHaveCSS("animation-name", "island-wave");

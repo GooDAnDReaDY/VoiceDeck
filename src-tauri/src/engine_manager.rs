@@ -1126,6 +1126,11 @@ pub(crate) fn transcribe_samples(
             if !part.trim().is_empty() {
                 crate::chunking::append_part(&mut merged, part.trim(), overlap_secs > 0);
             }
+            if chunks.len() > 1 {
+                let total = samples.len().max(1) as u64;
+                let percent = ((*b as u64).saturating_mul(100) / total).min(99) as u8;
+                crate::overlay::set_transcribing_progress(app, percent);
+            }
         }
         Ok((merged, chunk_words))
     })();
