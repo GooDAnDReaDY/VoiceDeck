@@ -228,6 +228,22 @@ jobs:
             Pop-Location
           }
           if (-not (Test-Path $installer)) { throw "installer was not produced" }
+      - name: Verify installer payload includes CPU backends
+        shell: pwsh
+        run: |
+          $installer = "src-tauri\installer\VoiceDeck_${env:VERSION}_x64-setup.exe"
+          $seven = @(
+            "${env:ProgramFiles}\7-Zip\7z.exe",
+            "${env:ProgramFiles(x86)}\7-Zip\7z.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $seven) { throw "7-Zip not found for installer payload verification" }
+          $listing = (& $seven l $installer | Out-String)
+          foreach ($name in @("ggml-cpu-x64.dll", "ggml-cpu-sse42.dll", "ggml-cpu-haswell.dll")) {
+            if ($listing -notmatch [regex]::Escape($name)) {
+              throw "installer payload misses $name; CPU backend cannot load"
+            }
+          }
+          Write-Host "installer payload contains CPU backend modules"
       - name: Stage installer for SignPath
         if: env.SIGNPATH_ENABLED == 'true'
         shell: pwsh

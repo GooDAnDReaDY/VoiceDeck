@@ -99,6 +99,9 @@ def check_installer_keys() -> None:
     install_ps1 = (ROOT / "scripts" / "install.ps1").read_text(encoding="utf-8")
     if f'$updaterPublicKeyLine = "{key_line}"' not in install_ps1:
         fail("scripts/install.ps1 does not match the updater public key")
+    nsi = (ROOT / "src-tauri" / "installer" / "voicedeck.nsi").read_text(encoding="utf-8")
+    if '!if /FileExists "${DLL_DIR}\\${NAME}"' not in nsi:
+        fail("voicedeck.nsi CPU module check must use backslash paths or Windows makensis drops ggml-cpu modules")
 
 
 def check_workflow() -> None:
@@ -115,6 +118,10 @@ def check_workflow() -> None:
         fail("checkout credentials are persisted")
     if "windows-x86_64-nsis" not in text:
         fail("Windows updater manifest entry is missing")
+    if "Verify installer payload includes CPU backends" not in text:
+        fail("release workflow does not verify CPU backends inside the Windows installer")
+    if "ggml-cpu-sse42.dll" not in text:
+        fail("release workflow CPU payload guard does not name ggml-cpu-sse42.dll")
     if "linux-x86_64-appimage" not in text or "linux-x86_64-deb" not in text:
         fail("Linux updater manifest entries are missing")
     if ".deb.sig" not in text:

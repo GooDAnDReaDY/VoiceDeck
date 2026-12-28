@@ -198,11 +198,20 @@ fn spawn_worker_locked(
             let id = v.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
             let outcome = match v.get("ev").and_then(|x| x.as_str()) {
                 Some("ready") => {
+                    let backend = v.get("backend").and_then(|x| x.as_str()).unwrap_or("?");
                     log::info!(
                         "worker ready: backend={} device={}",
-                        v.get("backend").and_then(|x| x.as_str()).unwrap_or("?"),
+                        backend,
                         v.get("device").and_then(|x| x.as_str()).unwrap_or("?")
                     );
+                    // Record the backend actually selected (an "auto" load can
+                    // land on vulkan/cuda/cpu): crash quarantine and fallback
+                    // notices depend on the real backend, not the request.
+                    if matches!(backend, "cpu" | "vulkan" | "cuda" | "metal" | "rocm") {
+                        if let Ok(mut g) = mgr_arc.lock() {
+                            g.active_backend = Some(backend.to_string());
+                        }
+                    }
                     Ok(serde_json::json!({}))
                 }
                 Some("unloaded") | Some("bye") => Ok(serde_json::json!({})),
@@ -638,8 +647,64 @@ fn warmup_model(mgr: &EngineManager) -> Result<(), String> {
     })
 }
 
+/// Pure policy for the GPU -> CPU fallback (#318): retry on CPU when a GPU
+/// backend cannot load a model and a CPU backend is registered.
+fn should_try_cpu_fallback(effective_backend: &str, error: &str, cpu_available: bool) -> bool {
+    cpu_available && effective_backend != "cpu" && asr_error_reason(error) == "backend_incompatible"
+}
+
+/// Which GPU backend to quarantine after a failed load. An explicit backend
+/// names itself; "auto" picks the GPU kind present in the device registry.
+fn fallback_quarantine_target(
+    requested_backend: &str,
+    device_kinds: &[String],
+) -> Option<&'static str> {
+    match requested_backend {
+        "vulkan" => Some("vulkan"),
+        "cuda" => Some("cuda"),
+        "auto" => {
+            if device_kinds.iter().any(|kind| kind == "vulkan") {
+                Some("vulkan")
+            } else if device_kinds.iter().any(|kind| kind == "cuda") {
+                Some("cuda")
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn load_model_once(
+    app: &tauri::AppHandle,
+    mgr: &EngineManager,
+    path: &str,
+    backend: &str,
+    started: Instant,
+) -> Result<(), String> {
+    let mut send = |timeout: Duration| -> Result<(), String> {
+        let id = next_request_id(mgr)?;
+        request(
+            &mgr.inner,
+            id,
+            serde_json::json!({"cmd":"load","path":path,"backend":backend,"device":compute_device(app)}),
+            None,
+            timeout,
+        )
+        .map(|_| ())
+    };
+    run_model_load(
+        &mgr.inner,
+        path,
+        &mut send,
+        &mut |pause| std::thread::sleep(pause),
+        &mut || started.elapsed(),
+    )
+}
+
 /// Load `path` into the worker unless it is loaded already. See
-/// `run_model_load` for the retries and the deadline.
+/// `run_model_load` for the retries and the deadline. A GPU backend that
+/// rejects the model is quarantined and the load is retried on CPU (#318).
 pub(crate) fn ensure_model(
     app: &tauri::AppHandle,
     mgr: &EngineManager,
@@ -652,26 +717,45 @@ pub(crate) fn ensure_model(
         .lock()
         .map(|g| model_in_worker(&g, &path))
         .unwrap_or(false);
-    let result = {
-        let mut send = |timeout: Duration| -> Result<(), String> {
-            let id = next_request_id(mgr)?;
-            request(
-                &mgr.inner,
-                id,
-                serde_json::json!({"cmd":"load","path":path,"backend":compute_backend_effective(app),"device":compute_device(app)}),
-                None,
-                timeout,
-            )
-            .map(|_| ())
-        };
-        run_model_load(
-            &mgr.inner,
-            &path,
-            &mut send,
-            &mut |pause| std::thread::sleep(pause),
-            &mut || started.elapsed(),
-        )
-    };
+    let requested_backend = compute_backend(app);
+    let effective_backend = compute_backend_effective(app);
+    let mut result = load_model_once(app, mgr, &path, &effective_backend, started);
+    if let Err(first_error) = result {
+        let cpu_available = transcribe_cpp::backend_available(transcribe_cpp::Backend::Cpu);
+        if should_try_cpu_fallback(&effective_backend, &first_error, cpu_available) {
+            log::warn!(
+                "asr: model load failed on {effective_backend} ({first_error}); retrying on cpu"
+            );
+            match load_model_once(app, mgr, &path, "cpu", started) {
+                Ok(()) => {
+                    let device_kinds: Vec<String> = crate::enumerate_devices()
+                        .into_iter()
+                        .map(|device| device.kind.to_ascii_lowercase())
+                        .collect();
+                    if let Some(target) =
+                        fallback_quarantine_target(&requested_backend, &device_kinds)
+                    {
+                        crate::gpu_quarantine::mark(
+                            target,
+                            "GPU model load failed; switched to CPU",
+                        );
+                        crate::gpu_quarantine::publish_notice(app);
+                    } else {
+                        log::warn!(
+                            "asr: CPU fallback succeeded after {effective_backend} load failure; no GPU quarantine recorded"
+                        );
+                    }
+                    log::info!("asr: model loaded on cpu after {effective_backend} load failure");
+                    result = Ok(());
+                }
+                Err(cpu_error) => {
+                    result = Err(format!("{first_error}; cpu fallback failed: {cpu_error}"));
+                }
+            }
+        } else {
+            result = Err(first_error);
+        }
+    }
     if let Err(e) = result {
         let reason = asr_error_reason(&e);
         log::error!("asr: reason={reason} model load failed: {e}");
@@ -2341,13 +2425,22 @@ fn detection_window_samples(settings: &crate::settings::Settings) -> usize {
 }
 
 /// The compute backend with the GPU quarantine applied (#405): a quarantined
-/// vulkan/cuda downgrade to cpu until the state is cleared.
+/// vulkan/cuda downgrade to cpu until the state is cleared. In "auto" mode any
+/// quarantined GPU backend also pins the engine to CPU so a failed GPU load is
+/// not retried on every dictation (#318).
 fn compute_backend_effective(app: &tauri::AppHandle) -> String {
     let backend = compute_backend(app);
     if matches!(backend.as_str(), "vulkan" | "cuda")
         && crate::gpu_quarantine::is_quarantined(&backend)
     {
         log::warn!("backend {backend} is quarantined; loading on cpu instead");
+        return "cpu".to_string();
+    }
+    if backend == "auto"
+        && (crate::gpu_quarantine::is_quarantined("vulkan")
+            || crate::gpu_quarantine::is_quarantined("cuda"))
+    {
+        log::warn!("auto backend: a GPU backend is quarantined; loading on cpu instead");
         return "cpu".to_string();
     }
     backend
@@ -5854,7 +5947,7 @@ mod single_language_tests {
 
 #[cfg(test)]
 mod asr_reason_tests {
-    use super::asr_error_reason;
+    use super::{asr_error_reason, fallback_quarantine_target, should_try_cpu_fallback};
 
     #[test]
     fn asr_errors_map_to_structured_reasons() {
@@ -5870,6 +5963,35 @@ mod asr_reason_tests {
             asr_error_reason("model file is missing"),
             "model_load_failed"
         );
+    }
+
+    #[test]
+    fn gpu_load_failure_falls_back_to_cpu_only_when_available_and_needed() {
+        let backend_error = "load: backend error: load model: backend error (status 8)";
+        assert!(should_try_cpu_fallback("vulkan", backend_error, true));
+        assert!(should_try_cpu_fallback("auto", backend_error, true));
+        assert!(should_try_cpu_fallback("cuda", backend_error, true));
+        assert!(!should_try_cpu_fallback("vulkan", backend_error, false));
+        assert!(!should_try_cpu_fallback("cpu", backend_error, true));
+        assert!(!should_try_cpu_fallback(
+            "vulkan",
+            "model file is missing",
+            true
+        ));
+    }
+
+    #[test]
+    fn fallback_quarantine_names_the_gpu_backend() {
+        let vulkan = vec!["vulkan".to_string()];
+        let cuda = vec!["cuda".to_string()];
+        let both = vec!["cuda".to_string(), "vulkan".to_string()];
+        assert_eq!(fallback_quarantine_target("vulkan", &[]), Some("vulkan"));
+        assert_eq!(fallback_quarantine_target("cuda", &[]), Some("cuda"));
+        assert_eq!(fallback_quarantine_target("auto", &vulkan), Some("vulkan"));
+        assert_eq!(fallback_quarantine_target("auto", &cuda), Some("cuda"));
+        assert_eq!(fallback_quarantine_target("auto", &both), Some("vulkan"));
+        assert_eq!(fallback_quarantine_target("auto", &[]), None);
+        assert_eq!(fallback_quarantine_target("cpu", &vulkan), None);
     }
 }
 
