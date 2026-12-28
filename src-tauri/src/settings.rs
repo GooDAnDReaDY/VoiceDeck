@@ -1205,6 +1205,19 @@ pub fn load(app: &tauri::AppHandle) -> Settings {
     load_unlocked(app)
 }
 
+/// Runs `f` with a fresh settings snapshot while holding `SETTINGS_LOCK`.
+/// Decisions that must not race a settings write (arming the crash spool,
+/// starting an update install) run inside this guard. `f` must not call
+/// `load`, `update` or another function that takes the settings lock.
+pub(crate) fn with_current<T>(
+    app: &tauri::AppHandle,
+    f: impl FnOnce(&Settings) -> T,
+) -> Result<T, String> {
+    let _guard = SETTINGS_LOCK.lock().map_err(|_| "settings lock poisoned")?;
+    let current = read_unlocked(app)?;
+    Ok(f(&current))
+}
+
 fn write_unlocked(app: &tauri::AppHandle, s: &Settings) -> Result<(), String> {
     let p = path(app).ok_or_else(|| "app data dir unavailable".to_string())?;
     let json = serde_json::to_string_pretty(s).map_err(|e| format!("serialize settings: {e}"))?;
