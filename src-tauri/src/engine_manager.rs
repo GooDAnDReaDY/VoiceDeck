@@ -42,7 +42,7 @@ impl EngineManager {
 }
 
 pub(crate) type PendingReplies =
-    Arc<Mutex<HashMap<u64, std::sync::mpsc::SyncSender<Result<String, String>>>>>;
+    Arc<Mutex<HashMap<u64, std::sync::mpsc::SyncSender<Result<serde_json::Value, String>>>>>;
 
 pub(crate) struct EngineInner {
     pub model_path: Option<String>,
@@ -203,15 +203,10 @@ fn spawn_worker_locked(
                         v.get("backend").and_then(|x| x.as_str()).unwrap_or("?"),
                         v.get("device").and_then(|x| x.as_str()).unwrap_or("?")
                     );
-                    Ok(String::new())
+                    Ok(serde_json::json!({}))
                 }
-                Some("unloaded") | Some("bye") => Ok(String::new()),
+                Some("unloaded") | Some("bye") => Ok(serde_json::json!({})),
                 Some("result") => {
-                    let text = v
-                        .get("text")
-                        .and_then(|x| x.as_str())
-                        .unwrap_or_default()
-                        .to_string();
                     if let (Some(audio_ms), Some(infer_ms)) = (
                         v.get("audio_ms").and_then(|x| x.as_u64()),
                         v.get("infer_ms").and_then(|x| x.as_u64()),
@@ -223,7 +218,7 @@ fn spawn_worker_locked(
                             .unwrap_or_default();
                         crate::asr_stats::record(audio_ms, infer_ms, &model);
                     }
-                    Ok(text)
+                    Ok(v)
                 }
                 Some("stream") => {
                     if let (Some(audio_ms), Some(infer_ms)) = (
@@ -237,17 +232,19 @@ fn spawn_worker_locked(
                             .unwrap_or_default();
                         crate::asr_stats::record(audio_ms, infer_ms, &model);
                     }
-                    Ok(format!(
-                        "{}\u{1f}{}",
-                        v.get("committed")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or_default(),
-                        v.get("tentative")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or_default()
-                    ))
+                    Ok(serde_json::json!({
+                        "text": format!(
+                            "{}\u{1f}{}",
+                            v.get("committed")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or_default(),
+                            v.get("tentative")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or_default()
+                        )
+                    }))
                 }
-                Some("cancelled") => Ok(String::new()),
+                Some("cancelled") => Ok(serde_json::json!({})),
                 Some("error") => Err(v
                     .get("msg")
                     .and_then(|x| x.as_str())
@@ -330,6 +327,21 @@ fn request(
     pcm: Option<&[f32]>,
     timeout: Duration,
 ) -> Result<String, String> {
+    let value = request_value(arc, id, cmd, pcm, timeout)?;
+    Ok(value
+        .get("text")
+        .and_then(|x| x.as_str())
+        .unwrap_or_default()
+        .to_string())
+}
+
+fn request_value(
+    arc: &Arc<Mutex<EngineInner>>,
+    id: u64,
+    cmd: serde_json::Value,
+    pcm: Option<&[f32]>,
+    timeout: Duration,
+) -> Result<serde_json::Value, String> {
     // Ensure a live worker and remember which generation this request owns.
     let generation = ensure_worker(arc)?;
     log::info!("request {id}: generation {generation}");
@@ -927,7 +939,7 @@ pub(crate) fn transcribe_samples(
     // user and to the History entry once the loop is over.
     let mut decoder_loop_discards = 0u32;
     let started = Instant::now();
-    let res: Result<String, String> = (|| {
+    let res: Result<(String, Vec<crate::timestamps::WordStamp>), String> = (|| {
         let chunks = crate::chunking::split_chunks(samples, overlap_secs, vad_segments.as_deref());
         log::info!(
             "transcribe: {} samples in {} chunk(s) (routing={})",
@@ -936,6 +948,7 @@ pub(crate) fn transcribe_samples(
             routing_ready
         );
         let mut merged = String::new();
+        let mut chunk_words: Vec<crate::timestamps::WordStamp> = Vec::new();
         for (idx, (a, b)) in chunks.iter().enumerate() {
             let slice = &samples[*a..*b];
             let mut use_multi = false;
@@ -986,11 +999,15 @@ pub(crate) fn transcribe_samples(
                 // The routing model takes no sampling parameters: a looped
                 // chunk from it is dropped on the spot.
                 let part = transcribe_multilingual(app, mgr, slice)?;
-                match recover_decoder_loop(part, || Ok(None)) {
-                    LoopRecovery::Clean(text) | LoopRecovery::Recovered(text) => text,
+                match recover_decoder_loop(part, |item| item.text.as_str(), || Ok(None)) {
+                    LoopRecovery::Clean(part) | LoopRecovery::Recovered(part) => part,
                     LoopRecovery::Discarded => {
                         decoder_loop_discards = decoder_loop_discards.saturating_add(1);
-                        String::new()
+                        ChunkTranscript {
+                            text: String::new(),
+                            words: Vec::new(),
+                            decoder_loop: true,
+                        }
                     }
                 }
             } else {
@@ -999,14 +1016,14 @@ pub(crate) fn transcribe_samples(
                 let prompt = chunk_prompt(&language_prompt, &merged, long_form);
                 let chunk_payload = serde_json::json!({"cmd":"transcribe","pcm_len":slice.len(),"vocabulary":vocabulary,"language":language_hint.clone(),"prompt":prompt});
                 let loop_retry_payload = chunk_payload.clone();
-                let part = match request(
+                let part = match request_value(
                     &mgr.inner,
                     chunk_id,
                     chunk_payload.clone(),
                     Some(slice),
                     Duration::from_secs(90),
                 ) {
-                    Ok(part) => part,
+                    Ok(reply) => transcript_from_reply(&reply),
                     Err(e) => {
                         // A GPU worker that just died quarantines its backend;
                         // the same session continues on CPU with one retry so
@@ -1015,13 +1032,14 @@ pub(crate) fn transcribe_samples(
                             crate::gpu_quarantine::publish_notice(app);
                             ensure_model(app, mgr, path.clone())?;
                             let retry_id = next_request_id(mgr)?;
-                            request(
+                            let reply = request_value(
                                 &mgr.inner,
                                 retry_id,
                                 chunk_payload,
                                 Some(slice),
                                 Duration::from_secs(90),
-                            )?
+                            )?;
+                            transcript_from_reply(&reply)
                         } else {
                             let reason = asr_error_reason(&e);
                             log::error!(
@@ -1049,31 +1067,49 @@ pub(crate) fn transcribe_samples(
                 };
                 // Decoder loop guard (#407, #430): one sampling retry on the
                 // active model, then the chunk is dropped and reported.
-                match recover_decoder_loop(part, || {
-                    // Only a model with a temperature slot can break out of
-                    // the loop; the worker rejects the parameter otherwise.
-                    let (_, can_sample) = model_features(mgr)?;
-                    if !can_sample {
-                        return Ok(None);
-                    }
-                    let mut retry_payload = loop_retry_payload.clone();
-                    retry_payload["temperature"] = serde_json::json!(LOOP_RETRY_TEMPERATURE);
-                    let retry_id = next_request_id(mgr)?;
-                    Ok(Some(request(
-                        &mgr.inner,
-                        retry_id,
-                        retry_payload,
-                        Some(slice),
-                        Duration::from_secs(90),
-                    )?))
-                }) {
-                    LoopRecovery::Clean(text) | LoopRecovery::Recovered(text) => text,
+                match recover_decoder_loop(
+                    part,
+                    |item| item.text.as_str(),
+                    || {
+                        // Only a model with a temperature slot can break out of
+                        // the loop; the worker rejects the parameter otherwise.
+                        let (_, can_sample) = model_features(mgr)?;
+                        if !can_sample {
+                            return Ok(None);
+                        }
+                        let mut retry_payload = loop_retry_payload.clone();
+                        retry_payload["temperature"] = serde_json::json!(LOOP_RETRY_TEMPERATURE);
+                        let retry_id = next_request_id(mgr)?;
+                        let reply = request_value(
+                            &mgr.inner,
+                            retry_id,
+                            retry_payload,
+                            Some(slice),
+                            Duration::from_secs(90),
+                        )?;
+                        Ok(Some(transcript_from_reply(&reply)))
+                    },
+                ) {
+                    LoopRecovery::Clean(part) | LoopRecovery::Recovered(part) => part,
                     LoopRecovery::Discarded => {
                         decoder_loop_discards = decoder_loop_discards.saturating_add(1);
-                        String::new()
+                        ChunkTranscript {
+                            text: String::new(),
+                            words: Vec::new(),
+                            decoder_loop: true,
+                        }
                     }
                 }
             };
+            let offset_ms = (*a as u64) * 1000 / 16_000;
+            for word in &part.words {
+                chunk_words.push(crate::timestamps::WordStamp {
+                    start_ms: word.start_ms.saturating_add(offset_ms),
+                    end_ms: word.end_ms.saturating_add(offset_ms),
+                    text: word.text.clone(),
+                });
+            }
+            let part = part.text;
             log::info!(
                 "transcribe: chunk {}/{} ({:.1}s) -> {} chars",
                 idx + 1,
@@ -1085,10 +1121,10 @@ pub(crate) fn transcribe_samples(
                 crate::chunking::append_part(&mut merged, part.trim(), overlap_secs > 0);
             }
         }
-        Ok(merged)
+        Ok((merged, chunk_words))
     })();
     match res {
-        Ok(text) => {
+        Ok((text, chunk_words)) => {
             if decoder_loop_discards > 0 {
                 // The transcript is incomplete: say so instead of leaving a
                 // silent gap in the dictated text (#430).
@@ -1870,6 +1906,20 @@ pub(crate) fn transcribe_samples(
                     ) {
                         Ok(entry) => {
                             history_id = Some(entry.id.clone());
+                            if !assistant_applied && !chunk_words.is_empty() {
+                                let aligned = crate::timestamps::align_words(
+                                    &hist_text,
+                                    &chunk_words,
+                                    audio_ms,
+                                );
+                                if !aligned.is_empty() {
+                                    if let Err(e) =
+                                        crate::history::set_words(app, &entry.id, &aligned)
+                                    {
+                                        log::warn!("history word timestamps failed: {e}");
+                                    }
+                                }
+                            }
                             if !assistant_applied && text != out_text {
                                 if let Err(e) = crate::history::set_raw_text(app, &entry.id, &text)
                                 {
@@ -2342,15 +2392,16 @@ fn transcribe_multilingual(
     _app: &tauri::AppHandle,
     mgr: &EngineManager,
     samples: &[f32],
-) -> Result<String, String> {
+) -> Result<ChunkTranscript, String> {
     let id = next_request_id(mgr)?;
-    request(
+    let reply = request_value(
         &mgr.inner,
         id,
         serde_json::json!({"cmd":"transcribe_audio","pcm_len":samples.len()}),
         Some(samples),
         Duration::from_secs(90),
-    )
+    )?;
+    Ok(transcript_from_reply(&reply))
 }
 
 /// Load (or reuse) the secondary model used for routing and translation.
@@ -2380,8 +2431,29 @@ fn ensure_aux_model(app: &tauri::AppHandle, mgr: &EngineManager, path: &str) -> 
 /// One decoded chunk plus what the decoder-loop guard had to do (#430).
 pub(crate) struct ChunkTranscript {
     pub(crate) text: String,
+    /// Word timings relative to the chunk start (#392). Empty when the model
+    /// or an older worker did not report timestamps.
+    pub(crate) words: Vec<crate::timestamps::WordStamp>,
     /// The chunk was dropped: the decoder repeated itself on every attempt.
     pub(crate) decoder_loop: bool,
+}
+
+/// Turn a worker `result` event into a chunk transcript.
+pub(crate) fn transcript_from_reply(value: &serde_json::Value) -> ChunkTranscript {
+    let text = value
+        .get("text")
+        .and_then(|x| x.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let words = value
+        .get("words")
+        .and_then(|w| serde_json::from_value::<Vec<crate::timestamps::WordStamp>>(w.clone()).ok())
+        .unwrap_or_default();
+    ChunkTranscript {
+        text,
+        words,
+        decoder_loop: false,
+    }
 }
 
 /// Transcribe one already-planned chunk (file streaming, #142).
@@ -2426,11 +2498,11 @@ fn loop_retry_temperature(base: Option<f32>) -> f32 {
 }
 
 /// Outcome of the decoder-loop guard (#407, #430).
-enum LoopRecovery {
+enum LoopRecovery<T> {
     /// The first decode was clean.
-    Clean(String),
+    Clean(T),
     /// The first decode looped; the retry produced usable text.
-    Recovered(String),
+    Recovered(T),
     /// The output stayed stuck: the chunk is dropped and must be reported.
     Discarded,
 }
@@ -2438,21 +2510,21 @@ enum LoopRecovery {
 /// Guard one decoded chunk against a repetition loop. `retry` decodes the
 /// same audio once more and returns `Ok(None)` when the model cannot sample
 /// its way out: a greedy decoder would repeat the loop verbatim.
-fn recover_decoder_loop<R>(text: String, retry: R) -> LoopRecovery
+fn recover_decoder_loop<T, R>(first: T, text_of: impl Fn(&T) -> &str, retry: R) -> LoopRecovery<T>
 where
-    R: FnOnce() -> Result<Option<String>, String>,
+    R: FnOnce() -> Result<Option<T>, String>,
 {
-    if !is_decoder_loop(&text) {
-        return LoopRecovery::Clean(text);
+    let chars = text_of(&first).chars().count();
+    if !is_decoder_loop(text_of(&first)) {
+        return LoopRecovery::Clean(first);
     }
     log::warn!(
-        "transcribe: decoder repetition loop detected ({} chars); retrying with sampling",
-        text.chars().count()
+        "transcribe: decoder repetition loop detected ({chars} chars); retrying with sampling"
     );
     match retry() {
-        Ok(Some(retry_text)) if !is_decoder_loop(&retry_text) => {
+        Ok(Some(retry_item)) if !is_decoder_loop(text_of(&retry_item)) => {
             log::info!("transcribe: the sampling retry cleared the decoder loop");
-            LoopRecovery::Recovered(retry_text)
+            LoopRecovery::Recovered(retry_item)
         }
         Ok(Some(_)) => {
             log::warn!("transcribe: the decoder loop persists after the retry; dropping the chunk");
@@ -2497,7 +2569,7 @@ fn chunk_request(
     language: Option<&str>,
     prompt: Option<&str>,
     temperature: Option<f32>,
-) -> Result<String, String> {
+) -> Result<ChunkTranscript, String> {
     let id = next_request_id(mgr)?;
     let mut payload = serde_json::json!({"cmd":"transcribe","pcm_len":samples.len()});
     if let Some(lang) = language.map(str::trim).filter(|value| !value.is_empty()) {
@@ -2510,13 +2582,14 @@ fn chunk_request(
     if let Some(temperature) = temperature {
         payload["temperature"] = serde_json::json!(temperature);
     }
-    request(
+    let reply = request_value(
         &mgr.inner,
         id,
         payload,
         Some(samples),
         Duration::from_secs(90),
-    )
+    )?;
+    Ok(transcript_from_reply(&reply))
 }
 
 /// Transcribe one chunk with optional OpenAI-compatible prompt and
@@ -2529,29 +2602,37 @@ pub(crate) fn transcribe_chunk_with_options(
     prompt: Option<&str>,
     temperature: Option<f32>,
 ) -> Result<ChunkTranscript, String> {
-    let text = chunk_request(mgr, samples, language, prompt, temperature)?;
+    let first = chunk_request(mgr, samples, language, prompt, temperature)?;
     // Decoder loop guard (#407, #430): one sampling retry, then drop the
     // chunk before it reaches cleanup or history; the caller reports it.
-    let (text, decoder_loop) = match recover_decoder_loop(text, || {
-        // Only a model with a temperature slot can break out of the loop:
-        // the worker rejects the parameter for every other decoder.
-        let (_, can_sample) = model_features(mgr)?;
-        if !can_sample {
-            return Ok(None);
-        }
-        let retry_temperature = loop_retry_temperature(temperature);
-        Ok(Some(chunk_request(
-            mgr,
-            samples,
-            language,
-            prompt,
-            Some(retry_temperature),
-        )?))
-    }) {
-        LoopRecovery::Clean(text) | LoopRecovery::Recovered(text) => (text, false),
-        LoopRecovery::Discarded => (String::new(), true),
+    let (text, words, decoder_loop) = match recover_decoder_loop(
+        first,
+        |item| item.text.as_str(),
+        || {
+            // Only a model with a temperature slot can break out of the loop:
+            // the worker rejects the parameter for every other decoder.
+            let (_, can_sample) = model_features(mgr)?;
+            if !can_sample {
+                return Ok(None);
+            }
+            let retry_temperature = loop_retry_temperature(temperature);
+            Ok(Some(chunk_request(
+                mgr,
+                samples,
+                language,
+                prompt,
+                Some(retry_temperature),
+            )?))
+        },
+    ) {
+        LoopRecovery::Clean(item) | LoopRecovery::Recovered(item) => (item.text, item.words, false),
+        LoopRecovery::Discarded => (String::new(), Vec::new(), true),
     };
-    Ok(ChunkTranscript { text, decoder_loop })
+    Ok(ChunkTranscript {
+        text,
+        words,
+        decoder_loop,
+    })
 }
 
 /// Make sure the persisted active model is loaded in the worker. Used by
@@ -4884,33 +4965,36 @@ mod cleanup_tests {
         use super::{recover_decoder_loop, LoopRecovery};
         let stuck = "и так далее и так далее и так далее и так далее".to_string();
         let clean = "привет мир как дела".to_string();
+        let text_of = String::as_str;
 
         // Clean output passes through untouched and the retry never runs.
-        let outcome = recover_decoder_loop(clean.clone(), || -> Result<Option<String>, String> {
-            panic!("a clean decode must not be retried")
-        });
+        let outcome = recover_decoder_loop(
+            clean.clone(),
+            text_of,
+            || -> Result<Option<String>, String> { panic!("a clean decode must not be retried") },
+        );
         assert!(matches!(outcome, LoopRecovery::Clean(text) if text == clean));
 
         // A model that cannot sample gets no second chance: a greedy retry
         // would repeat the same loop.
         assert!(matches!(
-            recover_decoder_loop(stuck.clone(), || Ok(None)),
+            recover_decoder_loop(stuck.clone(), text_of, || Ok(None)),
             LoopRecovery::Discarded
         ));
 
         // The retry breaks the loop: its text is used.
         assert!(matches!(
-            recover_decoder_loop(stuck.clone(), || Ok(Some(clean.clone()))),
+            recover_decoder_loop(stuck.clone(), text_of, || Ok(Some(clean.clone()))),
             LoopRecovery::Recovered(text) if text == clean
         ));
 
         // The retry loops again, or fails: the chunk is dropped.
         assert!(matches!(
-            recover_decoder_loop(stuck.clone(), || Ok(Some(stuck.clone()))),
+            recover_decoder_loop(stuck.clone(), text_of, || Ok(Some(stuck.clone()))),
             LoopRecovery::Discarded
         ));
         assert!(matches!(
-            recover_decoder_loop(stuck, || Err("worker gone".into())),
+            recover_decoder_loop(stuck, text_of, || Err("worker gone".into())),
             LoopRecovery::Discarded
         ));
     }

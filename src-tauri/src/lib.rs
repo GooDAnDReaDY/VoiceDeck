@@ -85,6 +85,7 @@ mod streaming;
 mod sync;
 mod term_sets;
 mod text_case;
+mod timestamps;
 mod translation;
 mod translation_mt;
 mod tray;
@@ -981,13 +982,17 @@ pub fn run_worker() {
                         let result = s.run(&pcm, &opts);
                         let infer_ms = started.elapsed().as_millis() as u64;
                         match result {
-                            Ok(t) => reply(serde_json::json!({
-                                "ev":"result",
-                                "id":id,
-                                "text":t.text,
-                                "infer_ms":infer_ms,
-                                "audio_ms": (pcm.len() as u64) * 1000 / 16000
-                            })),
+                            Ok(t) => {
+                                let words = crate::timestamps::words_from_transcript(&t);
+                                reply(serde_json::json!({
+                                    "ev":"result",
+                                    "id":id,
+                                    "text":t.text,
+                                    "words": words,
+                                    "infer_ms":infer_ms,
+                                    "audio_ms": (pcm.len() as u64) * 1000 / 16000
+                                }))
+                            }
                             Err(e) => reply(
                                 serde_json::json!({"ev":"error","id":id,"msg":format!("{e}")}),
                             ),

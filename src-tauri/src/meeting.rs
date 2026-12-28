@@ -2169,17 +2169,33 @@ pub fn export_meeting(
         "md" => format_markdown(&entry, &you, &them, &voice),
         "srt" => {
             if segments.is_empty() && !entry.text.trim().is_empty() {
-                format!("1\n{}", single_cue(&entry.text, entry.duration_ms, ','))
+                if let Ok(Some(body)) = crate::timestamps::subtitles_from_words(
+                    entry.words.as_deref().unwrap_or(&[]),
+                    entry.duration_ms,
+                    "srt",
+                ) {
+                    body
+                } else {
+                    format!("1\n{}", single_cue(&entry.text, entry.duration_ms, ','))
+                }
             } else {
                 format_srt(&segments, &you, &them, &voice)
             }
         }
         "vtt" => {
             if segments.is_empty() && !entry.text.trim().is_empty() {
-                format!(
-                    "WEBVTT\n\n{}",
-                    single_cue(&entry.text, entry.duration_ms, '.')
-                )
+                if let Ok(Some(body)) = crate::timestamps::subtitles_from_words(
+                    entry.words.as_deref().unwrap_or(&[]),
+                    entry.duration_ms,
+                    "vtt",
+                ) {
+                    body
+                } else {
+                    format!(
+                        "WEBVTT\n\n{}",
+                        single_cue(&entry.text, entry.duration_ms, '.')
+                    )
+                }
             } else {
                 format_vtt(&segments, &you, &them, &voice)
             }

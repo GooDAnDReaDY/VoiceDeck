@@ -2260,7 +2260,8 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                       {copiedId === activeEntry.id ? <Check size={12} /> : <Copy size={12} />}
                       <span>{copiedId === activeEntry.id ? t("history.copied") : t("history.copy")}</span>
                     </button>
-                    {activeEntry.segments && activeEntry.segments.length > 0 &&
+                    {((activeEntry.segments && activeEntry.segments.length > 0) ||
+                      (activeEntry.words && activeEntry.words.length > 0)) &&
                       (["md", "srt", "vtt"] as const).map((format) => (
                         <button
                           key={format}

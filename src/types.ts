@@ -278,6 +278,12 @@ export interface TranscriptSegment {
   text: string;
 }
 
+export interface WordStamp {
+  start_ms: number;
+  end_ms: number;
+  text: string;
+}
+
 export interface HistoryEntry {
   id: string;
   created_at: string;
@@ -295,6 +301,7 @@ export interface HistoryEntry {
   warnings?: string[];
   summary?: string | null;
   segments?: TranscriptSegment[] | null;
+  words?: WordStamp[] | null;
   original_text?: string | null;
   raw_text?: string | null;
   assistant_action?: string | null;

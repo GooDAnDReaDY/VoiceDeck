@@ -85,6 +85,10 @@ pub struct HistoryEntry {
     /// Timestamped speaker segments for meeting recordings.
     #[serde(default)]
     pub segments: Option<Vec<TranscriptSegment>>,
+    /// Word timings aligned to `text` for click-to-play and subtitles
+    /// (#392, #461). Absent on entries created before this field existed.
+    #[serde(default)]
+    pub words: Option<Vec<crate::timestamps::WordStamp>>,
     #[serde(default)]
     pub original_text: Option<String>,
     /// Raw ASR text before cleanup, when it differs from `text` (#324).
@@ -576,6 +580,7 @@ pub fn record_with_duration(
         warnings: Vec::new(),
         summary: None,
         segments: None,
+        words: None,
         original_text: None,
         raw_text: None,
         assistant_action: None,
@@ -709,6 +714,7 @@ pub fn record_from_wav_with(
         warnings: Vec::new(),
         summary: None,
         segments: None,
+        words: None,
         original_text: None,
         raw_text: None,
         assistant_action: None,
@@ -972,6 +978,27 @@ pub fn set_meeting_data(
     let updated = entry.clone();
     write_entries(&path, &entries)?;
     Ok(updated)
+}
+
+/// Store word timestamps aligned to the entry's final text (#392).
+pub fn set_words(
+    app: &tauri::AppHandle,
+    id: &str,
+    words: &[crate::timestamps::WordStamp],
+) -> Result<(), String> {
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let entry = entries
+        .iter_mut()
+        .find(|entry| entry.id == id)
+        .ok_or_else(|| "history entry not found".to_string())?;
+    entry.words = if words.is_empty() {
+        None
+    } else {
+        Some(words.to_vec())
+    };
+    write_entries(&path, &entries)
 }
 
 /// Store a generated summary on a history entry and return the updated row.
@@ -1554,6 +1581,7 @@ fn activate_variant(entry: &mut HistoryEntry, variant_id: &str) -> Result<(), St
         variant.is_active = i == index;
     }
     entry.text = selected.text.clone();
+    entry.words = None;
     entry.model = selected.model.clone();
     entry.language = selected.language.clone();
     entry.raw_text = selected.raw_text.clone();
@@ -1618,6 +1646,7 @@ fn apply_retranscription(entry: &mut HistoryEntry, text: String, model: Option<S
         entry.status = Some("done".to_string());
     }
     entry.text = text;
+    entry.words = None;
     if let Some(index) = active_variant_index(entry) {
         let variant = &mut entry.variants[index];
         variant.text = entry.text.clone();
@@ -2431,6 +2460,7 @@ pub(crate) fn apply_assistant_text(
                 entry.original_text = Some(entry.text.clone());
             }
             entry.text = text.to_string();
+            entry.words = None;
             entry.assistant_action = Some(action.to_string());
             sync_active_variant(entry);
             clear_meeting_derived(entry);
@@ -2519,6 +2549,7 @@ pub fn update_history_text(
                 item.original_text = Some(item.text.clone());
             }
             item.text = corrected.clone();
+            item.words = None;
             item.assistant_action = Some("edit".to_string());
             sync_active_variant(item);
             clear_meeting_derived(item);
@@ -2559,6 +2590,7 @@ fn restore_history_text_impl(app: tauri::AppHandle, id: String) -> Result<(), St
         if entry.id == id {
             if let Some(orig) = entry.original_text.take() {
                 entry.text = orig;
+                entry.words = None;
                 sync_active_variant(entry);
                 clear_meeting_derived(entry);
             }
@@ -2594,6 +2626,7 @@ mod tests {
                 warnings: Vec::new(),
                 summary: None,
                 segments: None,
+                words: None,
                 original_text: None,
                 raw_text: None,
                 assistant_action: None,
@@ -2640,6 +2673,7 @@ mod tests {
             warnings: Vec::new(),
             summary: None,
             segments: None,
+            words: None,
             original_text: None,
             raw_text: None,
             assistant_action: None,
@@ -2982,6 +3016,7 @@ mod recovery_buffer_tests {
             warnings: Vec::new(),
             summary: None,
             segments: None,
+            words: None,
             original_text: None,
             raw_text: None,
             assistant_action: None,

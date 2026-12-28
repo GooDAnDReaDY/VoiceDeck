@@ -263,6 +263,59 @@ fn json_response_status(status: u16, reason: &str, body: &str) -> String {
     http_response(status, reason, "application/json", body)
 }
 
+/// `GET /v1/history/{id}/subtitles?format=srt|vtt` (#392).
+fn history_subtitles_response(app: &tauri::AppHandle, id: &str, format: &str) -> String {
+    if !matches!(format, "srt" | "vtt") {
+        return json_response_status(
+            400,
+            "Bad Request",
+            &serde_json::json!({ "error": "format must be srt or vtt" }).to_string(),
+        );
+    }
+    let Some(entry) = crate::history::get_entry(app, id) else {
+        return json_response_status(
+            404,
+            "Not Found",
+            &serde_json::json!({ "error": "history entry not found" }).to_string(),
+        );
+    };
+    let body = crate::timestamps::subtitles_from_words(
+        entry.words.as_deref().unwrap_or(&[]),
+        entry.duration_ms,
+        format,
+    )
+    .ok()
+    .flatten()
+    .or_else(|| {
+        if entry.text.trim().is_empty() {
+            return None;
+        }
+        let cue =
+            crate::timestamps::Cue::new(0, entry.duration_ms.max(1), entry.text.clone()).ok()?;
+        let cues = [cue];
+        if format == "srt" {
+            crate::timestamps::serialize_srt(&cues).ok()
+        } else {
+            crate::timestamps::serialize_vtt(&cues).ok()
+        }
+    });
+    match body {
+        Some(body) => {
+            let content_type = if format == "srt" {
+                "application/x-subrip; charset=utf-8"
+            } else {
+                "text/vtt; charset=utf-8"
+            };
+            http_response(200, "OK", content_type, &body)
+        }
+        None => json_response_status(
+            404,
+            "Not Found",
+            &serde_json::json!({ "error": "no transcript text for subtitles" }).to_string(),
+        ),
+    }
+}
+
 fn openai_error_response(error: &crate::openai_api::ApiError) -> String {
     http_response(
         error.status,
@@ -508,6 +561,16 @@ fn serve(app: &tauri::AppHandle, mut stream: TcpStream) {
         ("GET", "/asr-stats") => {
             let stats = crate::asr_stats::snapshot();
             json_response(&serde_json::json!(stats).to_string())
+        }
+        _ if method == "GET" && path.starts_with("/v1/history/") && path.contains("/subtitles") => {
+            let rest = path.trim_start_matches("/v1/history/");
+            let (id, query) = rest.split_once("/subtitles").unwrap_or((rest, ""));
+            let format = query
+                .trim_start_matches('?')
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("format="))
+                .unwrap_or("srt");
+            history_subtitles_response(app, id, format)
         }
         ("GET", "/v1/transcriptions") => {
             json_response(&serde_json::json!({ "jobs": crate::file_queue::list() }).to_string())

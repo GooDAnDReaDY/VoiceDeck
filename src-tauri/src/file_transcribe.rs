@@ -73,6 +73,8 @@ pub struct FileJobOutcome {
     pub cancelled: bool,
     pub duration_ms: u64,
     pub text: String,
+    /// Word timings aligned to `text` (#392).
+    pub words: Vec<crate::timestamps::WordStamp>,
     /// Sidecar transcript written next to the source (#399), when enabled.
     pub txt_path: Option<String>,
 }
@@ -227,6 +229,17 @@ struct RawChunk {
     start_ms: u64,
     end_ms: u64,
     text: String,
+    /// Word timings in absolute recording time (#392).
+    words: Vec<crate::timestamps::WordStamp>,
+}
+
+/// All word timings of the recorded chunks in absolute time.
+fn flatten_chunk_words(chunks: &[RawChunk]) -> Vec<crate::timestamps::WordStamp> {
+    let mut words = Vec::new();
+    for chunk in chunks {
+        words.extend(chunk.words.iter().cloned());
+    }
+    words
 }
 
 fn drain_chunks(
@@ -277,14 +290,25 @@ fn drain_chunks(
             // The chunk is gone (#430); the transcript is flagged below.
             *decoder_loops = decoder_loops.saturating_add(1);
         }
+        let start_sample = base.saturating_add(a as u64);
+        let end_sample = base.saturating_add(b as u64);
+        let start_ms = start_sample * 1000 / SR as u64;
+        let words: Vec<crate::timestamps::WordStamp> = part
+            .words
+            .iter()
+            .map(|word| crate::timestamps::WordStamp {
+                start_ms: word.start_ms.saturating_add(start_ms),
+                end_ms: word.end_ms.saturating_add(start_ms),
+                text: word.text.clone(),
+            })
+            .collect();
         let part = part.text;
         if !part.trim().is_empty() {
-            let start_sample = base.saturating_add(a as u64);
-            let end_sample = base.saturating_add(b as u64);
             chunks.push(RawChunk {
-                start_ms: start_sample * 1000 / SR as u64,
+                start_ms,
                 end_ms: end_sample * 1000 / SR as u64,
                 text: part.trim().to_string(),
+                words,
             });
             crate::chunking::append_part(text, part.trim(), overlap > 0);
         }
@@ -630,6 +654,7 @@ fn transcribe_stream(
                 cancelled: true,
                 duration_ms: decoded_ms,
                 text: String::new(),
+                words: Vec::new(),
                 txt_path: None,
             });
         }
@@ -645,6 +670,11 @@ fn transcribe_stream(
             crate::sentence_shape::ShapeOptions::from_settings(&crate::settings::load(app));
         crate::sentence_shape::apply(&text, &options)
     };
+    let aligned_words = crate::timestamps::align_words(
+        &text,
+        &flatten_chunk_words(&chunks),
+        wav.samples * 1000 / SR as u64,
+    );
     if !record_history {
         let duration_ms = wav.samples * 1000 / SR as u64;
         drop(wav);
@@ -653,11 +683,14 @@ fn transcribe_stream(
             cancelled: false,
             duration_ms,
             text,
+            words: aligned_words,
             txt_path: None,
         });
     }
     let (path, samples) = wav.finish()?;
     let duration_ms = samples * 1000 / SR as u64;
+    let aligned_words =
+        crate::timestamps::align_words(&text, &flatten_chunk_words(&chunks), duration_ms);
     let mut tags = Vec::new();
     if decode_errors > 0 {
         // Do not present a transcript with skipped audio as complete.
@@ -699,6 +732,13 @@ fn transcribe_stream(
         if source == "file" { Some(status) } else { None },
     ) {
         Ok(mut entry) => {
+            if !aligned_words.is_empty() {
+                if let Err(error) = crate::history::set_words(app, &entry.id, &aligned_words) {
+                    log::warn!("file transcription: word timings not stored: {error}");
+                } else {
+                    entry.words = Some(aligned_words.clone());
+                }
+            }
             if decoder_loops > 0 {
                 let warning = format!("decoder_loop_discarded: {decoder_loops}");
                 if let Err(error) = crate::history::add_warning(app, &entry.id, &warning) {
@@ -731,6 +771,7 @@ fn transcribe_stream(
         cancelled,
         duration_ms,
         text,
+        words: aligned_words,
         txt_path: None,
     })
 }
@@ -1142,6 +1183,7 @@ pub fn transcribe_api_request(
         language,
         model: actual_name,
         temperature: requested_temperature,
+        words: outcome.words,
     })
 }
 
@@ -1162,6 +1204,7 @@ mod tests {
             start_ms,
             end_ms,
             text: text.to_string(),
+            words: Vec::new(),
         }
     }
 

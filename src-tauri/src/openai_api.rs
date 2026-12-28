@@ -152,6 +152,8 @@ pub struct TranscriptionResult {
     pub language: Option<String>,
     pub model: String,
     pub temperature: f32,
+    /// Word timings aligned to `text` (#392).
+    pub words: Vec<crate::timestamps::WordStamp>,
 }
 
 #[derive(Debug)]
@@ -466,6 +468,50 @@ pub fn format_success(
                 .language
                 .clone()
                 .unwrap_or_else(|| "unknown".to_string());
+            let cues = crate::timestamps::cues_from_words(&result.words);
+            let segments: Vec<serde_json::Value> = if cues.is_empty() {
+                vec![serde_json::json!({
+                    "id": 0,
+                    "seek": 0,
+                    "start": 0.0,
+                    "end": duration,
+                    "text": text,
+                    "tokens": [],
+                    "temperature": result.temperature,
+                    "avg_logprob": 0.0,
+                    "compression_ratio": 1.0,
+                    "no_speech_prob": 0.0
+                })]
+            } else {
+                cues.iter()
+                    .enumerate()
+                    .map(|(index, cue)| {
+                        serde_json::json!({
+                            "id": index,
+                            "seek": 0,
+                            "start": cue.start_ms as f64 / 1000.0,
+                            "end": cue.end_ms as f64 / 1000.0,
+                            "text": cue.text,
+                            "tokens": [],
+                            "temperature": result.temperature,
+                            "avg_logprob": 0.0,
+                            "compression_ratio": 1.0,
+                            "no_speech_prob": 0.0
+                        })
+                    })
+                    .collect()
+            };
+            let words: Vec<serde_json::Value> = result
+                .words
+                .iter()
+                .map(|word| {
+                    serde_json::json!({
+                        "word": word.text,
+                        "start": word.start_ms as f64 / 1000.0,
+                        "end": word.end_ms as f64 / 1000.0
+                    })
+                })
+                .collect();
             (
                 "application/json",
                 serde_json::json!({
@@ -474,39 +520,43 @@ pub fn format_success(
                     "duration": duration,
                     "text": text,
                     "model": result.model,
-                    "segments": [{
-                        "id": 0,
-                        "seek": 0,
-                        "start": 0.0,
-                        "end": duration,
-                        "text": text,
-                        "tokens": [],
-                        "temperature": result.temperature,
-                        "avg_logprob": 0.0,
-                        "compression_ratio": 1.0,
-                        "no_speech_prob": 0.0
-                    }]
+                    "segments": segments,
+                    "words": words
                 })
                 .to_string(),
             )
         }
-        "srt" => (
-            "application/x-subrip; charset=utf-8",
-            format!(
-                "1\n{} --> {}\n{}\n",
-                srt_timestamp(0),
-                srt_timestamp(result.duration_ms.max(1)),
-                text
-            ),
-        ),
-        "vtt" => (
-            "text/vtt; charset=utf-8",
-            format!(
-                "WEBVTT\n\n00:00:00.000 --> {}\n{}\n",
-                vtt_timestamp(result.duration_ms.max(1)),
-                text
-            ),
-        ),
+        "srt" => {
+            if let Ok(Some(body)) =
+                crate::timestamps::subtitles_from_words(&result.words, result.duration_ms, "srt")
+            {
+                return ("application/x-subrip; charset=utf-8", body);
+            }
+            (
+                "application/x-subrip; charset=utf-8",
+                format!(
+                    "1\n{} --> {}\n{}\n",
+                    srt_timestamp(0),
+                    srt_timestamp(result.duration_ms.max(1)),
+                    text
+                ),
+            )
+        }
+        "vtt" => {
+            if let Ok(Some(body)) =
+                crate::timestamps::subtitles_from_words(&result.words, result.duration_ms, "vtt")
+            {
+                return ("text/vtt; charset=utf-8", body);
+            }
+            (
+                "text/vtt; charset=utf-8",
+                format!(
+                    "WEBVTT\n\n00:00:00.000 --> {}\n{}\n",
+                    vtt_timestamp(result.duration_ms.max(1)),
+                    text
+                ),
+            )
+        }
         _ => (
             "application/json",
             serde_json::json!({ "text": text }).to_string(),
@@ -631,6 +681,7 @@ mod tests {
             language: Some("ru".into()),
             model: "test".into(),
             temperature: 0.25,
+            words: Vec::new(),
         };
         assert_eq!(
             format_success(&req.response_format, &result).1,
@@ -648,6 +699,52 @@ mod tests {
         assert_eq!(parsed["model"], "test");
         assert_eq!(parsed["segments"][0]["temperature"], 0.25);
         assert!((parsed["duration"].as_f64().unwrap() - 1.234).abs() < 1e-6);
+    }
+
+    #[test]
+    fn word_timestamps_feed_subtitles_and_verbose_json() {
+        let result = TranscriptionResult {
+            text: "Привет, мир.".into(),
+            duration_ms: 2000,
+            language: Some("ru".into()),
+            model: "test".into(),
+            temperature: 0.0,
+            words: vec![
+                crate::timestamps::WordStamp {
+                    start_ms: 100,
+                    end_ms: 600,
+                    text: "Привет,".into(),
+                },
+                crate::timestamps::WordStamp {
+                    start_ms: 700,
+                    end_ms: 1500,
+                    text: "мир.".into(),
+                },
+            ],
+        };
+        let (ctype, srt) = format_success("srt", &result);
+        assert_eq!(ctype, "application/x-subrip; charset=utf-8");
+        assert_eq!(
+            srt,
+            "1
+00:00:00,100 --> 00:00:01,500
+Привет, мир.
+
+"
+        );
+        let (ctype, vtt) = format_success("vtt", &result);
+        assert_eq!(ctype, "text/vtt; charset=utf-8");
+        assert!(vtt.starts_with(
+            "WEBVTT
+
+00:00:00.100 --> 00:00:01.500
+"
+        ));
+        let (_, body) = format_success("verbose_json", &result);
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["words"][0]["word"], "Привет,");
+        assert!((parsed["words"][0]["start"].as_f64().unwrap() - 0.1).abs() < 1e-6);
+        assert!((parsed["segments"][0]["end"].as_f64().unwrap() - 1.5).abs() < 1e-6);
     }
 
     #[test]
