@@ -83,6 +83,9 @@ pub struct OverlayState {
     pub msg: Option<String>,
     /// Normalized island scale key (#401); the overlay mirrors it in CSS.
     pub island_scale: String,
+    /// Transcription progress in percent (0..=99) while transcribing (#470).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u8>,
 }
 
 /// Show the island centered horizontally on the cursor's monitor,
@@ -168,6 +171,21 @@ fn hide(app: &tauri::AppHandle) {
 /// the main thread - calling this synchronously there would deadlock, so
 /// every state change is applied on a short-lived worker thread instead.
 pub fn set_state(app: &tauri::AppHandle, state: &str, chars: Option<u64>, msg: Option<&str>) {
+    emit_state(app, state, chars, msg, None);
+}
+
+/// Update the transcribing island with a chunk-progress percentage (#470).
+pub fn set_transcribing_progress(app: &tauri::AppHandle, percent: u8) {
+    emit_state(app, "transcribing", None, None, Some(percent.min(99)));
+}
+
+fn emit_state(
+    app: &tauri::AppHandle,
+    state: &str,
+    chars: Option<u64>,
+    msg: Option<&str>,
+    progress: Option<u8>,
+) {
     // Island display is enabled by default. It can be disabled in settings or
     // at runtime with VOICEDECK_ISLAND=0 (e.g. while diagnosing WebView2).
     let settings = crate::settings::load(app);
@@ -192,6 +210,7 @@ pub fn set_state(app: &tauri::AppHandle, state: &str, chars: Option<u64>, msg: O
                 chars,
                 msg: msg.map(|m| m.to_string()),
                 island_scale,
+                progress,
             },
         );
         return;
@@ -205,6 +224,7 @@ pub fn set_state(app: &tauri::AppHandle, state: &str, chars: Option<u64>, msg: O
             chars,
             msg: msg.clone(),
             island_scale,
+            progress,
         };
         match state.as_str() {
             "recording" => {

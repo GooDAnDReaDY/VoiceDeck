@@ -15,6 +15,7 @@ interface OverlayStatePayload {
   chars: number | null;
   msg: string | null;
   island_scale?: string;
+  progress?: number | null;
 }
 
 // Peak heights in the 40px waveform strip. Each bar follows a slightly
@@ -29,6 +30,7 @@ const CENTER = Math.floor(WAVE.length / 2);
  */
 export default function Overlay() {
   const [state, setState] = useState<OverlayStatePayload["state"]>("hidden");
+  const [progress, setProgress] = useState<number | null>(null);
   const [msg, setMsg] = useState<string>("");
   const [preview, setPreview] = useState<string>("");
   const [levels, setLevels] = useState<number[]>(() => Array(CENTER + 1).fill(0));
@@ -74,6 +76,11 @@ export default function Overlay() {
         );
       }
       setMsg(p.msg ?? "");
+      setProgress(
+        typeof p.progress === "number"
+          ? Math.max(0, Math.min(99, Math.round(p.progress)))
+          : null,
+      );
       if (p.state === "done") {
         invoke("overlay_hide").catch(() => {});
         setState("hidden");
@@ -124,7 +131,7 @@ export default function Overlay() {
 
   return (
     <div
-      className={`island island-${state}${preview && state === "recording" ? " island-preview" : ""}`}
+      className={`island island-${state}${progress !== null && state === "transcribing" ? " has-progress" : ""}${preview && state === "recording" ? " island-preview" : ""}`}
       role="status"
     >
       {(state === "recording" || state === "transcribing") && (
@@ -143,6 +150,9 @@ export default function Overlay() {
             );
           })}
         </span>
+      )}
+      {state === "transcribing" && progress !== null && (
+        <span className="progress">{progress}%</span>
       )}
       {preview && state === "recording" && <span className="preview">{preview}</span>}
       {state === "error" && (

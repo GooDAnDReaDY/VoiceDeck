@@ -422,6 +422,14 @@ body.overlay-root #root { display: grid; place-items: center; }
   color: #ecebe9;
 }
 .island .label { font-size: calc(12px * var(--island-scale)); }
+.island-transcribing.has-progress .bars { max-width: calc(92px * var(--island-scale)); }
+.island .progress {
+  flex: 0 0 auto;
+  margin-left: calc(6px * var(--island-scale));
+  font-size: calc(11px * var(--island-scale));
+  color: #ecebe9;
+  font-variant-numeric: tabular-nums;
+}
 .island .label-error {
   color: var(--vd-recording);
   max-width: calc(106px * var(--island-scale));
