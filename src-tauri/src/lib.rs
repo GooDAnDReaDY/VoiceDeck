@@ -78,6 +78,7 @@ mod sentence_shape;
 mod session_outcome;
 mod settings;
 mod setup;
+mod side_hotkey;
 mod snippets;
 mod status;
 mod status_file;

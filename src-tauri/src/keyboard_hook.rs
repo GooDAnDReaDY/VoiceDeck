@@ -3,7 +3,9 @@
 //! All work happens on a worker thread; the hook itself only reads atomics.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, Mutex, OnceLock};
+
+use crate::side_hotkey::{PressedMods, SideCombo};
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -23,6 +25,85 @@ static SPACE_HELD: AtomicBool = AtomicBool::new(false);
 /// disabled: the two gestures are the same key and cannot coexist.
 static TRANSCRIBE_IS_SPACE: AtomicBool = AtomicBool::new(false);
 static MUTE_TX: OnceLock<mpsc::Sender<bool>> = OnceLock::new();
+/// Side-specific shortcuts (#476) matched on the main key down/up.
+static SIDE_BINDINGS: OnceLock<Mutex<Vec<(String, SideCombo)>>> = OnceLock::new();
+static SIDE_ACTIVE: OnceLock<Mutex<Option<(String, u32)>>> = OnceLock::new();
+
+/// Replace the side-specific shortcut bindings (called when hotkeys re-register).
+pub fn set_side_hotkeys(bindings: Vec<(String, SideCombo)>) {
+    let slot = SIDE_BINDINGS.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut list) = slot.lock() {
+        *list = bindings;
+    }
+    if let Some(active) = SIDE_ACTIVE.get() {
+        if let Ok(mut active) = active.lock() {
+            *active = None;
+        }
+    }
+}
+
+fn key_down(vk: i32) -> bool {
+    unsafe { GetAsyncKeyState(vk) as u16 & 0x8000 != 0 }
+}
+
+fn pressed_mods() -> PressedMods {
+    PressedMods {
+        ctrl_left: key_down(0xA2),
+        ctrl_right: key_down(0xA3),
+        shift_left: key_down(0xA0),
+        shift_right: key_down(0xA1),
+        alt_left: key_down(0xA4),
+        alt_right: key_down(0xA5),
+        super_down: key_down(0x5B) || key_down(0x5C),
+    }
+}
+
+fn handle_side_hotkey(vk: u32, pressed: bool) {
+    let Some(bindings) = SIDE_BINDINGS.get() else {
+        return;
+    };
+    let active_cell = SIDE_ACTIVE.get_or_init(|| Mutex::new(None));
+    if pressed {
+        let mods = pressed_mods();
+        let matched = {
+            let Ok(list) = bindings.lock() else {
+                return;
+            };
+            list.iter()
+                .find(|(_, combo)| combo.matches_vk(vk, &mods))
+                .map(|(role, _)| role.clone())
+        };
+        let Some(role) = matched else {
+            return;
+        };
+        let mut started = false;
+        if let Ok(mut active) = active_cell.lock() {
+            let already = matches!(&*active, Some((current, current_vk)) if current == &role && *current_vk == vk);
+            if !already {
+                *active = Some((role.clone(), vk));
+                started = true;
+            }
+        }
+        if started {
+            if let Some(app) = APP.get() {
+                crate::hotkey_manager::dispatch_side_hotkey(app, &role, true);
+            }
+        }
+    } else {
+        let released = active_cell.lock().ok().and_then(|mut active| {
+            if matches!(&*active, Some((_, current_vk)) if *current_vk == vk) {
+                active.take()
+            } else {
+                None
+            }
+        });
+        if let Some((role, _)) = released {
+            if let Some(app) = APP.get() {
+                crate::hotkey_manager::dispatch_side_hotkey(app, &role, false);
+            }
+        }
+    }
+}
 
 fn request_mute(muted: bool) {
     if let Some(tx) = MUTE_TX.get() {
@@ -69,6 +150,15 @@ unsafe extern "system" fn key_proc(code: i32, wparam: WPARAM, lparam: LPARAM) ->
                 // Auto-repeat is swallowed as well.
                 return LRESULT(1);
             }
+        }
+        if info.flags.0 & LLKHF_INJECTED == 0
+            && matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN)
+        {
+            handle_side_hotkey(info.vkCode, true);
+        } else if info.flags.0 & LLKHF_INJECTED == 0
+            && matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP)
+        {
+            handle_side_hotkey(info.vkCode, false);
         }
     }
     CallNextHookEx(None, code, wparam, lparam)

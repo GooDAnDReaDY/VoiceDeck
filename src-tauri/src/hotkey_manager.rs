@@ -19,6 +19,10 @@ use vd_core::audio::CaptureConfig;
 
 use crate::audio_manager::{cancel_capture, start_capture, stop_capture, AudioManager};
 
+/// Side-specific shortcuts collected while `register_main` walks the config
+/// (#476); published to the Windows keyboard hook when registration ends.
+static PENDING_SIDE: Mutex<Vec<(String, crate::side_hotkey::SideCombo)>> = Mutex::new(Vec::new());
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum HotkeyMode {
@@ -400,6 +404,29 @@ fn register_optional(
     if combo.is_empty() {
         return;
     }
+    match crate::side_hotkey::parse_side(combo) {
+        Ok(Some(side)) => {
+            #[cfg(windows)]
+            {
+                if let Ok(mut list) = PENDING_SIDE.lock() {
+                    list.push((role.to_string(), side));
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = side;
+                log::warn!(
+                    "optional hotkey '{role}' ({combo}) uses a side-specific modifier; supported on Windows only"
+                );
+            }
+            return;
+        }
+        Err(e) => {
+            log::warn!("invalid optional hotkey '{role}' ({combo}): {e}");
+            return;
+        }
+        Ok(None) => {}
+    }
     let shortcut: Shortcut = match combo.parse() {
         Ok(shortcut) => shortcut,
         Err(e) => {
@@ -416,6 +443,9 @@ fn register_optional(
 }
 
 fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), String> {
+    if let Ok(mut list) = PENDING_SIDE.lock() {
+        list.clear();
+    }
     #[cfg(windows)]
     crate::keyboard_hook::set_transcribe_is_space(cfg.transcribe.trim() == "space");
 
@@ -433,14 +463,36 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
     // shortcut is optional and an occupied combination (a reserved Windows
     // key, another app) must not mark the whole hotkey setup as broken.
     let transcribe = cfg.transcribe.trim();
-    let shortcut: Shortcut = transcribe
-        .parse()
-        .map_err(|e| format!("invalid hotkey '{transcribe}': {e}"))?;
-    app.global_shortcut()
-        .on_shortcut(shortcut, |app, _shortcut, event| {
-            handle_main(app, event, false, false, false, false);
-        })
-        .map_err(|e| e.to_string())?;
+    match crate::side_hotkey::parse_side(transcribe)
+        .map_err(|e| format!("invalid hotkey '{transcribe}': {e}"))?
+    {
+        Some(side) => {
+            #[cfg(windows)]
+            {
+                let mut list = PENDING_SIDE
+                    .lock()
+                    .map_err(|_| "hotkey side list poisoned".to_string())?;
+                list.push(("transcribe".to_string(), side));
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = side;
+                return Err(format!(
+                    "hotkey '{transcribe}' uses a side-specific modifier; supported on Windows only"
+                ));
+            }
+        }
+        None => {
+            let shortcut: Shortcut = transcribe
+                .parse()
+                .map_err(|e| format!("invalid hotkey '{transcribe}': {e}"))?;
+            app.global_shortcut()
+                .on_shortcut(shortcut, |app, _shortcut, event| {
+                    handle_main(app, event, false, false, false, false);
+                })
+                .map_err(|e| e.to_string())?;
+        }
+    }
 
     let post = cfg.postprocess.trim();
     let translate = cfg.translate.trim();
@@ -603,7 +655,66 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
             }
         });
     }
+    #[cfg(windows)]
+    {
+        let bindings = PENDING_SIDE
+            .lock()
+            .map(|mut list| std::mem::take(&mut *list))
+            .unwrap_or_default();
+        crate::keyboard_hook::set_side_hotkeys(bindings);
+    }
     Ok(())
+}
+
+/// Dispatch a side-specific shortcut event from the Windows keyboard hook
+/// (#476) through the same handlers as the global shortcut callbacks.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn dispatch_side_hotkey(app: &tauri::AppHandle, role: &str, pressed: bool) {
+    let main = |force: bool, translate: bool, command: bool, edit: bool| HotkeyEvent::Key {
+        pressed,
+        force,
+        translate,
+        command,
+        edit,
+    };
+    match role {
+        "transcribe" => enqueue(app, main(false, false, false, false)),
+        "postprocess" => enqueue(app, main(true, false, false, false)),
+        "translate" => enqueue(app, main(false, true, false, false)),
+        "edit" => enqueue(app, main(false, false, false, true)),
+        "command" => enqueue(app, main(false, false, true, false)),
+        "undo" if pressed => {
+            if let Err(e) = crate::paste::undo_last_dictation() {
+                log::warn!("undo: {e}");
+                let msg =
+                    crate::overlay::localized_message(app, "Нечего отменять", "Nothing to undo");
+                crate::overlay::set_state(app, "error", Some(0), Some(&msg));
+            }
+        }
+        "translate_selection" if pressed => translate_selection_now(app),
+        "paste_last" if pressed => match crate::history::latest_text(app) {
+            Some(text) => {
+                crate::paste::paste_transcript(app, &text, 0);
+            }
+            None => {
+                let msg = crate::overlay::localized_message(
+                    app,
+                    "Нет недавних диктовок",
+                    "No recent dictations",
+                );
+                crate::overlay::set_state(app, "error", Some(0), Some(&msg));
+            }
+        },
+        "search" if pressed => {
+            crate::tray::show_main(app);
+            let _ = app.emit("open-search", ());
+        }
+        "pause" if pressed => {
+            crate::audio_manager::toggle_pause(app);
+        }
+        "debug" if pressed => crate::tray::show_studio(app, Some("system".into())),
+        _ => {}
+    }
 }
 
 fn enqueue(app: &tauri::AppHandle, event: HotkeyEvent) {
@@ -1668,6 +1779,15 @@ pub(crate) fn validate_shortcut(role: &str, combo: &str) -> Result<(), String> {
     if trimmed.is_empty() {
         return Err(format!("{role} hotkey is empty"));
     }
+    if let Some(_side) = crate::side_hotkey::parse_side(trimmed)
+        .map_err(|e| format!("invalid {role} hotkey '{trimmed}': {e}"))?
+    {
+        let generic = crate::side_hotkey::to_generic(trimmed);
+        let _: Shortcut = generic
+            .parse()
+            .map_err(|e| format!("invalid {role} hotkey '{trimmed}': {e}"))?;
+        return Ok(());
+    }
     let _: Shortcut = trimmed
         .parse()
         .map_err(|e| format!("invalid {role} hotkey '{trimmed}': {e}"))?;
@@ -1849,6 +1969,37 @@ mod rebind_tests {
             assert!(
                 super::validate_shortcut("transcribe", combo).is_ok(),
                 "expected '{combo}' to be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn side_specific_modifiers_are_accepted_and_checked() {
+        for combo in [
+            "rctrl+space",
+            "lctrl+space",
+            "lshift+space",
+            "rshift+f9",
+            "altgr+k",
+            "ralt+space",
+            "lctrl+rshift+f9",
+        ] {
+            assert!(
+                super::validate_shortcut("transcribe", combo).is_ok(),
+                "expected '{combo}' to be accepted"
+            );
+        }
+        for combo in [
+            "rctrl",
+            "rctrl+space+",
+            "space+rctrl",
+            "rctrl+a+b",
+            "lctrl+rctrl+space",
+            "altgr+",
+        ] {
+            assert!(
+                super::validate_shortcut("transcribe", combo).is_err(),
+                "expected '{combo}' to be rejected"
             );
         }
     }

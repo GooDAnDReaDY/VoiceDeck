@@ -70,7 +70,7 @@ test("translate-selection hotkey is captured into the hotkey config", async ({ p
         (c) =>
           c.cmd === "set_hotkey_config" &&
           (c.args?.["config"] as { translate_selection?: string } | undefined)
-            ?.translate_selection === "ctrl+alt+u",
+            ?.translate_selection === "lctrl+lalt+u",
       ),
     )
     .toBe(true);
@@ -88,6 +88,29 @@ test("replace-selection translation switch reaches output prefs", async ({ page 
       (await recordedCalls(page)).some(
         (c) =>
           c.cmd === "set_output_prefs" && c.args?.["translate_selection_replace"] === true,
+      ),
+    )
+    .toBe(true);
+});
+
+
+test("right Ctrl is captured as rctrl in the hotkey config", async ({ page }) => {
+  await installTauriMock(page, "studio", { get_hotkey_config: hotkeyFixture });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Input & Output" }).click();
+  const capture = page.getByRole("button", { name: "ctrl+space", exact: true });
+  await expect(capture).toBeVisible();
+  await capture.click();
+  await page.keyboard.down("ControlRight");
+  await page.keyboard.press("Space");
+  await page.keyboard.up("ControlRight");
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some(
+        (c) =>
+          c.cmd === "set_hotkey_config" &&
+          (c.args?.["config"] as { transcribe?: string } | undefined)?.transcribe ===
+            "rctrl+space",
       ),
     )
     .toBe(true);
