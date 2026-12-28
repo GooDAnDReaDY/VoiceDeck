@@ -292,6 +292,10 @@ export interface HistoryEntry {
   duration_ms: number;
   source: string;
   app?: string | null;
+  app_bundle_id?: string | null;
+  host?: string | null;
+  profile_id?: string | null;
+  matched_by?: string | null;
   original_filename?: string | null;
   status?: string | null;
   model: string;
@@ -345,6 +349,11 @@ export interface TranscriptVariant {
 
 export interface AppMode {
   match: string;
+  id?: string | null;
+  match_type?: "app" | "domain" | string | null;
+  bundle_ids?: string[];
+  host_patterns?: string[];
+  path_prefix?: string | null;
   translate_to_english?: boolean | null;
   paste_method?: string | null;
   auto_submit?: boolean | null;

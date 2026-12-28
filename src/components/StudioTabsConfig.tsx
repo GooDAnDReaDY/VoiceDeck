@@ -489,6 +489,77 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const updateMode = (i: number, patch: Partial<AppMode>) =>
     saveAppModes(appModes.map((m, j) => (j === i ? { ...m, ...patch } : m)));
 
+  const normalizeHostPattern = (raw: string): string => {
+    let value = raw.trim().toLowerCase();
+    if (!value) return "";
+    if (value.startsWith("*.")) value = value.slice(2);
+    try {
+      const url = new URL(value.includes("://") ? value : `https://${value}`);
+      return url.hostname.replace(/\.$/, "").toLowerCase();
+    } catch {
+      return "";
+    }
+  };
+  const hostPatternMatches = (host: string, pattern: string) =>
+    host === pattern || host.endsWith(`.${pattern}`);
+  const domainPatternConflict = (modeIndex: number, patternIndex: number): string | null => {
+    const source = appModes[modeIndex];
+    if (!source || source.match_type !== "domain") return null;
+    const host = normalizeHostPattern(source.host_patterns?.[patternIndex] ?? "");
+    if (!host) return null;
+    const sourceBundles = new Set(
+      (source.bundle_ids ?? []).map((b) => b.trim().toLowerCase()).filter(Boolean),
+    );
+    type Candidate = {
+      hostLen: number;
+      pathLen: number;
+      modeIndex: number;
+      patternIndex: number;
+      label: string;
+    };
+    let best: Candidate | null = null;
+    appModes.forEach((mode, index) => {
+      if (mode.match_type !== "domain") return;
+      const bundles = new Set(
+        (mode.bundle_ids ?? []).map((b) => b.trim().toLowerCase()).filter(Boolean),
+      );
+      if (
+        sourceBundles.size > 0 &&
+        bundles.size > 0 &&
+        ![...sourceBundles].some((bundle) => bundles.has(bundle))
+      ) {
+        return;
+      }
+      const rawPrefix = (mode.path_prefix ?? "").trim().split(/[?#]/)[0].replace(/\/+$/, "");
+      const pathLen = rawPrefix === "" || rawPrefix === "/" ? 0 : rawPrefix.length;
+      (mode.host_patterns ?? []).forEach((rawPattern, pIndex) => {
+        const pattern = normalizeHostPattern(rawPattern);
+        if (!pattern || !hostPatternMatches(host, pattern)) return;
+        const candidate: Candidate = {
+          hostLen: pattern.length,
+          pathLen,
+          modeIndex: index,
+          patternIndex: pIndex,
+          label: `${pattern} (#${index + 1})`,
+        };
+        const better =
+          !best ||
+          candidate.hostLen > best.hostLen ||
+          (candidate.hostLen === best.hostLen &&
+            (candidate.pathLen > best.pathLen ||
+              (candidate.pathLen === best.pathLen &&
+                (candidate.modeIndex < best.modeIndex ||
+                  (candidate.modeIndex === best.modeIndex &&
+                    candidate.patternIndex < best.patternIndex)))));
+        if (better) best = candidate;
+      });
+    });
+    const winner = best as Candidate | null;
+    if (!winner) return null;
+    if (winner.modeIndex === modeIndex && winner.patternIndex === patternIndex) return null;
+    return winner.label;
+  };
+
   const updateSnippet = (i: number, patch: Partial<Snippet>) =>
     saveSnippets(snippets.map((sn, j) => (j === i ? { ...sn, ...patch } : sn)));
 
@@ -883,24 +954,71 @@ export function RulesTab({ deck }: { deck: DeckState }) {
               <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
                 {t("general.app_modes")}
               </span>
-              <button
-                type="button"
-                onClick={() => saveAppModes([...appModes, { match: "" }])}
-                className="vd-btn text-[11px]"
-              >
-                <Plus size={12} />
-                <span>{t("general.add_app")}</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => saveAppModes([...appModes, { match: "" }])}
+                  className="vd-btn text-[11px]"
+                >
+                  <Plus size={12} />
+                  <span>{t("general.add_app")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    saveAppModes([
+                      ...appModes,
+                      {
+                        match: "",
+                        match_type: "domain",
+                        bundle_ids: [],
+                        host_patterns: [],
+                      },
+                    ])
+                  }
+                  className="vd-btn text-[11px]"
+                >
+                  <Plus size={12} />
+                  <span>{t("general.add_site")}</span>
+                </button>
+              </div>
             </div>
             {appModes.map((m, i) => (
               <div key={i} className="vd-subcard p-3 space-y-2.5">
                 <div className="flex gap-2">
-                  <input
-                    className="vd-input flex-1 mono text-xs"
-                    placeholder={t("general.app_match")}
-                    value={m.match}
-                    onChange={(e) => updateMode(i, { match: e.target.value })}
-                  />
+                  <select
+                    className="vd-input text-xs w-28"
+                    aria-label={t("general.profile_type")}
+                    value={m.match_type === "domain" ? "domain" : "app"}
+                    onChange={(e) =>
+                      updateMode(
+                        i,
+                        e.target.value === "domain"
+                          ? {
+                              match_type: "domain",
+                              bundle_ids: m.bundle_ids ?? [],
+                              host_patterns: m.host_patterns ?? [],
+                            }
+                          : {
+                              match_type: null,
+                              bundle_ids: [],
+                              host_patterns: [],
+                              path_prefix: null,
+                            },
+                      )
+                    }
+                  >
+                    <option value="app">{t("general.profile_type_app")}</option>
+                    <option value="domain">{t("general.profile_type_domain")}</option>
+                  </select>
+                  {m.match_type !== "domain" && (
+                    <input
+                      className="vd-input flex-1 mono text-xs"
+                      placeholder={t("general.app_match")}
+                      value={m.match}
+                      onChange={(e) => updateMode(i, { match: e.target.value })}
+                    />
+                  )}
                   <button
                     type="button"
                     className="vd-btn-danger px-2.5"
@@ -910,6 +1028,64 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                     <Trash2 size={12} />
                   </button>
                 </div>
+                {m.match_type === "domain" && (
+                  <div className="space-y-2">
+                    <input
+                      className="vd-input w-full mono text-xs"
+                      aria-label={t("general.profile_bundle_ids")}
+                      placeholder={t("general.profile_bundle_ids")}
+                      value={(m.bundle_ids ?? []).join(", ")}
+                      onChange={(e) =>
+                        updateMode(i, {
+                          bundle_ids: e.target.value
+                            .split(",")
+                            .map((value) => value.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                    />
+                    <textarea
+                      className="vd-input w-full mono text-xs"
+                      rows={3}
+                      aria-label={t("general.profile_hosts")}
+                      placeholder={t("general.profile_hosts")}
+                      value={(m.host_patterns ?? []).join("\n")}
+                      onChange={(e) =>
+                        updateMode(i, {
+                          host_patterns: e.target.value
+                            .split(/\n/)
+                            .map((value) => value.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                    />
+                    <input
+                      className="vd-input w-full mono text-xs"
+                      aria-label={t("general.profile_path_prefix")}
+                      placeholder={t("general.profile_path_prefix")}
+                      value={m.path_prefix ?? ""}
+                      onChange={(e) =>
+                        updateMode(i, { path_prefix: e.target.value.trim() || null })
+                      }
+                    />
+                    <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                      {t("general.profile_domain_hint")}
+                    </div>
+                    {(m.host_patterns ?? []).map((pattern, pIndex) => {
+                      const winner = domainPatternConflict(i, pIndex);
+                      if (!winner) return null;
+                      return (
+                        <div
+                          key={`${pattern}-${pIndex}`}
+                          className="text-[11px]"
+                          style={{ color: "var(--vd-warning, #d97706)" }}
+                        >
+                          {t("general.profile_conflict", { pattern, winner })}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Segmented
                     value={(m.paste_method ?? "inherit") as "inherit" | "clipboard" | "direct"}

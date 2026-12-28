@@ -196,29 +196,34 @@ fn merge(s: &mut Settings, p: SyncPayload) {
     }
     s.snippets = Some(snippets);
 
-    s.app_modes = Some(
-        p.app_modes
-            .into_iter()
-            .take(SYNC_MAX_MODES)
-            .map(|mut mode| {
-                // Synced rules may change formatting text, but must never
-                // enable LLM egress, direct paste or automatic Enter.
-                mode.formatting_enabled = Some(false);
-                mode.paste_method = None;
-                mode.auto_submit = None;
-                mode.auto_submit_key = None;
-                mode.post_insert = None;
-                mode.match_ = cap_text(mode.match_, 256);
-                if let Some(style) = mode.style.take() {
-                    mode.style = Some(cap_text(style, SYNC_MAX_WORD_LEN));
-                }
-                if let Some(prompt_id) = mode.prompt_id.take() {
-                    mode.prompt_id = Some(cap_text(prompt_id, SYNC_MAX_WORD_LEN));
-                }
-                mode
-            })
-            .collect(),
-    );
+    let mut synced_modes = Vec::new();
+    for mode in p.app_modes.into_iter().take(SYNC_MAX_MODES) {
+        // Site profiles are local for now (sync of site rules is out of scope).
+        if mode.is_domain() {
+            continue;
+        }
+        let mut mode = mode;
+        // Synced rules may change formatting text, but must never
+        // enable LLM egress, direct paste or automatic Enter.
+        mode.formatting_enabled = Some(false);
+        mode.paste_method = None;
+        mode.auto_submit = None;
+        mode.auto_submit_key = None;
+        mode.post_insert = None;
+        mode.match_type = None;
+        mode.bundle_ids.clear();
+        mode.host_patterns.clear();
+        mode.path_prefix = None;
+        mode.match_ = cap_text(mode.match_, 256);
+        if let Some(style) = mode.style.take() {
+            mode.style = Some(cap_text(style, SYNC_MAX_WORD_LEN));
+        }
+        if let Some(prompt_id) = mode.prompt_id.take() {
+            mode.prompt_id = Some(cap_text(prompt_id, SYNC_MAX_WORD_LEN));
+        }
+        synced_modes.push(mode);
+    }
+    s.app_modes = Some(synced_modes);
     s.remove_fillers = Some(p.remove_fillers);
     s.custom_filler_words = Some(
         p.custom_filler_words
@@ -614,14 +619,22 @@ mod tests {
     fn synced_app_modes_cannot_enable_llm_or_auto_submit() {
         let mut settings = Settings::default();
         let payload = SyncPayload {
-            app_modes: vec![AppMode {
-                match_: "code.exe".into(),
-                formatting_enabled: Some(true),
-                paste_method: Some("direct".into()),
-                auto_submit: Some(true),
-                auto_submit_key: Some("ctrl_enter".into()),
-                ..Default::default()
-            }],
+            app_modes: vec![
+                AppMode {
+                    match_: "code.exe".into(),
+                    formatting_enabled: Some(true),
+                    paste_method: Some("direct".into()),
+                    auto_submit: Some(true),
+                    auto_submit_key: Some("ctrl_enter".into()),
+                    ..Default::default()
+                },
+                AppMode {
+                    match_type: Some("domain".into()),
+                    bundle_ids: vec!["chrome".into()],
+                    host_patterns: vec!["chat.example.com".into()],
+                    ..Default::default()
+                },
+            ],
             ..Default::default()
         };
         merge(&mut settings, payload);
@@ -631,5 +644,6 @@ mod tests {
         assert!(modes[0].paste_method.is_none());
         assert!(modes[0].auto_submit.is_none());
         assert!(modes[0].auto_submit_key.is_none());
+        assert!(!modes[0].is_domain());
     }
 }

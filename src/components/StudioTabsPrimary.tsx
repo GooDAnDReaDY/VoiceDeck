@@ -931,6 +931,12 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   const processingItems: [string, string][] = [];
   if (activeEntry) {
     if (activeEntry.app) processingItems.push([t("history.proc_app"), activeEntry.app]);
+    if (activeEntry.matched_by) {
+      const profile = [activeEntry.profile_id, activeEntry.matched_by, activeEntry.host]
+        .filter((value) => !!value)
+        .join(" · ");
+      processingItems.push([t("history.proc_profile"), profile]);
+    }
     if (activeEntry.device_id) {
       processingItems.push([t("history.proc_device"), activeEntry.device_id]);
     }

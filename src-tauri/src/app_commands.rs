@@ -1283,15 +1283,7 @@ pub fn set_app_modes(
     modes: Vec<crate::app_modes::AppMode>,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
-    let modes: Vec<crate::app_modes::AppMode> = modes
-        .into_iter()
-        .map(|mut mode| {
-            if let Some(limit) = mode.cleanup_skip_max_chars {
-                mode.cleanup_skip_max_chars = Some(limit.clamp(10, 2000));
-            }
-            mode
-        })
-        .collect();
+    let modes = crate::app_modes::sanitize_modes(modes);
     crate::settings::update(&app, |st| st.app_modes = Some(modes))?;
     let _ = app.emit("settings-changed", ());
     Ok(())
