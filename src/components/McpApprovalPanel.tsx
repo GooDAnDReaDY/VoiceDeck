@@ -8,19 +8,33 @@ interface ApprovalRequest {
   tool: string;
   domain: string;
   args_hash: string;
+  expires_in_ms?: number;
 }
 
-/** In-app card for sensitive MCP tool calls (#317). */
+interface QueuedApproval extends ApprovalRequest {
+  expiresAt: number;
+}
+
+const DEFAULT_APPROVAL_TTL_MS = 60_000;
+
+/** In-app queue for sensitive MCP tool calls (#317, #491). */
 export function McpApprovalPanel() {
   const { t } = useTranslation();
-  const [request, setRequest] = useState<ApprovalRequest | null>(null);
+  const [requests, setRequests] = useState<QueuedApproval[]>([]);
 
   useEffect(() => {
     let disposed = false;
     const unsubs: (() => void)[] = [];
     void (async () => {
       const unlisten = await listen<ApprovalRequest>("mcp-approval", (event) => {
-        if (event.payload) setRequest(event.payload);
+        const incoming = event.payload;
+        if (!incoming?.id) return;
+        const ttl = Math.max(0, incoming.expires_in_ms ?? DEFAULT_APPROVAL_TTL_MS);
+        setRequests((previous) => {
+          // Duplicate ids update nothing and never duplicate the queue entry.
+          if (previous.some((item) => item.id === incoming.id)) return previous;
+          return [...previous, { ...incoming, expiresAt: Date.now() + ttl }];
+        });
       });
       if (disposed) {
         unlisten();
@@ -34,40 +48,86 @@ export function McpApprovalPanel() {
     };
   }, []);
 
-  if (!request) return null;
+  useEffect(() => {
+    if (requests.length === 0) return;
+    const timers = requests.map((item) =>
+      window.setTimeout(
+        () => {
+          setRequests((previous) => previous.filter((entry) => entry.id !== item.id));
+        },
+        Math.max(0, item.expiresAt - Date.now()),
+      ),
+    );
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+    };
+  }, [requests]);
 
-  const decide = (decision: "once" | "session" | "always" | "deny") => {
-    const current = request;
-    setRequest(null);
-    invoke("mcp_approval_decision", { id: current.id, decision }).catch(() => {});
+  if (requests.length === 0) return null;
+
+  const decide = (id: string, decision: "once" | "session" | "always" | "deny") => {
+    setRequests((previous) => previous.filter((item) => item.id !== id));
+    invoke("mcp_approval_decision", { id, decision }).catch(() => {});
   };
 
   return (
     <div
       role="dialog"
       aria-label={t("mcp.approval_title")}
-      className="fixed top-3 right-3 z-50 vd-card p-3 text-xs space-y-2"
-      style={{ maxWidth: 380, borderColor: "var(--vd-border-strong)" }}
+      className="fixed top-3 right-3 z-50 vd-card p-3 text-xs space-y-3"
+      style={{
+        maxWidth: 380,
+        maxHeight: "80vh",
+        overflowY: "auto",
+        borderColor: "var(--vd-border-strong)",
+      }}
     >
       <div className="font-semibold">{t("mcp.approval_title")}</div>
-      <div>{t("mcp.approval_request", { tool: request.tool, domain: request.domain })}</div>
-      <div className="mono text-[10px] break-all" style={{ color: "var(--vd-muted)" }}>
-        {request.args_hash}
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className="vd-btn-cta text-[11px]" onClick={() => decide("once")}>
-          {t("mcp.allow_once")}
-        </button>
-        <button type="button" className="vd-btn text-[11px]" onClick={() => decide("session")}>
-          {t("mcp.allow_session")}
-        </button>
-        <button type="button" className="vd-btn text-[11px]" onClick={() => decide("always")}>
-          {t("mcp.allow_always")}
-        </button>
-        <button type="button" className="vd-btn-danger text-[11px]" onClick={() => decide("deny")}>
-          {t("mcp.deny")}
-        </button>
-      </div>
+      {requests.map((request) => (
+        <div
+          key={request.id}
+          role="group"
+          aria-label={`${request.tool} (${request.domain})`}
+          data-request-id={request.id}
+          className="space-y-2 pt-2 border-t"
+          style={{ borderColor: "var(--vd-border)" }}
+        >
+          <div>{t("mcp.approval_request", { tool: request.tool, domain: request.domain })}</div>
+          <div className="mono text-[10px] break-all" style={{ color: "var(--vd-muted)" }}>
+            {request.args_hash}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="vd-btn-cta text-[11px]"
+              onClick={() => decide(request.id, "once")}
+            >
+              {t("mcp.allow_once")}
+            </button>
+            <button
+              type="button"
+              className="vd-btn text-[11px]"
+              onClick={() => decide(request.id, "session")}
+            >
+              {t("mcp.allow_session")}
+            </button>
+            <button
+              type="button"
+              className="vd-btn text-[11px]"
+              onClick={() => decide(request.id, "always")}
+            >
+              {t("mcp.allow_always")}
+            </button>
+            <button
+              type="button"
+              className="vd-btn-danger text-[11px]"
+              onClick={() => decide(request.id, "deny")}
+            >
+              {t("mcp.deny")}
+            </button>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

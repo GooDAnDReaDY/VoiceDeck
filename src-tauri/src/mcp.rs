@@ -159,11 +159,22 @@ pub struct AuditEntry {
     pub decision: String,
     /// pending | ok | error | denied
     pub status: String,
+    /// Stable result code (ok, accepted, error, not_approved) — never free text.
     #[serde(default)]
-    pub result: String,
+    pub result_code: String,
+    /// Number of returned items when the tool returns a list.
+    #[serde(default)]
+    pub result_count: u64,
+    /// Result snippet written by older builds (#489). It is accepted when
+    /// reading old logs but is never serialized again: the next audit write
+    /// drops it from the rewritten file.
+    #[serde(rename = "result", default, skip_serializing)]
+    pub legacy_result: Option<String>,
 }
 
 static AUDIT_NEXT: AtomicU64 = AtomicU64::new(1);
+/// Serializes the whole read-modify-write audit cycle (#490), like HISTORY_LOCK.
+static AUDIT_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn audit_file(dir: &Path) -> PathBuf {
     dir.join("mcp-audit.jsonl")
@@ -198,6 +209,9 @@ pub fn begin_audit(
     decision: &str,
     status: &str,
 ) -> Result<String, String> {
+    let _guard = AUDIT_LOCK
+        .lock()
+        .map_err(|_| "MCP audit lock poisoned".to_string())?;
     let seq = AUDIT_NEXT.fetch_add(1, Ordering::Relaxed);
     let timestamp_ms = now_ms();
     let id = format!("mcp-{timestamp_ms}-{seq}");
@@ -209,7 +223,9 @@ pub fn begin_audit(
         args_hash: args_hash.to_string(),
         decision: decision.to_string(),
         status: status.to_string(),
-        result: String::new(),
+        result_code: String::new(),
+        result_count: 0,
+        legacy_result: None,
     };
     let mut entries = read_audit(path);
     entries.push(entry);
@@ -217,14 +233,19 @@ pub fn begin_audit(
     Ok(id)
 }
 
-/// Update the record written before execution with the completion result.
+/// Update the record written before execution with safe completion metadata
+/// only: a stable result code and an optional item count (#489).
 pub fn finish_audit(
     path: &Path,
     id: &str,
     decision: Option<&str>,
     status: &str,
-    result: &str,
+    result_code: &str,
+    result_count: u64,
 ) -> Result<(), String> {
+    let _guard = AUDIT_LOCK
+        .lock()
+        .map_err(|_| "MCP audit lock poisoned".to_string())?;
     let mut entries = read_audit(path);
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Ok(());
@@ -233,8 +254,39 @@ pub fn finish_audit(
         entry.decision = decision.to_string();
     }
     entry.status = status.to_string();
-    entry.result = result.chars().take(160).collect();
+    entry.result_code = result_code.chars().take(40).collect();
+    entry.result_count = result_count;
     write_audit(path, &entries)
+}
+
+/// Derive metadata from a tool response without persisting any of its text
+/// (#489): only a small fixed code and a list length when the JSON shape is
+/// a known list.
+pub fn result_metadata(is_error: bool, text: &str) -> (&'static str, u64) {
+    if is_error {
+        return ("error", 0);
+    }
+    if text == "accepted" {
+        return ("accepted", 0);
+    }
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return ("ok", 0);
+    };
+    let list_len = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|items| items.len() as u64)
+    };
+    let count = list_len("entries")
+        .or_else(|| list_len("models"))
+        .or_else(|| {
+            value
+                .get("custom_words")
+                .map(|_| list_len("custom_words").unwrap_or(0) + list_len("snippets").unwrap_or(0))
+        })
+        .unwrap_or(0);
+    ("ok", count)
 }
 
 static SESSION_APPROVED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -271,6 +323,9 @@ pub fn reset_session_approvals() {
     }
 }
 
+/// Lifetime of one in-app approval request (#491).
+pub const APPROVAL_TIMEOUT_MS: u64 = 60_000;
+
 /// Wait for an in-app approval decision. Returns true only for a non-deny
 /// answer; timeout and missing UI are treated as denial.
 pub fn request_approval(app: &tauri::AppHandle, tool: &str, domain: &str, args_hash: &str) -> bool {
@@ -293,10 +348,11 @@ pub fn request_approval(app: &tauri::AppHandle, tool: &str, domain: &str, args_h
             "tool": tool,
             "domain": domain,
             "args_hash": args_hash,
+            "expires_in_ms": APPROVAL_TIMEOUT_MS,
         }),
     );
     let decision = rx
-        .recv_timeout(Duration::from_secs(60))
+        .recv_timeout(Duration::from_millis(APPROVAL_TIMEOUT_MS))
         .unwrap_or_else(|_| "deny".into());
     if let Ok(mut pending) = PENDING.get_or_init(|| Mutex::new(HashMap::new())).lock() {
         pending.remove(&id);
@@ -524,13 +580,168 @@ mod tests {
         assert_eq!(before.len(), 1);
         assert_eq!(before[0].decision, "needs_approval");
         assert_eq!(before[0].status, "pending");
-        finish_audit(&path, &id, Some("approved"), "ok", "returned 2 entries").expect("finish");
+        finish_audit(&path, &id, Some("approved"), "ok", "ok", 2).expect("finish");
         let after = read_audit(&path);
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].id, id);
         assert_eq!(after[0].decision, "approved");
         assert_eq!(after[0].status, "ok");
-        assert_eq!(after[0].result, "returned 2 entries");
+        assert_eq!(after[0].result_code, "ok");
+        assert_eq!(after[0].result_count, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn audit_stores_no_result_text_and_sanitizes_legacy_entries_on_rewrite() {
+        let dir = std::env::temp_dir().join(format!(
+            "vd-mcp-audit-redact-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = audit_file(&dir);
+        std::fs::write(
+            &path,
+            concat!(
+                r#"{"id":"legacy","timestamp_ms":1,"tool":"voicedeck_last_transcript","args_hash":"abc","decision":"allowed","status":"ok","result":"SECRET_OLD_DICTATION"}"#,
+                "\n"
+            ),
+        )
+        .expect("legacy log");
+        let legacy = read_audit(&path);
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(
+            legacy[0].legacy_result.as_deref(),
+            Some("SECRET_OLD_DICTATION")
+        );
+
+        let secret_text = "SECRET_NEW_DICTATION answer with custom words";
+        let arguments = json!({"query": secret_text});
+        let args_hash = hash_args(&arguments);
+        let id = begin_audit(
+            &path,
+            "voicedeck_history_search",
+            Some("history.read"),
+            &args_hash,
+            "allowed",
+            "pending",
+        )
+        .expect("begin");
+        let tool_text = json!({"entries": [{"text": secret_text}, {"text": "second"}]}).to_string();
+        let (result_code, result_count) = result_metadata(false, &tool_text);
+        assert_eq!((result_code, result_count), ("ok", 2));
+        finish_audit(&path, &id, None, "ok", result_code, result_count).expect("finish");
+
+        let raw = std::fs::read_to_string(&path).expect("audit file");
+        assert!(!raw.contains("SECRET_NEW_DICTATION"), "{raw}");
+        assert!(!raw.contains("SECRET_OLD_DICTATION"), "{raw}");
+        assert!(!raw.contains("\"result\":"), "{raw}");
+        assert!(raw.contains("\"result_code\":\"ok\""));
+        assert!(raw.contains("\"result_count\":2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn result_metadata_is_derived_without_keeping_response_text() {
+        assert_eq!(result_metadata(true, "path is required"), ("error", 0));
+        assert_eq!(result_metadata(false, "accepted"), ("accepted", 0));
+        assert_eq!(
+            result_metadata(false, &json!({"entries": [1, 2, 3]}).to_string()),
+            ("ok", 3)
+        );
+        assert_eq!(
+            result_metadata(false, &json!({"models": [1, 2]}).to_string()),
+            ("ok", 2)
+        );
+        assert_eq!(
+            result_metadata(
+                false,
+                &json!({"custom_words": ["a", "b"], "snippets": ["c"]}).to_string()
+            ),
+            ("ok", 3)
+        );
+    }
+
+    #[test]
+    fn concurrent_audits_do_not_lose_entries_or_updates() {
+        use std::sync::{mpsc, Arc, Barrier};
+
+        let dir = std::env::temp_dir().join(format!(
+            "vd-mcp-audit-concurrent-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = audit_file(&dir);
+        let base_id = begin_audit(
+            &path,
+            "voicedeck_history_search",
+            Some("history.read"),
+            &hash_args(&json!({"query": "base"})),
+            "allowed",
+            "pending",
+        )
+        .expect("base begin");
+
+        let barrier = Arc::new(Barrier::new(8));
+        let (tx, rx) = mpsc::channel::<String>();
+        let mut handles = Vec::new();
+        for i in 0..4 {
+            let path = path.clone();
+            let barrier = Arc::clone(&barrier);
+            let tx = tx.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                let id = begin_audit(
+                    &path,
+                    "voicedeck_models",
+                    Some("models.read"),
+                    &hash_args(&json!({"n": i})),
+                    "allowed",
+                    "pending",
+                )
+                .expect("parallel begin");
+                tx.send(id).expect("send id");
+            }));
+        }
+        for i in 0..4 {
+            let path = path.clone();
+            let barrier = Arc::clone(&barrier);
+            let id = base_id.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                finish_audit(&path, &id, None, "ok", "ok", i).expect("parallel finish");
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("thread");
+        }
+        drop(tx);
+        let new_ids: Vec<String> = rx.into_iter().collect();
+        assert_eq!(new_ids.len(), 4);
+        let entries = read_audit(&path);
+        assert_eq!(entries.len(), 5, "parallel begins lost an entry");
+        assert!(entries.iter().any(|entry| entry.id == base_id));
+        for id in &new_ids {
+            assert!(entries.iter().any(|entry| entry.id == *id));
+        }
+
+        let mut finish_handles = Vec::new();
+        for (index, id) in new_ids.into_iter().enumerate() {
+            let path = path.clone();
+            finish_handles.push(std::thread::spawn(move || {
+                finish_audit(&path, &id, None, "ok", "ok", (index + 1) as u64).expect("finish new");
+            }));
+        }
+        for handle in finish_handles {
+            handle.join().expect("finish thread");
+        }
+        let entries = read_audit(&path);
+        assert_eq!(entries.len(), 5);
+        assert!(entries
+            .iter()
+            .filter(|entry| entry.id != base_id)
+            .all(|entry| entry.status == "ok" && entry.result_code == "ok"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
