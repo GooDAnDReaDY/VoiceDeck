@@ -579,6 +579,7 @@
     "audio_storage_hint": "When the limit is exceeded, the oldest non-favorite recordings lose audio; transcripts stay. When disabled, new recordings are not stored.",
     "stats_summary": "Words: {{words}} · WPM: {{wpm}} · Active days: {{days}} · Streak: {{streak}} d",
     "audio_removed": "Audio is not stored for this entry",
+    "play": "Play",
     "other_busy": "Another entry is being transcribed…",
     "search_failed": "Search failed: {{error}}",
     "clear_filters": "Clear filters",

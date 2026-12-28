@@ -579,6 +579,7 @@
     "audio_storage_hint": "Au-delà de la limite, les plus anciens enregistrements non favoris perdent l’audio ; les textes restent. Désactivé, les nouveaux enregistrements ne sont pas conservés.",
     "stats_summary": "Mots : {{words}} · mots/min : {{wpm}} · Jours actifs : {{days}} · Série : {{streak}} jours",
     "audio_removed": "Aucun audio n’est conservé pour cette entrée",
+    "play": "Lire",
     "other_busy": "Une autre entrée est en cours de transcription…",
     "search_failed": "Échec de la recherche : {{error}}",
     "clear_filters": "Effacer les filtres",

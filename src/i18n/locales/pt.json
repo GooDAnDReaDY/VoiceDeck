@@ -579,6 +579,7 @@
     "audio_storage_hint": "Ao exceder o limite, as gravações não favoritas mais antigas perdem o áudio; os textos permanecem. Quando desativado, novas gravações não são salvas.",
     "stats_summary": "Palavras: {{words}} · WPM: {{wpm}} · Dias ativos: {{days}} · Sequência: {{streak}} dias",
     "audio_removed": "Nenhum áudio foi salvo para esta entrada",
+    "play": "Reproduzir",
     "other_busy": "Outra entrada está sendo transcrita…",
     "search_failed": "Falha na busca: {{error}}",
     "clear_filters": "Limpar filtros",

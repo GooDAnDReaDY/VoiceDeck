@@ -850,6 +850,12 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   const [durTime, setDurTime] = useState(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urlRef = useRef<string | null>(null);
+  const clipAudioRef = useRef<HTMLAudioElement | null>(null);
+  const clipUrlRef = useRef<string | null>(null);
+  const [activeClip, setActiveClip] = useState<{
+    wordIndex?: number;
+    segmentIndex?: number;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -981,6 +987,19 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     [activeVariant?.id, activeVariant?.text, compareVariant?.id, compareVariant?.text],
   );
 
+  const stopClip = () => {
+    if (clipAudioRef.current) {
+      clipAudioRef.current.onended = null;
+      clipAudioRef.current.pause();
+      clipAudioRef.current = null;
+    }
+    if (clipUrlRef.current) {
+      URL.revokeObjectURL(clipUrlRef.current);
+      clipUrlRef.current = null;
+    }
+    setActiveClip(null);
+  };
+
   const stopAudio = () => {
     if (audioRef.current) {
       audioRef.current.pause();
@@ -997,6 +1016,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
 
   useEffect(() => {
     stopAudio();
+    stopClip();
     setAudioError("");
     assistantSeq.current += 1;
     setAssistantBusy(null);
@@ -1015,13 +1035,20 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     setCompareVariantId(null);
   }, [activeEntry?.id]);
 
-  useEffect(() => () => stopAudio(), []);
+  useEffect(
+    () => () => {
+      stopAudio();
+      stopClip();
+    },
+    [],
+  );
 
   const togglePlay = async (entry: HistoryEntry) => {
     if (!entry.audio_file) {
       setAudioError(t("history.audio_removed"));
       return;
     }
+    stopClip();
     if (audioRef.current) {
       if (playing) {
         audioRef.current.pause();
@@ -1067,6 +1094,59 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     if (!audioRef.current || !durTime) return;
     audioRef.current.currentTime = Math.max(0, Math.min(durTime, pct * durTime));
     setCurTime(audioRef.current.currentTime);
+  };
+
+  // Play a short slice of the entry recording around a word or segment
+  // (#461); the backend slices the WAV so long files are never copied.
+  const playClip = async (
+    entry: HistoryEntry,
+    startMs: number,
+    endMs: number,
+    target: { wordIndex?: number; segmentIndex?: number },
+  ) => {
+    if (!entry.audio_file) {
+      setAudioError(t("history.audio_removed"));
+      return;
+    }
+    const sameTarget =
+      target.wordIndex !== undefined
+        ? activeClip?.wordIndex === target.wordIndex
+        : activeClip?.segmentIndex === target.segmentIndex;
+    if (sameTarget && clipAudioRef.current) {
+      stopClip();
+      return;
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+      setPlaying(false);
+    }
+    stopClip();
+    setAudioError("");
+    try {
+      const raw = await invoke<ArrayBuffer>("get_history_audio_clip", {
+        id: entry.id,
+        start_ms: Math.max(0, Math.floor(startMs)),
+        end_ms: Math.max(0, Math.ceil(endMs)),
+      });
+      const blob = new Blob([raw], { type: "audio/wav" });
+      const url = URL.createObjectURL(blob);
+      clipUrlRef.current = url;
+      const el = new Audio(url);
+      clipAudioRef.current = el;
+      setActiveClip(target);
+      el.onended = () => {
+        setActiveClip(null);
+        clipAudioRef.current = null;
+        if (clipUrlRef.current) {
+          URL.revokeObjectURL(clipUrlRef.current);
+          clipUrlRef.current = null;
+        }
+      };
+      await el.play();
+    } catch {
+      stopClip();
+      setAudioError(t("history.audio_missing"));
+    }
   };
 
   const toggleFav = (entry: HistoryEntry) => {
@@ -1943,9 +2023,22 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                   ) : activeEntry.segments && activeEntry.segments.length > 0 ? (
                     <div className="space-y-1.5">
                       {activeEntry.segments.map((segment, index) => (
-                        <div
+                        <button
                           key={`${segment.start_ms}-${index}`}
-                          className="flex gap-2 text-[13.5px] leading-relaxed"
+                          type="button"
+                          onClick={() =>
+                            void playClip(activeEntry, segment.start_ms, segment.end_ms, {
+                              segmentIndex: index,
+                            })
+                          }
+                          className="flex w-full gap-2 rounded px-1 -mx-1 text-left text-[13.5px] leading-relaxed"
+                          style={{
+                            background:
+                              activeClip?.segmentIndex === index
+                                ? "var(--vd-accent-soft, rgba(128, 128, 128, 0.18))"
+                                : undefined,
+                          }}
+                          title={t("history.play")}
                         >
                           <span
                             className="mono text-[10.5px] shrink-0 pt-0.5"
@@ -1960,7 +2053,33 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                             {speakerLabel(segment.speaker)}
                           </span>
                           <span className="whitespace-pre-wrap">{segment.text}</span>
-                        </div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : activeEntry.words &&
+                    activeEntry.words.length > 0 &&
+                    activeEntry.text.trim().split(/\s+/).length ===
+                      activeEntry.words.length ? (
+                    <div className="flex flex-wrap gap-x-1 gap-y-0.5 text-[13.5px] leading-relaxed">
+                      {activeEntry.words.map((word, index) => (
+                        <button
+                          key={`${word.start_ms}-${index}`}
+                          type="button"
+                          onClick={() =>
+                            void playClip(activeEntry, word.start_ms, word.end_ms, { wordIndex: index })
+                          }
+                          className="rounded px-0.5 text-left"
+                          style={{
+                            color: "var(--vd-text, inherit)",
+                            background:
+                              activeClip?.wordIndex === index
+                                ? "var(--vd-accent-soft, rgba(128, 128, 128, 0.28))"
+                                : undefined,
+                          }}
+                          title={formatTimeSec(word.start_ms / 1000)}
+                        >
+                          {word.text}
+                        </button>
                       ))}
                     </div>
                   ) : (

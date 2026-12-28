@@ -1459,6 +1459,149 @@ fn get_history_audio_impl(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// Padding around a clicked word/segment clip, and the longest clip served.
+const CLIP_PAD_BEFORE_MS: u64 = 150;
+const CLIP_PAD_AFTER_MS: u64 = 300;
+const MAX_CLIP_MS: u64 = 15_000;
+
+/// Slice a 16-bit PCM WAV recording into a small standalone WAV around
+/// `[start_ms, end_ms]` (#461). Only the needed bytes are read, so clicking a
+/// word in a multi-hour recording stays cheap.
+fn clip_wav<R: std::io::Read + std::io::Seek>(
+    reader: &mut R,
+    start_ms: u64,
+    end_ms: u64,
+) -> Result<Vec<u8>, String> {
+    let mut riff = [0u8; 12];
+    reader
+        .read_exact(&mut riff)
+        .map_err(|_| "invalid WAV header".to_string())?;
+    if &riff[0..4] != b"RIFF" || &riff[8..12] != b"WAVE" {
+        return Err("invalid WAV header".into());
+    }
+    let mut channels = 1u16;
+    let mut rate = 16_000u32;
+    let mut bits = 16u16;
+    let mut data_offset = 0u64;
+    let mut data_len = 0u64;
+    let mut pos = 12u64;
+    loop {
+        let mut hdr = [0u8; 8];
+        if reader.read_exact(&mut hdr).is_err() {
+            break;
+        }
+        let id = [hdr[0], hdr[1], hdr[2], hdr[3]];
+        let size = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as u64;
+        let body = pos + 8;
+        if &id == b"fmt " && size >= 16 {
+            let mut fmt = [0u8; 16];
+            reader
+                .read_exact(&mut fmt)
+                .map_err(|_| "truncated WAV fmt chunk".to_string())?;
+            channels = u16::from_le_bytes([fmt[2], fmt[3]]).max(1);
+            rate = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]).max(1);
+            bits = u16::from_le_bytes([fmt[14], fmt[15]]);
+            let skip = size - 16 + size % 2;
+            if skip > 0 {
+                reader
+                    .seek(std::io::SeekFrom::Current(skip as i64))
+                    .map_err(|e| e.to_string())?;
+            }
+        } else if &id == b"data" {
+            data_offset = body;
+            data_len = size;
+            break;
+        } else {
+            reader
+                .seek(std::io::SeekFrom::Current((size + size % 2) as i64))
+                .map_err(|e| e.to_string())?;
+        }
+        pos = body + size + size % 2;
+    }
+    if data_offset == 0 || data_len == 0 {
+        return Err("WAV has no audio data".into());
+    }
+    if bits != 16 {
+        return Err("only 16-bit PCM recordings can be clipped".into());
+    }
+    if !(1..=2).contains(&channels) {
+        return Err("unsupported WAV channel count".into());
+    }
+    if !(8_000..=48_000).contains(&rate) {
+        return Err("unsupported WAV sample rate".into());
+    }
+    let frame_bytes = channels as u64 * 2;
+    let total_frames = data_len / frame_bytes;
+    let frame_for_ms = |ms: u64| (ms.saturating_mul(rate as u64) / 1000).min(total_frames);
+    let start = start_ms
+        .min(end_ms)
+        .saturating_sub(CLIP_PAD_BEFORE_MS)
+        .min(total_frames.saturating_mul(1000) / rate as u64);
+    let mut end = end_ms.max(start_ms).saturating_add(CLIP_PAD_AFTER_MS);
+    if end.saturating_sub(start) > MAX_CLIP_MS {
+        end = start.saturating_add(MAX_CLIP_MS);
+    }
+    let start_frame = frame_for_ms(start).min(total_frames);
+    let end_frame = frame_for_ms(end).min(total_frames).max(start_frame);
+    if end_frame == start_frame {
+        return Err("clip range is outside the recording".into());
+    }
+    let byte_start = data_offset + start_frame * frame_bytes;
+    let byte_len = (end_frame - start_frame) * frame_bytes;
+    reader
+        .seek(std::io::SeekFrom::Start(byte_start))
+        .map_err(|e| e.to_string())?;
+    let mut pcm = vec![0u8; byte_len as usize];
+    reader
+        .read_exact(&mut pcm)
+        .map_err(|_| "recording is shorter than its WAV header says".to_string())?;
+    let byte_rate = rate * channels as u32 * 2;
+    let block_align = channels * 2;
+    let mut out = Vec::with_capacity(44 + pcm.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&((36 + pcm.len()) as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&channels.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&block_align.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    out.extend_from_slice(&pcm);
+    Ok(out)
+}
+
+/// Return a short standalone WAV slice around a word or segment (#461).
+#[tauri::command]
+pub async fn get_history_audio_clip(
+    window: tauri::Window,
+    app: tauri::AppHandle,
+    id: String,
+    start_ms: u64,
+    end_ms: u64,
+) -> Result<tauri::ipc::Response, String> {
+    crate::require_studio(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let entry = get_entry(&app, &id).ok_or("entry not found")?;
+        if entry.audio_file.is_empty() {
+            return Err("recording was removed".into());
+        }
+        let path = recording_path(&app, &entry.audio_file)?;
+        let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let duration = entry.duration_ms.max(1);
+        let start_ms = start_ms.min(duration);
+        let end_ms = end_ms.clamp(start_ms, duration);
+        let bytes = clip_wav(&mut file, start_ms, end_ms)?;
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
+}
+
 pub(crate) fn read_wav_samples(path: &std::path::Path) -> Result<Vec<f32>, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
@@ -3356,5 +3499,61 @@ mod batch4_history_tests {
             .count();
         assert_eq!(backups, 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod clip_tests {
+    use super::clip_wav;
+    use std::io::Cursor;
+
+    fn test_wav(frames: usize, channels: u16, rate: u32) -> Vec<u8> {
+        let mut pcm = Vec::new();
+        for i in 0..frames {
+            for ch in 0..channels as i16 {
+                pcm.extend_from_slice(&(i as i16 + ch).to_le_bytes());
+            }
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&((36 + pcm.len()) as u32).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&channels.to_le_bytes());
+        out.extend_from_slice(&rate.to_le_bytes());
+        out.extend_from_slice(&(rate * channels as u32 * 2).to_le_bytes());
+        out.extend_from_slice(&(channels * 2).to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+        out.extend_from_slice(&pcm);
+        out
+    }
+
+    #[test]
+    fn clip_reads_padded_slice_and_writes_a_valid_wav() {
+        let wav = test_wav(48_000, 1, 16_000);
+        let mut cursor = Cursor::new(wav);
+        let clip = clip_wav(&mut cursor, 1_000, 2_000).unwrap();
+        assert_eq!(&clip[0..4], b"RIFF");
+        assert_eq!(&clip[8..12], b"WAVE");
+        let data_len = u32::from_le_bytes([clip[40], clip[41], clip[42], clip[43]]) as usize;
+        assert_eq!(clip.len(), 44 + data_len);
+        // 850 ms .. 2300 ms at 16 kHz → 23,200 frames.
+        assert_eq!(data_len, 23_200 * 2);
+        let first = i16::from_le_bytes([clip[44], clip[45]]);
+        assert_eq!(first, (850 * 16) as i16);
+    }
+
+    #[test]
+    fn clip_handles_stereo_and_rejects_bad_input() {
+        let wav = test_wav(8_000, 2, 16_000);
+        let mut cursor = Cursor::new(wav);
+        let clip = clip_wav(&mut cursor, 100, 200).unwrap();
+        let data_len = u32::from_le_bytes([clip[40], clip[41], clip[42], clip[43]]) as usize;
+        assert_eq!(data_len % 4, 0);
+        let mut bad = Cursor::new(b"not a wav".to_vec());
+        assert!(clip_wav(&mut bad, 0, 100).is_err());
     }
 }
