@@ -3,7 +3,6 @@
   "id": "cleanup-ru-v37",
   "version": "1.0.0",
   "base_url": "https://files.voicedeck.dev/cleanup/ru-v37",
-  "fallback_base_url": "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/cleanup-v37",
   "files": [
     {
       "kind": "model",
@@ -37,5 +36,5 @@
   "model": "ru-v37",
   "label_schema": 3,
   "min_app": "0.2.8",
-  "update_url": "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/cleanup-latest/cleanup-latest.json"
+  "update_url": "https://files.voicedeck.dev/cleanup/cleanup-latest.json"
 }

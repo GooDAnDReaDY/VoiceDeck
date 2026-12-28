@@ -61,6 +61,9 @@ maintained in English and Russian; the public history starts at 0.2.0.
   and line breaks kept.
 - **Updates:** installer and `install.ps1` wait for a running VoiceDeck;
   update checks no longer run on asset-only releases.
+- **Downloads:** polish models and runtime components are served only from
+  the project CDN (`files.voicedeck.dev`); GitHub Releases carry only
+  VoiceDeck installer releases.
 
 ### Fixed
 
@@ -136,6 +139,9 @@ maintained in English and Russian; the public history starts at 0.2.0.
   переносы строк и абзацев сохраняются.
 - **Обновления:** установщик и `install.ps1` ждут закрытия запущенного
   VoiceDeck; проверки обновлений не срабатывают на релизах без установщика.
+- **Загрузки:** модели полировки и компоненты среды скачиваются только с
+  CDN проекта (`files.voicedeck.dev`); на GitHub Releases остаются только
+  релизы установщика VoiceDeck.
 
 ### Исправлено
 
