@@ -2035,6 +2035,7 @@ pub fn run() {
                             std::path::Path::new(&path),
                         );
                         let elapsed_ms = started.elapsed().as_millis() as u64;
+                        let ok = result.is_ok();
                         match result {
                             Ok(()) => log::info!("active model preloaded in {elapsed_ms} ms"),
                             Err(e) => log::warn!("model preload failed after {elapsed_ms} ms: {e}"),
@@ -2043,7 +2044,7 @@ pub fn run() {
                             &handle,
                             "model-preload",
                             serde_json::json!({
-                                "ok": true,
+                                "ok": ok,
                                 "elapsed_ms": elapsed_ms
                             }),
                         );
