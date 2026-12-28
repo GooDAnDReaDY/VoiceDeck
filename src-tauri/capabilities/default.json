@@ -186,6 +186,7 @@
     "allow-meeting-stop",
     "allow-meeting-cancel",
     "allow-meeting-confirm-cancel",
+    "allow-mcp-approval-decision",
     "allow-export-meeting",
     "allow-summarize-meeting",
     "allow-set-loopback-api-history",

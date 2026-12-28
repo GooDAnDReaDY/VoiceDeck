@@ -1,0 +1,536 @@
+//! MCP permission policy, audit trail, approval queue and trigger URL parser
+//! (#317).
+//!
+//! External AI clients reach the loopback MCP endpoint with the normal
+//! loopback bearer token. Sensitive tools are grouped into domains; a domain
+//! either has an explicit grant, needs in-app approval, or is denied. Every
+//! decision is written to `mcp-audit.jsonl` before the tool runs.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::Emitter;
+
+pub const DOMAINS: &[&str] = &[
+    "dictionary.read",
+    "history.read",
+    "models.read",
+    "dictation.trigger",
+    "files.trigger",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApprovalMode {
+    Prompt,
+    Session,
+    Deny,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PolicyDecision {
+    Allow,
+    NeedsApproval,
+    Deny,
+}
+
+pub fn parse_approval_mode(raw: Option<&str>) -> ApprovalMode {
+    match raw.map(str::trim) {
+        Some("session") => ApprovalMode::Session,
+        Some("deny") => ApprovalMode::Deny,
+        _ => ApprovalMode::Prompt,
+    }
+}
+
+/// Pure permission matrix: domain + explicit grant + approval mode + whether
+/// the domain was approved for this session.
+pub fn decide(
+    domain: &str,
+    granted: bool,
+    mode: ApprovalMode,
+    session_approved: bool,
+) -> PolicyDecision {
+    if !DOMAINS.contains(&domain) {
+        return PolicyDecision::Deny;
+    }
+    if granted {
+        return PolicyDecision::Allow;
+    }
+    match mode {
+        ApprovalMode::Deny => PolicyDecision::Deny,
+        ApprovalMode::Session if session_approved => PolicyDecision::Allow,
+        _ => PolicyDecision::NeedsApproval,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriggerAction {
+    Dictate,
+    Stop,
+    Cancel,
+    Toggle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriggerError {
+    WrongScheme,
+    WrongHost,
+    MissingAction,
+    UnknownAction,
+    ExtraParts,
+    QueryNotAllowed,
+}
+
+impl std::fmt::Display for TriggerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            TriggerError::WrongScheme => "unsupported scheme",
+            TriggerError::WrongHost => "trigger host must be 'trigger'",
+            TriggerError::MissingAction => "missing trigger action",
+            TriggerError::UnknownAction => "unknown trigger action",
+            TriggerError::ExtraParts => "unexpected extra path segment",
+            TriggerError::QueryNotAllowed => "query parameters are not allowed",
+        };
+        f.write_str(text)
+    }
+}
+
+/// Parse `voicedeck://trigger/<action>` strictly; unknown or extra parts are
+/// rejected with a typed error.
+pub fn parse_trigger_url(raw: &str) -> Result<TriggerAction, TriggerError> {
+    let raw = raw.trim();
+    let (scheme, rest) = raw.split_once("://").ok_or(TriggerError::WrongScheme)?;
+    if !scheme.eq_ignore_ascii_case("voicedeck") {
+        return Err(TriggerError::WrongScheme);
+    }
+    if rest.contains('?') || rest.contains('#') {
+        return Err(TriggerError::QueryNotAllowed);
+    }
+    let mut parts = rest.split('/');
+    let host = parts.next().unwrap_or("");
+    if !host.eq_ignore_ascii_case("trigger") {
+        return Err(TriggerError::WrongHost);
+    }
+    let action = parts.next().unwrap_or("");
+    if action.is_empty() {
+        return Err(TriggerError::MissingAction);
+    }
+    if parts.any(|part| !part.is_empty()) {
+        return Err(TriggerError::ExtraParts);
+    }
+    match action.to_ascii_lowercase().as_str() {
+        "dictate" | "start" => Ok(TriggerAction::Dictate),
+        "stop" => Ok(TriggerAction::Stop),
+        "cancel" => Ok(TriggerAction::Cancel),
+        "toggle" => Ok(TriggerAction::Toggle),
+        _ => Err(TriggerError::UnknownAction),
+    }
+}
+
+pub fn hash_args(args: &Value) -> String {
+    let encoded = serde_json::to_vec(args).unwrap_or_default();
+    let digest = Sha256::digest(&encoded);
+    digest[..12]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditEntry {
+    pub id: String,
+    pub timestamp_ms: u64,
+    pub tool: String,
+    #[serde(default)]
+    pub domain: Option<String>,
+    pub args_hash: String,
+    /// pending | allowed | needs_approval | approved | rejected | denied
+    pub decision: String,
+    /// pending | ok | error | denied
+    pub status: String,
+    #[serde(default)]
+    pub result: String,
+}
+
+static AUDIT_NEXT: AtomicU64 = AtomicU64::new(1);
+
+pub fn audit_file(dir: &Path) -> PathBuf {
+    dir.join("mcp-audit.jsonl")
+}
+
+pub fn read_audit(path: &Path) -> Vec<AuditEntry> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    raw.lines()
+        .filter_map(|line| serde_json::from_str::<AuditEntry>(line).ok())
+        .collect()
+}
+
+fn write_audit(path: &Path, entries: &[AuditEntry]) -> Result<(), String> {
+    let mut body = String::new();
+    for entry in entries {
+        body.push_str(&serde_json::to_string(entry).map_err(|e| e.to_string())?);
+        body.push('\n');
+    }
+    crate::atomic_file::write_atomic(path, body.as_bytes())?;
+    crate::paths::restrict_file(path);
+    Ok(())
+}
+
+/// Write the decision record before execution; returns the audit id.
+pub fn begin_audit(
+    path: &Path,
+    tool: &str,
+    domain: Option<&str>,
+    args_hash: &str,
+    decision: &str,
+    status: &str,
+) -> Result<String, String> {
+    let seq = AUDIT_NEXT.fetch_add(1, Ordering::Relaxed);
+    let timestamp_ms = now_ms();
+    let id = format!("mcp-{timestamp_ms}-{seq}");
+    let entry = AuditEntry {
+        id: id.clone(),
+        timestamp_ms,
+        tool: tool.to_string(),
+        domain: domain.map(str::to_string),
+        args_hash: args_hash.to_string(),
+        decision: decision.to_string(),
+        status: status.to_string(),
+        result: String::new(),
+    };
+    let mut entries = read_audit(path);
+    entries.push(entry);
+    write_audit(path, &entries)?;
+    Ok(id)
+}
+
+/// Update the record written before execution with the completion result.
+pub fn finish_audit(
+    path: &Path,
+    id: &str,
+    decision: Option<&str>,
+    status: &str,
+    result: &str,
+) -> Result<(), String> {
+    let mut entries = read_audit(path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Ok(());
+    };
+    if let Some(decision) = decision {
+        entry.decision = decision.to_string();
+    }
+    entry.status = status.to_string();
+    entry.result = result.chars().take(160).collect();
+    write_audit(path, &entries)
+}
+
+static SESSION_APPROVED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static PENDING: OnceLock<Mutex<HashMap<String, PendingApproval>>> = OnceLock::new();
+
+struct PendingApproval {
+    domain: String,
+    tx: mpsc::Sender<String>,
+}
+
+pub fn approved_in_session(domain: &str) -> bool {
+    SESSION_APPROVED
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .map(|set| set.contains(domain))
+        .unwrap_or(false)
+}
+
+pub fn mark_session_approved(domain: &str) {
+    if let Ok(mut set) = SESSION_APPROVED
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+    {
+        set.insert(domain.to_string());
+    }
+}
+
+pub fn reset_session_approvals() {
+    if let Ok(mut set) = SESSION_APPROVED
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+    {
+        set.clear();
+    }
+}
+
+/// Wait for an in-app approval decision. Returns true only for a non-deny
+/// answer; timeout and missing UI are treated as denial.
+pub fn request_approval(app: &tauri::AppHandle, tool: &str, domain: &str, args_hash: &str) -> bool {
+    let seq = AUDIT_NEXT.fetch_add(1, Ordering::Relaxed);
+    let id = format!("approval-{}-{seq}", now_ms());
+    let (tx, rx) = mpsc::channel::<String>();
+    if let Ok(mut pending) = PENDING.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+        pending.insert(
+            id.clone(),
+            PendingApproval {
+                domain: domain.to_string(),
+                tx,
+            },
+        );
+    }
+    let _ = app.emit(
+        "mcp-approval",
+        serde_json::json!({
+            "id": id,
+            "tool": tool,
+            "domain": domain,
+            "args_hash": args_hash,
+        }),
+    );
+    let decision = rx
+        .recv_timeout(Duration::from_secs(60))
+        .unwrap_or_else(|_| "deny".into());
+    if let Ok(mut pending) = PENDING.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+        pending.remove(&id);
+    }
+    decision != "deny"
+}
+
+#[tauri::command]
+pub fn mcp_approval_decision(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: String,
+    decision: String,
+) -> Result<bool, String> {
+    crate::require_desktop(&window)?;
+    let decision = decision.trim().to_ascii_lowercase();
+    if !matches!(decision.as_str(), "deny" | "once" | "session" | "always") {
+        return Err("invalid approval decision".into());
+    }
+    let pending = PENDING
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| "MCP approval lock poisoned".to_string())?
+        .get(&id)
+        .map(|entry| (entry.domain.clone(), entry.tx.clone()));
+    let Some((domain, tx)) = pending else {
+        return Ok(false);
+    };
+    if decision == "session" {
+        mark_session_approved(&domain);
+    } else if decision == "always" {
+        crate::settings::update(&app, |s| {
+            let mut domains = s.mcp_granted_domains.clone().unwrap_or_default();
+            if !domains.iter().any(|item| item == &domain) {
+                domains.push(domain.clone());
+            }
+            s.mcp_granted_domains = Some(domains);
+        })?;
+    }
+    let _ = tx.send(decision);
+    Ok(true)
+}
+
+/// MCP stdio bridge for desktop clients: reads newline-delimited JSON-RPC
+/// from stdin, forwards each line to the running app's authenticated `/mcp`
+/// endpoint and prints the response. Works on Windows and Unix without a
+/// separate socket transport.
+pub fn run_stdio_bridge() -> Result<(), String> {
+    use std::io::{BufRead, Write};
+    let settings_path = crate::paths::app_data_dir()
+        .ok_or_else(|| "app data directory is unavailable".to_string())?
+        .join("settings.json");
+    let settings: crate::settings::Settings = std::fs::read_to_string(&settings_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let port = settings
+        .loopback_api_port
+        .unwrap_or(crate::loopback_api::DEFAULT_PORT);
+    let token = crate::secrets::loopback_token().ok_or_else(|| {
+        "loopback API token is missing; enable the loopback API in VoiceDeck first".to_string()
+    })?;
+    let url = format!("http://127.0.0.1:{port}/mcp");
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .max_redirects(0)
+            .timeout_per_call(Some(Duration::from_secs(75)))
+            .http_status_as_error(false)
+            .build(),
+    );
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let line = line.map_err(|e| format!("stdin: {e}"))?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let response = agent
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("Authorization", &format!("Bearer {token}"))
+            .send(trimmed);
+        match response {
+            Ok(mut resp) => {
+                let status = resp.status().as_u16();
+                let body = resp
+                    .body_mut()
+                    .with_config()
+                    .limit(2 * 1024 * 1024)
+                    .read_to_string()
+                    .unwrap_or_default();
+                if status == 200 {
+                    writeln!(stdout, "{body}").map_err(|e| e.to_string())?;
+                } else {
+                    let id = serde_json::from_str::<Value>(trimmed)
+                        .ok()
+                        .and_then(|value| value.get("id").cloned())
+                        .unwrap_or(Value::Null);
+                    let err = serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": {"code": -32000, "message": format!("loopback MCP returned HTTP {status}")}
+                    });
+                    writeln!(stdout, "{err}").map_err(|e| e.to_string())?;
+                }
+            }
+            Err(error) => {
+                let id = serde_json::from_str::<Value>(trimmed)
+                    .ok()
+                    .and_then(|value| value.get("id").cloned())
+                    .unwrap_or(Value::Null);
+                let err = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": {"code": -32000, "message": format!("loopback API is not reachable: {error}")}
+                });
+                writeln!(stdout, "{err}").map_err(|e| e.to_string())?;
+            }
+        }
+        stdout.flush().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn policy_matrix_is_pure_and_explicit() {
+        assert_eq!(
+            decide("history.read", true, ApprovalMode::Prompt, false),
+            PolicyDecision::Allow
+        );
+        assert_eq!(
+            decide("history.read", false, ApprovalMode::Prompt, false),
+            PolicyDecision::NeedsApproval
+        );
+        assert_eq!(
+            decide("history.read", false, ApprovalMode::Session, true),
+            PolicyDecision::Allow
+        );
+        assert_eq!(
+            decide("history.read", false, ApprovalMode::Session, false),
+            PolicyDecision::NeedsApproval
+        );
+        assert_eq!(
+            decide("history.read", false, ApprovalMode::Deny, true),
+            PolicyDecision::Deny
+        );
+        assert_eq!(
+            decide("unknown.domain", true, ApprovalMode::Prompt, true),
+            PolicyDecision::Deny
+        );
+        assert_eq!(
+            decide("dictation.trigger", true, ApprovalMode::Deny, false),
+            PolicyDecision::Allow
+        );
+    }
+
+    #[test]
+    fn trigger_url_parser_accepts_valid_and_rejects_invalid() {
+        assert_eq!(
+            parse_trigger_url("voicedeck://trigger/dictate"),
+            Ok(TriggerAction::Dictate)
+        );
+        assert_eq!(
+            parse_trigger_url("voicedeck://trigger/start"),
+            Ok(TriggerAction::Dictate)
+        );
+        assert_eq!(
+            parse_trigger_url("VOICEDECK://TRIGGER/STOP"),
+            Ok(TriggerAction::Stop)
+        );
+        assert_eq!(
+            parse_trigger_url("voicedeck://trigger/toggle"),
+            Ok(TriggerAction::Toggle)
+        );
+        assert_eq!(
+            parse_trigger_url("https://trigger/dictate"),
+            Err(TriggerError::WrongScheme)
+        );
+        assert_eq!(
+            parse_trigger_url("voicedeck://other/dictate"),
+            Err(TriggerError::WrongHost)
+        );
+        assert_eq!(
+            parse_trigger_url("voicedeck://trigger/"),
+            Err(TriggerError::MissingAction)
+        );
+        assert_eq!(
+            parse_trigger_url("voicedeck://trigger/explode"),
+            Err(TriggerError::UnknownAction)
+        );
+        assert_eq!(
+            parse_trigger_url("voicedeck://trigger/dictate/extra"),
+            Err(TriggerError::ExtraParts)
+        );
+        assert_eq!(
+            parse_trigger_url("voicedeck://trigger/dictate?x=1"),
+            Err(TriggerError::QueryNotAllowed)
+        );
+    }
+
+    #[test]
+    fn audit_writes_before_and_updates_result_in_place() {
+        let dir =
+            std::env::temp_dir().join(format!("vd-mcp-audit-{}-{}", std::process::id(), now_ms()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = audit_file(&dir);
+        let args_hash = hash_args(&json!({"query": "alpha"}));
+        assert_eq!(args_hash.len(), 24);
+        let id = begin_audit(
+            &path,
+            "voicedeck_history_search",
+            Some("history.read"),
+            &args_hash,
+            "needs_approval",
+            "pending",
+        )
+        .expect("begin");
+        let before = read_audit(&path);
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].decision, "needs_approval");
+        assert_eq!(before[0].status, "pending");
+        finish_audit(&path, &id, Some("approved"), "ok", "returned 2 entries").expect("finish");
+        let after = read_audit(&path);
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].id, id);
+        assert_eq!(after[0].decision, "approved");
+        assert_eq!(after[0].status, "ok");
+        assert_eq!(after[0].result, "returned 2 entries");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

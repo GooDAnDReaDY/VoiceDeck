@@ -1007,5 +1007,13 @@
     "voice_base": "Stimme",
     "confirm_title": "Anruf erkannt",
     "confirm_countdown": "Aufnahme startet in {{seconds}} s"
+  },
+  "mcp": {
+    "approval_title": "MCP-Tool fragt nach Berechtigung",
+    "approval_request": "{{tool}} ({{domain}}) erlauben?",
+    "allow_once": "Einmal erlauben",
+    "allow_session": "Für diese Sitzung",
+    "allow_always": "Immer erlauben",
+    "deny": "Ablehnen"
   }
 }

@@ -757,8 +757,32 @@ fn mcp_text(id: Value, text: &str, is_error: bool) -> Value {
     })
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn mcp_file_tool_requires_control(name: &str) -> bool {
     matches!(name, "voicedeck_transcribe_file" | "voicedeck_file_job")
+}
+
+/// Domain of an MCP tool; `Ok(None)` is public metadata that needs no grant.
+fn mcp_tool_domain(name: &str) -> Result<Option<&'static str>, ()> {
+    match name {
+        "voicedeck_status" | "voicedeck_asr_stats" => Ok(None),
+        "voicedeck_last_transcript" | "voicedeck_history_search" => Ok(Some("history.read")),
+        "voicedeck_dictionary" => Ok(Some("dictionary.read")),
+        "voicedeck_models" => Ok(Some("models.read")),
+        "voicedeck_start_dictation"
+        | "voicedeck_stop_dictation"
+        | "voicedeck_cancel_dictation"
+        | "voicedeck_trigger" => Ok(Some("dictation.trigger")),
+        "voicedeck_transcribe_file" | "voicedeck_file_job" => Ok(Some("files.trigger")),
+        _ => Err(()),
+    }
+}
+
+fn mcp_audit_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|dir| crate::mcp::audit_file(&dir))
+        .map_err(|error| format!("app data dir: {error}"))
 }
 
 fn mcp_tools() -> Value {
@@ -782,6 +806,26 @@ fn mcp_tools() -> Value {
             "voicedeck_asr_stats",
             "Return session ASR throughput statistics (p50/p95/max RTF)."
         ),
+        tool(
+            "voicedeck_dictionary",
+            "Return the user's custom words and snippets (dictionary.read)."
+        ),
+        json!({
+            "name": "voicedeck_history_search",
+            "description": "Search recent dictation history by text (history.read).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Case-insensitive text filter"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 50}
+                },
+                "additionalProperties": false
+            }
+        }),
+        tool(
+            "voicedeck_models",
+            "Return catalog speech models and the active model (models.read)."
+        ),
         tool("voicedeck_start_dictation", "Start a dictation session."),
         tool(
             "voicedeck_stop_dictation",
@@ -791,6 +835,16 @@ fn mcp_tools() -> Value {
             "voicedeck_cancel_dictation",
             "Cancel the active dictation without inserting."
         ),
+        json!({
+            "name": "voicedeck_trigger",
+            "description": "Run a dictation trigger URL such as voicedeck://trigger/dictate (dictation.trigger).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"url": {"type": "string"}},
+                "required": ["url"],
+                "additionalProperties": false
+            }
+        }),
         json!({
             "name": "voicedeck_transcribe_file",
             "description": "Queue an audio or video file for transcription; returns the job.",
@@ -812,6 +866,143 @@ fn mcp_tools() -> Value {
             }
         }),
     ])
+}
+
+fn mcp_execute_tool(app: &tauri::AppHandle, name: &str, arguments: &Value) -> (bool, String) {
+    match name {
+        "voicedeck_status" => {
+            let (recording, streaming) = app
+                .state::<crate::hotkey_manager::HotkeyManager>()
+                .inner
+                .lock()
+                .map(|inner| (inner.recording, inner.streaming))
+                .unwrap_or((false, false));
+            (
+                false,
+                json!({
+                    "version": app.package_info().version.to_string(),
+                    "recording": recording,
+                    "streaming": streaming,
+                    "meeting": crate::meeting::status_snapshot(app),
+                })
+                .to_string(),
+            )
+        }
+        "voicedeck_last_transcript" => {
+            (false, crate::history::latest_text(app).unwrap_or_default())
+        }
+        "voicedeck_asr_stats" => (
+            false,
+            serde_json::to_string(&crate::asr_stats::snapshot()).unwrap_or_default(),
+        ),
+        "voicedeck_dictionary" => {
+            let settings = crate::settings::load(app);
+            (
+                false,
+                json!({
+                    "custom_words": settings.custom_words.unwrap_or_default(),
+                    "snippets": settings.snippets.unwrap_or_default(),
+                })
+                .to_string(),
+            )
+        }
+        "voicedeck_history_search" => {
+            let query = arguments
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_lowercase();
+            let limit = arguments
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(10)
+                .clamp(1, 50) as usize;
+            let entries = crate::history::recent_entries(app, 500)
+                .into_iter()
+                .filter(|entry| query.is_empty() || entry.text.to_lowercase().contains(&query))
+                .take(limit)
+                .map(|entry| {
+                    json!({
+                        "id": entry.id,
+                        "created_at": entry.created_at,
+                        "text": entry.text,
+                        "app": entry.app,
+                        "model": entry.model,
+                    })
+                })
+                .collect::<Vec<_>>();
+            (false, json!({ "entries": entries }).to_string())
+        }
+        "voicedeck_models" => {
+            let manager = app.state::<crate::models::ModelsManager>();
+            match crate::models::list_models(app.clone(), manager) {
+                Ok(models) => (false, json!({ "models": models }).to_string()),
+                Err(error) => (true, error),
+            }
+        }
+        "voicedeck_trigger" => {
+            let Some(url) = arguments.get("url").and_then(Value::as_str) else {
+                return (true, "url is required".into());
+            };
+            match crate::mcp::parse_trigger_url(url) {
+                Ok(crate::mcp::TriggerAction::Dictate) => {
+                    crate::hotkey_manager::start_from_cli(app);
+                    (false, "accepted".into())
+                }
+                Ok(crate::mcp::TriggerAction::Stop) => {
+                    crate::hotkey_manager::stop_from_cli(app);
+                    (false, "accepted".into())
+                }
+                Ok(crate::mcp::TriggerAction::Cancel) => {
+                    crate::hotkey_manager::cancel_from_cli(app);
+                    (false, "accepted".into())
+                }
+                Ok(crate::mcp::TriggerAction::Toggle) => {
+                    crate::hotkey_manager::toggle_from_cli(app);
+                    (false, "accepted".into())
+                }
+                Err(error) => (true, format!("invalid trigger URL: {error}")),
+            }
+        }
+        "voicedeck_transcribe_file" => {
+            if !crate::settings::load(app)
+                .file_transcription_enabled
+                .unwrap_or(true)
+            {
+                return (true, "file transcription is disabled in Labs".into());
+            }
+            let Some(path) = arguments.get("path").and_then(Value::as_str) else {
+                return (true, "path is required".into());
+            };
+            match crate::file_queue::enqueue(app, std::path::PathBuf::from(path)) {
+                Ok(job) => (false, serde_json::to_string(&job).unwrap_or_default()),
+                Err(error) => (true, error),
+            }
+        }
+        "voicedeck_file_job" => {
+            let Some(job_id) = arguments.get("id").and_then(Value::as_u64) else {
+                return (true, "id is required".into());
+            };
+            match crate::file_queue::get(job_id) {
+                Some(job) => (false, serde_json::to_string(&job).unwrap_or_default()),
+                None => (true, "file job not found".into()),
+            }
+        }
+        "voicedeck_start_dictation" => {
+            crate::hotkey_manager::start_from_cli(app);
+            (false, "accepted".into())
+        }
+        "voicedeck_stop_dictation" => {
+            crate::hotkey_manager::stop_from_cli(app);
+            (false, "accepted".into())
+        }
+        "voicedeck_cancel_dictation" => {
+            crate::hotkey_manager::cancel_from_cli(app);
+            (false, "accepted".into())
+        }
+        _ => (true, "unknown tool".into()),
+    }
 }
 
 fn mcp_handle(app: &tauri::AppHandle, body: &str, control: bool) -> Value {
@@ -837,100 +1028,105 @@ fn mcp_handle(app: &tauri::AppHandle, body: &str, control: bool) -> Value {
             let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
             let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
             log::info!("loopback api: MCP tools/call {name}");
-            if mcp_file_tool_requires_control(name) && !control {
-                return mcp_text(
-                    id,
-                    "file transcription control is disabled in VoiceDeck settings",
-                    true,
+            let Ok(domain) = mcp_tool_domain(name) else {
+                return mcp_error(id, -32602, "unknown tool");
+            };
+            let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+            let args_hash = crate::mcp::hash_args(&arguments);
+            let mut audit: Option<(std::path::PathBuf, String, Option<String>)> = None;
+            if let Some(domain) = domain {
+                let path = match mcp_audit_path(app) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        return mcp_text(id, &format!("MCP audit unavailable: {error}"), true)
+                    }
+                };
+                let settings = crate::settings::load(app);
+                let session = crate::mcp::approved_in_session(domain);
+                let mut granted = session
+                    || settings
+                        .mcp_granted_domains
+                        .as_ref()
+                        .is_some_and(|list| list.iter().any(|item| item == domain));
+                if control && matches!(domain, "dictation.trigger" | "files.trigger") {
+                    granted = true;
+                }
+                let mode = crate::mcp::parse_approval_mode(settings.mcp_approval_mode.as_deref());
+                match crate::mcp::decide(domain, granted, mode, session) {
+                    crate::mcp::PolicyDecision::Deny => {
+                        let _ = crate::mcp::begin_audit(
+                            &path,
+                            name,
+                            Some(domain),
+                            &args_hash,
+                            "denied",
+                            "denied",
+                        );
+                        return mcp_text(id, "MCP domain is denied by policy", true);
+                    }
+                    crate::mcp::PolicyDecision::NeedsApproval => {
+                        let audit_id = match crate::mcp::begin_audit(
+                            &path,
+                            name,
+                            Some(domain),
+                            &args_hash,
+                            "needs_approval",
+                            "pending",
+                        ) {
+                            Ok(audit_id) => audit_id,
+                            Err(error) => {
+                                return mcp_text(
+                                    id,
+                                    &format!("MCP audit unavailable: {error}"),
+                                    true,
+                                )
+                            }
+                        };
+                        if !crate::mcp::request_approval(app, name, domain, &args_hash) {
+                            let _ = crate::mcp::finish_audit(
+                                &path,
+                                &audit_id,
+                                Some("rejected"),
+                                "denied",
+                                "denied or timed out",
+                            );
+                            return mcp_text(id, "MCP tool call was not approved", true);
+                        }
+                        audit = Some((path, audit_id, Some("approved".into())));
+                    }
+                    crate::mcp::PolicyDecision::Allow => {
+                        let audit_id = match crate::mcp::begin_audit(
+                            &path,
+                            name,
+                            Some(domain),
+                            &args_hash,
+                            "allowed",
+                            "pending",
+                        ) {
+                            Ok(audit_id) => audit_id,
+                            Err(error) => {
+                                return mcp_text(
+                                    id,
+                                    &format!("MCP audit unavailable: {error}"),
+                                    true,
+                                )
+                            }
+                        };
+                        audit = Some((path, audit_id, None));
+                    }
+                }
+            }
+            let (is_error, text) = mcp_execute_tool(app, name, &arguments);
+            if let Some((path, audit_id, decision)) = audit {
+                let _ = crate::mcp::finish_audit(
+                    &path,
+                    &audit_id,
+                    decision.as_deref(),
+                    if is_error { "error" } else { "ok" },
+                    &text,
                 );
             }
-            match name {
-                "voicedeck_status" => {
-                    let (recording, streaming) = app
-                        .state::<crate::hotkey_manager::HotkeyManager>()
-                        .inner
-                        .lock()
-                        .map(|inner| (inner.recording, inner.streaming))
-                        .unwrap_or((false, false));
-                    mcp_text(
-                        id,
-                        &json!({
-                            "version": app.package_info().version.to_string(),
-                            "recording": recording,
-                            "streaming": streaming,
-                            "meeting": crate::meeting::status_snapshot(app),
-                        })
-                        .to_string(),
-                        false,
-                    )
-                }
-                "voicedeck_last_transcript" => {
-                    let text = crate::history::latest_text(app).unwrap_or_default();
-                    mcp_text(id, &text, false)
-                }
-                "voicedeck_asr_stats" => {
-                    let stats = crate::asr_stats::snapshot();
-                    mcp_text(
-                        id,
-                        &serde_json::to_string(&stats).unwrap_or_default(),
-                        false,
-                    )
-                }
-                "voicedeck_transcribe_file" => {
-                    if !crate::settings::load(app)
-                        .file_transcription_enabled
-                        .unwrap_or(true)
-                    {
-                        return mcp_text(id, "file transcription is disabled in Labs", true);
-                    }
-                    let Some(path) = params
-                        .get("arguments")
-                        .and_then(|arguments| arguments.get("path"))
-                        .and_then(Value::as_str)
-                    else {
-                        return mcp_error(id, -32602, "path is required");
-                    };
-                    match crate::file_queue::enqueue(app, std::path::PathBuf::from(path)) {
-                        Ok(job) => {
-                            mcp_text(id, &serde_json::to_string(&job).unwrap_or_default(), false)
-                        }
-                        Err(error) => mcp_text(id, &error, true),
-                    }
-                }
-                "voicedeck_file_job" => {
-                    let Some(job_id) = params
-                        .get("arguments")
-                        .and_then(|arguments| arguments.get("id"))
-                        .and_then(Value::as_u64)
-                    else {
-                        return mcp_error(id, -32602, "id is required");
-                    };
-                    match crate::file_queue::get(job_id) {
-                        Some(job) => {
-                            mcp_text(id, &serde_json::to_string(&job).unwrap_or_default(), false)
-                        }
-                        None => mcp_text(id, "file job not found", true),
-                    }
-                }
-                "voicedeck_start_dictation"
-                | "voicedeck_stop_dictation"
-                | "voicedeck_cancel_dictation" => {
-                    if !control {
-                        return mcp_text(
-                            id,
-                            "dictation control is disabled in VoiceDeck settings",
-                            true,
-                        );
-                    }
-                    match name {
-                        "voicedeck_start_dictation" => crate::hotkey_manager::start_from_cli(app),
-                        "voicedeck_stop_dictation" => crate::hotkey_manager::stop_from_cli(app),
-                        _ => crate::hotkey_manager::cancel_from_cli(app),
-                    }
-                    mcp_text(id, "accepted", false)
-                }
-                _ => mcp_error(id, -32602, "unknown tool"),
-            }
+            mcp_text(id, &text, is_error)
         }
         _ => mcp_error(id, -32601, "method not found"),
     }
@@ -980,6 +1176,9 @@ pub fn set_mcp(
         s.mcp_enabled = Some(enabled);
         s.mcp_allow_control = Some(allow_control);
     })?;
+    if !enabled {
+        crate::mcp::reset_session_approvals();
+    }
     Ok(state(&app))
 }
 

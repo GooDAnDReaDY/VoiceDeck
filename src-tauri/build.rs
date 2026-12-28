@@ -176,6 +176,7 @@ const APP_COMMANDS: &[&str] = &[
     "meeting_stop",
     "meeting_cancel",
     "meeting_confirm_cancel",
+    "mcp_approval_decision",
     "export_meeting",
     "summarize_meeting",
     "set_loopback_api_history",

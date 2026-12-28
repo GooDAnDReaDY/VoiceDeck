@@ -4,6 +4,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FlyoutView } from "./components/FlyoutView";
 import { NoticePanel } from "./components/NoticePanel";
+import { McpApprovalPanel } from "./components/McpApprovalPanel";
 import { StudioView } from "./components/StudioView";
 import { useVoiceDeck } from "./hooks/useVoiceDeck";
 import type { StudioTab, Surface } from "./types";
@@ -77,6 +78,7 @@ function App() {
     return (
       <>
         <NoticePanel />
+        <McpApprovalPanel />
         {/* Last net for errors outside the tab body (#448). */}
         <ErrorBoundary>
           <StudioView

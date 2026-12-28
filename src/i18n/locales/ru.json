@@ -1007,5 +1007,13 @@
     "voice_base": "Голос",
     "confirm_title": "Обнаружен звонок",
     "confirm_countdown": "Запись начнётся через {{seconds}} с"
+  },
+  "mcp": {
+    "approval_title": "MCP-инструмент запрашивает доступ",
+    "approval_request": "Разрешить {{tool}} ({{domain}})?",
+    "allow_once": "Разрешить один раз",
+    "allow_session": "Разрешить на сессию",
+    "allow_always": "Разрешить всегда",
+    "deny": "Запретить"
   }
 }

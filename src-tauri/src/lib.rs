@@ -52,6 +52,7 @@ mod linux_audio;
 mod llm;
 mod local_llm;
 mod loopback_api;
+mod mcp;
 mod media_pause;
 mod meeting;
 mod meeting_confirm;
@@ -1501,6 +1502,13 @@ pub fn run() {
         println!("VoiceDeck {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    if argv.iter().any(|a| a == "--mcp-stdio") {
+        if let Err(error) = mcp::run_stdio_bridge() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if argv.iter().any(|a| a == "--reset-gpu-quarantine") {
         crate::gpu_quarantine::clear();
         println!("GPU backend quarantine cleared");
@@ -1774,6 +1782,7 @@ pub fn run() {
             meeting::meeting_stop,
             meeting::meeting_cancel,
             meeting::meeting_confirm_cancel,
+            mcp::mcp_approval_decision,
             meeting::export_meeting,
             meeting::summarize_meeting,
             loopback_api::rotate_loopback_token,
