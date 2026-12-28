@@ -451,6 +451,7 @@ pub(crate) fn start_capture(
     // slow disk or device open would stall every audio command (audit
     // 0.1.112, L15). The lock is taken only for state installation.
     let prefs = crate::settings::load(app);
+    let save_history = prefs.save_history_enabled();
     let pause_media = prefs.pause_media_while_recording.unwrap_or(false);
     let host = cpal::default_host();
     let system = config.source == vd_core::audio::Source::System;
@@ -617,7 +618,7 @@ pub(crate) fn start_capture(
     };
 
     if let Some((session, source)) = begin_session {
-        crate::recovery::begin(session, source, private);
+        crate::recovery::begin(session, source, private || !save_history);
     }
 
     // The audio lock is released here: the device-open wait below must not

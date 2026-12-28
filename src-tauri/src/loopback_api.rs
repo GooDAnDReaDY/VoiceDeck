@@ -1088,7 +1088,8 @@ fn mcp_handle(app: &tauri::AppHandle, body: &str, control: bool) -> Value {
                                 &audit_id,
                                 Some("rejected"),
                                 "denied",
-                                "denied or timed out",
+                                "not_approved",
+                                0,
                             );
                             return mcp_text(id, "MCP tool call was not approved", true);
                         }
@@ -1118,12 +1119,14 @@ fn mcp_handle(app: &tauri::AppHandle, body: &str, control: bool) -> Value {
             }
             let (is_error, text) = mcp_execute_tool(app, name, &arguments);
             if let Some((path, audit_id, decision)) = audit {
+                let (result_code, result_count) = crate::mcp::result_metadata(is_error, &text);
                 let _ = crate::mcp::finish_audit(
                     &path,
                     &audit_id,
                     decision.as_deref(),
                     if is_error { "error" } else { "ok" },
-                    &text,
+                    result_code,
+                    result_count,
                 );
             }
             mcp_text(id, &text, is_error)

@@ -46,9 +46,15 @@ The default mode asks in the app for the first call in a domain:
 - The approval card offers **Allow once**, **Allow this session**, **Allow always**, **Deny**.
 - The legacy `mcp_allow_control=true` grants `dictation.trigger` and `files.trigger`.
 
-Every decision and result is written to `<app data>/mcp-audit.jsonl` before the tool
-runs and updated with the outcome. Only an argument hash is stored, never raw secrets.
-A missing or timed-out approval is a denial.
+Every decision is written to `<app data>/mcp-audit.jsonl` before the tool runs and
+updated with safe outcome metadata: decision, status, a stable result code and a list
+item count. Argument hashes, tool names and domains are stored; dictation text,
+dictionary values, file paths and full error messages are never written. Audit writes
+are serialized so parallel tool calls cannot lose each other's records. Legacy log
+entries from earlier builds may still contain old 160-character result snippets; they
+are never written again and are dropped when the file is next rewritten (or delete
+`mcp-audit.jsonl` to remove them immediately). A missing or timed-out approval is a
+denial.
 
 ## Trigger URLs
 

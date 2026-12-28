@@ -852,6 +852,8 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   const urlRef = useRef<string | null>(null);
   const clipAudioRef = useRef<HTMLAudioElement | null>(null);
   const clipUrlRef = useRef<string | null>(null);
+  /// Latest clip intent (#494): late IPC responses older than this are ignored.
+  const clipSeq = useRef(0);
   const [activeClip, setActiveClip] = useState<{
     wordIndex?: number;
     segmentIndex?: number;
@@ -994,6 +996,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   );
 
   const stopClip = () => {
+    clipSeq.current += 1;
     if (clipAudioRef.current) {
       clipAudioRef.current.onended = null;
       clipAudioRef.current.pause();
@@ -1128,12 +1131,18 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     }
     stopClip();
     setAudioError("");
+    const request = ++clipSeq.current;
+    const entryId = entry.id;
     try {
       const raw = await invoke<ArrayBuffer>("get_history_audio_clip", {
-        id: entry.id,
+        id: entryId,
         start_ms: Math.max(0, Math.floor(startMs)),
         end_ms: Math.max(0, Math.ceil(endMs)),
       });
+      // A newer click, a row change or unmount owns the player now.
+      if (clipSeq.current !== request || activeEntryRef.current?.id !== entryId) {
+        return;
+      }
       const blob = new Blob([raw], { type: "audio/wav" });
       const url = URL.createObjectURL(blob);
       clipUrlRef.current = url;
@@ -1141,17 +1150,20 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
       clipAudioRef.current = el;
       setActiveClip(target);
       el.onended = () => {
-        setActiveClip(null);
+        if (clipAudioRef.current !== el) return;
         clipAudioRef.current = null;
-        if (clipUrlRef.current) {
-          URL.revokeObjectURL(clipUrlRef.current);
+        if (clipUrlRef.current === url) {
+          URL.revokeObjectURL(url);
           clipUrlRef.current = null;
         }
+        setActiveClip(null);
       };
       await el.play();
     } catch {
-      stopClip();
-      setAudioError(t("history.audio_missing"));
+      if (clipSeq.current === request) {
+        stopClip();
+        setAudioError(t("history.audio_missing"));
+      }
     }
   };
 

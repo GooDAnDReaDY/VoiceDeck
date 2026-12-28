@@ -31,6 +31,21 @@ struct PendingUpdate {
     version: String,
     raw_json: serde_json::Value,
     downloaded_at: u64,
+    /// Update channel of the check that downloaded this package (#493).
+    /// Missing in metadata from older builds and treated as a mismatch.
+    #[serde(default)]
+    channel: Option<String>,
+}
+
+fn channel_from_value(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("beta") => "beta",
+        _ => "stable",
+    }
+}
+
+fn channel_matches(meta: &PendingUpdate, current: &str) -> bool {
+    meta.channel.as_deref() == Some(current)
 }
 
 struct CheckGuard;
@@ -64,10 +79,7 @@ const RELEASES_API: &str =
     "https://api.github.com/repos/GooDAnDReaDY/VoiceDeck/releases?per_page=30";
 
 fn channel(app: &AppHandle) -> String {
-    match crate::settings::load(app).update_channel.as_deref() {
-        Some("beta") => "beta".to_string(),
-        _ => "stable".to_string(),
-    }
+    channel_from_value(crate::settings::load(app).update_channel.as_deref()).to_string()
 }
 
 /// Manifest endpoints in the order they are tried: GitHub Releases first,
@@ -108,8 +120,11 @@ fn check_on(
 
 /// Stable follows full releases; beta tries the rolling beta manifest first
 /// and falls back to stable when the beta build is not newer.
-fn check_any(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
-    if channel(app) == "beta" {
+fn check_any_for(
+    app: &AppHandle,
+    selected_channel: &str,
+) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    if selected_channel == "beta" {
         match check_on(app, &endpoints_for("beta")) {
             Ok(Some(update)) => return Ok(Some(update)),
             Ok(None) => {}
@@ -119,6 +134,11 @@ fn check_any(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, St
         }
     }
     check_on(app, &endpoints_for("stable"))
+}
+
+fn check_any(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    let selected = channel(app);
+    check_any_for(app, &selected)
 }
 
 /// Staged rollout: the manifest may carry `"rollout": N` (0..=100). Each
@@ -209,7 +229,10 @@ fn read_meta(app: &AppHandle) -> Option<PendingUpdate> {
 }
 
 pub fn pending_version(app: &AppHandle) -> Option<String> {
-    read_meta(app).map(|meta| meta.version)
+    let current = channel(app);
+    read_meta(app)
+        .filter(|meta| channel_matches(meta, &current))
+        .map(|meta| meta.version)
 }
 
 fn is_staged(app: &AppHandle, version: &str) -> bool {
@@ -273,6 +296,7 @@ fn write_pending(
     app: &AppHandle,
     update: &tauri_plugin_updater::Update,
     bytes: &[u8],
+    checked_channel: &str,
 ) -> Result<(), String> {
     let (meta_path, pkg_path) = pending_paths(app).ok_or("app data dir unavailable")?;
     let dir = meta_path.parent().ok_or("updates dir unavailable")?;
@@ -291,6 +315,7 @@ fn write_pending(
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0),
+        channel: Some(checked_channel.to_string()),
     };
     let meta_tmp = meta_path.with_extension("json.tmp");
     std::fs::write(
@@ -314,6 +339,18 @@ fn install_staged(app: &AppHandle) -> Result<bool, String> {
     let Some(meta) = read_meta(app) else {
         return Ok(false);
     };
+    let current_channel = channel(app);
+    if !channel_matches(&meta, &current_channel) {
+        log::info!(
+            "auto update: discarding staged {} from channel {:?} (current {current_channel})",
+            meta.version,
+            meta.channel
+        );
+        let _ = std::fs::remove_file(&meta_path);
+        let _ = std::fs::remove_file(&pkg_path);
+        let _ = app.emit("update-staged-cleared", ());
+        return Ok(false);
+    }
     let Ok(bytes) = std::fs::read(&pkg_path) else {
         let _ = std::fs::remove_file(&meta_path);
         return Ok(false);
@@ -414,7 +451,8 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
         return;
     }
     let auto = settings.update_silent.unwrap_or(false);
-    let update = match check_any(app) {
+    let checked_channel = channel(app);
+    let update = match check_any_for(app, &checked_channel) {
         Ok(Some(update)) => update,
         Ok(None) => {
             clear_available(app);
@@ -451,12 +489,21 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
                 return;
             }
         };
-        // The user may have disabled automatic updates during the download.
+        // The user may have disabled automatic updates or switched the
+        // channel during the download.
         let latest = crate::settings::load(app);
         if !latest.update_silent.unwrap_or(false) || !latest.update_checks_enabled.unwrap_or(true) {
             return;
         }
-        match write_pending(app, &update, &bytes) {
+        let current_channel = channel_from_value(latest.update_channel.as_deref());
+        if current_channel != checked_channel {
+            log::info!(
+                "auto update: channel changed during download ({checked_channel} -> {current_channel}); discarding {}",
+                update.version
+            );
+            return;
+        }
+        match write_pending(app, &update, &bytes, &checked_channel) {
             Ok(()) => {
                 log::info!("auto update: staged {}", update.version);
                 let _ = app.emit("update-staged", update.version);
@@ -696,12 +743,36 @@ mod tests {
             version: "1.2.3".into(),
             raw_json: serde_json::json!({ "version": "1.2.3" }),
             downloaded_at: 42,
+            channel: Some("beta".into()),
         };
         let raw = serde_json::to_string(&meta).expect("serialize");
         let restored: PendingUpdate = serde_json::from_str(&raw).expect("deserialize");
         assert_eq!(restored.version, "1.2.3");
         assert_eq!(restored.raw_json["version"], "1.2.3");
         assert_eq!(restored.downloaded_at, 42);
+        assert_eq!(restored.channel.as_deref(), Some("beta"));
+    }
+
+    #[test]
+    fn staged_package_only_installs_for_its_own_channel() {
+        let staged = |channel: Option<&str>| PendingUpdate {
+            version: "1.2.3".into(),
+            raw_json: serde_json::json!({ "version": "1.2.3" }),
+            downloaded_at: 42,
+            channel: channel.map(str::to_string),
+        };
+        let beta = staged(Some("beta"));
+        let stable = staged(Some("stable"));
+        assert!(channel_matches(&beta, "beta"));
+        assert!(channel_matches(&stable, "stable"));
+        // Switching during or after a download must not revive the old package.
+        assert!(!channel_matches(&beta, "stable"));
+        assert!(!channel_matches(&stable, "beta"));
+        // Metadata from an older build has no channel and is not trusted.
+        assert!(!channel_matches(&staged(None), "stable"));
+        assert_eq!(channel_from_value(Some("beta")), "beta");
+        assert_eq!(channel_from_value(Some("stable")), "stable");
+        assert_eq!(channel_from_value(None), "stable");
     }
 
     #[test]
