@@ -1524,10 +1524,10 @@ fn clip_wav<R: std::io::Read + std::io::Seek>(
     if bits != 16 {
         return Err("only 16-bit PCM recordings can be clipped".into());
     }
-    if !(1..=8).contains(&channels) {
+    if !(1..=2).contains(&channels) {
         return Err("unsupported WAV channel count".into());
     }
-    if !(4_000..=192_000).contains(&rate) {
+    if !(8_000..=48_000).contains(&rate) {
         return Err("unsupported WAV sample rate".into());
     }
     let frame_bytes = channels as u64 * 2;
