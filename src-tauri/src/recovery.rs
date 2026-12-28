@@ -502,6 +502,22 @@ mod privacy_tests {
         assert!(std::fs::read_dir(&dir).unwrap().count() > 0);
         discard();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        // Turning history off mid-recording discards the spool; the next
+        // audio callback must not recreate a .pcm file for the old session.
+        append_to(
+            Some(dir.clone()),
+            9_002,
+            "mic",
+            &vec![0.25f32; 3_200],
+            16_000,
+            1,
+        );
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            0,
+            "append after discard must not write a new spool"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

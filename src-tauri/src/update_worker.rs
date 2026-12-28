@@ -18,6 +18,10 @@ const UI_CHECK_THROTTLE_MS: u64 = 60_000;
 static CHECKING: AtomicBool = AtomicBool::new(false);
 static AVAILABLE: Mutex<Option<String>> = Mutex::new(None);
 static LAST_CHECK_MS: AtomicU64 = AtomicU64::new(0);
+/// Serializes staging a downloaded package with an update-channel switch
+/// (#493): the final channel check, write and `update-staged` event happen
+/// while this lock is held, and a channel change clears pending under it.
+static STAGING_LOCK: Mutex<()> = Mutex::new(());
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -490,7 +494,15 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
             }
         };
         // The user may have disabled automatic updates or switched the
-        // channel during the download.
+        // channel during the download. The lock also closes the race between
+        // the final channel check and writing/announcing the staged package.
+        let Ok(_staging_guard) = STAGING_LOCK.lock() else {
+            log::error!(
+                "auto update: staging lock poisoned; not staging {}",
+                update.version
+            );
+            return;
+        };
         let latest = crate::settings::load(app);
         if !latest.update_silent.unwrap_or(false) || !latest.update_checks_enabled.unwrap_or(true) {
             return;
@@ -505,8 +517,34 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
         }
         match write_pending(app, &update, &bytes, &checked_channel) {
             Ok(()) => {
+                // Re-check after the write: if a setting changed while bytes
+                // were written, discard the package before announcing it.
+                let after = crate::settings::load(app);
+                let after_channel = channel_from_value(after.update_channel.as_deref());
+                if after_channel != checked_channel
+                    || !after.update_silent.unwrap_or(false)
+                    || !after.update_checks_enabled.unwrap_or(true)
+                {
+                    log::info!(
+                        "auto update: channel or auto-update setting changed while staging {}; discarding",
+                        update.version
+                    );
+                    clear_pending(app);
+                    return;
+                }
                 log::info!("auto update: staged {}", update.version);
-                let _ = app.emit("update-staged", update.version);
+                let _ = app.emit("update-staged", update.version.clone());
+                let final_settings = crate::settings::load(app);
+                if channel_from_value(final_settings.update_channel.as_deref()) != checked_channel
+                    || !final_settings.update_silent.unwrap_or(false)
+                    || !final_settings.update_checks_enabled.unwrap_or(true)
+                {
+                    log::info!(
+                        "auto update: setting changed while announcing {}; discarding",
+                        update.version
+                    );
+                    clear_pending(app);
+                }
             }
             Err(e) => log::error!("auto update: cannot stage {}: {e}", update.version),
         }
@@ -619,6 +657,17 @@ pub fn get_update_channel(app: AppHandle) -> String {
     channel(&app)
 }
 
+/// Clear staged/available updates after a stored channel change (#493).
+/// Called by `settings::update` after the settings lock is released.
+pub(crate) fn on_channel_changed(app: &AppHandle) {
+    let Ok(_guard) = STAGING_LOCK.lock() else {
+        log::error!("auto update: staging lock poisoned; channel cleanup skipped");
+        return;
+    };
+    clear_pending(app);
+    clear_available(app);
+}
+
 #[tauri::command]
 pub fn set_update_channel(
     app: AppHandle,
@@ -630,10 +679,13 @@ pub fn set_update_channel(
         "stable" | "beta" => channel,
         _ => return Err("unknown update channel".into()),
     };
-    crate::settings::update(&app, |s| s.update_channel = Some(channel))?;
-    // A package staged from the previous channel must not install silently.
-    clear_pending(&app);
-    clear_available(&app);
+    let previous = channel_from_value(crate::settings::load(&app).update_channel.as_deref());
+    crate::settings::update(&app, |s| s.update_channel = Some(channel.clone()))?;
+    // settings::update already clears pending when the stored value changed;
+    // selecting the same channel still drops a stale staged package.
+    if previous == channel {
+        on_channel_changed(&app);
+    }
     // Channel switches must check immediately, even inside the UI throttle.
     LAST_CHECK_MS.store(0, Ordering::Relaxed);
     check_now(app);

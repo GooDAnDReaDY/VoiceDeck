@@ -876,6 +876,10 @@ pub fn import_bundle(
         });
     }
     write_unlocked(app, &next)?;
+    drop(_guard);
+    if !next.save_history_enabled() {
+        crate::recovery::discard();
+    }
     Ok(BundleImport {
         applied,
         skipped,
@@ -1213,14 +1217,31 @@ pub fn try_save(app: &tauri::AppHandle, s: &Settings) -> Result<(), String> {
 }
 
 /// Serialized read-modify-write used by commands that patch settings.
+/// Side effects that depend on the stored policy run after the lock is
+/// dropped: turning history saving off discards an active crash spool (#488),
+/// and a channel change clears any staged package (#493).
 pub fn update<F>(app: &tauri::AppHandle, patch: F) -> Result<(), String>
 where
     F: FnOnce(&mut Settings),
 {
-    let _guard = SETTINGS_LOCK.lock().map_err(|_| "settings lock poisoned")?;
-    let mut s = read_unlocked(app)?;
-    patch(&mut s);
-    write_unlocked(app, &s)
+    let (result, save_history, channel_changed) = {
+        let _guard = SETTINGS_LOCK.lock().map_err(|_| "settings lock poisoned")?;
+        let mut s = read_unlocked(app)?;
+        let old_channel_beta = s.update_channel.as_deref() == Some("beta");
+        patch(&mut s);
+        let channel_changed = old_channel_beta != (s.update_channel.as_deref() == Some("beta"));
+        let save_history = s.save_history_enabled();
+        (write_unlocked(app, &s), save_history, channel_changed)
+    };
+    if result.is_ok() {
+        if !save_history {
+            crate::recovery::discard();
+        }
+        if channel_changed {
+            crate::update_worker::on_channel_changed(app);
+        }
+    }
+    result
 }
 
 /// Clamp an island scale key to the three supported values (#401).
