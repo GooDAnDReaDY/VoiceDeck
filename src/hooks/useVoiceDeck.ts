@@ -480,6 +480,10 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
           patch.model_keep_loaded !== undefined
             ? patch.model_keep_loaded
             : audio?.model_keep_loaded ?? false,
+        preload_model:
+          patch.preload_model !== undefined
+            ? patch.preload_model
+            : audio?.preload_model ?? true,
         overlay_enabled:
           patch.overlay_enabled !== undefined
             ? patch.overlay_enabled
@@ -511,6 +515,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         vad_backend: next.vad_backend,
         model_unload_timeout_secs: next.model_unload_timeout_secs,
         model_keep_loaded: next.model_keep_loaded,
+        preload_model: next.preload_model,
         overlay_enabled: next.overlay_enabled,
       }).catch((e) => {
         setAudio((curr) => (curr === next ? prev : curr));

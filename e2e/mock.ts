@@ -126,6 +126,7 @@ export const fixtures: Record<string, unknown> = {
     vad_backend: "auto",
     model_unload_timeout_secs: 300,
     model_keep_loaded: false,
+    preload_model: true,
     overlay_enabled: true,
     hold_space_mute: true,
   },

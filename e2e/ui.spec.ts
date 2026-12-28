@@ -792,3 +792,22 @@ test("history word click requests the matching audio clip", async ({ page }) => 
   await expect(page.getByRole("button", { name: "SRT" })).toBeVisible();
   await expect(page.getByRole("button", { name: "VTT" })).toBeVisible();
 });
+
+
+test("preload model switch reaches the audio prefs", async ({ page }) => {
+  await installTauriMock(page, "studio");
+  await page.goto(root);
+  await page.getByRole("button", { name: "Input & Output" }).click();
+  await page.locator("details.vd-advanced-card summary").click();
+  const toggle = page.getByRole("button", { name: "Preload model at startup" });
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await toggle.click();
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some(
+        (call) => call.cmd === "set_audio_prefs" && call.args?.["preload_model"] === false,
+      ),
+    )
+    .toBe(true);
+});

@@ -1295,6 +1295,19 @@ export function InputOutputTab({
         </SettingRow>
 
         <SettingRow
+          label={t("general.preload_model")}
+          hint={t("general.hint_preload_model")}
+        >
+          <Switch
+            checked={audio?.preload_model ?? true}
+            aria-label={t("general.preload_model")}
+            onToggle={() =>
+              saveAudio({ preload_model: !(audio?.preload_model ?? true) })
+            }
+          />
+        </SettingRow>
+
+        <SettingRow
           label={t("general.model_keep_loaded")}
           hint={t("general.hint_model_keep_loaded")}
         >

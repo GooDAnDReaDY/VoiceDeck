@@ -37,6 +37,8 @@ pub struct AudioPrefs {
     /// Never unload the speech model after idle time. Unset follows the
     /// machine's RAM.
     pub model_keep_loaded: bool,
+    /// Preload the active model in the background at startup (#482).
+    pub preload_model: bool,
     pub overlay_enabled: bool,
 }
 
@@ -44,6 +46,7 @@ pub struct AudioPrefs {
 pub fn get_audio_prefs(app: tauri::AppHandle) -> AudioPrefs {
     let s = crate::settings::load(&app);
     let pre_roll_ms = s.pre_roll_ms_value();
+    let preload_model = s.preload_model_enabled();
     AudioPrefs {
         mic_device: s.mic_device,
         mic_priority: s.mic_priority.unwrap_or_default(),
@@ -71,6 +74,7 @@ pub fn get_audio_prefs(app: tauri::AppHandle) -> AudioPrefs {
         model_keep_loaded: s
             .model_keep_loaded
             .unwrap_or_else(keep_model_loaded_default),
+        preload_model,
         overlay_enabled: s.overlay_enabled.unwrap_or(true),
     }
 }
@@ -102,6 +106,7 @@ pub fn set_audio_prefs(
     vad_backend: Option<String>,
     model_unload_timeout_secs: Option<u64>,
     model_keep_loaded: Option<bool>,
+    preload_model: Option<bool>,
     overlay_enabled: Option<bool>,
 ) -> Result<(), String> {
     crate::settings::update(&app, |s| {
@@ -171,6 +176,9 @@ pub fn set_audio_prefs(
         }
         if let Some(v) = model_keep_loaded {
             s.model_keep_loaded = Some(v);
+        }
+        if let Some(v) = preload_model {
+            s.preload_model = Some(v);
         }
         if let Some(v) = overlay_enabled {
             s.overlay_enabled = Some(v);
