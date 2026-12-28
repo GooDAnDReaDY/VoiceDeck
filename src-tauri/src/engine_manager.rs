@@ -3395,12 +3395,30 @@ fn capitalize_first(text: &str) -> String {
     out
 }
 
+/// Tokens from dictionary/learned rules are never rewritten by the
+/// deterministic spelling layer (#467); the dictionary runs after it.
+fn spelling_protected_tokens(rules: &[String]) -> Vec<String> {
+    let mut set: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for rule in rules {
+        for token in rule.split(|c: char| !c.is_alphabetic()) {
+            let lower = token.to_lowercase();
+            if !lower.is_empty() {
+                set.insert(lower);
+            }
+        }
+    }
+    set.into_iter().collect()
+}
+
 fn clean_segment(
     commanded: &str,
     opts: &CleanupOptions<'_>,
     model: &mut dyn FnMut(&str) -> Option<String>,
     spoken_marks: bool,
 ) -> (String, Vec<crate::dictionary::DictionaryEdit>) {
+    let mut word_rules: Vec<String> = opts.custom_words.to_vec();
+    word_rules.extend(crate::word_learning::resolved_rules(opts.learned_fixes));
+    let protected_spelling = spelling_protected_tokens(&word_rules);
     let cleaned = if opts.remove_fillers {
         // Normalize before the cleanup model too: it can otherwise insert
         // punctuation between dictated tech identifiers or time words
@@ -3408,7 +3426,10 @@ fn clean_segment(
         // and prevent the deterministic passes from recognizing them. The
         // model preserves already-normalized phones, dates, times and
         // identifiers; normalize again after it for its own output.
-        let prepared = cleanup_core::itn::normalize(commanded);
+        let prepared = cleanup_core::spelling::correct_lowercase_skipping(
+            &cleanup_core::itn::normalize(commanded),
+            &protected_spelling,
+        );
         let model_input = strip_for_cleanup(&prepared);
         // A spoken mark is an explicit instruction: the model receives words
         // only and would drop it. Those utterances keep the deterministic
@@ -3453,8 +3474,6 @@ fn clean_segment(
     };
     // Apply the dictionary after fillers/commands/snippets: the recorded edit
     // offsets must point into the final history text, not an intermediate one.
-    let mut word_rules: Vec<String> = opts.custom_words.to_vec();
-    word_rules.extend(crate::word_learning::resolved_rules(opts.learned_fixes));
     let applied = crate::dictionary::apply(&cleaned, &word_rules, opts.word_correction_threshold);
     let mut out = applied.text;
     if opts.trailing_space && !out.is_empty() && !out.ends_with(char::is_whitespace) {
@@ -5059,6 +5078,28 @@ mod cleanup_tests {
     fn builtin_and_custom_fillers_are_removed() {
         let out = cleanup("э, привет как бы мир uh", &[], &["как бы"], 0.18);
         assert_eq!(out, "привет мир");
+    }
+
+    #[test]
+    fn spelling_layer_fixes_lowercase_and_protects_terms_and_names() {
+        assert_eq!(cleanup("медленый ответ", &[], &[], 0.18), "медленный ответ");
+        assert_eq!(
+            cleanup("проверь серце и празник.", &[], &[], 0.18),
+            "проверь сердце и праздник."
+        );
+        assert_eq!(cleanup("Медленый ответ", &[], &[], 0.18), "Медленый ответ");
+        assert_eq!(
+            cleanup("медленый ответ", &["медленый"], &[], 0.18),
+            "медленый ответ"
+        );
+        assert_eq!(
+            cleanup("медленый ответ", &["медленый => Медленый"], &[], 0.18),
+            "Медленый ответ"
+        );
+        assert_eq!(
+            cleanup("медленый.py и медленый-то", &[], &[], 0.18),
+            "медленый.py и медленый-то"
+        );
     }
 
     #[test]
