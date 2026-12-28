@@ -86,6 +86,12 @@ pub struct HistoryEntry {
     /// Processing status for file records: done | cancelled.
     #[serde(default)]
     pub status: Option<String>,
+    /// Why a cancelled dictation ended (#380): cancel | discard.
+    #[serde(default)]
+    pub cancel_reason: Option<String>,
+    /// Cancel shortcut policy active when cancelled (#380): instant | double | off.
+    #[serde(default)]
+    pub cancel_mode: Option<String>,
     pub model: String,
     pub text: String,
     #[serde(default)]
@@ -597,6 +603,8 @@ pub fn record_with_duration(
         confirmed: None,
         original_filename: None,
         status: None,
+        cancel_reason: None,
+        cancel_mode: None,
         model: model.to_string(),
         text: text.to_string(),
         translation: translation.map(|t| t.to_string()),
@@ -738,6 +746,8 @@ pub fn record_from_wav_with(
         confirmed: None,
         original_filename: original_filename.map(str::to_string),
         status: status.map(str::to_string),
+        cancel_reason: None,
+        cancel_mode: None,
         model: model.to_string(),
         text: text.to_string(),
         translation: None,
@@ -1225,6 +1235,8 @@ pub(crate) fn meeting_event_entry(
         confirmed: None,
         original_filename: None,
         status: None,
+        cancel_reason: None,
+        cancel_mode: None,
         model: String::new(),
         text: String::new(),
         translation: None,
@@ -1269,6 +1281,85 @@ pub fn record_meeting_cancelled(
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let (id, created_at) = new_id();
     let entry = meeting_event_entry(&id, &created_at, trigger, "cancelled", "cancelled");
+    let mut entries = read_entries(&path);
+    entries.push(entry);
+    write_entries(&path, &entries)?;
+    Ok(id)
+}
+
+/// Build a minimal History entry for a cancelled dictation (#380): no audio
+/// file and no transcript, only the reason and the active cancel policy.
+pub(crate) fn dictation_cancelled_entry(
+    id: &str,
+    created_at: &str,
+    source: &str,
+    model: &str,
+    duration_ms: u64,
+    reason: &str,
+    mode: &str,
+) -> HistoryEntry {
+    HistoryEntry {
+        id: id.to_string(),
+        created_at: created_at.to_string(),
+        duration_ms,
+        source: source.to_string(),
+        app: None,
+        app_bundle_id: None,
+        host: None,
+        profile_id: None,
+        matched_by: None,
+        applied_steps: None,
+        trigger: None,
+        confirmed: None,
+        original_filename: None,
+        status: Some("cancelled".into()),
+        cancel_reason: Some(reason.to_string()),
+        cancel_mode: Some(mode.to_string()),
+        model: model.to_string(),
+        text: String::new(),
+        translation: None,
+        audio_file: String::new(),
+        favorite: false,
+        tags: Vec::new(),
+        warnings: Vec::new(),
+        summary: None,
+        segments: None,
+        words: None,
+        original_text: None,
+        raw_text: None,
+        assistant_action: None,
+        cleanup_skipped: false,
+        cleanup_skip_reason: None,
+        cleanup_skip_warning: None,
+        stop_reason: None,
+        post_insert_action: None,
+        post_insert_result: None,
+        language: None,
+        language_source: None,
+        previous_text: None,
+        previous_model: None,
+        dictionary_applied: false,
+        applied_dictionary_rules: Vec::new(),
+        device_id: None,
+        variants: Vec::new(),
+    }
+}
+
+/// Append a cancelled dictation event (no audio, no transcript) and return
+/// its id (#380).
+pub fn record_dictation_cancelled(
+    app_handle: &tauri::AppHandle,
+    source: &str,
+    model: &str,
+    duration_ms: u64,
+    reason: &str,
+    mode: &str,
+) -> Result<String, String> {
+    let path = index_path(app_handle)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let (id, created_at) = new_id();
+    let entry =
+        dictation_cancelled_entry(&id, &created_at, source, model, duration_ms, reason, mode);
     let mut entries = read_entries(&path);
     entries.push(entry);
     write_entries(&path, &entries)?;
@@ -2963,7 +3054,29 @@ fn restore_history_text_impl(app: tauri::AppHandle, id: String) -> Result<(), St
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_meeting_meta, apply_profile_context, meeting_event_entry, HistoryEntry};
+    use super::{
+        apply_meeting_meta, apply_profile_context, dictation_cancelled_entry, meeting_event_entry,
+        HistoryEntry,
+    };
+
+    #[test]
+    fn cancelled_dictation_records_reason_and_mode_without_audio() {
+        let entry = dictation_cancelled_entry(
+            "d-cancel",
+            "2026-12-28T12:00:00Z",
+            "mic",
+            "m",
+            4_200,
+            "cancel",
+            "double",
+        );
+        assert_eq!(entry.status.as_deref(), Some("cancelled"));
+        assert_eq!(entry.cancel_reason.as_deref(), Some("cancel"));
+        assert_eq!(entry.cancel_mode.as_deref(), Some("double"));
+        assert_eq!(entry.duration_ms, 4_200);
+        assert!(entry.audio_file.is_empty());
+        assert!(entry.text.is_empty());
+    }
 
     #[test]
     fn meeting_events_carry_trigger_and_confirmed() {
@@ -3063,6 +3176,8 @@ mod tests {
                 confirmed: None,
                 original_filename: None,
                 status: None,
+                cancel_reason: None,
+                cancel_mode: None,
                 model: "m".into(),
                 text: format!("text {i}"),
                 translation: None,
@@ -3117,6 +3232,8 @@ mod tests {
             confirmed: None,
             original_filename: None,
             status: None,
+            cancel_reason: None,
+            cancel_mode: None,
             model: "test".into(),
             text: id.into(),
             translation: None,
@@ -3467,6 +3584,8 @@ mod recovery_buffer_tests {
             confirmed: None,
             original_filename: None,
             status: None,
+            cancel_reason: None,
+            cancel_mode: None,
             model: "test".into(),
             text: text.into(),
             translation: None,

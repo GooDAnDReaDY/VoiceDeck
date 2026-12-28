@@ -42,6 +42,7 @@ export interface DeviceInfo {
 export interface HotkeyConfig {
   transcribe: string;
   cancel: string;
+  cancel_mode?: "instant" | "double" | "off" | string;
   mode: "push_to_talk" | "toggle" | "hold_or_toggle";
   hold_threshold_ms: number;
   mouse_button?: string;
@@ -298,6 +299,8 @@ export interface HistoryEntry {
   matched_by?: string | null;
   original_filename?: string | null;
   status?: string | null;
+  cancel_reason?: string | null;
+  cancel_mode?: string | null;
   model: string;
   text: string;
   translation?: string | null;

@@ -1823,6 +1823,12 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                       {activeEntry.status === "cancelled"
                         ? ` · ${t("overview.file_status_cancelled")}`
                         : ""}
+                      {activeEntry.status === "cancelled" &&
+                      (activeEntry.cancel_reason || activeEntry.cancel_mode)
+                        ? ` · ${[activeEntry.cancel_reason, activeEntry.cancel_mode]
+                            .filter(Boolean)
+                            .join("/")}`
+                        : ""}
                       {activeEntry.cleanup_skipped
                         ? ` · ${t("history.cleanup_skipped")}`
                         : ""}

@@ -89,7 +89,7 @@ export function InputOutputTab({
 }) {
   const { t, hotkey, saveHotkey, mics, audio, saveAudio, output, saveOutput, writing, saveWriting } = deck;
   const [capturing, setCapturing] = useState<
-    null | "transcribe" | "postprocess" | "paste_last" | "translate" | "command" | "search" | "edit" | "undo" | "translate_selection"
+    null | "transcribe" | "cancel" | "postprocess" | "paste_last" | "translate" | "command" | "search" | "edit" | "undo" | "translate_selection"
   >(null);
   const [captureNotice, setCaptureNotice] = useState("");
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
@@ -262,6 +262,15 @@ export function InputOutputTab({
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       const target = capturing;
+      const hasModifier = e.ctrlKey || e.altKey || e.shiftKey || e.metaKey;
+      // Pressing plain Escape while capturing the cancel shortcut resets it
+      // to the default instead of closing the capture.
+      if (target === "cancel" && e.key === "Escape" && !hasModifier && hotkey) {
+        captureMods.current.clear();
+        setCapturing(null);
+        saveHotkey({ ...hotkey, cancel: "escape" });
+        return;
+      }
       if (e.key === "Escape" || !hotkey) {
         captureMods.current.clear();
         setCapturing(null);
@@ -312,7 +321,9 @@ export function InputOutputTab({
       captureMods.current.clear();
       setCapturing(null);
       const combo = [...mods, key].join("+");
-      if (target === "postprocess") {
+      if (target === "cancel") {
+        saveHotkey({ ...hotkey, cancel: combo });
+      } else if (target === "postprocess") {
         saveHotkey({ ...hotkey, postprocess: combo });
       } else if (target === "paste_last") {
         saveHotkey({ ...hotkey, paste_last: combo });
@@ -383,6 +394,25 @@ export function InputOutputTab({
               }
             >
               {capturing === "transcribe" ? t("general.press_keys") : hotkey?.transcribe ?? "ctrl+space"}
+            </button>
+          </SettingRow>
+
+          <SettingRow
+            label={t("general.cancel_shortcut")}
+            hint={t("general.hint_cancel_shortcut")}
+            hidden={simple}
+          >
+            <button
+              type="button"
+              onClick={() => setCapturing("cancel")}
+              className="vd-btn mono font-semibold min-w-[118px] justify-center"
+              style={
+                capturing === "cancel"
+                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
+                  : undefined
+              }
+            >
+              {capturing === "cancel" ? t("general.press_keys") : hotkey?.cancel || "escape"}
             </button>
           </SettingRow>
 
@@ -534,6 +564,18 @@ export function InputOutputTab({
                 { value: "hold_or_toggle", label: t("general.mode_hold") },
               ]}
               onChange={(mode) => hotkey && saveHotkey({ ...hotkey, mode })}
+            />
+          </SettingRow>
+
+          <SettingRow label={t("general.cancel_mode")} hint={t("general.hint_cancel_mode")}>
+            <Segmented
+              value={(hotkey?.cancel_mode ?? "instant") as "instant" | "double" | "off"}
+              options={[
+                { value: "instant", label: t("general.cancel_mode_instant") },
+                { value: "double", label: t("general.cancel_mode_double") },
+                { value: "off", label: t("general.cancel_mode_off") },
+              ]}
+              onChange={(cancel_mode) => hotkey && saveHotkey({ ...hotkey, cancel_mode })}
             />
           </SettingRow>
 

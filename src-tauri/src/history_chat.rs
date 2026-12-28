@@ -273,6 +273,8 @@ mod tests {
             confirmed: None,
             original_filename: None,
             status: None,
+            cancel_reason: None,
+            cancel_mode: None,
             model: "test".into(),
             text: text.into(),
             translation: None,
