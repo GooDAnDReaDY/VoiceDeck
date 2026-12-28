@@ -949,6 +949,7 @@ pub(crate) fn transcribe_samples(
         );
         let mut merged = String::new();
         let mut chunk_words: Vec<crate::timestamps::WordStamp> = Vec::new();
+        let mut words_floor_ms = 0u64;
         for (idx, (a, b)) in chunks.iter().enumerate() {
             let slice = &samples[*a..*b];
             let mut use_multi = false;
@@ -1103,12 +1104,17 @@ pub(crate) fn transcribe_samples(
             };
             let offset_ms = (*a as u64) * 1000 / 16_000;
             for word in &part.words {
+                let start_ms = word.start_ms.saturating_add(offset_ms);
+                if start_ms < words_floor_ms {
+                    continue;
+                }
                 chunk_words.push(crate::timestamps::WordStamp {
-                    start_ms: word.start_ms.saturating_add(offset_ms),
+                    start_ms,
                     end_ms: word.end_ms.saturating_add(offset_ms),
                     text: word.text.clone(),
                 });
             }
+            words_floor_ms = (*b as u64) * 1000 / 16_000;
             let part = part.text;
             log::info!(
                 "transcribe: chunk {}/{} ({:.1}s) -> {} chars",

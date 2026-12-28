@@ -293,13 +293,20 @@ fn drain_chunks(
         let start_sample = base.saturating_add(a as u64);
         let end_sample = base.saturating_add(b as u64);
         let start_ms = start_sample * 1000 / SR as u64;
+        let word_floor_ms = chunks.last().map(|chunk| chunk.end_ms).unwrap_or(0);
         let words: Vec<crate::timestamps::WordStamp> = part
             .words
             .iter()
-            .map(|word| crate::timestamps::WordStamp {
-                start_ms: word.start_ms.saturating_add(start_ms),
-                end_ms: word.end_ms.saturating_add(start_ms),
-                text: word.text.clone(),
+            .filter_map(|word| {
+                let start = word.start_ms.saturating_add(start_ms);
+                if start < word_floor_ms {
+                    return None;
+                }
+                Some(crate::timestamps::WordStamp {
+                    start_ms: start,
+                    end_ms: word.end_ms.saturating_add(start_ms),
+                    text: word.text.clone(),
+                })
             })
             .collect();
         let part = part.text;

@@ -115,23 +115,19 @@ pub fn words_from_tokens(tokens: &[transcribe_cpp::Token]) -> Vec<WordStamp> {
             }
         }
         for piece in pieces {
-            let mut word_at: Option<i64> = None;
             for ch in piece.chars() {
                 if ch.is_whitespace() {
                     if !current.is_empty() {
                         flush(&mut out, &mut current, current_start, current_end);
-                        word_at = None;
                     }
                 } else {
                     if current.is_empty() {
-                        word_at = Some(token_start);
                         current_start = token_start;
                     }
                     current.push(ch);
                     current_end = token_end.max(current_start);
                 }
             }
-            let _ = word_at;
         }
     }
     flush(&mut out, &mut current, current_start, current_end);
