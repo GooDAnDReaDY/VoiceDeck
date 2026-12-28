@@ -147,7 +147,7 @@ fn header_regex() -> &'static Regex {
 fn keyvalue_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r#"(?i)("?(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|token|auth[_-]?token|secret|client[_-]?secret|password|passwd|hf[_-]?token|openai[_-]?api[_-]?key|llm[_-]?api[_-]?key|authorization)"?\s*[:=]\s*)("?)([^"',}\s&]+)"#).expect("valid key-value regex")
+        Regex::new(r#"(?i)("?(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|token|auth[_-]?token|secret|client[_-]?secret|password|passwd|hf[_-]?token|openai[_-]?api[_-]?key|llm[_-]?api[_-]?key|authorization|x[_-]?api[_-]?key|x[_-]?auth[_-]?token|proxy[_-]?authorization)"?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|[^"',}\s&]+)"#).expect("valid key-value regex")
     })
 }
 
@@ -172,7 +172,12 @@ pub fn redact_text(text: &str) -> String {
         .into_owned();
     out = keyvalue_regex()
         .replace_all(&out, |caps: &regex::Captures| {
-            format!("{}{}***", &caps[1], &caps[2])
+            let value = if caps[2].starts_with('"') {
+                "\"***\""
+            } else {
+                "***"
+            };
+            format!("{}{}", &caps[1], value)
         })
         .into_owned();
     out
@@ -258,6 +263,19 @@ mod tests {
             assert!(!redacted.contains(secret), "leaked {secret}: {redacted}");
         }
         assert!(redacted.contains("***"));
+
+        let json_line = r#"{"Authorization": "Bearer json-bearer-secret", "X-API-Key": "json-key-secret", "note": "ok"}"#;
+        let redacted_json = redact_text(json_line);
+        assert!(
+            !redacted_json.contains("json-bearer-secret"),
+            "{redacted_json}"
+        );
+        assert!(
+            !redacted_json.contains("json-key-secret"),
+            "{redacted_json}"
+        );
+        assert!(redacted_json.contains("\"***\""), "{redacted_json}");
+        assert!(redacted_json.contains("\"ok\""), "{redacted_json}");
     }
 
     #[test]
