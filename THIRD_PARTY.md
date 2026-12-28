@@ -67,7 +67,7 @@ you ask for it, under the upstream license of its maker:
 | Falcon H1 license | Falcon-H1 0.5B Instruct |
 
 VoiceDeck's own polish models are not third-party material; they are
-published on the `cleanup-*` release tags.
+downloaded from the project CDN (`files.voicedeck.dev/cleanup/`).
 
 ## Native runtime components (optional)
 
@@ -83,7 +83,7 @@ published on the `cleanup-*` release tags.
 
 The generated SBOM covers the source checkout. Assets downloaded at runtime are
 listed here so the public release documentation covers them as well. They are
-all attached to one GitHub release, `components-v1`, named
+served from the project CDN (`files.voicedeck.dev/components-v1/`), named
 `<package>__<file>`:
 
 | Package | Contents | License |

@@ -55,19 +55,17 @@ struct PackageDef {
     installed: fn() -> bool,
 }
 
-/// GitHub Releases cannot store files in subdirectories, so every component
-/// asset uses a flat name: `<package-id>__<file-name>`. All packages share
-/// this release base URL.
-const COMPONENTS_BASE: &str =
-    "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1";
+/// Runtime components are served from the project CDN under a flat object
+/// name: `<package-id>__<file-name>`. All packages share this base URL.
+const COMPONENTS_BASE: &str = "https://files.voicedeck.dev/components-v1";
 
 fn release_asset_name(package_id: &str, file_name: &str) -> String {
     format!("{package_id}__{file_name}")
 }
 
-/// Downloads use the flattened GitHub asset name for the release-hosted
-/// components, and the plain file name for packages pinned to an external
-/// URL such as the HuggingFace diarization GGUF (#402).
+/// Downloads use the flattened component name for the CDN-hosted packages,
+/// and the plain file name for packages pinned to an external URL such as
+/// the HuggingFace diarization GGUF (#402).
 fn package_url(base_url: &str, package_id: &str, file_name: &str) -> String {
     let name = if base_url == COMPONENTS_BASE {
         release_asset_name(package_id, file_name)
@@ -1002,7 +1000,7 @@ mod tests {
         let components = package_url(COMPONENTS_BASE, "silero-vad", "silero-vad-v6.2-F32.gguf");
         assert_eq!(
             components,
-            "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/components-v1/silero-vad__silero-vad-v6.2-F32.gguf"
+            "https://files.voicedeck.dev/components-v1/silero-vad__silero-vad-v6.2-F32.gguf"
         );
         let diarization = package_url(
             DIARIZATION_BASE,

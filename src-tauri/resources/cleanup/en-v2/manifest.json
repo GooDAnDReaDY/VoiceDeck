@@ -6,8 +6,7 @@
   "label_schema": 3,
   "min_app": "0.2.9",
   "base_url": "https://files.voicedeck.dev/cleanup/en-v2",
-  "fallback_base_url": "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/cleanup-en-v2",
-  "update_url": "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/cleanup-latest/cleanup-latest.json",
+  "update_url": "https://files.voicedeck.dev/cleanup/cleanup-latest.json",
   "files": [
     {
       "kind": "model",
