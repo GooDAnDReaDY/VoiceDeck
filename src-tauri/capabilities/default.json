@@ -63,6 +63,7 @@
     "allow-set-history-prefs",
     "allow-set-history-favorite",
     "allow-get-history-audio",
+    "allow-get-history-audio-clip",
     "allow-retranscribe-history",
     "allow-cancel-retranscribe",
     "allow-search-history",

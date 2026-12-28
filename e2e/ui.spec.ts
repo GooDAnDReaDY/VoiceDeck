@@ -753,3 +753,42 @@ test("project context card shows index status and saves folder roots", async ({ 
     )
     .toBe(true);
 });
+
+
+test("history word click requests the matching audio clip", async ({ page }) => {
+  const entry = {
+    id: "words-e1",
+    created_at: String(Math.floor(Date.now() / 1000)),
+    duration_ms: 2000,
+    text: "Привет, мир.",
+    translation: null,
+    audio_file: "vd-words-e1.wav",
+    favorite: false,
+    tags: [],
+    model: "gigaam",
+    source: "file",
+    words: [
+      { start_ms: 100, end_ms: 600, text: "Привет," },
+      { start_ms: 700, end_ms: 1500, text: "мир." },
+    ],
+  };
+  await installTauriMock(page, "studio", {
+    list_history: [entry],
+    get_history_audio_clip: new ArrayBuffer(44),
+  });
+  await page.goto(root);
+  await page.getByRole("navigation").getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: "Привет,", exact: true }).click();
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some(
+        (call) =>
+          call.cmd === "get_history_audio_clip" &&
+          call.args?.start_ms === 100 &&
+          call.args?.end_ms === 600,
+      ),
+    )
+    .toBe(true);
+  await expect(page.getByRole("button", { name: "SRT" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "VTT" })).toBeVisible();
+});

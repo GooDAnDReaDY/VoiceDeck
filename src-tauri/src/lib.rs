@@ -1685,6 +1685,7 @@ pub fn run() {
             history::set_history_prefs,
             history::set_history_favorite,
             history::get_history_audio,
+            history::get_history_audio_clip,
             history::open_history_audio,
             history::retranscribe_history,
             history::retranscribe_history_variant,

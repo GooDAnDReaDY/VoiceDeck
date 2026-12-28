@@ -579,6 +579,7 @@
     "audio_storage_hint": "上限を超えると古い非お気に入りの録音から音声が削除されます。テキストは残ります。 オフにすると新しい録音は保存されません。",
     "stats_summary": "語数: {{words}} · WPM: {{wpm}} · アクティブ日: {{days}} · 連続: {{streak}} 日",
     "audio_removed": "この項目には音声が保存されていません",
+    "play": "再生",
     "other_busy": "別の履歴を文字起こし中…",
     "search_failed": "検索に失敗しました: {{error}}",
     "clear_filters": "フィルターをクリア",

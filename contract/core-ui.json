@@ -49,6 +49,7 @@
     "get_file_jobs",
     "get_hf_endpoint",
     "get_history_audio",
+    "get_history_audio_clip",
     "get_history_prefs",
     "get_history_stats",
     "get_hotkey_config",

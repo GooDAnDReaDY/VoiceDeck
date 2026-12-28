@@ -579,6 +579,7 @@
     "audio_storage_hint": "超出上限时，最早的非收藏录音会删除音频，文字仍保留。 关闭后不再保存新录音。",
     "stats_summary": "词数：{{words}} · 词/分：{{wpm}} · 活跃日：{{days}} · 连续：{{streak}} 天",
     "audio_removed": "此条记录未保存音频",
+    "play": "播放",
     "other_busy": "正在转写另一条记录…",
     "search_failed": "搜索失败：{{error}}",
     "clear_filters": "清除筛选",
