@@ -1004,6 +1004,8 @@
     "warnings": "警告",
     "reload": "重新加载",
     "voice": "说话人 {{n}}",
-    "voice_base": "说话人"
+    "voice_base": "说话人",
+    "confirm_title": "检测到通话",
+    "confirm_countdown": "{{seconds}} 秒后开始录音"
   }
 }

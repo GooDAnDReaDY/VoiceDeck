@@ -268,6 +268,8 @@ mod tests {
             host: None,
             profile_id: None,
             matched_by: None,
+            trigger: None,
+            confirmed: None,
             original_filename: None,
             status: None,
             model: "test".into(),

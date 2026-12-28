@@ -13,9 +13,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use vd_core::audio::AudioPipeline;
 
 use crate::history::{HistoryEntry, TranscriptSegment};
+use crate::meeting_confirm::{CancelReason, ConfirmDecision, ConfirmGate};
 
 const SAMPLE_RATE: u64 = 16_000;
 const MAX_MEETING_SECONDS: u64 = 2 * 60 * 60;
@@ -33,7 +35,7 @@ static MEETING_RECORDING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Debug, Serialize)]
 pub struct MeetingStatus {
-    /// idle | recording | processing
+    /// idle | awaiting_meeting_confirm | recording | processing
     pub state: String,
     pub session: u64,
     pub elapsed_ms: u64,
@@ -41,10 +43,20 @@ pub struct MeetingStatus {
     pub system_level: f32,
     pub error: Option<String>,
     pub history_id: Option<String>,
+    /// Products: trigger manual | auto-detected, confirmed manual | countdown
+    /// | auto | cancelled, and remaining countdown for the confirmation wait.
+    #[serde(default)]
+    pub trigger: Option<String>,
+    #[serde(default)]
+    pub confirmed: Option<String>,
+    #[serde(default)]
+    pub confirm_remaining_ms: Option<u64>,
 }
 
 struct RunningCapture {
     session: u64,
+    trigger: String,
+    confirmed: String,
     /// Time-based file-name suffix: unique across app runs, so a meeting
     /// started right after launch can never collide with the tracks a
     /// previous run left behind (#437).
@@ -70,6 +82,8 @@ struct RunningCapture {
 struct FinishedRecording {
     session: u64,
     stamp: u64,
+    trigger: String,
+    confirmed: String,
     mic_path: PathBuf,
     sys_path: PathBuf,
     tmp_dir: PathBuf,
@@ -82,6 +96,11 @@ struct FinishedRecording {
 
 enum MeetingPhase {
     Idle,
+    AwaitingConfirm {
+        token: u64,
+        deadline_ms: u64,
+        trigger: String,
+    },
     Recording(Box<RunningCapture>),
     Processing,
     Cancelling,
@@ -93,6 +112,7 @@ struct MeetingInner {
     error: Option<String>,
     last_history_id: Option<String>,
     processing_cancel: Option<Arc<AtomicBool>>,
+    confirm: ConfirmGate,
 }
 
 pub struct MeetingManager {
@@ -108,6 +128,7 @@ impl Default for MeetingManager {
                 error: None,
                 last_history_id: None,
                 processing_cancel: None,
+                confirm: ConfirmGate::new(),
             }),
         }
     }
@@ -148,6 +169,8 @@ impl RunningCapture {
         Ok(FinishedRecording {
             session: self.session,
             stamp: self.stamp,
+            trigger: self.trigger,
+            confirmed: self.confirmed,
             mic_path: self.mic_path,
             sys_path: self.sys_path,
             tmp_dir: self.tmp_dir,
@@ -702,7 +725,12 @@ fn spawn_writer(
     Ok(join)
 }
 
-fn start_capture_session(app: &AppHandle, session: u64) -> Result<RunningCapture, String> {
+fn start_capture_session(
+    app: &AppHandle,
+    session: u64,
+    trigger: &str,
+    confirmed: &str,
+) -> Result<RunningCapture, String> {
     let tmp_dir = app
         .path()
         .app_data_dir()
@@ -782,6 +810,8 @@ fn start_capture_session(app: &AppHandle, session: u64) -> Result<RunningCapture
     };
     Ok(RunningCapture {
         session,
+        trigger: trigger.to_string(),
+        confirmed: confirmed.to_string(),
         stamp,
         started_at,
         stop,
@@ -1260,6 +1290,16 @@ fn process_recording(
                 return Err(format!("__meeting_saved__{}|{error}", entry.id));
             }
         };
+        if let Err(error) = crate::history::set_meeting_meta(
+            app,
+            &updated.id,
+            &finished.trigger,
+            &finished.confirmed,
+        ) {
+            log::warn!("meeting meta not stored: {error}");
+        }
+        updated.trigger = Some(finished.trigger.clone());
+        updated.confirmed = Some(finished.confirmed.clone());
         cleanup_files(&[finished.mic_path.clone(), finished.sys_path.clone()]);
         if let Some(error) = finished.capture_error.clone() {
             let warning = format!("capture_warning: {error}");
@@ -1371,6 +1411,25 @@ fn status_for(inner: &MeetingInner) -> MeetingStatus {
             system_level: 0.0,
             error: inner.error.clone(),
             history_id: inner.last_history_id.clone(),
+            trigger: None,
+            confirmed: None,
+            confirm_remaining_ms: None,
+        },
+        MeetingPhase::AwaitingConfirm {
+            deadline_ms,
+            trigger,
+            ..
+        } => MeetingStatus {
+            state: "awaiting_meeting_confirm".into(),
+            session: inner.session,
+            elapsed_ms: 0,
+            mic_level: 0.0,
+            system_level: 0.0,
+            error: inner.error.clone(),
+            history_id: inner.last_history_id.clone(),
+            trigger: Some(trigger.clone()),
+            confirmed: None,
+            confirm_remaining_ms: Some(deadline_ms.saturating_sub(now_unix_ms())),
         },
         MeetingPhase::Processing | MeetingPhase::Cancelling => MeetingStatus {
             state: "processing".into(),
@@ -1380,6 +1439,9 @@ fn status_for(inner: &MeetingInner) -> MeetingStatus {
             system_level: 0.0,
             error: inner.error.clone(),
             history_id: inner.last_history_id.clone(),
+            trigger: None,
+            confirmed: None,
+            confirm_remaining_ms: None,
         },
         MeetingPhase::Recording(handle) => {
             let mic_level = handle
@@ -1404,6 +1466,9 @@ fn status_for(inner: &MeetingInner) -> MeetingStatus {
                     .or_else(|| handle.error_text())
                     .or_else(|| handle.capture_error_text()),
                 history_id: inner.last_history_id.clone(),
+                trigger: Some(handle.trigger.clone()),
+                confirmed: Some(handle.confirmed.clone()),
+                confirm_remaining_ms: None,
             }
         }
     }
@@ -1649,7 +1714,7 @@ pub(crate) fn recover_abandoned_meetings(app: &AppHandle) {
 /// Safe to call more than once.
 pub(crate) fn preserve_on_shutdown(app: &AppHandle) {
     let manager = app.state::<MeetingManager>();
-    let handle = {
+    let plan = {
         let Ok(mut inner) = manager.inner.lock() else {
             return;
         };
@@ -1657,13 +1722,24 @@ pub(crate) fn preserve_on_shutdown(app: &AppHandle) {
             MeetingPhase::Recording(handle) => {
                 inner.processing_cancel = None;
                 inner.error = None;
-                handle
+                Some(handle)
+            }
+            MeetingPhase::AwaitingConfirm { .. } => {
+                inner.confirm.reset();
+                inner.error = None;
+                None
             }
             other => {
                 inner.phase = other;
                 return;
             }
         }
+    };
+    let Some(handle) = plan else {
+        disarm_meeting_cancel_hotkey(app);
+        crate::notices::dismiss_code(app, "meeting.confirm");
+        emit_status(app);
+        return;
     };
     MEETING_ACTIVE.store(false, Ordering::Relaxed);
     MEETING_RECORDING.store(false, Ordering::Relaxed);
@@ -1695,6 +1771,9 @@ fn meeting_status_blocking(app: &AppHandle) -> MeetingStatus {
             system_level: 0.0,
             error: Some("meeting state poisoned".into()),
             history_id: None,
+            trigger: None,
+            confirmed: None,
+            confirm_remaining_ms: None,
         };
     };
     status_for(&inner)
@@ -1710,7 +1789,11 @@ pub async fn meeting_status(app: AppHandle) -> Result<MeetingStatus, String> {
         .map_err(|error| format!("meeting status task: {error}"))
 }
 
-fn start_meeting_blocking(app: &AppHandle) -> Result<MeetingStatus, String> {
+fn start_meeting_blocking_with(
+    app: &AppHandle,
+    trigger: &str,
+    confirmed: &str,
+) -> Result<MeetingStatus, String> {
     let manager = app.state::<MeetingManager>();
     let mut inner = manager
         .inner
@@ -1731,8 +1814,16 @@ fn start_meeting_blocking(app: &AppHandle) -> Result<MeetingStatus, String> {
                 "The previous meeting is still being processed.",
             ));
         }
+        MeetingPhase::AwaitingConfirm { .. } => {
+            return Err(local(
+                app,
+                "Ожидается подтверждение записи встречи",
+                "A meeting recording confirmation is pending.",
+            ));
+        }
         MeetingPhase::Idle => {}
     }
+    inner.confirm.reset();
     let Some(_start_guard) = crate::audio_manager::try_begin_session_start() else {
         return Err(local(
             app,
@@ -1799,7 +1890,7 @@ fn start_meeting_blocking(app: &AppHandle) -> Result<MeetingStatus, String> {
         inner.error = Some(error.clone());
         return Err(error);
     }
-    match start_capture_session(app, session) {
+    match start_capture_session(app, session, trigger, confirmed) {
         Ok(handle) => {
             inner.session = session;
             inner.error = None;
@@ -1823,9 +1914,294 @@ fn start_meeting_blocking(app: &AppHandle) -> Result<MeetingStatus, String> {
 pub async fn meeting_start(app: AppHandle, window: tauri::Window) -> Result<MeetingStatus, String> {
     crate::require_studio(&window)?;
     let app2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || start_meeting_blocking(&app2))
-        .await
-        .map_err(|error| format!("meeting start task: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        start_meeting_blocking_with(&app2, "manual", "manual")
+    })
+    .await
+    .map_err(|error| format!("meeting start task: {error}"))?
+}
+
+/// Arm the configured cancel shortcut while a confirmation countdown runs.
+fn arm_meeting_cancel_hotkey(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    if crate::wayland::is_wayland() {
+        return;
+    }
+    let config = crate::hotkey_manager::current_config(app);
+    let Ok(shortcut) = config.cancel.parse::<Shortcut>() else {
+        return;
+    };
+    let started = app
+        .global_shortcut()
+        .on_shortcut(shortcut, |app, _s, event| {
+            if event.state() == ShortcutState::Pressed {
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    let _ = cancel_awaiting_confirm(&app, CancelReason::User);
+                });
+            }
+        });
+    if let Err(error) = started {
+        log::warn!("meeting confirm: cancel shortcut was not registered: {error}");
+    }
+}
+
+fn disarm_meeting_cancel_hotkey(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    if crate::wayland::is_wayland() {
+        return;
+    }
+    let config = crate::hotkey_manager::current_config(app);
+    if let Ok(shortcut) = config.cancel.parse::<Shortcut>() {
+        let _ = app.global_shortcut().unregister(shortcut);
+    }
+}
+
+fn publish_meeting_confirm_notice(app: &AppHandle, seconds: u32, token: u64) {
+    let message = local(
+        app,
+        &format!("Запись встречи начнётся через {seconds} с — можно отменить"),
+        &format!("Meeting recording starts in {seconds} s — you can cancel"),
+    );
+    crate::notices::publish(
+        app,
+        "meeting.confirm",
+        "warn",
+        &message,
+        serde_json::json!({
+            "action": "cancel_meeting_confirm",
+            "token": token,
+            "seconds": seconds,
+        }),
+        seconds as u64 * 1000 + 1500,
+    );
+}
+
+/// Emit a fresh status while the countdown for `token` is still armed.
+fn confirm_tick(app: &AppHandle, token: u64) -> bool {
+    let manager = app.state::<MeetingManager>();
+    let Ok(inner) = manager.inner.lock() else {
+        return false;
+    };
+    if !matches!(
+        inner.phase,
+        MeetingPhase::AwaitingConfirm { token: current, .. } if current == token
+    ) {
+        return false;
+    }
+    let status = status_for(&inner);
+    drop(inner);
+    let _ = app.emit("meeting-updated", &status);
+    true
+}
+
+/// Start the recording after the countdown elapsed. STALE timers (cancel or
+/// shutdown won first) are ignored by the pure gate.
+fn confirm_timeout(app: &AppHandle, token: u64) -> Result<MeetingStatus, String> {
+    let manager = app.state::<MeetingManager>();
+    let trigger = {
+        let mut inner = manager
+            .inner
+            .lock()
+            .map_err(|_| "meeting state poisoned".to_string())?;
+        match inner.confirm.on_timeout(token) {
+            ConfirmDecision::StartFromCountdown { .. } => match &inner.phase {
+                MeetingPhase::AwaitingConfirm {
+                    token: current,
+                    trigger,
+                    ..
+                } if *current == token => {
+                    let trigger = trigger.clone();
+                    inner.phase = MeetingPhase::Idle;
+                    inner.error = None;
+                    trigger
+                }
+                _ => return Ok(status_for(&inner)),
+            },
+            _ => return Ok(status_for(&inner)),
+        }
+    };
+    disarm_meeting_cancel_hotkey(app);
+    crate::notices::dismiss_code(app, "meeting.confirm");
+    start_meeting_blocking_with(app, &trigger, "countdown")
+}
+
+/// Entry point for the call detector (#422): arms a cancelable countdown
+/// before auto-recording. No call detector is wired in this tree yet; the
+/// function is the integration boundary for it.
+pub fn auto_meeting_detected(app: &AppHandle) -> Result<MeetingStatus, String> {
+    let settings = crate::settings::load(app);
+    let confirm_enabled = settings.meeting_auto_confirm_enabled();
+    let seconds = settings.meeting_confirm_countdown_secs();
+    let manager = app.state::<MeetingManager>();
+    let armed = {
+        let mut inner = manager
+            .inner
+            .lock()
+            .map_err(|_| "meeting state poisoned".to_string())?;
+        match &inner.phase {
+            MeetingPhase::AwaitingConfirm { .. } => return Ok(status_for(&inner)),
+            MeetingPhase::Recording(_) => {
+                return Err(local(
+                    app,
+                    "Встреча уже записывается",
+                    "A meeting recording is already in progress.",
+                ));
+            }
+            MeetingPhase::Processing | MeetingPhase::Cancelling => {
+                return Err(local(
+                    app,
+                    "Предыдущая встреча ещё обрабатывается",
+                    "The previous meeting is still being processed.",
+                ));
+            }
+            MeetingPhase::Idle => {}
+        }
+        match inner.confirm.on_auto_detected(confirm_enabled) {
+            ConfirmDecision::Arm { token } => {
+                inner.session = inner.session.wrapping_add(1);
+                let deadline_ms = now_unix_ms().saturating_add(seconds as u64 * 1000);
+                inner.phase = MeetingPhase::AwaitingConfirm {
+                    token,
+                    deadline_ms,
+                    trigger: "auto-detected".into(),
+                };
+                inner.error = None;
+                Some(token)
+            }
+            ConfirmDecision::StartImmediate => None,
+            _ => None,
+        }
+    };
+    let Some(token) = armed else {
+        return start_meeting_blocking_with(app, "auto-detected", "auto");
+    };
+    arm_meeting_cancel_hotkey(app);
+    publish_meeting_confirm_notice(app, seconds, token);
+    emit_status(app);
+    let status = meeting_status_blocking(app);
+    let timer_app = app.clone();
+    std::thread::spawn(move || {
+        for _ in 0..seconds {
+            std::thread::sleep(Duration::from_secs(1));
+            if !confirm_tick(&timer_app, token) {
+                return;
+            }
+        }
+        if let Err(error) = confirm_timeout(&timer_app, token) {
+            log::warn!("meeting confirm: auto start failed: {error}");
+        }
+    });
+    Ok(status)
+}
+
+/// True while the confirmation countdown is waiting for timeout/cancel.
+pub(crate) fn is_awaiting_confirm(app: &AppHandle) -> bool {
+    app.state::<MeetingManager>()
+        .inner
+        .lock()
+        .map(|inner| matches!(inner.phase, MeetingPhase::AwaitingConfirm { .. }))
+        .unwrap_or(false)
+}
+
+/// Cancel the armed confirmation countdown idempotently. Returns true only
+/// for the first cancel that actually disarmed a countdown.
+pub(crate) fn cancel_awaiting_confirm(
+    app: &AppHandle,
+    reason: CancelReason,
+) -> Result<bool, String> {
+    let manager = app.state::<MeetingManager>();
+    let cancelled = {
+        let mut inner = manager
+            .inner
+            .lock()
+            .map_err(|_| "meeting state poisoned".to_string())?;
+        match inner.confirm.on_cancel(reason) {
+            ConfirmDecision::Cancelled { token, .. } => match &inner.phase {
+                MeetingPhase::AwaitingConfirm {
+                    token: current,
+                    trigger,
+                    ..
+                } if *current == token => {
+                    let trigger = trigger.clone();
+                    inner.phase = MeetingPhase::Idle;
+                    inner.error = None;
+                    Some(trigger)
+                }
+                _ => {
+                    inner.phase = MeetingPhase::Idle;
+                    inner.error = None;
+                    None
+                }
+            },
+            _ => None,
+        }
+    };
+    let Some(trigger) = cancelled else {
+        return Ok(false);
+    };
+    disarm_meeting_cancel_hotkey(app);
+    crate::notices::dismiss_code(app, "meeting.confirm");
+    if reason != CancelReason::Shutdown {
+        let message = match reason {
+            CancelReason::DictationStarted => local(
+                app,
+                "Встреча не записана: начата диктовка",
+                "Meeting not recorded: dictation started",
+            ),
+            _ => local(
+                app,
+                "Запись встречи отменена",
+                "Meeting recording cancelled",
+            ),
+        };
+        crate::notices::publish(
+            app,
+            "meeting.confirm_cancelled",
+            "info",
+            &message,
+            serde_json::json!({ "trigger": trigger, "reason": reason.as_str() }),
+            8_000,
+        );
+        if let Err(error) = crate::history::record_meeting_cancelled(app, &trigger) {
+            log::warn!("meeting confirm: cancellation event not stored: {error}");
+        }
+        let _ = app.emit("history-updated", ());
+    }
+    emit_status(app);
+    Ok(true)
+}
+
+/// Dictation starts win over a pending auto-meeting countdown (DoR A):
+/// cancel the countdown, publish one notice and record the cancelled event.
+pub(crate) fn dictation_started(app: &AppHandle) {
+    if is_awaiting_confirm(app) {
+        if let Err(error) = cancel_awaiting_confirm(app, CancelReason::DictationStarted) {
+            log::warn!("meeting confirm: dictation arbitration failed: {error}");
+        }
+    }
+}
+
+/// Loopback API wrapper: cancel only the pending confirmation countdown.
+pub(crate) fn cancel_awaiting_from_api(app: &AppHandle) -> Result<bool, String> {
+    cancel_awaiting_confirm(app, CancelReason::User)
+}
+
+/// Lock-free-ish status snapshot for loopback/MCP callers (#422).
+pub(crate) fn status_snapshot(app: &AppHandle) -> Option<MeetingStatus> {
+    let manager = app.state::<MeetingManager>();
+    let inner = manager.inner.try_lock().ok()?;
+    Some(status_for(&inner))
+}
+
+#[tauri::command]
+pub fn meeting_confirm_cancel(
+    app: AppHandle,
+    window: tauri::Window,
+) -> Result<MeetingStatus, String> {
+    crate::require_desktop(&window)?;
+    let _ = cancel_awaiting_confirm(&app, CancelReason::User)?;
+    Ok(meeting_status_blocking(&app))
 }
 
 /// Taking the recording over waits on the same state mutex a starting
@@ -1937,6 +2313,10 @@ pub async fn meeting_cancel(
     crate::require_studio(&window)?;
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        if crate::meeting::is_awaiting_confirm(&app2) {
+            let _ = cancel_awaiting_confirm(&app2, CancelReason::User);
+            return Ok(meeting_status_blocking(&app2));
+        }
         let manager = app2.state::<MeetingManager>();
         let handle = {
             let mut inner = manager
@@ -1944,6 +2324,7 @@ pub async fn meeting_cancel(
                 .lock()
                 .map_err(|_| "meeting state poisoned".to_string())?;
             match &inner.phase {
+                MeetingPhase::AwaitingConfirm { .. } => return Ok(status_for(&inner)),
                 MeetingPhase::Processing => {
                     if let Some(flag) = &inner.processing_cancel {
                         flag.store(true, Ordering::Relaxed);
@@ -2286,6 +2667,29 @@ mod tests {
                 text: "Здравствуйте".into(),
             },
         ]
+    }
+
+    #[test]
+    fn awaiting_confirm_status_exposes_state_and_remaining() {
+        let inner = MeetingInner {
+            session: 3,
+            phase: MeetingPhase::AwaitingConfirm {
+                token: 7,
+                deadline_ms: now_unix_ms() + 4_000,
+                trigger: "auto-detected".into(),
+            },
+            error: None,
+            last_history_id: None,
+            processing_cancel: None,
+            confirm: ConfirmGate::new(),
+        };
+        let status = status_for(&inner);
+        assert_eq!(status.state, "awaiting_meeting_confirm");
+        assert_eq!(status.session, 3);
+        assert_eq!(status.trigger.as_deref(), Some("auto-detected"));
+        assert!(status.confirm_remaining_ms.is_some());
+        assert!(status.confirm_remaining_ms.unwrap() <= 4_000);
+        assert_eq!(status.confirmed, None);
     }
 
     #[test]

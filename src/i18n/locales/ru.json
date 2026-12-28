@@ -1004,6 +1004,8 @@
     "warnings": "Предупреждения",
     "reload": "Обновить",
     "voice": "Голос {{n}}",
-    "voice_base": "Голос"
+    "voice_base": "Голос",
+    "confirm_title": "Обнаружен звонок",
+    "confirm_countdown": "Запись начнётся через {{seconds}} с"
   }
 }

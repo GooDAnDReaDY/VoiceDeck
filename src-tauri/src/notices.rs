@@ -151,6 +151,15 @@ pub fn dismiss_notice(app: tauri::AppHandle, id: u64) {
     emit_snapshot(&app);
 }
 
+/// Remove every notice with this code and wake the UI (used when a meeting
+/// countdown notice is resolved by start, cancel or shutdown).
+pub fn dismiss_code(app: &tauri::AppHandle, code: &str) {
+    if let Ok(mut state) = STATE.lock() {
+        state.items.retain(|item| item.code != code);
+    }
+    emit_snapshot(app);
+}
+
 #[tauri::command]
 pub fn clear_notices(app: tauri::AppHandle) {
     if let Ok(mut state) = STATE.lock() {

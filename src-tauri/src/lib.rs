@@ -54,6 +54,7 @@ mod local_llm;
 mod loopback_api;
 mod media_pause;
 mod meeting;
+mod meeting_confirm;
 mod mic_take;
 mod model_registry;
 mod models;
@@ -1764,6 +1765,7 @@ pub fn run() {
             meeting::meeting_start,
             meeting::meeting_stop,
             meeting::meeting_cancel,
+            meeting::meeting_confirm_cancel,
             meeting::export_meeting,
             meeting::summarize_meeting,
             loopback_api::rotate_loopback_token,

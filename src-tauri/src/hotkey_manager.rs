@@ -1269,6 +1269,8 @@ fn begin(
         log::info!("session start skipped: another capture start is in progress");
         return;
     };
+    // Starting dictation cancels a pending auto-meeting countdown (#422).
+    crate::meeting::dictation_started(app);
     if let Err(block) = crate::setup::dictation_preflight(app) {
         crate::setup::report_blocked(app, &block);
         return;

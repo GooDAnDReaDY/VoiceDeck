@@ -1004,6 +1004,8 @@
     "warnings": "Warnings",
     "reload": "Reload",
     "voice": "Voice {{n}}",
-    "voice_base": "Voice"
+    "voice_base": "Voice",
+    "confirm_title": "Call detected",
+    "confirm_countdown": "Recording starts in {{seconds}} s"
   }
 }

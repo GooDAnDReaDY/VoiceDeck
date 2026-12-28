@@ -71,6 +71,12 @@ pub struct HistoryEntry {
     pub profile_id: Option<String>,
     #[serde(default)]
     pub matched_by: Option<String>,
+    /// Meeting confirmation metadata (#422): manual | auto-detected trigger
+    /// and manual | countdown | cancelled | auto confirmation.
+    #[serde(default)]
+    pub trigger: Option<String>,
+    #[serde(default)]
+    pub confirmed: Option<String>,
     /// Original file name for `source == "file"` records (#345).
     #[serde(default)]
     pub original_filename: Option<String>,
@@ -583,6 +589,8 @@ pub fn record_with_duration(
         host: None,
         profile_id: None,
         matched_by: None,
+        trigger: None,
+        confirmed: None,
         original_filename: None,
         status: None,
         model: model.to_string(),
@@ -721,6 +729,8 @@ pub fn record_from_wav_with(
         host: None,
         profile_id: None,
         matched_by: None,
+        trigger: None,
+        confirmed: None,
         original_filename: original_filename.map(str::to_string),
         status: status.map(str::to_string),
         model: model.to_string(),
@@ -1126,6 +1136,112 @@ pub(crate) fn apply_profile_context(
     } else {
         Some(matched.chars().take(32).collect())
     };
+}
+
+/// Copy meeting trigger/confirmation metadata onto a History entry (#422).
+pub(crate) fn apply_meeting_meta(entry: &mut HistoryEntry, trigger: &str, confirmed: &str) {
+    let trigger = trigger.trim();
+    let confirmed = confirmed.trim();
+    entry.trigger = if trigger.is_empty() {
+        None
+    } else {
+        Some(trigger.chars().take(32).collect())
+    };
+    entry.confirmed = if confirmed.is_empty() {
+        None
+    } else {
+        Some(confirmed.chars().take(32).collect())
+    };
+}
+
+/// Store meeting trigger/confirmation metadata on an existing meeting entry
+/// (#422). Used when the recording finishes processing.
+pub fn set_meeting_meta(
+    app_handle: &tauri::AppHandle,
+    id: &str,
+    trigger: &str,
+    confirmed: &str,
+) -> Result<(), String> {
+    let path = index_path(app_handle)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    apply_meeting_meta(entry, trigger, confirmed);
+    write_entries(&path, &entries)
+}
+
+/// Build a minimal History entry recording a meeting decision event (#422).
+pub(crate) fn meeting_event_entry(
+    id: &str,
+    created_at: &str,
+    trigger: &str,
+    confirmed: &str,
+    status: &str,
+) -> HistoryEntry {
+    let mut entry = HistoryEntry {
+        id: id.to_string(),
+        created_at: created_at.to_string(),
+        duration_ms: 0,
+        source: "meeting".into(),
+        app: None,
+        app_bundle_id: None,
+        host: None,
+        profile_id: None,
+        matched_by: None,
+        trigger: None,
+        confirmed: None,
+        original_filename: None,
+        status: None,
+        model: String::new(),
+        text: String::new(),
+        translation: None,
+        audio_file: String::new(),
+        favorite: false,
+        tags: Vec::new(),
+        warnings: Vec::new(),
+        summary: None,
+        segments: None,
+        words: None,
+        original_text: None,
+        raw_text: None,
+        assistant_action: None,
+        cleanup_skipped: false,
+        cleanup_skip_reason: None,
+        cleanup_skip_warning: None,
+        stop_reason: None,
+        post_insert_action: None,
+        post_insert_result: None,
+        language: None,
+        language_source: None,
+        previous_text: None,
+        previous_model: None,
+        dictionary_applied: false,
+        applied_dictionary_rules: Vec::new(),
+        device_id: None,
+        variants: Vec::new(),
+    };
+    apply_meeting_meta(&mut entry, trigger, confirmed);
+    entry.status = Some(status.to_string());
+    entry
+}
+
+/// Append a meeting cancellation event (no audio file, no transcript) and
+/// return its id. Used when an auto-detected meeting countdown is cancelled
+/// (#422).
+pub fn record_meeting_cancelled(
+    app_handle: &tauri::AppHandle,
+    trigger: &str,
+) -> Result<String, String> {
+    let path = index_path(app_handle)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let (id, created_at) = new_id();
+    let entry = meeting_event_entry(&id, &created_at, trigger, "cancelled", "cancelled");
+    let mut entries = read_entries(&path);
+    entries.push(entry);
+    write_entries(&path, &entries)?;
+    Ok(id)
 }
 
 /// Store the resolved profile context (#409). Only the normalized host is
@@ -2816,7 +2932,44 @@ fn restore_history_text_impl(app: tauri::AppHandle, id: String) -> Result<(), St
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_profile_context, HistoryEntry};
+    use super::{apply_meeting_meta, apply_profile_context, meeting_event_entry, HistoryEntry};
+
+    #[test]
+    fn meeting_events_carry_trigger_and_confirmed() {
+        let entry = meeting_event_entry(
+            "m-cancel",
+            "2026-12-28T12:00:00",
+            "auto-detected",
+            "cancelled",
+            "cancelled",
+        );
+        assert_eq!(entry.source, "meeting");
+        assert_eq!(entry.status.as_deref(), Some("cancelled"));
+        assert_eq!(entry.trigger.as_deref(), Some("auto-detected"));
+        assert_eq!(entry.confirmed.as_deref(), Some("cancelled"));
+        assert_eq!(entry.audio_file, "");
+        let json = serde_json::to_string(&entry).unwrap();
+        for needle in [
+            "\"trigger\":\"auto-detected\"",
+            "\"confirmed\":\"cancelled\"",
+            "\"status\":\"cancelled\"",
+        ] {
+            assert!(json.contains(needle), "{json}");
+        }
+        let mut manual: HistoryEntry = serde_json::from_value(serde_json::json!({
+            "id": "m-manual",
+            "created_at": "1700000000",
+            "duration_ms": 1000,
+            "source": "meeting",
+            "model": "m1",
+            "text": "hi",
+            "audio_file": "vd-m.wav",
+        }))
+        .unwrap();
+        apply_meeting_meta(&mut manual, "manual", "manual");
+        assert_eq!(manual.trigger.as_deref(), Some("manual"));
+        assert_eq!(manual.confirmed.as_deref(), Some("manual"));
+    }
 
     #[test]
     fn profile_context_serializes_host_without_full_url() {
@@ -2874,6 +3027,8 @@ mod tests {
                 host: None,
                 profile_id: None,
                 matched_by: None,
+                trigger: None,
+                confirmed: None,
                 original_filename: None,
                 status: None,
                 model: "m".into(),
@@ -2925,6 +3080,8 @@ mod tests {
             host: None,
             profile_id: None,
             matched_by: None,
+            trigger: None,
+            confirmed: None,
             original_filename: None,
             status: None,
             model: "test".into(),
@@ -3272,6 +3429,8 @@ mod recovery_buffer_tests {
             host: None,
             profile_id: None,
             matched_by: None,
+            trigger: None,
+            confirmed: None,
             original_filename: None,
             status: None,
             model: "test".into(),

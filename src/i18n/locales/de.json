@@ -1004,6 +1004,8 @@
     "warnings": "Warnungen",
     "reload": "Neu laden",
     "voice": "Stimme {{n}}",
-    "voice_base": "Stimme"
+    "voice_base": "Stimme",
+    "confirm_title": "Anruf erkannt",
+    "confirm_countdown": "Aufnahme startet in {{seconds}} s"
   }
 }

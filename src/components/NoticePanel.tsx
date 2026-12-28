@@ -115,6 +115,18 @@ export function NoticePanel() {
             </button>
           </div>
           <div style={{ color: "var(--vd-muted)" }}>{item.message}</div>
+          {(item.context as Record<string, unknown> | null)?.action ===
+            "cancel_meeting_confirm" && (
+            <button
+              type="button"
+              className="vd-btn-danger text-[10px]"
+              onClick={() => {
+                invoke("meeting_confirm_cancel").catch(() => {});
+              }}
+            >
+              {t("meeting.cancel")}
+            </button>
+          )}
         </div>
       ))}
       <div className="flex justify-end">

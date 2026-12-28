@@ -9,13 +9,16 @@ import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
 interface MeetingStatus {
-  state: "idle" | "recording" | "processing";
+  state: "idle" | "awaiting_meeting_confirm" | "recording" | "processing";
   session: number;
   elapsed_ms: number;
   mic_level: number;
   system_level: number;
   error: string | null;
   history_id: string | null;
+  trigger?: string | null;
+  confirmed?: string | null;
+  confirm_remaining_ms?: number | null;
 }
 
 interface MeetingFinishedPayload {
@@ -33,6 +36,9 @@ const IDLE_STATUS: MeetingStatus = {
   system_level: 0,
   error: null,
   history_id: null,
+  trigger: null,
+  confirmed: null,
+  confirm_remaining_ms: null,
 };
 
 function formatClock(ms: number): string {
@@ -348,7 +354,38 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
         </div>
       )}
 
-      {status.state === "recording" ? (
+      {status.state === "awaiting_meeting_confirm" ? (
+        <div
+          className="vd-card p-4 space-y-2"
+          style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-recording)" }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-1">
+              <div className="font-bold text-sm">{t("meeting.confirm_title")}</div>
+              <div className="text-xs" style={{ color: "var(--vd-muted)" }}>
+                {t("meeting.confirm_countdown", {
+                  seconds: Math.max(
+                    1,
+                    Math.ceil((status.confirm_remaining_ms ?? 0) / 1000),
+                  ),
+                })}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="vd-btn-danger"
+              disabled={busy !== null}
+              aria-busy={busy === "cancel"}
+              onClick={() => void cancelMeeting()}
+            >
+              {busy === "cancel" && (
+                <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+              )}
+              <span>{t("meeting.cancel")}</span>
+            </button>
+          </div>
+        </div>
+      ) : status.state === "recording" ? (
         <div
           className="vd-card p-4 space-y-3"
           style={{ borderLeftWidth: 3, borderLeftColor: "var(--vd-recording)" }}

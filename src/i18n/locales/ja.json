@@ -1004,6 +1004,8 @@
     "warnings": "警告",
     "reload": "再読み込み",
     "voice": "話者 {{n}}",
-    "voice_base": "話者"
+    "voice_base": "話者",
+    "confirm_title": "通話を検出しました",
+    "confirm_countdown": "{{seconds}} 秒後に録音を開始します"
   }
 }
