@@ -181,6 +181,13 @@ fn append_to(
     let Ok(mut guard) = ACTIVE.lock() else {
         return;
     };
+    // Re-check after taking ACTIVE: a callback that passed the lock-free
+    // check above may have been paused while discard() cleared the session and
+    // removed the spool; it must not open a new file after discard finished
+    // (#488 follow-up).
+    if CURRENT_SESSION.load(Ordering::SeqCst) != session {
+        return;
+    }
     if guard.is_none() {
         let Some(dir) = dir else {
             return;

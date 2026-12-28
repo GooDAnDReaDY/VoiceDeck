@@ -18,10 +18,13 @@ const UI_CHECK_THROTTLE_MS: u64 = 60_000;
 static CHECKING: AtomicBool = AtomicBool::new(false);
 static AVAILABLE: Mutex<Option<String>> = Mutex::new(None);
 static LAST_CHECK_MS: AtomicU64 = AtomicU64::new(0);
-/// Serializes staging a downloaded package with an update-channel switch
-/// (#493): the final channel check, write and `update-staged` event happen
-/// while this lock is held, and a channel change clears pending under it.
+/// Serializes staging a downloaded package and publishing check results with
+/// an update-channel switch (#493): the final channel check, write/emit and
+/// channel cleanup happen under this lock.
 static STAGING_LOCK: Mutex<()> = Mutex::new(());
+/// Bumped on every channel change/cleanup. A check result captured under an
+/// older generation must not publish availability or a staged package.
+static CHANNEL_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -50,6 +53,18 @@ fn channel_from_value(raw: Option<&str>) -> &'static str {
 
 fn channel_matches(meta: &PendingUpdate, current: &str) -> bool {
     meta.channel.as_deref() == Some(current)
+}
+
+fn channel_generation() -> u64 {
+    CHANNEL_GENERATION.load(Ordering::SeqCst)
+}
+
+/// A check result is publishable only when both the configured channel and
+/// the channel generation are unchanged since the check started.
+fn check_result_current(app: &AppHandle, checked_channel: &str, generation: u64) -> bool {
+    channel_generation() == generation
+        && channel_from_value(crate::settings::load(app).update_channel.as_deref())
+            == checked_channel
 }
 
 struct CheckGuard;
@@ -138,11 +153,6 @@ fn check_any_for(
         }
     }
     check_on(app, &endpoints_for("stable"))
-}
-
-fn check_any(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
-    let selected = channel(app);
-    check_any_for(app, &selected)
 }
 
 /// Staged rollout: the manifest may carry `"rollout": N` (0..=100). Each
@@ -405,16 +415,27 @@ pub fn install_pending(app: &AppHandle) {
 }
 
 fn install_remote_now(app: &AppHandle) -> Result<(), String> {
-    let update = match check_any(app) {
-        Ok(Some(update)) => update,
-        Ok(None) => {
-            clear_available(app);
-            log::info!("update install: already up to date");
-            return Err("update is no longer available".into());
+    let checked_channel = channel(app);
+    let checked_generation = channel_generation();
+    let checked = check_any_for(app, &checked_channel);
+    let update = {
+        let Ok(_guard) = STAGING_LOCK.lock() else {
+            return Err("updater state is locked; try again".into());
+        };
+        if !check_result_current(app, &checked_channel, checked_generation) {
+            return Err("update channel changed; try again".into());
         }
-        Err(e) => {
-            log::warn!("update install: check failed: {e}");
-            return Err(format!("check: {e}"));
+        match checked {
+            Ok(Some(update)) => update,
+            Ok(None) => {
+                clear_available(app);
+                log::info!("update install: already up to date");
+                return Err("update is no longer available".into());
+            }
+            Err(e) => {
+                log::warn!("update install: check failed: {e}");
+                return Err(format!("check: {e}"));
+            }
         }
     };
     log::info!("update install: installing {}", update.version);
@@ -454,20 +475,55 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
     if !settings.update_checks_enabled.unwrap_or(true) {
         return;
     }
-    let auto = settings.update_silent.unwrap_or(false);
     let checked_channel = channel(app);
+    let checked_generation = channel_generation();
     let update = match check_any_for(app, &checked_channel) {
         Ok(Some(update)) => update,
         Ok(None) => {
+            let Ok(_publish_guard) = STAGING_LOCK.lock() else {
+                return;
+            };
+            if !check_result_current(app, &checked_channel, checked_generation) {
+                log::info!(
+                    "auto update: discarding stale {checked_channel} up-to-date result after channel change"
+                );
+                return;
+            }
             clear_available(app);
             log::debug!("auto update: up to date");
             return;
         }
         Err(e) => {
-            log::warn!("auto update: check failed: {e}");
+            if check_result_current(app, &checked_channel, checked_generation) {
+                log::warn!("auto update: check failed: {e}");
+            } else {
+                log::info!(
+                    "auto update: discarding stale {checked_channel} check error after channel change"
+                );
+            }
             return;
         }
     };
+    // Publish availability only while holding the channel/staging lock and
+    // only when the manifest belongs to the current channel generation
+    // (#493 follow-up): a late beta answer must not show an update after a
+    // switch to stable.
+    let Ok(publish_guard) = STAGING_LOCK.lock() else {
+        log::error!("auto update: staging lock poisoned; dropping check result");
+        return;
+    };
+    if !check_result_current(app, &checked_channel, checked_generation) {
+        log::info!(
+            "auto update: discarding stale {checked_channel} result {} after channel change",
+            update.version
+        );
+        return;
+    }
+    let current_settings = crate::settings::load(app);
+    if !current_settings.update_checks_enabled.unwrap_or(true) {
+        return;
+    }
+    let auto = current_settings.update_silent.unwrap_or(false);
     if !rollout_allows(rollout_of(&update), &install_seed(app)) {
         log::info!(
             "auto update: {} is in a staged rollout not meant for this install",
@@ -483,6 +539,9 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
             log::debug!("auto update: {} already staged", update.version);
             return;
         }
+        // Release the publish lock before the long download so a channel
+        // switch can still happen and cancel staging.
+        drop(publish_guard);
         log::info!("auto update: downloading {}", update.version);
         let bytes = match tauri::async_runtime::block_on(
             update.download(|_chunk: usize, _total: Option<u64>| {}, || {}),
@@ -507,8 +566,8 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
         if !latest.update_silent.unwrap_or(false) || !latest.update_checks_enabled.unwrap_or(true) {
             return;
         }
-        let current_channel = channel_from_value(latest.update_channel.as_deref());
-        if current_channel != checked_channel {
+        if !check_result_current(app, &checked_channel, checked_generation) {
+            let current_channel = channel_from_value(latest.update_channel.as_deref());
             log::info!(
                 "auto update: channel changed during download ({checked_channel} -> {current_channel}); discarding {}",
                 update.version
@@ -520,8 +579,7 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
                 // Re-check after the write: if a setting changed while bytes
                 // were written, discard the package before announcing it.
                 let after = crate::settings::load(app);
-                let after_channel = channel_from_value(after.update_channel.as_deref());
-                if after_channel != checked_channel
+                if !check_result_current(app, &checked_channel, checked_generation)
                     || !after.update_silent.unwrap_or(false)
                     || !after.update_checks_enabled.unwrap_or(true)
                 {
@@ -535,7 +593,7 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
                 log::info!("auto update: staged {}", update.version);
                 let _ = app.emit("update-staged", update.version.clone());
                 let final_settings = crate::settings::load(app);
-                if channel_from_value(final_settings.update_channel.as_deref()) != checked_channel
+                if !check_result_current(app, &checked_channel, checked_generation)
                     || !final_settings.update_silent.unwrap_or(false)
                     || !final_settings.update_checks_enabled.unwrap_or(true)
                 {
@@ -623,8 +681,17 @@ fn manual_check(app: &AppHandle) -> Result<Option<String>, String> {
         return Ok(available_version(app));
     };
     LAST_CHECK_MS.store(now_ms(), Ordering::Relaxed);
-    let update = check_any(app)?;
-    let Some(update) = update else {
+    let checked_channel = channel(app);
+    let checked_generation = channel_generation();
+    let checked = check_any_for(app, &checked_channel);
+    let Ok(_publish_guard) = STAGING_LOCK.lock() else {
+        return Ok(None);
+    };
+    if !check_result_current(app, &checked_channel, checked_generation) {
+        log::info!("manual check: discarding stale {checked_channel} result after channel change");
+        return Ok(None);
+    }
+    let Some(update) = checked? else {
         clear_available(app);
         return Ok(None);
     };
@@ -660,6 +727,9 @@ pub fn get_update_channel(app: AppHandle) -> String {
 /// Clear staged/available updates after a stored channel change (#493).
 /// Called by `settings::update` after the settings lock is released.
 pub(crate) fn on_channel_changed(app: &AppHandle) {
+    // Invalidate every check result captured before this switch even while
+    // the lock below is still waiting to run the cleanup.
+    CHANNEL_GENERATION.fetch_add(1, Ordering::SeqCst);
     let Ok(_guard) = STAGING_LOCK.lock() else {
         log::error!("auto update: staging lock poisoned; channel cleanup skipped");
         return;
