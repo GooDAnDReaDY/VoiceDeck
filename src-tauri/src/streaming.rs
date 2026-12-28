@@ -741,8 +741,10 @@ fn run_stream(
     } else {
         target_exe.to_string()
     };
-    let vocabulary =
-        crate::dictionary::asr_vocabulary(&settings.custom_words.clone().unwrap_or_default());
+    let vocabulary = crate::dictionary::decode_terms(
+        &settings.custom_words.clone().unwrap_or_default(),
+        settings.vocabulary_bias_strength(),
+    );
     let language = settings
         .dictation_language
         .clone()

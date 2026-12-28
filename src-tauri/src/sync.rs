@@ -108,7 +108,8 @@ fn sync_path(code: &str) -> String {
 }
 
 const SYNC_MAX_WORDS: usize = 2000;
-const SYNC_MAX_WORD_LEN: usize = 64;
+const SYNC_MAX_WORD_LEN: usize = crate::dictionary::MAX_ENTRY_CHARS;
+const SYNC_MAX_WORDS_CHARS: usize = 256_000;
 const SYNC_MAX_SNIPPETS: usize = 200;
 const SYNC_MAX_FILLERS: usize = 500;
 const SYNC_MAX_MODES: usize = 200;
@@ -160,12 +161,18 @@ fn merge(s: &mut Settings, p: SyncPayload) {
     // crafted envelope cannot balloon settings or the per-dictation scans
     // (audit 0.1.113).
     let mut words = s.custom_words.clone().unwrap_or_default();
+    let mut total_chars: usize = words.iter().map(|w| w.chars().count()).sum();
     for w in p.custom_words {
         if words.len() >= SYNC_MAX_WORDS {
             break;
         }
         let w = cap_text(w, SYNC_MAX_WORD_LEN);
+        let chars = w.chars().count();
+        if total_chars.saturating_add(chars) > SYNC_MAX_WORDS_CHARS {
+            break;
+        }
         if !w.is_empty() && !words.iter().any(|x| x.eq_ignore_ascii_case(&w)) {
+            total_chars += chars;
             words.push(w);
         }
     }
@@ -548,7 +555,10 @@ mod tests {
         merge(&mut s, p);
         let words = s.custom_words.unwrap_or_default();
         assert!(words.len() <= 2000);
-        assert!(words.iter().all(|w| w.chars().count() <= 64));
+        assert!(words
+            .iter()
+            .all(|w| w.chars().count() <= crate::dictionary::MAX_ENTRY_CHARS));
+        assert!(words.iter().map(|w| w.chars().count()).sum::<usize>() <= 256_000);
         let fillers = s.custom_filler_words.unwrap_or_default();
         assert!(fillers.len() <= 500);
         let snippets = s.snippets.unwrap_or_default();

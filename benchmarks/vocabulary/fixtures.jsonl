@@ -1,0 +1,11 @@
+{"id":"term-docker","group":"term","input":"Открой докер и проверь доккер.","expected":"Открой Docker и проверь Docker.","terms":["Docker"]}
+{"id":"term-punct","group":"term","input":"«Докер», затем (доккер)!","expected":"«Docker», затем (Docker)!","terms":["Docker"]}
+{"id":"term-kube","group":"term","input":"Разверни кайбернетес в кластере","expected":"Разверни Kubernetes в кластере","terms":["Kubernetes"]}
+{"id":"term-voicedeck","group":"term","input":"Запусти войсдэк сегодня","expected":"Запусти VoiceDeck сегодня","terms":["VoiceDeck"]}
+{"id":"term-cjk","group":"term","input":"打开语音泰设置","expected":"打开语音台设置","terms":["语音台"]}
+{"id":"term-postgres","group":"term","input":"Подними постгрис и постгрес","expected":"Подними PostgreSQL и PostgreSQL","terms":["PostgreSQL"]}
+{"id":"guard-doctor","group":"guard","input":"Вызови доктор сегодня","expected":"Вызови доктор сегодня","terms":[]}
+{"id":"guard-test","group":"guard","input":"Это тест системы","expected":"Это тест системы","terms":[]}
+{"id":"boundary-morph","group":"boundary","input":"Открой докеры и докерхаус","expected":"Открой докеры и докерхаус","terms":[]}
+{"id":"replacement-config","group":"replacement","input":"Проверь конфиг ямл сейчас","expected":"Проверь config.yaml сейчас","terms":[]}
+{"id":"replacement-delete","group":"replacement","input":"убери мусор отсюда","expected":"убери отсюда","terms":[]}

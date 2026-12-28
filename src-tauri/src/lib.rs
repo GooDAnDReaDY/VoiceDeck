@@ -96,6 +96,7 @@ mod wasapi_loopback;
 mod wayland;
 mod word_learning;
 mod word_wizard;
+mod wordbook;
 
 #[cfg(target_os = "linux")]
 use std::path::Path;
@@ -689,7 +690,7 @@ fn run_stream_worker(
     start: &serde_json::Value,
 ) -> Result<(), String> {
     let start_id = start.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
-    let vocabulary: Vec<String> = start
+    let raw_vocabulary: Vec<String> = start
         .get("vocabulary")
         .and_then(|x| x.as_array())
         .map(|a| {
@@ -698,8 +699,16 @@ fn run_stream_worker(
                 .collect()
         })
         .unwrap_or_default();
+    let supports_vocabulary = model.supports(transcribe_cpp::Feature::Vocabulary);
+    if !raw_vocabulary.is_empty() && !supports_vocabulary {
+        log::info!(
+            "worker: model has no vocabulary feature; ignoring {} term(s) for streaming",
+            raw_vocabulary.len()
+        );
+    }
     let mut run_opts = transcribe_cpp::RunOptions::default();
-    run_opts.vocabulary = vocabulary;
+    run_opts.vocabulary =
+        crate::dictionary::vocabulary_for_model(supports_vocabulary, raw_vocabulary);
     run_opts.language = start
         .get("language")
         .and_then(|x| x.as_str())
@@ -905,7 +914,7 @@ pub fn run_worker() {
                     .chunks_exact(4)
                     .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                     .collect();
-                let vocabulary: Vec<String> = v
+                let raw_vocabulary: Vec<String> = v
                     .get("vocabulary")
                     .and_then(|x| x.as_array())
                     .map(|a| {
@@ -914,8 +923,19 @@ pub fn run_worker() {
                             .collect()
                     })
                     .unwrap_or_default();
+                let supports_vocabulary = model
+                    .as_ref()
+                    .map(|m| m.supports(transcribe_cpp::Feature::Vocabulary))
+                    .unwrap_or(false);
+                if !raw_vocabulary.is_empty() && !supports_vocabulary {
+                    log::info!(
+                        "worker: model has no vocabulary feature; ignoring {} term(s)",
+                        raw_vocabulary.len()
+                    );
+                }
                 let mut opts = transcribe_cpp::RunOptions::default();
-                opts.vocabulary = vocabulary;
+                opts.vocabulary =
+                    crate::dictionary::vocabulary_for_model(supports_vocabulary, raw_vocabulary);
                 opts.language = v
                     .get("language")
                     .and_then(|x| x.as_str())
@@ -1803,6 +1823,8 @@ pub fn run() {
             term_sets::get_term_sets,
             app_commands::export_dict_bundle,
             app_commands::import_dict_bundle,
+            app_commands::preview_dict_import,
+            app_commands::undo_dict_import,
             app_commands::get_language_prefs,
             app_commands::set_language_prefs,
             local_llm::list_local_llm,

@@ -5553,6 +5553,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "transcribe-cpp",
+ "unicode-normalization",
  "ureq",
  "url",
  "vd-core",

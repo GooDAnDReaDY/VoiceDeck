@@ -212,6 +212,9 @@ pub struct Settings {
     pub custom_filler_words: Option<Vec<String>>,
     /// Normalized edit-distance threshold for vocabulary correction (#138).
     pub word_correction_threshold: Option<f32>,
+    /// Dictionary biasing strength during decoding (#358):
+    /// "off" | "normal" (default) | "strong".
+    pub vocabulary_bias: Option<String>,
     /// Append a trailing space after each pasted transcript.
     pub trailing_space: Option<bool>,
     /// Add a final period when the last sentence has no terminal mark (#394).
@@ -460,6 +463,10 @@ impl Settings {
             && self
                 .ai_commands
                 .unwrap_or(self.assistant_voice_commands.unwrap_or(true))
+    }
+
+    pub fn vocabulary_bias_strength(&self) -> &'static str {
+        normalize_vocabulary_bias(self.vocabulary_bias.as_deref())
     }
 
     pub fn cleanup_skip_enabled(&self) -> bool {
@@ -1197,6 +1204,15 @@ pub fn normalize_island_scale(scale: Option<&str>) -> &'static str {
     match scale {
         Some("compact") => "compact",
         Some("large") => "large",
+        _ => "normal",
+    }
+}
+
+/// Clamp the vocabulary biasing strength to its three values (#358).
+pub fn normalize_vocabulary_bias(value: Option<&str>) -> &'static str {
+    match value {
+        Some("off") => "off",
+        Some("strong") => "strong",
         _ => "normal",
     }
 }

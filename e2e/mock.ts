@@ -155,6 +155,7 @@ export const fixtures: Record<string, unknown> = {
     stop_word: "",
     custom_filler_words: [],
     word_correction_threshold: 0.18,
+    vocabulary_bias: "normal",
     long_form_chunking: true,
     chunk_overlap_secs: 1,
     trailing_space: false,

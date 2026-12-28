@@ -777,6 +777,7 @@ pub struct WritingPrefs {
     pub stop_word: String,
     pub custom_filler_words: Vec<String>,
     pub word_correction_threshold: f32,
+    pub vocabulary_bias: String,
     pub long_form_chunking: bool,
     pub chunk_overlap_secs: u32,
     pub trailing_space: bool,
@@ -814,6 +815,8 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
             .word_correction_threshold
             .unwrap_or(crate::engine_manager::DEFAULT_WORD_CORRECTION_THRESHOLD)
             .clamp(0.05, 0.5),
+        vocabulary_bias: crate::settings::normalize_vocabulary_bias(s.vocabulary_bias.as_deref())
+            .to_string(),
         long_form_chunking: s.long_form_chunking.unwrap_or(true),
         chunk_overlap_secs: s.chunk_overlap_secs.unwrap_or(1).min(5),
         trailing_space: s.trailing_space.unwrap_or(false),
@@ -843,28 +846,155 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
     }
 }
 
-/// User vocabulary and prompt assets in one portable JSON file.
-#[derive(serde::Deserialize, Default)]
-struct DictBundle {
-    #[serde(default)]
-    custom_words: Vec<String>,
-    #[serde(default)]
-    custom_filler_words: Vec<String>,
-    #[serde(default)]
-    dismissed_words: Vec<String>,
-    #[serde(default)]
-    snippets: Vec<crate::snippets::Snippet>,
-    #[serde(default)]
-    postprocess_prompts: Vec<crate::settings::PostprocessPrompt>,
+/// Last dictionary import snapshot, kept in memory for one-step undo (#358).
+#[derive(Clone)]
+struct DictSnapshot {
+    custom_words: Option<Vec<String>>,
+    custom_word_meta: Option<std::collections::BTreeMap<String, crate::settings::WordMeta>>,
+    custom_filler_words: Option<Vec<String>>,
+    dismissed_words: Option<Vec<String>>,
+    snippets: Option<Vec<crate::snippets::Snippet>>,
+    postprocess_prompts: Option<Vec<crate::settings::PostprocessPrompt>>,
+}
+
+static LAST_DICT_IMPORT: std::sync::Mutex<Option<DictSnapshot>> = std::sync::Mutex::new(None);
+
+fn dict_snapshot(s: &crate::settings::Settings) -> DictSnapshot {
+    DictSnapshot {
+        custom_words: s.custom_words.clone(),
+        custom_word_meta: s.custom_word_meta.clone(),
+        custom_filler_words: s.custom_filler_words.clone(),
+        dismissed_words: s.dismissed_words.clone(),
+        snippets: s.snippets.clone(),
+        postprocess_prompts: s.postprocess_prompts.clone(),
+    }
+}
+
+#[derive(Serialize, Default)]
+pub struct DictImportPreview {
+    pub terms: usize,
+    pub replacements: usize,
+    pub fillers: usize,
+    pub dismissed: usize,
+    pub snippets: usize,
+    pub prompts: usize,
+    pub total: usize,
+    pub fresh: usize,
+    pub conflicts: usize,
 }
 
 #[derive(Serialize, Default)]
 pub struct DictImportSummary {
     pub words: usize,
+    pub updated: usize,
     pub fillers: usize,
     pub dismissed: usize,
     pub snippets: usize,
     pub prompts: usize,
+    pub skipped: usize,
+}
+
+fn load_portable_file(path: &str) -> Result<crate::wordbook::PortableDictionary, String> {
+    use std::io::Read;
+    let file =
+        std::fs::File::open(path).map_err(|e| format!("не удалось прочитать файл словаря: {e}"))?;
+    let mut bytes = Vec::new();
+    file.take(crate::wordbook::MAX_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("не удалось прочитать файл словаря: {e}"))?;
+    if bytes.len() > crate::wordbook::MAX_FILE_BYTES {
+        return Err(format!(
+            "файл больше 8 МиБ (лимит {} байт)",
+            crate::wordbook::MAX_FILE_BYTES
+        ));
+    }
+    let raw =
+        String::from_utf8(bytes).map_err(|_| "файл словаря не в кодировке UTF-8".to_string())?;
+    crate::wordbook::parse_any(&raw)
+}
+
+fn current_portable(s: &crate::settings::Settings) -> crate::wordbook::PortableDictionary {
+    crate::wordbook::from_settings_parts(
+        &s.custom_words.clone().unwrap_or_default(),
+        &s.custom_filler_words.clone().unwrap_or_default(),
+        &s.dismissed_words.clone().unwrap_or_default(),
+        &s.snippets.clone().unwrap_or_default(),
+        &s.postprocess_prompts.clone().unwrap_or_default(),
+    )
+}
+
+fn preview_counts(
+    current: &crate::wordbook::PortableDictionary,
+    incoming: &crate::wordbook::PortableDictionary,
+) -> (usize, usize) {
+    let mut fresh = 0usize;
+    let mut conflicts = 0usize;
+    let existing_terms: std::collections::HashSet<String> = current
+        .terms
+        .iter()
+        .map(|t| t.term.to_lowercase())
+        .collect();
+    for term in &incoming.terms {
+        if existing_terms.contains(&term.term.to_lowercase()) {
+            conflicts += 1;
+        } else {
+            fresh += 1;
+        }
+    }
+    let existing_heard: std::collections::HashSet<String> = current
+        .replacements
+        .iter()
+        .map(|r| r.heard.to_lowercase())
+        .collect();
+    for replacement in &incoming.replacements {
+        if existing_heard.contains(&replacement.heard.to_lowercase()) {
+            conflicts += 1;
+        } else {
+            fresh += 1;
+        }
+    }
+    let count_list = |existing: &[String], items: &[String]| -> (usize, usize) {
+        let set: std::collections::HashSet<String> =
+            existing.iter().map(|s| s.to_lowercase()).collect();
+        let mut f = 0usize;
+        let mut c = 0usize;
+        for item in items {
+            if set.contains(&item.to_lowercase()) {
+                c += 1;
+            } else {
+                f += 1;
+            }
+        }
+        (f, c)
+    };
+    let (f, c) = count_list(&current.fillers, &incoming.fillers);
+    fresh += f;
+    conflicts += c;
+    let (f, c) = count_list(&current.dismissed, &incoming.dismissed);
+    fresh += f;
+    conflicts += c;
+    let existing_triggers: std::collections::HashSet<String> = current
+        .snippets
+        .iter()
+        .map(|s| s.trigger.to_lowercase())
+        .collect();
+    for snippet in &incoming.snippets {
+        if existing_triggers.contains(&snippet.trigger.to_lowercase()) {
+            conflicts += 1;
+        } else {
+            fresh += 1;
+        }
+    }
+    let existing_ids: std::collections::HashSet<String> =
+        current.prompts.iter().map(|p| p.id.clone()).collect();
+    for prompt in &incoming.prompts {
+        if existing_ids.contains(&prompt.id) {
+            conflicts += 1;
+        } else {
+            fresh += 1;
+        }
+    }
+    (fresh, conflicts)
 }
 
 #[tauri::command]
@@ -875,29 +1005,57 @@ pub fn export_dict_bundle(
 ) -> Result<usize, String> {
     crate::require_studio(&window)?;
     let s = crate::settings::load(&app);
-    let words = s.custom_words.clone().unwrap_or_default();
-    let fillers = s.custom_filler_words.clone().unwrap_or_default();
-    let dismissed = s.dismissed_words.clone().unwrap_or_default();
-    let snippets = s.snippets.clone().unwrap_or_default();
-    let prompts = s.postprocess_prompts.clone().unwrap_or_default();
-    let total = words.len() + fillers.len() + dismissed.len() + snippets.len() + prompts.len();
-    let bundle = serde_json::json!({
-        "app": "VoiceDeck",
-        "version": 1,
-        "custom_words": words,
-        "custom_filler_words": fillers,
-        "dismissed_words": dismissed,
-        "snippets": snippets,
-        "postprocess_prompts": prompts,
-    });
-    let body = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())?;
+    let dict = crate::wordbook::validate_document(crate::wordbook::from_settings_parts(
+        &s.custom_words.clone().unwrap_or_default(),
+        &s.custom_filler_words.clone().unwrap_or_default(),
+        &s.dismissed_words.clone().unwrap_or_default(),
+        &s.snippets.clone().unwrap_or_default(),
+        &s.postprocess_prompts.clone().unwrap_or_default(),
+    ))?;
+    let total = dict.terms.len()
+        + dict.replacements.len()
+        + dict.fillers.len()
+        + dict.dismissed.len()
+        + dict.snippets.len()
+        + dict.prompts.len();
+    let body = serde_json::to_string_pretty(&dict).map_err(|e| e.to_string())?;
     crate::atomic_file::write_atomic(std::path::Path::new(&path), body.as_bytes())
         .map_err(|e| e.to_string())?;
     Ok(total)
 }
 
-/// Merge a dictionary bundle into the current settings. Existing entries
-/// win; incoming duplicates (case-insensitive) are skipped.
+/// Validate a dictionary file and report what an import would add (#358).
+#[tauri::command]
+pub fn preview_dict_import(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    path: String,
+) -> Result<DictImportPreview, String> {
+    crate::require_studio(&window)?;
+    let incoming = load_portable_file(&path)?;
+    let current = current_portable(&crate::settings::load(&app));
+    let (fresh, conflicts) = preview_counts(&current, &incoming);
+    let total = incoming.terms.len()
+        + incoming.replacements.len()
+        + incoming.fillers.len()
+        + incoming.dismissed.len()
+        + incoming.snippets.len()
+        + incoming.prompts.len();
+    Ok(DictImportPreview {
+        terms: incoming.terms.len(),
+        replacements: incoming.replacements.len(),
+        fillers: incoming.fillers.len(),
+        dismissed: incoming.dismissed.len(),
+        snippets: incoming.snippets.len(),
+        prompts: incoming.prompts.len(),
+        total,
+        fresh,
+        conflicts,
+    })
+}
+
+/// Merge a portable dictionary into the current settings. Existing entries
+/// win; an existing term only gains missing `soundsLike` aliases.
 #[tauri::command]
 pub fn import_dict_bundle(
     app: tauri::AppHandle,
@@ -905,56 +1063,103 @@ pub fn import_dict_bundle(
     path: String,
 ) -> Result<DictImportSummary, String> {
     crate::require_studio(&window)?;
-    let raw =
-        std::fs::read_to_string(&path).map_err(|e| format!("не удалось прочитать файл: {e}"))?;
-    let bundle: DictBundle =
-        serde_json::from_str(&raw).map_err(|_| "это не файл словаря VoiceDeck".to_string())?;
+    let incoming = load_portable_file(&path)?;
+    let snapshot = dict_snapshot(&crate::settings::load(&app));
     let mut summary = DictImportSummary::default();
     crate::settings::update(&app, |s| {
-        fn merge_words(current: &mut Option<Vec<String>>, incoming: Vec<String>) -> usize {
+        fn merge_list(
+            current: &mut Option<Vec<String>>,
+            incoming: &[String],
+            summary_conflicts: &mut usize,
+        ) -> usize {
             let list = current.get_or_insert_with(Vec::new);
-            let mut added = 0;
+            let mut added = 0usize;
             for item in incoming {
-                let word = item.trim();
-                if word.is_empty() || word.chars().count() > 80 {
-                    continue;
-                }
-                let lower = word.to_lowercase();
-                if list.len() < 2000 && !list.iter().any(|x| x.to_lowercase() == lower) {
-                    list.push(word.to_string());
+                let lower = item.to_lowercase();
+                if list.iter().any(|existing| existing.to_lowercase() == lower) {
+                    *summary_conflicts += 1;
+                } else if list.len() < 2000 {
+                    list.push(item.clone());
                     added += 1;
+                } else {
+                    *summary_conflicts += 1;
                 }
             }
             added
         }
-        summary.words = merge_words(&mut s.custom_words, bundle.custom_words);
-        summary.fillers = merge_words(&mut s.custom_filler_words, bundle.custom_filler_words);
-        summary.dismissed = merge_words(&mut s.dismissed_words, bundle.dismissed_words);
-        let list = s.snippets.get_or_insert_with(Vec::new);
-        for snippet in bundle.snippets {
-            let trigger = snippet.trigger.trim();
-            if trigger.is_empty() || snippet.replacement.trim().is_empty() {
-                continue;
-            }
-            let lower = trigger.to_lowercase();
-            if !list.iter().any(|x| x.trigger.to_lowercase() == lower) {
-                list.push(snippet);
+        let mut words = s.custom_words.take().unwrap_or_default();
+        let merged = crate::wordbook::merge_custom_words(&mut words, &incoming);
+        summary.words = merged.added;
+        summary.updated = merged.updated;
+        summary.skipped += merged.skipped;
+        s.custom_words = Some(words);
+        summary.fillers = merge_list(
+            &mut s.custom_filler_words,
+            &incoming.fillers,
+            &mut summary.skipped,
+        );
+        summary.dismissed = merge_list(
+            &mut s.dismissed_words,
+            &incoming.dismissed,
+            &mut summary.skipped,
+        );
+        let snippets = s.snippets.get_or_insert_with(Vec::new);
+        for snippet in &incoming.snippets {
+            if snippets
+                .iter()
+                .any(|x| x.trigger.eq_ignore_ascii_case(&snippet.trigger))
+            {
+                summary.skipped += 1;
+            } else {
+                snippets.push(crate::snippets::Snippet {
+                    trigger: snippet.trigger.clone(),
+                    replacement: snippet.replacement.clone(),
+                });
                 summary.snippets += 1;
             }
         }
         let prompts = s.postprocess_prompts.get_or_insert_with(Vec::new);
-        for prompt in bundle.postprocess_prompts {
-            if prompt.id.trim().is_empty() || prompt.prompt.trim().is_empty() {
-                continue;
-            }
-            if !prompts.iter().any(|x| x.id == prompt.id) {
-                prompts.push(prompt);
+        for prompt in &incoming.prompts {
+            if prompts.iter().any(|x| x.id == prompt.id) {
+                summary.skipped += 1;
+            } else {
+                prompts.push(crate::settings::PostprocessPrompt {
+                    id: prompt.id.clone(),
+                    name: prompt.name.clone(),
+                    prompt: prompt.prompt.clone(),
+                });
                 summary.prompts += 1;
             }
         }
     })?;
+    if let Ok(mut last) = LAST_DICT_IMPORT.lock() {
+        *last = Some(snapshot);
+    }
     let _ = app.emit("settings-changed", ());
     Ok(summary)
+}
+
+/// Undo the most recent dictionary import in this process (#358).
+#[tauri::command]
+pub fn undo_dict_import(app: tauri::AppHandle, window: tauri::Window) -> Result<bool, String> {
+    crate::require_studio(&window)?;
+    let snapshot = LAST_DICT_IMPORT
+        .lock()
+        .map_err(|_| "dictionary undo lock poisoned")?
+        .take();
+    let Some(snap) = snapshot else {
+        return Ok(false);
+    };
+    crate::settings::update(&app, |s| {
+        s.custom_words = snap.custom_words;
+        s.custom_word_meta = snap.custom_word_meta;
+        s.custom_filler_words = snap.custom_filler_words;
+        s.dismissed_words = snap.dismissed_words;
+        s.snippets = snap.snippets;
+        s.postprocess_prompts = snap.postprocess_prompts;
+    })?;
+    let _ = app.emit("settings-changed", ());
+    Ok(true)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -968,6 +1173,7 @@ pub fn set_writing_prefs(
     stop_word: String,
     custom_filler_words: Vec<String>,
     word_correction_threshold: f32,
+    vocabulary_bias: String,
     long_form_chunking: bool,
     chunk_overlap_secs: u32,
     trailing_space: bool,
@@ -995,7 +1201,10 @@ pub fn set_writing_prefs(
         let mut words: Vec<String> = Vec::new();
         for item in custom_words {
             let word = item.trim();
-            if word.is_empty() || word.chars().count() > 80 {
+            if word.is_empty()
+                || word.chars().count() > crate::dictionary::MAX_ENTRY_CHARS
+                || crate::dictionary::parse_entry(word).is_none()
+            {
                 continue;
             }
             if words.len() >= 2000 {
@@ -1027,6 +1236,8 @@ pub fn set_writing_prefs(
         s.stop_word = if stop.is_empty() { None } else { Some(stop) };
         s.custom_filler_words = Some(clean_filler_words(custom_filler_words));
         s.word_correction_threshold = Some(word_correction_threshold.clamp(0.05, 0.5));
+        s.vocabulary_bias =
+            Some(crate::settings::normalize_vocabulary_bias(Some(&vocabulary_bias)).to_string());
         s.long_form_chunking = Some(long_form_chunking);
         s.chunk_overlap_secs = Some(chunk_overlap_secs.min(5));
         s.trailing_space = Some(trailing_space);
@@ -2423,7 +2634,57 @@ pub fn reveal_path(window: tauri::Window, path: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_model_loaded_default_for, KEEP_MODEL_LOADED_MIN_RAM_BYTES};
+    use super::{keep_model_loaded_default_for, preview_counts, KEEP_MODEL_LOADED_MIN_RAM_BYTES};
+    use crate::wordbook::{
+        PortableDictionary, PortableReplacement, PortableSnippet, PortableTerm, PORTABLE_FORMAT,
+        PORTABLE_VERSION,
+    };
+
+    #[test]
+    fn preview_counts_splits_new_and_existing_items() {
+        let current = PortableDictionary {
+            format: PORTABLE_FORMAT.into(),
+            version: PORTABLE_VERSION,
+            terms: vec![PortableTerm {
+                term: "Docker".into(),
+                sounds_like: vec!["докер".into()],
+            }],
+            replacements: vec![],
+            fillers: vec!["э".into()],
+            dismissed: vec![],
+            snippets: vec![PortableSnippet {
+                trigger: "подпись".into(),
+                replacement: "С уважением".into(),
+            }],
+            prompts: vec![],
+        };
+        let incoming = PortableDictionary {
+            format: PORTABLE_FORMAT.into(),
+            version: PORTABLE_VERSION,
+            terms: vec![
+                PortableTerm {
+                    term: "docker".into(),
+                    sounds_like: vec!["доккер".into()],
+                },
+                PortableTerm {
+                    term: "Kubernetes".into(),
+                    sounds_like: vec![],
+                },
+            ],
+            replacements: vec![PortableReplacement {
+                heard: "конфиг".into(),
+                write: "config.yaml".into(),
+            }],
+            fillers: vec!["э".into(), "ну".into()],
+            dismissed: vec![],
+            snippets: vec![PortableSnippet {
+                trigger: "ПОДПИСЬ".into(),
+                replacement: "Другое".into(),
+            }],
+            prompts: vec![],
+        };
+        assert_eq!(preview_counts(&current, &incoming), (3, 3));
+    }
 
     #[test]
     fn keep_model_loaded_default_follows_ram() {

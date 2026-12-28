@@ -119,6 +119,21 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   };
   const [newWord, setNewWord] = useState("");
   const [dictStatus, setDictStatus] = useState("");
+  const [dictPreview, setDictPreview] = useState<{
+    path: string;
+    preview: {
+      terms: number;
+      replacements: number;
+      fillers: number;
+      dismissed: number;
+      snippets: number;
+      prompts: number;
+      total: number;
+      fresh: number;
+      conflicts: number;
+    };
+  } | null>(null);
+  const [dictUndoAvailable, setDictUndoAvailable] = useState(false);
   const [termSets, setTermSets] = useState<TermSet[]>([]);
   const [newFiller, setNewFiller] = useState("");
   const [thresholdInput, setThresholdInput] = useState(
@@ -376,8 +391,8 @@ export function RulesTab({ deck }: { deck: DeckState }) {
       if (typeof path !== "string") return;
       const count = await invoke<number>("export_dict_bundle", { path });
       setDictStatus(t("general.dict_exported", { count }));
-    } catch {
-      setDictStatus(t("general.dict_failed"));
+    } catch (err) {
+      setDictStatus(String(err) || t("general.dict_failed"));
     }
   };
 
@@ -389,17 +404,59 @@ export function RulesTab({ deck }: { deck: DeckState }) {
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
       if (typeof path !== "string") return;
-      const added = await invoke<{
-        words: number;
+      const preview = await invoke<{
+        terms: number;
+        replacements: number;
         fillers: number;
         dismissed: number;
         snippets: number;
         prompts: number;
+        total: number;
+        fresh: number;
+        conflicts: number;
+      }>("preview_dict_import", { path });
+      setDictPreview({ path, preview });
+      setDictStatus("");
+    } catch (err) {
+      setDictPreview(null);
+      setDictStatus(String(err) || t("general.dict_failed"));
+    }
+  };
+
+  const applyDictionaryImport = async (path: string) => {
+    try {
+      const added = await invoke<{
+        words: number;
+        updated: number;
+        fillers: number;
+        dismissed: number;
+        snippets: number;
+        prompts: number;
+        skipped: number;
       }>("import_dict_bundle", { path });
-      const total = added.words + added.fillers + added.dismissed + added.snippets + added.prompts;
+      const total =
+        added.words +
+        added.updated +
+        added.fillers +
+        added.dismissed +
+        added.snippets +
+        added.prompts;
       setDictStatus(t("general.dict_imported", { count: total }));
-    } catch {
-      setDictStatus(t("general.dict_failed"));
+      setDictPreview(null);
+      setDictUndoAvailable(true);
+    } catch (err) {
+      setDictPreview(null);
+      setDictStatus(String(err) || t("general.dict_failed"));
+    }
+  };
+
+  const undoDictionaryImport = async () => {
+    try {
+      const undone = await invoke<boolean>("undo_dict_import");
+      setDictUndoAvailable(false);
+      setDictStatus(undone ? t("general.dict_undone") : "");
+    } catch (err) {
+      setDictStatus(String(err) || t("general.dict_failed"));
     }
   };
 
@@ -532,6 +589,19 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 onKeyDown={(e) => e.key === "Enter" && commitThreshold()}
               />
             </div>
+            <div className="flex justify-between items-center gap-3">
+              <HintLabel text={t("general.vocab_bias")} hint={t("general.hint_vocab_bias")} />
+              <select
+                className="vd-input text-[11px] w-32"
+                aria-label={t("general.vocab_bias")}
+                value={writing?.vocabulary_bias ?? "normal"}
+                onChange={(e) => saveWriting({ vocabulary_bias: e.target.value })}
+              >
+                <option value="off">{t("general.vocab_bias_off")}</option>
+                <option value="normal">{t("general.vocab_bias_normal")}</option>
+                <option value="strong">{t("general.vocab_bias_strong")}</option>
+              </select>
+            </div>
             <div className="flex justify-between items-center">
               <HintLabel text={t("general.long_form")} hint={t("general.hint_long_form")} />
               <Switch
@@ -635,12 +705,44 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 <Upload size={12} />
                 <span>{t("general.dict_import")}</span>
               </button>
+              {dictUndoAvailable && (
+                <button type="button" className="vd-btn text-[11px]" onClick={() => void undoDictionaryImport()}>
+                  {t("general.dict_undo")}
+                </button>
+              )}
               {dictStatus && (
                 <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
                   {dictStatus}
                 </span>
               )}
             </div>
+            {dictPreview && (
+              <div className="vd-subcard p-2 space-y-2 text-[11px]">
+                <div>
+                  {t("general.dict_review", {
+                    total: dictPreview.preview.total,
+                    fresh: dictPreview.preview.fresh,
+                    conflicts: dictPreview.preview.conflicts,
+                  })}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="vd-btn-cta text-[11px] px-3 py-1"
+                    onClick={() => void applyDictionaryImport(dictPreview.path)}
+                  >
+                    {t("general.dict_apply")}
+                  </button>
+                  <button
+                    type="button"
+                    className="vd-btn text-[11px] px-3 py-1"
+                    onClick={() => setDictPreview(null)}
+                  >
+                    {t("general.dict_cancel")}
+                  </button>
+                </div>
+              </div>
+            )}
             {termSets.length > 0 && (
               <div className="pt-2 border-t space-y-1.5" style={{ borderColor: "var(--vd-border)" }}>
                 <div className="text-[11px]" style={{ color: "var(--vd-muted)" }}>

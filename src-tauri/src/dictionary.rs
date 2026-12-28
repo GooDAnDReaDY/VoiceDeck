@@ -8,6 +8,31 @@
 //! are reported as `DictionaryEdit` records for History/API consumers.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+/// Separator between a canonical term and its `soundsLike` aliases inside
+/// `custom_words` (for example `Docker <~ докер | доккер`).
+pub const SOUNDSLIKE_SEP: &str = "<~";
+
+/// Storage limit for one custom_words entry (term plus up to 16 aliases).
+pub const MAX_ENTRY_CHARS: usize = 1024;
+pub const MAX_TERM_CHARS: usize = 80;
+pub const MAX_ALIAS_CHARS: usize = 48;
+pub const MAX_SOUNDS_LIKE: usize = 16;
+pub const MAX_REPLACEMENT_HEARD_CHARS: usize = 120;
+pub const MAX_REPLACEMENT_WRITE_CHARS: usize = 80;
+
+/// One parsed `custom_words` entry (#358).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParsedEntry {
+    /// Canonical term with optional mishearing variants.
+    Term {
+        term: String,
+        sounds_like: Vec<String>,
+    },
+    /// Phrase replacement; an empty `write` deletes the heard phrase.
+    Replacement { heard: String, write: String },
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DictionaryEdit {
@@ -34,45 +59,291 @@ struct Rule {
     fuzzy: bool,
 }
 
-/// Plain vocabulary terms forwarded to the ASR model.
-///
-/// `from => to` replacement rules are deterministic post-processing only and
-/// must not be sent as model vocabulary prompts.
-pub fn asr_vocabulary(words: &[String]) -> Vec<String> {
-    words
-        .iter()
-        .filter_map(|entry| {
-            if entry.contains("=>") {
-                return None;
-            }
-            let term = entry.trim();
-            if term.is_empty() {
-                None
-            } else {
-                Some(term.to_string())
-            }
-        })
-        .collect()
+/// Everyday words a `soundsLike` alias must never overwrite unless the user
+/// wrote an explicit `heard => write` replacement (#358). Keeps ordinary
+/// speech safe when an ASR mishears a common word like a rare term.
+const GUARD_WORDS: &[&str] = &[
+    "мир",
+    "дом",
+    "кот",
+    "код",
+    "ток",
+    "тест",
+    "дата",
+    "файл",
+    "слово",
+    "дело",
+    "время",
+    "день",
+    "год",
+    "человек",
+    "работа",
+    "город",
+    "друг",
+    "окно",
+    "стол",
+    "стул",
+    "книга",
+    "письмо",
+    "число",
+    "имя",
+    "путь",
+    "шаг",
+    "раз",
+    "два",
+    "три",
+    "глаз",
+    "рука",
+    "нога",
+    "вода",
+    "огонь",
+    "земля",
+    "небо",
+    "ночь",
+    "утро",
+    "вечер",
+    "доктор",
+    "врач",
+    "учитель",
+    "мастер",
+    "урок",
+    "the",
+    "and",
+    "for",
+    "not",
+    "you",
+    "are",
+    "this",
+    "that",
+    "with",
+    "from",
+    "have",
+    "will",
+    "word",
+    "data",
+    "file",
+    "test",
+    "code",
+    "time",
+    "day",
+    "work",
+    "home",
+    "car",
+    "cat",
+    "dog",
+    "box",
+    "set",
+    "get",
+    "put",
+    "key",
+    "end",
+    "new",
+    "old",
+    "one",
+    "two",
+    "run",
+    "app",
+    "use",
+    "make",
+    "take",
+    "give",
+    "come",
+    "look",
+    "name",
+    "line",
+    "text",
+    "page",
+    "note",
+    "list",
+    "call",
+    "move",
+    "play",
+    "case",
+    "part",
+    "hand",
+    "high",
+    "long",
+    "good",
+    "year",
+    "week",
+    "room",
+    "book",
+    "door",
+    "road",
+    "tree",
+    "blue",
+    "red",
+    "sun",
+    "map",
+    "plan",
+    "form",
+    "item",
+    "user",
+    "type",
+    "size",
+    "rate",
+    "open",
+    "read",
+    "send",
+    "show",
+    "edit",
+    "save",
+    "load",
+    "link",
+    "site",
+    "bank",
+    "card",
+    "mail",
+    "news",
+    "post",
+    "chat",
+    "team",
+    "task",
+    "cost",
+    "tax",
+    "law",
+    "art",
+    "job",
+];
+
+/// Whether `word` is a protected everyday word for `soundsLike` replacement.
+pub fn is_guard_word(word: &str) -> bool {
+    let normalized = word.trim().to_lowercase().replace('ё', "е");
+    GUARD_WORDS.contains(&normalized.as_str())
 }
 
-/// Parse one custom_words entry.
+/// Parse one custom_words entry (#358).
 ///
-/// Legacy entries are plain preferred terms (`Voicedeck`). Entries containing
-/// `=>` are explicit phrase replacements (`Config YAML => config.yaml`).
-pub fn parse_rule_entry(entry: &str) -> Option<(String, String)> {
-    if let Some((source, target)) = entry.split_once("=>") {
-        let source = source.trim();
-        let target = target.trim();
-        if source.is_empty() || target.is_empty() {
-            return None;
-        }
-        return Some((source.to_string(), target.to_string()));
-    }
-    let term = entry.trim();
-    if term.is_empty() {
+/// * `Term <~ alias | alias` — canonical term with `soundsLike` variants.
+/// * `heard => write` — explicit replacement; empty `write` deletes.
+/// * `Term` — plain preferred term (legacy).
+pub fn parse_entry(entry: &str) -> Option<ParsedEntry> {
+    let entry = entry.trim();
+    if entry.is_empty() {
         return None;
     }
-    Some((term.to_string(), term.to_string()))
+    if let Some((source, target)) = entry.split_once("=>") {
+        let heard = source.trim();
+        let write = target.trim();
+        if heard.is_empty() || heard.contains("=>") || write.contains("=>") {
+            return None;
+        }
+        return Some(ParsedEntry::Replacement {
+            heard: heard.to_string(),
+            write: write.to_string(),
+        });
+    }
+    if let Some((term, aliases)) = entry.split_once(SOUNDSLIKE_SEP) {
+        let term = term.trim();
+        if term.is_empty() {
+            return None;
+        }
+        let mut sounds_like: Vec<String> = Vec::new();
+        for alias in aliases.split('|') {
+            let alias = alias.trim();
+            if alias.is_empty() || alias.chars().count() > MAX_ALIAS_CHARS {
+                continue;
+            }
+            if !sounds_like
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(alias))
+            {
+                sounds_like.push(alias.to_string());
+            }
+            if sounds_like.len() >= MAX_SOUNDS_LIKE {
+                break;
+            }
+        }
+        if sounds_like.is_empty() {
+            return None;
+        }
+        return Some(ParsedEntry::Term {
+            term: term.to_string(),
+            sounds_like,
+        });
+    }
+    Some(ParsedEntry::Term {
+        term: entry.to_string(),
+        sounds_like: Vec::new(),
+    })
+}
+
+/// Encode a canonical term and its aliases into one custom_words entry.
+pub fn format_term_entry(term: &str, sounds_like: &[String]) -> String {
+    if sounds_like.is_empty() {
+        term.to_string()
+    } else {
+        format!("{term} {SOUNDSLIKE_SEP} {}", sounds_like.join(" | "))
+    }
+}
+
+/// Encode a replacement (empty `write` keeps the trailing `=>` deletion form).
+pub fn format_replacement_entry(heard: &str, write: &str) -> String {
+    if write.is_empty() {
+        format!("{heard} =>")
+    } else {
+        format!("{heard} => {write}")
+    }
+}
+
+/// Terms sent to the ASR model for decode-time biasing (#358).
+///
+/// Strength is controlled by the caller:
+/// * `off` — nothing is sent;
+/// * `normal` — canonical terms that are not everyday guard words, capped at
+///   64 terms;
+/// * `strong` — all canonical terms including guard words, capped at 128.
+///
+/// Replacement rules stay deterministic post-processing only.
+pub fn decode_terms(words: &[String], strength: &str) -> Vec<String> {
+    let strength = match strength {
+        "off" => return Vec::new(),
+        "strong" => "strong",
+        _ => "normal",
+    };
+    let limit = if strength == "strong" { 128 } else { 64 };
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for entry in words {
+        let Some(ParsedEntry::Term { term, .. }) = parse_entry(entry) else {
+            continue;
+        };
+        if strength == "normal" && (is_guard_word(&term) || term.chars().count() < 2) {
+            continue;
+        }
+        if seen.insert(term.to_lowercase()) {
+            out.push(term);
+        }
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
+}
+
+/// Plain vocabulary terms forwarded to the ASR model (normal strength).
+pub fn asr_vocabulary(words: &[String]) -> Vec<String> {
+    decode_terms(words, "normal")
+}
+
+/// Drop vocabulary for models whose GGUF does not advertise the vocabulary
+/// feature (for example GigaAM has no prompt/biasing slot in transcribe.cpp).
+pub fn vocabulary_for_model(supports_vocabulary: bool, terms: Vec<String>) -> Vec<String> {
+    if supports_vocabulary {
+        terms
+    } else {
+        Vec::new()
+    }
+}
+
+/// Parse one custom_words entry as a `(source, target)` pair for legacy
+/// history/merge code. Terms and `soundsLike` entries map to `(term, term)`;
+/// `heard => write` keeps an empty `write` for deletion rules.
+pub fn parse_rule_entry(entry: &str) -> Option<(String, String)> {
+    match parse_entry(entry)? {
+        ParsedEntry::Replacement { heard, write } => Some((heard, write)),
+        ParsedEntry::Term { term, .. } => Some((term.clone(), term)),
+    }
 }
 
 fn lower_char(c: char) -> char {
@@ -121,27 +392,46 @@ fn levenshtein(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
+fn push_rule(rules: &mut Vec<Rule>, pattern: &str, term: &str, fuzzy: bool, order: usize) {
+    let pattern: Vec<char> = pattern.chars().map(lower_char).collect();
+    if pattern.is_empty() || rules.iter().any(|existing| existing.pattern == pattern) {
+        return;
+    }
+    rules.push(Rule {
+        term: term.to_string(),
+        pattern,
+        order,
+        fuzzy,
+    });
+}
+
 fn build_rules(words: &[String]) -> Vec<Rule> {
     let mut rules: Vec<Rule> = Vec::new();
     for (order, word) in words.iter().enumerate() {
-        let Some((source, term)) = parse_rule_entry(word) else {
+        let Some(parsed) = parse_entry(word) else {
             continue;
         };
-        let pair = word.contains("=>");
-        let pattern = source.chars().map(lower_char).collect::<Vec<char>>();
-        if rules.iter().any(|existing| existing.pattern == pattern) {
-            continue;
+        match parsed {
+            ParsedEntry::Replacement { heard, write } => {
+                push_rule(&mut rules, &heard, &write, false, order);
+            }
+            ParsedEntry::Term { term, sounds_like } => {
+                let fuzzy = !term.contains(char::is_whitespace)
+                    && is_latin(&term.to_lowercase())
+                    && term.chars().count() >= 6;
+                push_rule(&mut rules, &term, &term, fuzzy, order);
+                let term_lower = term.to_lowercase();
+                for alias in sounds_like {
+                    if is_guard_word(&alias) && alias.to_lowercase() != term_lower {
+                        continue;
+                    }
+                    if alias.chars().count() < 2 {
+                        continue;
+                    }
+                    push_rule(&mut rules, &alias, &term, false, order);
+                }
+            }
         }
-        let fuzzy = !pair
-            && !term.chars().any(char::is_whitespace)
-            && is_latin(&term.to_lowercase())
-            && term.chars().count() >= 6;
-        rules.push(Rule {
-            term,
-            pattern,
-            order,
-            fuzzy,
-        });
     }
     rules.sort_by(|a, b| {
         b.pattern
@@ -341,6 +631,23 @@ pub fn apply(text: &str, custom_words: &[String], threshold: f32) -> DictionaryA
         }
         if let Some((len, rule)) = matched {
             let before: String = chars[i..i + len].iter().collect();
+            if rule.term.is_empty() {
+                // Deletion rule (`heard =>`): remove the phrase and collapse
+                // one adjacent space so "убери мусор отсюда" stays readable.
+                edits.push(DictionaryEdit {
+                    term: String::new(),
+                    start: out_chars,
+                    end: out_chars,
+                    before,
+                    after: String::new(),
+                });
+                let mut next_i = i + len;
+                if (out.is_empty() || out.ends_with(' ')) && chars.get(next_i) == Some(&' ') {
+                    next_i += 1;
+                }
+                i = next_i;
+                continue;
+            }
             if before != rule.term {
                 edits.push(DictionaryEdit {
                     term: rule.term.clone(),
@@ -569,5 +876,99 @@ mod tests {
     fn asr_vocabulary_excludes_replacement_pairs() {
         let all = words(&["Voicedeck", "Config YAML => config.yaml", "  ", "Node.js"]);
         assert_eq!(asr_vocabulary(&all), words(&["Voicedeck", "Node.js"]));
+    }
+
+    #[test]
+    fn sounds_like_replaces_aliases_with_boundaries_and_morphology() {
+        let w = words(&["Docker <~ докер | доккер"]);
+        let a = apply("Открой докер, проверь доккер и докеры.", &w, 0.18);
+        assert_eq!(a.text, "Открой Docker, проверь Docker и докеры.");
+        assert_eq!(a.edits.len(), 2);
+        let twice = apply(&a.text, &w, 0.18);
+        assert_eq!(twice.text, a.text);
+        assert!(twice.edits.is_empty());
+    }
+
+    #[test]
+    fn sounds_like_cjk_matches_without_spaces_and_keeps_punctuation() {
+        let w = words(&["语音台 <~ 语音泰"]);
+        let a = apply("打开语音泰设置", &w, 0.18);
+        assert_eq!(a.text, "打开语音台设置");
+    }
+
+    #[test]
+    fn sounds_like_guard_keeps_common_words_but_explicit_replacement_wins() {
+        let w = words(&["Docker <~ доктор"]);
+        let a = apply("Вызови доктор сегодня", &w, 0.18);
+        assert_eq!(a.text, "Вызови доктор сегодня");
+        assert!(a.edits.is_empty());
+
+        let explicit = words(&["доктор => Доктор"]);
+        assert_eq!(
+            apply("Вызови доктор сегодня", &explicit, 0.18).text,
+            "Вызови Доктор сегодня"
+        );
+    }
+
+    #[test]
+    fn empty_replacement_deletes_phrase_and_collapses_space() {
+        let w = words(&["мусор =>"]);
+        let a = apply("убери мусор отсюда", &w, 0.18);
+        assert_eq!(a.text, "убери отсюда");
+        assert_eq!(a.edits.len(), 1);
+        assert_eq!(a.edits[0].after, "");
+        let twice = apply(&a.text, &w, 0.18);
+        assert_eq!(twice.text, a.text);
+        assert!(twice.edits.is_empty());
+    }
+
+    #[test]
+    fn parse_entry_handles_terms_aliases_replacements_and_bad_input() {
+        assert_eq!(
+            parse_entry("Docker <~ докер | доккер"),
+            Some(ParsedEntry::Term {
+                term: "Docker".into(),
+                sounds_like: vec!["докер".into(), "доккер".into()],
+            })
+        );
+        assert_eq!(
+            parse_entry("мусор =>"),
+            Some(ParsedEntry::Replacement {
+                heard: "мусор".into(),
+                write: String::new(),
+            })
+        );
+        assert_eq!(
+            parse_entry("Docker <~ |"),
+            None,
+            "empty soundsLike list is unusable"
+        );
+        assert_eq!(parse_entry("  => x"), None);
+        assert_eq!(parse_entry(""), None);
+    }
+
+    #[test]
+    fn decode_terms_respects_strength_guard_and_replacement_exclusion() {
+        let all = words(&[
+            "Voicedeck <~ войсдек",
+            "Мир",
+            "код",
+            "Config YAML => config.yaml",
+            "A",
+        ]);
+        assert!(decode_terms(&all, "off").is_empty());
+        assert_eq!(decode_terms(&all, "normal"), words(&["Voicedeck"]));
+        assert_eq!(
+            decode_terms(&all, "strong"),
+            words(&["Voicedeck", "Мир", "код", "A"])
+        );
+        assert_eq!(
+            vocabulary_for_model(false, decode_terms(&all, "strong")),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            vocabulary_for_model(true, decode_terms(&all, "normal")),
+            words(&["Voicedeck"])
+        );
     }
 }
