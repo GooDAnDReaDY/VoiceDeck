@@ -30,6 +30,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+fn legacy_auto_submit_default() -> bool {
+    true
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct QueueItem {
     pub seq: u64,
@@ -40,6 +44,11 @@ pub struct QueueItem {
     pub created_at_ms: u64,
     pub expires_at_ms: u64,
     pub status: String,
+    /// Whether the paste path also pressed Enter (auto-submit). Recovery must
+    /// not blindly re-paste such an item when the field is now empty (#507).
+    /// Legacy journals without the field are treated conservatively as true.
+    #[serde(default = "legacy_auto_submit_default")]
+    pub auto_submit: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -86,6 +95,23 @@ struct Inner {
     unresolved: BTreeSet<u64>,
 }
 
+fn expire_locked(inner: &mut Inner, now: u64, except: Option<u64>) -> Vec<QueueItem> {
+    let mut expired = Vec::new();
+    let mut retained = Vec::new();
+    for item in inner.items.drain(..) {
+        let is_expired =
+            item.status == "pending" && item.expires_at_ms <= now && Some(item.seq) != except;
+        if is_expired {
+            inner.unresolved.remove(&item.seq);
+            expired.push(item);
+        } else {
+            retained.push(item);
+        }
+    }
+    inner.items = retained;
+    expired
+}
+
 impl DeliveryQueue {
     pub fn new(path: Option<PathBuf>) -> Self {
         let file = path
@@ -119,7 +145,9 @@ impl DeliveryQueue {
 
     fn persist_locked(&self, inner: &Inner) -> Result<(), String> {
         let Some(path) = self.path.as_ref() else {
-            return Ok(());
+            // #508: without a resolvable data directory the durable journal
+            // does not exist; report that explicitly instead of claiming Ready.
+            return Err("delivery queue path is unavailable".into());
         };
         let file = QueueFile {
             next_seq: inner.next_seq,
@@ -165,6 +193,7 @@ impl DeliveryQueue {
         target_exe: &str,
         history_id: Option<&str>,
         persist: bool,
+        auto_submit: bool,
         ttl: Duration,
     ) -> Turn {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -185,6 +214,7 @@ impl DeliveryQueue {
                 created_at_ms: now_ms(),
                 expires_at_ms: deadline,
                 status: "pending".into(),
+                auto_submit,
             });
             if self.persist_locked(&inner).is_err() {
                 // Keep delivering in-memory, but the caller gets an explicit
@@ -194,11 +224,8 @@ impl DeliveryQueue {
             }
         }
         loop {
-            let blocked = inner.unresolved.iter().any(|&other| other < seq);
-            if !blocked {
-                break;
-            }
-            if now_ms() >= deadline {
+            let now = now_ms();
+            if now >= deadline {
                 inner.unresolved.remove(&seq);
                 inner.items.retain(|item| item.seq != seq);
                 let _ = self.persist_locked(&inner);
@@ -206,7 +233,37 @@ impl DeliveryQueue {
                 log::warn!("delivery queue: seq {seq} expired while waiting for an earlier item");
                 return Turn::Expired;
             }
-            let remaining = deadline.saturating_sub(now_ms());
+            // #520: a recovered pending row may expire while we wait for it;
+            // drop its unresolved id so it cannot block newer tickets.
+            let expired = expire_locked(&mut inner, now, Some(seq));
+            if !expired.is_empty() {
+                for item in &expired {
+                    log::warn!(
+                        "delivery queue: seq {} expired while waiting for its turn; not delivered",
+                        item.seq
+                    );
+                }
+                let _ = self.persist_locked(&inner);
+                self.changed.notify_all();
+            }
+            let blocked = inner.unresolved.iter().any(|&other| other < seq);
+            if !blocked {
+                break;
+            }
+            // Wake at the earliest expiry among blocking pending rows too, so
+            // an item expiring while we wait unblocks us immediately (#520).
+            let next_expiry = inner
+                .items
+                .iter()
+                .filter(|item| {
+                    item.status == "pending"
+                        && item.seq < seq
+                        && inner.unresolved.contains(&item.seq)
+                })
+                .map(|item| item.expires_at_ms)
+                .min();
+            let wake_at = next_expiry.map(|at| deadline.min(at)).unwrap_or(deadline);
+            let remaining = wake_at.saturating_sub(now_ms());
             let (guard, _) = self
                 .changed
                 .wait_timeout(inner, Duration::from_millis(remaining.max(1)))
@@ -247,19 +304,11 @@ impl DeliveryQueue {
 
     /// Remove and return expired pending items at startup.
     pub fn expire_pending(&self, now: u64) -> Vec<QueueItem> {
-        let mut expired = Vec::new();
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut retained = Vec::new();
-        for item in inner.items.drain(..) {
-            if item.status == "pending" && item.expires_at_ms <= now {
-                expired.push(item);
-            } else {
-                retained.push(item);
-            }
-        }
-        inner.items = retained;
+        let expired = expire_locked(&mut inner, now, None);
         if !expired.is_empty() {
             let _ = self.persist_locked(&inner);
+            self.changed.notify_all();
         }
         expired
     }
@@ -321,6 +370,7 @@ impl Ticket {
         target_exe: &str,
         history_id: Option<&str>,
         persist: bool,
+        auto_submit: bool,
         ttl: Duration,
     ) -> Turn {
         self.queue.begin(
@@ -330,6 +380,7 @@ impl Ticket {
             target_exe,
             history_id,
             persist,
+            auto_submit,
             ttl,
         )
     }
@@ -380,6 +431,11 @@ pub(crate) fn decide_recovery(
     if field.contains(&item.text) {
         return RecoveryAction::Duplicate;
     }
+    // #507: auto-submit may have cleared the field after a successful send;
+    // an empty field no longer proves the message was not delivered.
+    if item.auto_submit {
+        return RecoveryAction::Manual;
+    }
     if foreground == item.target_window {
         RecoveryAction::Paste
     } else {
@@ -428,9 +484,20 @@ pub fn recover(app: &AppHandle) {
     if remaining.is_empty() {
         return;
     }
-    let settings = crate::settings::load(app);
     std::thread::sleep(Duration::from_millis(800));
+    let settings = crate::settings::load(app);
     for item in remaining {
+        // #503: current privacy/history policy wins over whatever was true
+        // when the item was persisted. Old private items are discarded
+        // without pasting or exposing text via the clipboard.
+        if !crate::history::dictation_history_allowed(&settings, &item.target_exe) {
+            log::warn!(
+                "delivery queue: recovered seq {} discarded by current privacy/history policy",
+                item.seq
+            );
+            let _ = queue_with(app, |queue| queue.finish_recovered(item.seq, "discarded"));
+            continue;
+        }
         let outcome = if item.expires_at_ms <= now_ms() {
             "expired"
         } else {
@@ -499,6 +566,7 @@ mod tests {
                 "app",
                 None,
                 true,
+                false,
                 Duration::from_secs(10),
             );
             assert_eq!(turn, Turn::Ready);
@@ -510,7 +578,16 @@ mod tests {
         std::thread::sleep(Duration::from_millis(120));
         assert!(order.lock().unwrap().is_empty());
         assert_eq!(
-            queue.begin(seq1, "first", 1, "app", None, true, Duration::from_secs(10)),
+            queue.begin(
+                seq1,
+                "first",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_secs(10)
+            ),
             Turn::Ready
         );
         order.lock().unwrap().push(seq1);
@@ -537,6 +614,7 @@ mod tests {
                     "app",
                     Some("h1"),
                     true,
+                    false,
                     Duration::from_secs(60)
                 ),
                 Turn::Ready
@@ -564,10 +642,19 @@ mod tests {
         let queue = DeliveryQueue::new(Some(path.clone()));
         let seq = queue.reserve();
         assert_eq!(
-            queue.begin(seq, "stale", 1, "app", None, true, Duration::from_millis(1)),
+            queue.begin(
+                seq,
+                "stale",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_millis(80)
+            ),
             Turn::Ready
         );
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(90));
         let restored = DeliveryQueue::new(Some(path.clone()));
         let expired = restored.expire_pending(now_ms());
         assert_eq!(expired.len(), 1);
@@ -585,7 +672,16 @@ mod tests {
         let seq2 = queue.reserve();
         let q2 = Arc::clone(&queue);
         let waiter = std::thread::spawn(move || {
-            q2.begin(seq2, "second", 1, "app", None, true, Duration::from_secs(2))
+            q2.begin(
+                seq2,
+                "second",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_secs(2),
+            )
         });
         queue.cancel(seq1);
         assert_eq!(waiter.join().unwrap(), Turn::Ready);
@@ -605,6 +701,7 @@ mod tests {
                 11,
                 "vault",
                 None,
+                false,
                 false,
                 Duration::from_secs(60)
             ),
@@ -629,12 +726,20 @@ mod tests {
         let mut first = Ticket::reserve_on(Arc::clone(&queue));
         let mut second = Ticket::reserve_on(Arc::clone(&queue));
         assert_eq!(
-            first.begin("first", 1, "app", None, true, Duration::from_secs(2)),
+            first.begin("first", 1, "app", None, true, false, Duration::from_secs(2)),
             Turn::Ready
         );
         let started = std::time::Instant::now();
         let waiter = std::thread::spawn(move || {
-            let turn = second.begin("second", 1, "app", None, true, Duration::from_millis(500));
+            let turn = second.begin(
+                "second",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_millis(500),
+            );
             second.finish("delivered");
             turn
         });
@@ -661,12 +766,30 @@ mod tests {
         let seq1 = queue.reserve();
         let seq2 = queue.reserve();
         assert_eq!(
-            queue.begin(seq1, "first", 1, "app", None, true, Duration::from_secs(5)),
+            queue.begin(
+                seq1,
+                "first",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_secs(5)
+            ),
             Turn::Ready
         );
         let q2 = Arc::clone(&queue);
         let waiter = std::thread::spawn(move || {
-            q2.begin(seq2, "second", 1, "app", None, true, Duration::from_secs(5))
+            q2.begin(
+                seq2,
+                "second",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_secs(5),
+            )
         });
         // Wait until seq2 has written its pending row while still blocked.
         let mut saw_both = false;
@@ -700,7 +823,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let queue = DeliveryQueue::new(Some(dir.clone()));
         let seq = queue.reserve();
-        let turn = queue.begin(seq, "text", 1, "app", None, true, Duration::from_secs(5));
+        let turn = queue.begin(
+            seq,
+            "text",
+            1,
+            "app",
+            None,
+            true,
+            false,
+            Duration::from_secs(5),
+        );
         assert_eq!(
             turn,
             Turn::Degraded,
@@ -725,6 +857,7 @@ mod tests {
                     "app",
                     None,
                     true,
+                    false,
                     Duration::from_secs(30)
                 ),
                 Turn::Ready
@@ -743,6 +876,7 @@ mod tests {
                 "app",
                 None,
                 true,
+                false,
                 Duration::from_secs(2),
             )
         });
@@ -765,13 +899,31 @@ mod tests {
         {
             let old = DeliveryQueue::new(Some(path.clone()));
             let seq = old.reserve();
-            old.begin(seq, "stale", 1, "app", None, true, Duration::from_millis(1));
+            old.begin(
+                seq,
+                "stale",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_millis(1),
+            );
         }
         std::thread::sleep(Duration::from_millis(5));
         let queue = DeliveryQueue::new(Some(path.clone()));
         let seq = queue.reserve();
         assert_eq!(
-            queue.begin(seq, "fresh", 1, "app", None, true, Duration::from_secs(2)),
+            queue.begin(
+                seq,
+                "fresh",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_secs(2)
+            ),
             Turn::Ready,
             "expired pending item blocked a new dictation"
         );
@@ -790,6 +942,7 @@ mod tests {
             created_at_ms: 0,
             expires_at_ms: u64::MAX,
             status: "pending".into(),
+            auto_submit: false,
         };
         // Crash after effect before finish: unreadable field cannot confirm
         // delivery, so recovery must not inject a second copy.
@@ -815,6 +968,104 @@ mod tests {
         assert_eq!(
             decide_recovery(&item, true, Some("prefix "), 7),
             RecoveryAction::Manual
+        );
+    }
+    #[test]
+    fn undetermined_data_dir_reports_degraded_instead_of_ready() {
+        let queue = DeliveryQueue::new(None);
+        let seq = queue.reserve();
+        assert_eq!(
+            queue.begin(
+                seq,
+                "text",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_secs(5)
+            ),
+            Turn::Degraded,
+            "missing data dir must not claim a durable Ready state"
+        );
+        queue.finish(seq, "delivered");
+    }
+
+    #[test]
+    fn pending_that_expires_after_load_does_not_block_new_ticket() {
+        let path = temp_path("expire-after-load");
+        let _ = std::fs::remove_file(&path);
+        let old_seq = {
+            let old = DeliveryQueue::new(Some(path.clone()));
+            let seq = old.reserve();
+            assert_eq!(
+                old.begin(
+                    seq,
+                    "short pending",
+                    1,
+                    "app",
+                    None,
+                    true,
+                    false,
+                    Duration::from_millis(80)
+                ),
+                Turn::Ready
+            );
+            seq
+        };
+        // Loaded immediately while the pending row is still live -> it enters
+        // unresolved and the new ticket starts waiting before it expires.
+        let queue = DeliveryQueue::new(Some(path.clone()));
+        let started = std::time::Instant::now();
+        let seq = queue.reserve();
+        assert_eq!(
+            queue.begin(
+                seq,
+                "fresh",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_secs(2)
+            ),
+            Turn::Ready
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(600),
+            "expired pending id blocked the new ticket: {:?}",
+            started.elapsed()
+        );
+        assert!(queue.pending().iter().all(|item| item.seq != old_seq));
+        queue.finish(seq, "delivered");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn recovery_does_not_repaste_an_auto_submitted_item() {
+        let item = QueueItem {
+            seq: 1,
+            text: "sent message".into(),
+            target_window: 42,
+            target_exe: "chat".into(),
+            history_id: None,
+            created_at_ms: 0,
+            expires_at_ms: u64::MAX,
+            status: "pending".into(),
+            auto_submit: true,
+        };
+        // The field is empty again because Enter cleared it after sending.
+        assert_eq!(
+            decide_recovery(&item, true, Some(""), 42),
+            RecoveryAction::Manual,
+            "auto-submitted item must not be pasted again into a cleared field"
+        );
+        // A non-auto-submit item may still retry after readable verification.
+        let mut plain = item.clone();
+        plain.auto_submit = false;
+        assert_eq!(
+            decide_recovery(&plain, true, Some(""), 42),
+            RecoveryAction::Paste
         );
     }
 }

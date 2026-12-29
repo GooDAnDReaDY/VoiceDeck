@@ -32,6 +32,7 @@ const APP_COMMANDS: &[&str] = &[
     "get_live_captions_prefs",
     "set_live_captions_prefs",
     "get_live_captions_state",
+    "live_captions_set_height",
     "live_captions_start",
     "live_captions_stop",
     "picker_entries",

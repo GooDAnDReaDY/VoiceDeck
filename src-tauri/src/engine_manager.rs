@@ -2320,13 +2320,23 @@ pub(crate) fn transcribe_samples(
                 }
             } else {
                 let delivery_exe = session_app_exe(target_exe, target_window);
-                // #503: the durable queue follows the same storage policy as
-                // History: private apps and history-disabled sessions never
-                // persist transcript text to disk.
+                // #503: reload settings at delivery time so toggling history
+                // off while transcription is running is honored by the queue.
+                let mut delivery_settings = crate::settings::load(app);
+                crate::app_modes::apply_selection(&mut delivery_settings, &profile_selection);
                 let persist_delivery =
-                    crate::history::dictation_history_allowed(&settings, &delivery_exe);
+                    crate::history::dictation_history_allowed(&delivery_settings, &delivery_exe);
+                let auto_submit_for_queue = delivery_settings.auto_submit.unwrap_or(false)
+                    && delivery_settings
+                        .paste_method
+                        .as_deref()
+                        .unwrap_or("clipboard")
+                        != "none";
                 let ttl = std::time::Duration::from_secs(
-                    settings.delivery_queue_ttl_secs.unwrap_or(60).clamp(5, 600) as u64,
+                    delivery_settings
+                        .delivery_queue_ttl_secs
+                        .unwrap_or(60)
+                        .clamp(5, 600) as u64,
                 );
                 let turn = match delivery_ticket.as_mut() {
                     Some(ticket) => ticket.begin(
@@ -2335,6 +2345,7 @@ pub(crate) fn transcribe_samples(
                         &delivery_exe,
                         history_id.as_deref(),
                         persist_delivery,
+                        auto_submit_for_queue,
                         ttl,
                     ),
                     None => crate::delivery_queue::Turn::Ready,

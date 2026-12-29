@@ -265,7 +265,7 @@ fn choose_impl(app: &AppHandle, id: &str, raw: bool, action: &str) -> Result<(),
             .state::<PickerState>()
             .target
             .lock()
-            .map(|mut slot| std::mem::replace(&mut *slot, 0))
+            .map(|slot| *slot)
             .unwrap_or(0);
         if target != 0 {
             let _ = crate::paste::focus_window(target);
@@ -274,9 +274,13 @@ fn choose_impl(app: &AppHandle, id: &str, raw: bool, action: &str) -> Result<(),
         }
         if !crate::paste::paste_transcript(app, &text, target) {
             // Keep the chosen text on the clipboard as a rescue path, matching
-            // the normal failed-insert behaviour.
+            // the normal failed-insert behaviour. The target window stays
+            // stored so retrying Insert uses the same original window (#519).
             let _ = crate::paste::copy_to_clipboard(&text);
             return Err("could not paste into the target window; copied to clipboard".into());
+        }
+        if let Ok(mut slot) = app.state::<PickerState>().target.lock() {
+            *slot = 0;
         }
         log::info!(
             "picker: inserted history entry {id} ({} chars)",

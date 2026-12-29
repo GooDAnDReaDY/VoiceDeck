@@ -183,23 +183,39 @@ fn emit_state(
     );
 }
 
-fn position_live_window(app: &AppHandle, win: &tauri::WebviewWindow) -> Result<(), String> {
+fn position_live_window(
+    app: &AppHandle,
+    win: &tauri::WebviewWindow,
+    prefer_window_monitor: bool,
+) -> Result<(), String> {
     let cursor = app.cursor_position().ok();
     let monitors = app
         .available_monitors()
         .map_err(|e| format!("monitors: {e}"))?;
-    let monitor = cursor
-        .and_then(|cursor| {
-            monitors.into_iter().find(|m| {
-                let p = m.position();
-                let s = m.size();
-                cursor.x >= p.x as f64
-                    && cursor.x < p.x as f64 + s.width as f64
-                    && cursor.y >= p.y as f64
-                    && cursor.y < p.y as f64 + s.height as f64
-            })
+    let window_center = if prefer_window_monitor {
+        win.outer_position().ok().and_then(|pos| {
+            let size = win.outer_size().ok()?;
+            Some((
+                pos.x as f64 + size.width as f64 / 2.0,
+                pos.y as f64 + size.height as f64 / 2.0,
+            ))
         })
-        .or_else(|| app.primary_monitor().ok().flatten())
+    } else {
+        None
+    };
+    let contains = |m: &tauri::Monitor, x: f64, y: f64| {
+        let p = m.position();
+        let s = m.size();
+        x >= p.x as f64
+            && x < p.x as f64 + s.width as f64
+            && y >= p.y as f64
+            && y < p.y as f64 + s.height as f64
+    };
+    let primary = app.primary_monitor().ok().flatten();
+    let monitor = window_center
+        .and_then(|(x, y)| monitors.iter().find(|m| contains(m, x, y)))
+        .or_else(|| cursor.and_then(|c| monitors.iter().find(|m| contains(m, c.x, c.y))))
+        .or(primary.as_ref())
         .ok_or("no monitor")?;
     let mpos = monitor.position();
     let msize = monitor.size();
@@ -213,6 +229,27 @@ fn position_live_window(app: &AppHandle, win: &tauri::WebviewWindow) -> Result<(
     Ok(())
 }
 
+/// Resize the live overlay from the webview and keep it anchored above the
+/// bottom edge of the same monitor (#516).
+#[tauri::command]
+pub fn live_captions_set_height(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    height: u32,
+) -> Result<(), String> {
+    if window.label() != "live" {
+        return Err("live_captions_set_height is only available to the live window".into());
+    }
+    let win = app
+        .get_webview_window("live")
+        .ok_or("live captions window is unavailable")?;
+    let height = height.clamp(110, 520) as f64;
+    win.set_size(tauri::LogicalSize::new(860.0, height))
+        .map_err(|e| format!("resize live captions: {e}"))?;
+    position_live_window(&app, &win, true)?;
+    Ok(())
+}
+
 fn show_live_window(app: &AppHandle) -> Result<(), String> {
     let win = app
         .get_webview_window("live")
@@ -220,7 +257,7 @@ fn show_live_window(app: &AppHandle) -> Result<(), String> {
     // Never steal focus from the call/video/app being captioned.
     let _ = win.set_focusable(false);
     let _ = win.set_ignore_cursor_events(true);
-    position_live_window(app, &win)?;
+    position_live_window(app, &win, false)?;
     win.show().map_err(|e| format!("show live captions: {e}"))?;
     Ok(())
 }
@@ -288,6 +325,10 @@ fn refresh_state_prefs(app: &AppHandle, prefs: LiveCaptionsPrefs) {
     }
 }
 
+fn source_change_blocked(current_source: &str, running: Option<&str>, next_source: &str) -> bool {
+    next_source != current_source && running.is_some_and(|running| running != next_source)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 #[allow(clippy::too_many_arguments)]
 pub fn set_live_captions_prefs(
@@ -324,21 +365,22 @@ pub fn set_live_captions_prefs(
     };
     if let Some(next_source) = source.as_deref() {
         // #522: changing the source while a session is capturing would only
-        // relabel settings while the old device keeps recording. Block it
-        // until the session is stopped.
+        // relabel settings while the old device keeps recording. Only treat
+        // it as a change when it differs from the stored setting: clients
+        // send the full prefs snapshot when toggling unrelated options, and a
+        // source changed during startup must not reject save_history later.
+        let current_source = prefs_from_settings(&crate::settings::load(&app)).source;
         let running = app
             .state::<LiveCaptionsManager>()
             .active_source
             .lock()
             .ok()
             .and_then(|slot| slot.clone());
-        if let Some(running) = running {
-            if running != next_source {
-                return Err(
-                    "live captions are running on another source; stop them before changing the audio source"
-                        .into(),
-                );
-            }
+        if source_change_blocked(&current_source, running.as_deref(), next_source) {
+            return Err(
+                "live captions are running on another source; stop them before changing the audio source"
+                    .into(),
+            );
         }
     }
     crate::settings::update(&app, |s| {
@@ -685,9 +727,12 @@ fn worker_loop(
 ) {
     let em = app.state::<crate::engine_manager::EngineManager>();
     while let Some(samples) = queue.pop() {
-        if samples.is_empty() || !is_current_session(&app, id) {
+        if samples.is_empty() {
             continue;
         }
+        // #515: even after a stop timeout invalidated this session's events,
+        // drain the queued tail into the accumulator/history; only the UI
+        // emits below are gated by is_current_session.
         let settings = crate::settings::load(&app);
         let prefs = prefs_from_settings(&settings);
         if let Err(error) = ensure_live_model(&app, &em, &model_path) {
@@ -871,15 +916,13 @@ fn run_session(
     }
     let _ = crate::audio_manager::stop_capture_quiet(&app, &am);
     queue.close();
-    let deadline = Instant::now() + Duration::from_secs(8);
-    while !worker.is_finished() && Instant::now() < deadline {
+    // #515: always drain the tail before recording history/terminal state.
+    // stop() has its own timeout for UI cancellation; a late worker must not
+    // outlive the stopped state and emit an active caption afterwards.
+    while !worker.is_finished() {
         std::thread::sleep(Duration::from_millis(25));
     }
-    if worker.is_finished() {
-        let _ = worker.join();
-    } else {
-        log::warn!("live captions: worker still busy after stop; detaching");
-    }
+    let _ = worker.join();
 
     let accumulated = texts.lock().map(|text| text.clone()).unwrap_or_default();
     let settings = crate::settings::load(&app);
@@ -1003,5 +1046,15 @@ mod tests {
         }
         assert_eq!(last, vec![99.0]);
         assert!(queue.pop().is_none());
+    }
+    #[test]
+    fn stale_source_snapshot_does_not_block_unrelated_prefs_saves() {
+        // Source changed while capture was starting: settings say system,
+        // active capture is still mic. Saving save_history sends source=system
+        // and must be allowed; explicitly switching while running is blocked.
+        assert!(!source_change_blocked("system", Some("mic"), "system"));
+        assert!(source_change_blocked("mic", Some("mic"), "system"));
+        assert!(!source_change_blocked("mic", Some("mic"), "mic"));
+        assert!(!source_change_blocked("mic", None, "system"));
     }
 }

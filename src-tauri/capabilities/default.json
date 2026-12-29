@@ -200,6 +200,7 @@
     "allow-get-live-captions-prefs",
     "allow-set-live-captions-prefs",
     "allow-get-live-captions-state",
+    "allow-live-captions-set-height",
     "allow-live-captions-start",
     "allow-live-captions-stop",
     "allow-picker-entries",

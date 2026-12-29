@@ -105,6 +105,7 @@
     "list_output_devices",
     "list_runtime_packages",
     "list_update_releases",
+    "live_captions_set_height",
     "live_captions_start",
     "live_captions_stop",
     "machine_info",

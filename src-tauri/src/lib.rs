@@ -1715,6 +1715,7 @@ pub fn run() {
             live_captions::get_live_captions_prefs,
             live_captions::set_live_captions_prefs,
             live_captions::get_live_captions_state,
+            live_captions::live_captions_set_height,
             live_captions::live_captions_start,
             live_captions::live_captions_stop,
             picker::picker_entries,

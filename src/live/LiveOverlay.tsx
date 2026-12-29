@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { useTranslation } from "react-i18next";
 
 interface LivePrefs {
@@ -38,6 +37,7 @@ export default function LiveOverlay() {
   const { t } = useTranslation();
   const [state, setState] = useState<LiveState | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const lastHeight = useRef(0);
 
   useEffect(() => {
     const initial = localStorage.getItem("voicedeck.theme") === "light" ? "light" : "dark";
@@ -71,10 +71,11 @@ export default function LiveOverlay() {
   useEffect(() => {
     const card = cardRef.current;
     if (!card || !state) return;
-    const win = getCurrentWindow();
     const apply = () => {
-      const height = Math.max(110, Math.min(420, Math.ceil(card.scrollHeight + 16)));
-      win.setSize(new LogicalSize(860, height)).catch(() => {});
+      const height = Math.max(110, Math.min(520, Math.ceil(card.scrollHeight + 16)));
+      if (height === lastHeight.current) return;
+      lastHeight.current = height;
+      invoke("live_captions_set_height", { height }).catch(() => {});
     };
     apply();
     const observer = new ResizeObserver(apply);

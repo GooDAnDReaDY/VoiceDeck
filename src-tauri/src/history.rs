@@ -1607,6 +1607,35 @@ pub fn import_existing_keys(app: &tauri::AppHandle) -> (ImportKeySet, ImportKeyS
     (by_id, by_content)
 }
 
+/// Snapshot of the history state that affects import storage eviction and
+/// deduplication. Bound into the import confirmation fingerprint so apply
+/// cannot delete rows/WAVs that the preview did not show (#504).
+pub fn import_storage_state(app: &tauri::AppHandle) -> String {
+    let settings = crate::settings::load(app);
+    let mut state = format!(
+        "limit={:?};retention={:?};save={};",
+        settings.history_limit,
+        settings.retention_days,
+        settings.save_history_enabled()
+    );
+    let Ok(path) = index_path(app) else {
+        return state;
+    };
+    for entry in read_entries(&path) {
+        state.push_str(&format!(
+            "{}|{}|{}|{}|{}|{}|{};",
+            entry.id,
+            entry.created_at,
+            entry.audio_file,
+            entry.favorite,
+            entry.source,
+            entry.import_source.as_deref().unwrap_or(""),
+            entry.external_id.as_deref().unwrap_or("")
+        ));
+    }
+    state
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ImportStoragePlan {
     /// Which incoming entries survive the history limit after insertion.

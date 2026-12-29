@@ -173,11 +173,9 @@ mod imp {
         }
     }
 
-    fn clipboard_get_text() -> Option<String> {
+    /// Read CF_UNICODETEXT while the clipboard is already open.
+    fn clipboard_get_text_open() -> Option<String> {
         unsafe {
-            if OpenClipboard(None).is_err() {
-                return None;
-            }
             let mut out = None;
             if IsClipboardFormatAvailable(CF_UNICODETEXT).is_ok() {
                 if let Ok(handle) = GetClipboardData(CF_UNICODETEXT) {
@@ -198,6 +196,16 @@ mod imp {
                     }
                 }
             }
+            out
+        }
+    }
+
+    fn clipboard_get_text() -> Option<String> {
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return None;
+            }
+            let out = clipboard_get_text_open();
             let _ = CloseClipboard();
             out
         }
@@ -417,6 +425,33 @@ mod imp {
             Ok(())
         } else {
             Err("clipboard: could not copy text".into())
+        }
+    }
+
+    /// Atomically compare the clipboard with `expected` and restore `previous`
+    /// while the clipboard is locked (#524). A concurrent copy from another
+    /// process either happened before the lock (mismatch -> no restore) or
+    /// waits until we release it.
+    pub fn restore_if_matches(expected: &str, previous: Option<&str>) -> bool {
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return false;
+            }
+            let current = clipboard_get_text_open();
+            if current.as_deref() != Some(expected) {
+                let _ = CloseClipboard();
+                return false;
+            }
+            if EmptyClipboard().is_err() {
+                let _ = CloseClipboard();
+                return false;
+            }
+            let restored = match previous {
+                Some(text) => write_text_and_privacy_markers(text),
+                None => true,
+            };
+            let _ = CloseClipboard();
+            restored
         }
     }
 
@@ -1017,20 +1052,20 @@ mod imp {
         let typed = flatten_control_chars(text);
         if method == "direct" {
             type_unicode(&typed, 6);
-            // #525: verify the field BEFORE Enter, which may clear it.
-            let confirmed_before_submit = if verify_field && expected_window != 0 && typed == text {
-                crate::corrections::focused_field_text(expected_window)
-                    .map(|value| value.contains(text))
-            } else {
-                None
-            };
             if let Some(key) = submit {
                 std::thread::sleep(Duration::from_millis(50));
+                // #525: verify the field right BEFORE Enter, which may clear it.
+                let confirmed_before_submit = if verify_field && typed == text {
+                    super::field_contains_settled(expected_window, text)
+                } else {
+                    None
+                };
                 send_submit(key);
+                return Ok(super::PasteReport {
+                    confirmed_before_submit,
+                });
             }
-            return Ok(super::PasteReport {
-                confirmed_before_submit,
-            });
+            return Ok(super::PasteReport::default());
         }
         // Terminals reject or mangle synthetic clipboard paste in some hosts;
         // typing is the reliable path there.
@@ -1057,19 +1092,19 @@ mod imp {
         .any(|n| fg_exe.contains(n));
         if method != "direct" && terminal_direct && is_terminal {
             type_unicode(&typed, 2);
-            let confirmed_before_submit = if verify_field && expected_window != 0 && typed == text {
-                crate::corrections::focused_field_text(expected_window)
-                    .map(|value| value.contains(text))
-            } else {
-                None
-            };
             if let Some(key) = submit {
                 std::thread::sleep(Duration::from_millis(50));
+                let confirmed_before_submit = if verify_field && typed == text {
+                    super::field_contains_settled(expected_window, text)
+                } else {
+                    None
+                };
                 send_submit(key);
+                return Ok(super::PasteReport {
+                    confirmed_before_submit,
+                });
             }
-            return Ok(super::PasteReport {
-                confirmed_before_submit,
-            });
+            return Ok(super::PasteReport::default());
         }
         // Restore mode: a non-text clipboard (images, files) cannot be
         // snapshotted, so typing keeps it intact. Leave mode may replace it.
@@ -1622,6 +1657,13 @@ mod linux_imp {
         set_clipboard(text)
     }
 
+    pub fn restore_if_matches(expected: &str, previous: Option<&str>) -> bool {
+        if get_clipboard().as_deref() != Some(expected) {
+            return false;
+        }
+        set_clipboard(previous.unwrap_or("")).is_ok()
+    }
+
     pub fn foreground_window() -> isize {
         let Some(xdotool) = in_path("xdotool") else {
             return 0;
@@ -1807,6 +1849,23 @@ pub fn copy_to_clipboard(_text: &str) -> Result<(), String> {
     Err("clipboard is not implemented on this platform".into())
 }
 
+/// Restore the clipboard only if it still holds `expected` (#524).
+/// `previous == None` clears an originally empty clipboard.
+#[cfg(windows)]
+pub fn restore_clipboard_if_matches(expected: &str, previous: Option<&str>) -> bool {
+    imp::restore_if_matches(expected, previous)
+}
+
+#[cfg(target_os = "linux")]
+pub fn restore_clipboard_if_matches(expected: &str, previous: Option<&str>) -> bool {
+    linux_imp::restore_if_matches(expected, previous)
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+pub fn restore_clipboard_if_matches(_expected: &str, _previous: Option<&str>) -> bool {
+    false
+}
+
 #[cfg(windows)]
 fn send_undo() -> Result<(), String> {
     imp::send_undo()
@@ -1897,6 +1956,27 @@ fn send_post_insert_key(key: &str) -> Result<(), String> {
 #[cfg(all(not(windows), not(target_os = "linux")))]
 fn send_post_insert_key(_key: &str) -> Result<(), String> {
     Err("post-insert key is not implemented on this platform".into())
+}
+
+/// Poll the focused field briefly before auto-submit (#525): slow targets
+/// (browsers/Electron) may apply the synthetic input asynchronously, so one
+/// immediate read after typing can miss the text that is already accepted.
+#[cfg(windows)]
+fn field_contains_settled(expected_window: isize, text: &str) -> Option<bool> {
+    if expected_window == 0 || text.is_empty() {
+        return None;
+    }
+    let mut last = None;
+    for attempt in 0..8 {
+        last = crate::corrections::focused_field_text(expected_window);
+        if last.as_deref().is_some_and(|value| value.contains(text)) {
+            return Some(true);
+        }
+        if attempt < 7 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    last.map(|value| value.contains(text))
 }
 
 /// Paste the finished transcript according to the persisted output prefs.

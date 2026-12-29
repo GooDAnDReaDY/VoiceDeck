@@ -207,12 +207,15 @@ fn iso_to_epoch(raw: &str) -> Option<u64> {
     let hour = digits(11..13)?;
     let minute = digits(14..16)?;
     let second = digits(17..19)?;
-    if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || hour > 23
-        || minute > 59
-        || second > 60
-    {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if !(1..=31).contains(&day) || day > max_day || hour > 23 || minute > 59 || second > 60 {
         return None;
     }
     let mut secs = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second;
@@ -264,8 +267,18 @@ fn normalize_timestamp(raw: Option<&Value>) -> Option<String> {
             if trimmed.is_empty() {
                 return None;
             }
-            if trimmed.chars().all(|ch| ch.is_ascii_digit()) {
-                let value = trimmed.parse::<u64>().ok()?;
+            if trimmed.chars().all(|ch| ch.is_ascii_digit() || ch == '.') {
+                let mut parts = trimmed.split('.');
+                let int = parts.next().unwrap_or("");
+                let frac = parts.next().unwrap_or("");
+                if int.is_empty()
+                    || parts.next().is_some()
+                    || (!frac.is_empty() && !frac.chars().all(|ch| ch.is_ascii_digit()))
+                    || (trimmed.contains('.') && frac.is_empty())
+                {
+                    return None;
+                }
+                let value = int.parse::<u64>().ok()?;
                 return Some(normalize_epoch_value(value));
             }
             iso_to_epoch(trimmed).map(|value| value.to_string())
@@ -432,11 +445,21 @@ fn history_text_present(obj: &serde_json::Map<String, Value>) -> bool {
     })
 }
 
-fn history_meta_present(obj: &serde_json::Map<String, Value>) -> bool {
-    [
-        "id",
-        "external_id",
-        "uuid",
+/// A VoiceDeck HistoryEntry (or generic history row) has history text plus
+/// history metadata; its `words`/`trigger`/`snippets` fields may be null and
+/// must not turn it into a dictionary/snippet object (#509).
+fn looks_like_history_entry(obj: &serde_json::Map<String, Value>) -> bool {
+    if !history_text_present(obj) {
+        return false;
+    }
+    let snippet_trigger = obj
+        .get("trigger")
+        .or_else(|| obj.get("shortcut"))
+        .and_then(|value| text_from(Some(value)))
+        .is_some_and(|value| !value.trim().is_empty());
+    // A VoiceDeck HistoryEntry always has strong history metadata even when
+    // `trigger` is set (e.g. a meeting export with trigger=manual) (#509).
+    let strong_history_meta = [
         "created_at",
         "timestamp",
         "date",
@@ -449,19 +472,13 @@ fn history_meta_present(obj: &serde_json::Map<String, Value>) -> bool {
         "model",
     ]
     .iter()
-    .any(|key| obj.get(*key).is_some_and(|value| !value.is_null()))
-}
-
-/// A VoiceDeck HistoryEntry (or generic history row) has history text plus
-/// history metadata; its `words`/`trigger`/`snippets` fields may be null and
-/// must not turn it into a dictionary/snippet object (#509).
-fn looks_like_history_entry(obj: &serde_json::Map<String, Value>) -> bool {
-    let trigger = obj
-        .get("trigger")
-        .or_else(|| obj.get("shortcut"))
-        .and_then(|value| text_from(Some(value)))
-        .is_some_and(|value| !value.trim().is_empty());
-    history_text_present(obj) && history_meta_present(obj) && !trigger
+    .any(|key| obj.get(*key).is_some_and(|value| !value.is_null()));
+    let id_only = ["id", "external_id", "uuid"].iter().any(|key| {
+        obj.get(*key)
+            .and_then(|value| text_from(Some(value)))
+            .is_some_and(|value| !value.trim().is_empty())
+    }) && !snippet_trigger;
+    strong_history_meta || id_only
 }
 
 fn dictionary_fields_present(obj: &serde_json::Map<String, Value>) -> bool {
@@ -535,7 +552,7 @@ fn collect_value(
                     }
                 }
             }
-            if !snippet_trigger {
+            if !snippet_trigger || history_entry {
                 for key in ["snippets", "text_expansions", "shortcuts"] {
                     if let Some(Value::Array(items)) = obj.get(key) {
                         handled_wrapper = true;
@@ -577,7 +594,9 @@ fn collect_value(
             if !handled_wrapper {
                 // Decide a bare object by its actual field types/content,
                 // never by the mere presence of null optional fields (#509).
-                if snippet_trigger {
+                if history_entry {
+                    parse_history_object(obj, &mut parsed.history);
+                } else if snippet_trigger {
                     parse_snippet_value(value, &mut parsed.snippets);
                 } else if dictionary_fields_present(obj) {
                     parse_dictionary_value(value, &mut parsed.dictionary);
@@ -734,10 +753,14 @@ fn looks_like_csv(content: &str) -> bool {
     if header.len() < 2 {
         return false;
     }
-    header.iter().any(|cell| {
-        let lower = cell.to_ascii_lowercase();
-        CSV_HEADERS.contains(&lower.as_str())
-    })
+    header
+        .iter()
+        .filter(|cell| {
+            let lower = cell.to_ascii_lowercase();
+            CSV_HEADERS.contains(&lower.as_str())
+        })
+        .count()
+        >= 2
 }
 
 fn parse_csv(content: &str, parsed: &mut ParsedImport) -> Result<(), String> {
@@ -884,13 +907,16 @@ pub(crate) fn parse_import(
     content: &str,
     source_hint: Option<&str>,
 ) -> Result<ParsedImport, String> {
-    let trimmed = content.trim().trim_start_matches('\u{feff}');
+    let raw = content.trim_start_matches('\u{feff}');
+    let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("the file is empty".into());
     }
     let mut parsed = ParsedImport::default();
     let mut content_source: Option<String> = None;
     let lower_name = name.to_ascii_lowercase();
+    let jsonl_ext = lower_name.ends_with(".jsonl") || lower_name.ends_with(".ndjson");
+    let has_json_lines = raw.lines().any(|line| line.trim_start().starts_with('{'));
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
         if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
             // A JSONL file starts with `{` too: if the whole document fails
@@ -898,7 +924,7 @@ pub(crate) fn parse_import(
             collect_value(&value, &mut parsed, Some(&mut content_source));
             parsed.format = "json".into();
         } else {
-            parse_jsonl_lines(trimmed, &mut parsed, &mut content_source);
+            parse_jsonl_lines(raw, &mut parsed, &mut content_source);
             if parsed.history.is_empty()
                 && parsed.dictionary.is_empty()
                 && parsed.snippets.is_empty()
@@ -908,41 +934,28 @@ pub(crate) fn parse_import(
             }
         }
     } else if lower_name.ends_with(".csv") || looks_like_csv(trimmed) {
-        parse_csv(trimmed, &mut parsed)?;
+        parse_csv(raw, &mut parsed)?;
         parsed.format = "csv".into();
+    } else if jsonl_ext || has_json_lines {
+        // #514: a JSONL file with a broken first line must not leak that
+        // line into the dictionary; parse every line as JSONL and report it.
+        parse_jsonl_lines(raw, &mut parsed, &mut content_source);
+        if parsed.history.is_empty()
+            && parsed.dictionary.is_empty()
+            && parsed.snippets.is_empty()
+            && !parsed.malformed_lines.is_empty()
+        {
+            return Err(malformed_jsonl_error(&parsed.malformed_lines));
+        }
     } else {
-        let mut saw_json_like = false;
-        for (index, line) in trimmed.lines().enumerate() {
+        for line in raw.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            if line.starts_with('{') {
-                saw_json_like = true;
-                match serde_json::from_str::<Value>(line) {
-                    Ok(value) => {
-                        collect_value(&value, &mut parsed, Some(&mut content_source));
-                        parsed.format = "jsonl".into();
-                    }
-                    Err(_) => parsed.malformed_lines.push(index + 1),
-                }
-                continue;
-            }
             parse_dictionary_value(&Value::String(line.to_string()), &mut parsed.dictionary);
         }
-        if saw_json_like {
-            parsed.format = "jsonl".into();
-            if parsed.history.is_empty()
-                && parsed.dictionary.is_empty()
-                && parsed.snippets.is_empty()
-                && !parsed.malformed_lines.is_empty()
-            {
-                return Err(malformed_jsonl_error(&parsed.malformed_lines));
-            }
-        }
-        if parsed.format.is_empty() {
-            parsed.format = "txt".into();
-        }
+        parsed.format = "txt".into();
     }
     parsed.source = normalize_source_hint(source_hint, name, content_source.as_deref());
     // Normalize snippet duplicates inside the file (case-insensitive trigger).
@@ -954,15 +967,8 @@ pub(crate) fn parse_import(
     parsed
         .dictionary
         .retain(|rule| seen_terms.insert(rule.to_lowercase()));
-    let mut seen_history = std::collections::HashSet::new();
-    parsed.history.retain(|entry| {
-        let ext = entry.external_id.clone().unwrap_or_default();
-        seen_history.insert((
-            ext,
-            entry.text.clone(),
-            entry.created_at.clone().unwrap_or_default(),
-        ))
-    });
+    // History rows are intentionally NOT deduplicated here: plan_import must
+    // count repeated rows in `total`/`duplicates` for preview parity (#513).
     Ok(parsed)
 }
 
@@ -1106,7 +1112,15 @@ fn apply_history_storage_plan(app: &tauri::AppHandle, plan: &mut ImportPlan) -> 
     (storage.evicted_entries, storage.evicted_audio)
 }
 
-pub(crate) fn import_fingerprint(bytes: &[u8], source_hint: Option<&str>) -> String {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn import_fingerprint(
+    bytes: &[u8],
+    source_hint: Option<&str>,
+    name: &str,
+    source: &str,
+    format: &str,
+    storage_state: &str,
+) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hasher.update(b"\0");
@@ -1117,6 +1131,14 @@ pub(crate) fn import_fingerprint(bytes: &[u8], source_hint: Option<&str>) -> Str
             .to_ascii_lowercase()
             .as_bytes(),
     );
+    hasher.update(b"\0");
+    hasher.update(name.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(source.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(format.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(storage_state.as_bytes());
     let digest: String = hasher
         .finalize()
         .iter()
@@ -1125,17 +1147,27 @@ pub(crate) fn import_fingerprint(bytes: &[u8], source_hint: Option<&str>) -> Str
     digest
 }
 
-/// Bind apply to the exact content + options the user confirmed in preview (#506).
+/// Bind apply to the exact content, format/options and history state the
+/// user confirmed in preview (#504, #506).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_import_preview(
     expected: &str,
     bytes: &[u8],
     source_hint: Option<&str>,
+    name: &str,
+    source: &str,
+    format: &str,
+    storage_state: &str,
 ) -> Result<(), String> {
     if expected.trim().is_empty() {
         return Err("preview confirmation is required; run preview first".into());
     }
-    if !import_fingerprint(bytes, source_hint).eq_ignore_ascii_case(expected.trim()) {
-        return Err("file or import options changed since preview; run preview again".into());
+    if !import_fingerprint(bytes, source_hint, name, source, format, storage_state)
+        .eq_ignore_ascii_case(expected.trim())
+    {
+        return Err(
+            "file, import options or history changed since preview; run preview again".into(),
+        );
     }
     Ok(())
 }
@@ -1184,12 +1216,20 @@ pub fn import_hub_preview(
     let mut plan = plan_import(&parsed, &settings, &ids, &content_keys);
     let (history_evicted_entries, history_evicted_audio) =
         apply_history_storage_plan(&app, &mut plan);
+    let storage_state = crate::history::import_storage_state(&app);
     let history_blocked_reason = (!settings.save_history_enabled() && !parsed.history.is_empty())
         .then(|| "save_history_disabled".to_string());
     Ok(ImportPreview {
-        source: parsed.source,
-        format: parsed.format,
-        content_sha256: import_fingerprint(&bytes, source_hint.as_deref()),
+        source: parsed.source.clone(),
+        format: parsed.format.clone(),
+        content_sha256: import_fingerprint(
+            &bytes,
+            source_hint.as_deref(),
+            name,
+            &parsed.source,
+            &parsed.format,
+            &storage_state,
+        ),
         dictionary: plan.dictionary_counts,
         snippets: plan.snippet_counts,
         history: plan.history_counts,
@@ -1211,7 +1251,6 @@ pub fn import_hub_apply(
 ) -> Result<ImportResult, String> {
     crate::require_studio(&window)?;
     let bytes = read_limited(&path)?;
-    verify_import_preview(&expected_sha256, &bytes, source_hint.as_deref())?;
     let content = bytes_to_text(&bytes)?;
     let name = std::path::Path::new(&path)
         .file_name()
@@ -1221,6 +1260,16 @@ pub fn import_hub_apply(
     let settings = crate::settings::load(&app);
     let (ids, content_keys) = existing_history_sets(&app, &parsed);
     let mut plan = plan_import(&parsed, &settings, &ids, &content_keys);
+    let storage_state = crate::history::import_storage_state(&app);
+    verify_import_preview(
+        &expected_sha256,
+        &bytes,
+        source_hint.as_deref(),
+        name,
+        &parsed.source,
+        &parsed.format,
+        &storage_state,
+    )?;
     let _ = apply_history_storage_plan(&app, &mut plan);
     let history_blocked_reason = (!settings.save_history_enabled() && !parsed.history.is_empty())
         .then(|| "save_history_disabled".to_string());
@@ -1429,18 +1478,81 @@ mod tests {
         assert_eq!(iso_to_epoch("2026-12-28T10:00:00+03:00"), Some(1798441200));
     }
     #[test]
-    fn preview_fingerprint_binds_content_and_options() {
+    fn preview_fingerprint_binds_content_options_format_and_history() {
         let bytes = b"{\"dictionary\":[\"a\"]}";
-        let hash = import_fingerprint(bytes, Some("generic"));
-        assert!(verify_import_preview(&hash, bytes, Some("generic")).is_ok());
-        // Same path but content changed after preview -> rejected.
-        assert!(
-            verify_import_preview(&hash, b"{\"dictionary\":[\"b\"]}", Some("generic")).is_err()
+        let hash = import_fingerprint(
+            bytes,
+            Some("generic"),
+            "a.json",
+            "generic",
+            "json",
+            "history-1",
         );
+        assert!(verify_import_preview(
+            &hash,
+            bytes,
+            Some("generic"),
+            "a.json",
+            "generic",
+            "json",
+            "history-1"
+        )
+        .is_ok());
+        // Same path but content changed after preview -> rejected.
+        assert!(verify_import_preview(
+            &hash,
+            b"{\"dictionary\":[\"b\"]}",
+            Some("generic"),
+            "a.json",
+            "generic",
+            "json",
+            "history-1"
+        )
+        .is_err());
         // Option (source) changed after preview -> rejected.
-        assert!(verify_import_preview(&hash, bytes, Some("wispr-flow")).is_err());
+        assert!(verify_import_preview(
+            &hash,
+            bytes,
+            Some("wispr-flow"),
+            "a.json",
+            "generic",
+            "json",
+            "history-1"
+        )
+        .is_err());
+        // Same bytes confirmed as TXT but applied as CSV -> rejected (#506).
+        assert!(verify_import_preview(
+            &hash,
+            bytes,
+            Some("generic"),
+            "a.csv",
+            "generic",
+            "csv",
+            "history-1"
+        )
+        .is_err());
+        // History changed (new dictation/import) -> rejected (#504).
+        assert!(verify_import_preview(
+            &hash,
+            bytes,
+            Some("generic"),
+            "a.json",
+            "generic",
+            "json",
+            "history-2"
+        )
+        .is_err());
         // Missing confirmation -> rejected.
-        assert!(verify_import_preview("", bytes, Some("generic")).is_err());
+        assert!(verify_import_preview(
+            "",
+            bytes,
+            Some("generic"),
+            "a.json",
+            "generic",
+            "json",
+            "history-1"
+        )
+        .is_err());
     }
     #[test]
     fn native_voicedeck_history_export_json_imports_and_dedups() {
@@ -1624,5 +1736,101 @@ mod tests {
         assert_eq!(parsed.malformed_lines, vec![2]);
         let all_bad = "{not json\n{also bad\n";
         assert!(parse_import("bad.jsonl", all_bad, Some("generic")).is_err());
+    }
+    #[test]
+    fn meeting_export_with_trigger_is_history_not_snippet() {
+        let raw = r#"[{
+          "id": "meeting-1",
+          "created_at": "1798441200",
+          "duration_ms": 45000,
+          "source": "system",
+          "trigger": "manual",
+          "confirmed": "manual",
+          "model": "gigaam",
+          "text": "Meeting transcript",
+          "audio_file": "meeting.wav"
+        }]"#;
+        let parsed = parse_import("voicedeck-history.json", raw, Some("voicedeck")).unwrap();
+        assert!(
+            parsed.snippets.is_empty(),
+            "meeting trigger leaked into snippets"
+        );
+        assert_eq!(parsed.history.len(), 1);
+        assert_eq!(parsed.history[0].text, "Meeting transcript");
+    }
+
+    #[test]
+    fn txt_starting_with_text_with_comma_is_not_csv() {
+        let txt = parse_import(
+            "notes.txt",
+            "Text, with comma\nDallas, Texas\n",
+            Some("generic"),
+        )
+        .unwrap();
+        assert_eq!(txt.format, "txt");
+        assert_eq!(txt.history.len(), 0);
+        assert_eq!(
+            txt.dictionary,
+            vec!["Text, with comma".to_string(), "Dallas, Texas".to_string()]
+        );
+    }
+
+    #[test]
+    fn timestamp_decimals_and_invalid_calendar_dates() {
+        let decimal = serde_json::json!("1767000000.75");
+        assert_eq!(
+            normalize_timestamp(Some(&decimal)).as_deref(),
+            Some("1767000000")
+        );
+        let decimal_ms = serde_json::json!("1767000000000.5");
+        assert_eq!(
+            normalize_timestamp(Some(&decimal_ms)).as_deref(),
+            Some("1767000000")
+        );
+        assert!(
+            iso_to_epoch("2026-02-31T10:00:00Z").is_none(),
+            "31 February must be rejected, not rolled into March"
+        );
+        assert!(iso_to_epoch("2024-02-29T10:00:00Z").is_some());
+        assert!(iso_to_epoch("2026-02-29T10:00:00Z").is_none());
+    }
+
+    #[test]
+    fn identical_history_rows_are_counted_as_duplicates_in_preview() {
+        let raw = "{\"text\":\"same\",\"created_at\":\"1767000000\"}\n{\"text\":\"same\",\"created_at\":\"1767000000\"}\n";
+        let parsed = parse_import("same.jsonl", raw, Some("generic")).unwrap();
+        assert_eq!(
+            parsed.history.len(),
+            2,
+            "rows must reach the planner for counting"
+        );
+        let settings = crate::settings::Settings::default();
+        let ids = std::collections::HashSet::new();
+        let content = std::collections::HashSet::new();
+        let plan = plan_import(&parsed, &settings, &ids, &content);
+        assert_eq!(plan.history_counts.total, 2);
+        assert_eq!(plan.history_counts.new, 1);
+        assert_eq!(plan.history_counts.duplicates, 1);
+        assert_eq!(plan.history_repeated_rows, 1);
+    }
+
+    #[test]
+    fn broken_first_jsonl_line_is_report_with_original_line_number() {
+        let raw = "\n\nnot-json\n{\"text\":\"valid\",\"id\":\"h1\"}\n";
+        let parsed = parse_import("data.jsonl", raw, Some("generic")).unwrap();
+        assert_eq!(parsed.format, "jsonl");
+        assert!(
+            parsed.dictionary.is_empty(),
+            "broken line leaked into dictionary"
+        );
+        assert_eq!(parsed.history.len(), 1);
+        assert_eq!(parsed.malformed_lines, vec![3]);
+
+        // Broken first line followed by valid JSONL in a .txt file is still JSONL.
+        let raw2 = "oops\n{\"text\":\"ok\",\"id\":\"h2\"}\n";
+        let parsed2 = parse_import("data.txt", raw2, Some("generic")).unwrap();
+        assert_eq!(parsed2.format, "jsonl");
+        assert!(parsed2.dictionary.is_empty());
+        assert_eq!(parsed2.malformed_lines, vec![1]);
     }
 }

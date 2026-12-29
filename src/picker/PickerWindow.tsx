@@ -25,6 +25,7 @@ export default function PickerWindow() {
   const [query, setQuery] = useState("");
   const [raw, setRaw] = useState(false);
   const [entries, setEntries] = useState<PickerEntry[]>([]);
+  const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
   const [selected, setSelected] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -40,6 +41,7 @@ export default function PickerWindow() {
       .then((list) => {
         if (seq !== loadSeq.current) return;
         setEntries(Array.isArray(list) ? list : []);
+        setLoadedQuery(search.trim());
         setSelected(0);
       })
       .catch((reason) => {
@@ -60,9 +62,13 @@ export default function PickerWindow() {
     load("");
     inputRef.current?.focus();
     const unOpen = listen("picker-open", () => {
+      loadSeq.current += 1;
       setQuery("");
       setRaw(false);
       setError("");
+      setEntries([]);
+      setLoadedQuery(null);
+      setSelected(0);
       setBusy(false);
       busyRef.current = false;
       load("");
@@ -80,7 +86,14 @@ export default function PickerWindow() {
   }, [load]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => load(query), 120);
+    // #517: an answer to a previous query must not stay selectable while the
+    // debounced fetch for the new query is still in flight.
+    loadSeq.current += 1;
+    setEntries([]);
+    setSelected(0);
+    setLoadedQuery(null);
+    const search = query.trim();
+    const timer = window.setTimeout(() => load(search), 120);
     return () => window.clearTimeout(timer);
   }, [query, load]);
 
@@ -94,6 +107,8 @@ export default function PickerWindow() {
   const choose = useCallback(
     (entry: PickerEntry | undefined, action: "insert" | "copy") => {
       if (!entry || busy || busyRef.current) return;
+      // The visible list must belong to the current query.
+      if (loadedQuery !== query.trim()) return;
       busyRef.current = true;
       setBusy(true);
       setError("");
@@ -104,7 +119,7 @@ export default function PickerWindow() {
         setError(String(reason));
       });
     },
-    [busy, raw],
+    [busy, raw, loadedQuery, query],
   );
 
   const hide = () => {

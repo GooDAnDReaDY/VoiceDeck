@@ -157,6 +157,7 @@ pub fn is_denylisted(settings: &crate::settings::Settings, exe: &str) -> bool {
 /// restore when the clipboard still contains `copied`; `None` means the user
 /// copied something else in the meantime, so the clipboard stays untouched.
 /// `Some(None)` means the previous clipboard was empty: the copy is cleared.
+#[cfg_attr(not(test), allow(dead_code))]
 fn restore_plan(
     previous: Option<&str>,
     current: Option<&str>,
@@ -344,13 +345,10 @@ pub fn result_panel_copy(app: tauri::AppHandle, window: tauri::Window) -> Result
         let Some(save) = save else {
             return;
         };
-        let current = crate::paste::current_clipboard_text();
-        if let Some(target) =
-            restore_plan(save.previous.as_deref(), current.as_deref(), &save.copied)
-        {
-            if let Err(error) = crate::paste::copy_to_clipboard(target.as_deref().unwrap_or("")) {
-                log::warn!("assistant result panel: clipboard restore failed: {error}");
-            }
+        // #524: compare and restore atomically so a copy made by the user
+        // between the check and the restore can never be overwritten.
+        if crate::paste::restore_clipboard_if_matches(&save.copied, save.previous.as_deref()) {
+            log::info!("assistant result panel: previous clipboard restored");
         }
     });
     log::info!(
