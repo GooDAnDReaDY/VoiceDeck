@@ -867,6 +867,9 @@ pub(crate) fn transcribe_samples(
     edit_selection: Option<&str>,
 ) -> Result<String, String> {
     check_audio_arbitration(app);
+    // Serialize delivery in transcription-start order (#499). The ticket is
+    // cancelled automatically on any early return (empty text, error, panel).
+    let mut delivery_ticket = crate::delivery_queue::Ticket::reserve(app);
     // One live session at a time uses the worker gate; a History
     // re-transcription holding the exclusive side is waited out here.
     let _worker = mgr.hold_worker_shared();
@@ -2202,12 +2205,70 @@ pub(crate) fn transcribe_samples(
                     Err(e) => log::warn!("copy-only: clipboard write failed: {e}"),
                 }
             } else {
+                let delivery_exe = session_app_exe(target_exe, target_window);
+                let ttl = std::time::Duration::from_secs(
+                    settings.delivery_queue_ttl_secs.unwrap_or(60).clamp(5, 600) as u64,
+                );
+                let turn = match delivery_ticket.as_mut() {
+                    Some(ticket) => ticket.begin(
+                        &out_text,
+                        target_window,
+                        &delivery_exe,
+                        history_id.as_deref(),
+                        ttl,
+                    ),
+                    None => crate::delivery_queue::Turn::Ready,
+                };
+                if turn == crate::delivery_queue::Turn::Expired {
+                    log::warn!("delivery queue: transcript expired before its turn");
+                    if let Some(id) = history_id.as_deref() {
+                        if let Err(e) = crate::history::set_insert_status(app, id, "expired") {
+                            log::warn!("history insert status failed: {e}");
+                        } else {
+                            let _ = app.emit("history-updated", ());
+                        }
+                    }
+                    if let Some(ticket) = delivery_ticket.as_mut() {
+                        ticket.finish("expired");
+                    }
+                    let _ = crate::paste::copy_to_clipboard(&out_text);
+                    let msg = crate::overlay::localized_message(
+                        app,
+                        "Вставка просрочена — текст в буфере обмена",
+                        "Delivery expired — the transcript is on the clipboard",
+                    );
+                    crate::overlay::set_state(app, "error", Some(0), Some(&msg));
+                    return Ok(text);
+                }
                 let paste = crate::paste::paste_transcript_ex_with_profile(
                     app,
                     &out_text,
                     target_window,
                     Some(&profile_selection),
                 );
+                let insert_status = paste
+                    .insert_status
+                    .as_deref()
+                    .unwrap_or(if paste.inserted {
+                        "insert_unverified"
+                    } else {
+                        "insert_failed"
+                    });
+                log::info!("delivery queue: insert outcome={insert_status}");
+                if let Some(id) = history_id.as_deref() {
+                    if let Err(e) = crate::history::set_insert_status(app, id, insert_status) {
+                        log::warn!("history insert status failed: {e}");
+                    } else {
+                        let _ = app.emit("history-updated", ());
+                    }
+                }
+                if let Some(ticket) = delivery_ticket.as_mut() {
+                    ticket.finish(if paste.inserted || insert_status == "duplicate_suppressed" {
+                        "delivered"
+                    } else {
+                        "failed"
+                    });
+                }
                 if let (Some(id), Some(action)) =
                     (history_id.as_deref(), paste.post_insert_action.as_deref())
                 {
@@ -2235,7 +2296,11 @@ pub(crate) fn transcribe_samples(
                     let learning_app = session_app_exe(target_exe, target_window);
                     let learning_private =
                         crate::app_modes::is_private_app(&settings, &learning_app);
-                    if !learning_private && !assistant_applied && !translate_enabled {
+                    if !learning_private
+                        && !assistant_applied
+                        && !translate_enabled
+                        && insert_status != "duplicate_suppressed"
+                    {
                         crate::corrections::remember(app, target_window, &out_text);
                     } else {
                         crate::corrections::forget();

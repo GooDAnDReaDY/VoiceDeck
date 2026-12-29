@@ -308,6 +308,7 @@ mod tests {
             raw_text: raw.map(str::to_string),
             assistant_action: None,
             delivery: None,
+            insert_status: None,
             cleanup_skipped: false,
             cleanup_skip_reason: None,
             cleanup_skip_warning: None,

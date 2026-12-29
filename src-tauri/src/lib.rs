@@ -32,6 +32,7 @@ mod doctor;
 mod download_throttle;
 mod egress;
 mod end_word;
+mod delivery_queue;
 mod engine_manager;
 mod file_queue;
 mod file_transcribe;
@@ -43,6 +44,7 @@ mod history_chat;
 mod history_search;
 mod hooks;
 mod hotkey_manager;
+mod insert_verify;
 #[cfg(target_os = "linux")]
 mod hotkey_portal;
 #[cfg(windows)]
@@ -1671,6 +1673,7 @@ pub fn run() {
         .manage(live_captions::LiveCaptionsManager::default())
         .manage(picker::PickerState::default())
         .manage(result_panel::AssistantResultState::default())
+        .manage(delivery_queue::DeliveryQueueState::default())
         .manage(local_llm::LocalLlmManager::default())
         .manage(streaming::StreamingManager::default())
         .manage(media_pause::MediaPause::new())
@@ -1998,6 +2001,9 @@ pub fn run() {
             crate::crash::install(app.handle());
             crate::update_worker::spawn(app.handle().clone());
             crate::loopback_api::autostart(app.handle());
+            // Recover pending FIFO delivery items left by a crash (#499).
+            let delivery_handle = app.handle().clone();
+            std::thread::spawn(move || crate::delivery_queue::recover(&delivery_handle));
             // A long spool is decoded in blocks but can still take time:
             // restore it off the setup thread so the UI appears at once.
             let recovery_handle = app.handle().clone();

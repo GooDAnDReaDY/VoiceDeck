@@ -315,6 +315,8 @@ pub struct Settings {
     pub assistant_voice_commands: Option<bool>,
     /// Assistant result delivery (#375): "auto" (default), "insert" or "panel".
     pub assistant_delivery: Option<String>,
+    /// FIFO delivery queue TTL in seconds (#499): 5..600, default 60.
+    pub delivery_queue_ttl_secs: Option<u32>,
     /// Translation source language ("auto" by default) (#48).
     pub translate_from: Option<String>,
     /// Translation style: "neutral" | "formal" | "informal" (#48).
@@ -1030,6 +1032,9 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
         }
     }
 
+    if let Some(ttl) = next.delivery_queue_ttl_secs {
+        next.delivery_queue_ttl_secs = Some(ttl.clamp(5, 600));
+    }
     if let Some(mode) = next.assistant_delivery.as_deref() {
         if !matches!(mode, "auto" | "insert" | "panel") {
             next.assistant_delivery = current.assistant_delivery.clone();

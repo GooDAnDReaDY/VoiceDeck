@@ -128,6 +128,10 @@ pub struct HistoryEntry {
     /// Assistant result delivery route (#375): insert | panel.
     #[serde(default)]
     pub delivery: Option<String>,
+    /// Idempotent insertion outcome (#496): insert_confirmed |
+    /// duplicate_suppressed | insert_unverified | insert_failed | expired.
+    #[serde(default)]
+    pub insert_status: Option<String>,
     /// LLM cleanup was skipped by the capability/length rule (#323).
     #[serde(default)]
     pub cleanup_skipped: bool,
@@ -639,6 +643,7 @@ pub fn record_with_duration(
         raw_text: None,
         assistant_action: None,
         delivery: None,
+        insert_status: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -784,6 +789,7 @@ pub fn record_from_wav_with(
         raw_text: None,
         assistant_action: None,
         delivery: None,
+        insert_status: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -1278,6 +1284,7 @@ pub(crate) fn meeting_event_entry(
         raw_text: None,
         assistant_action: None,
         delivery: None,
+        insert_status: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -1358,6 +1365,7 @@ pub(crate) fn dictation_cancelled_entry(
         raw_text: None,
         assistant_action: None,
         delivery: None,
+        insert_status: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -1437,6 +1445,7 @@ pub(crate) fn file_failed_entry(
         raw_text: None,
         assistant_action: None,
         delivery: None,
+        insert_status: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -1542,6 +1551,27 @@ pub fn set_delivery(app: &tauri::AppHandle, id: &str, delivery: &str) -> Result<
         return Err("history entry not found".into());
     };
     entry.delivery = Some(delivery.to_string());
+    write_entries(&path, &entries)
+}
+
+pub fn set_insert_status(app: &tauri::AppHandle, id: &str, status: &str) -> Result<(), String> {
+    if !matches!(
+        status,
+        "insert_confirmed"
+            | "duplicate_suppressed"
+            | "insert_unverified"
+            | "insert_failed"
+            | "expired"
+    ) {
+        return Err("invalid insert status".into());
+    }
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.insert_status = Some(status.to_string());
     write_entries(&path, &entries)
 }
 
@@ -3401,6 +3431,7 @@ mod tests {
                 raw_text: None,
                 assistant_action: None,
                 delivery: None,
+                insert_status: None,
                 cleanup_skipped: false,
                 cleanup_skip_reason: None,
                 cleanup_skip_warning: None,
@@ -3459,6 +3490,7 @@ mod tests {
             raw_text: None,
             assistant_action: None,
             delivery: None,
+            insert_status: None,
             cleanup_skipped: false,
             cleanup_skip_reason: None,
             cleanup_skip_warning: None,
@@ -3813,6 +3845,7 @@ mod recovery_buffer_tests {
             raw_text: None,
             assistant_action: None,
             delivery: None,
+            insert_status: None,
             cleanup_skipped: false,
             cleanup_skip_reason: None,
             cleanup_skip_warning: None,
