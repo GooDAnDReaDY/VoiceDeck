@@ -416,6 +416,10 @@ pub(crate) enum RecoveryAction {
     Manual,
 }
 
+pub(crate) fn recovery_allowed(settings: &crate::settings::Settings, item: &QueueItem) -> bool {
+    crate::history::dictation_history_allowed(settings, &item.target_exe)
+}
+
 pub(crate) fn decide_recovery(
     item: &QueueItem,
     read_supported: bool,
@@ -490,7 +494,7 @@ pub fn recover(app: &AppHandle) {
         // #503: current privacy/history policy wins over whatever was true
         // when the item was persisted. Old private items are discarded
         // without pasting or exposing text via the clipboard.
-        if !crate::history::dictation_history_allowed(&settings, &item.target_exe) {
+        if !recovery_allowed(&settings, &item) {
             log::warn!(
                 "delivery queue: recovered seq {} discarded by current privacy/history policy",
                 item.seq
@@ -1067,5 +1071,29 @@ mod tests {
             decide_recovery(&plain, true, Some(""), 42),
             RecoveryAction::Paste
         );
+    }
+    #[test]
+    fn recovery_policy_uses_current_private_and_history_settings() {
+        let mut item = QueueItem {
+            seq: 1,
+            text: "private text".into(),
+            target_window: 42,
+            target_exe: "vault.exe".into(),
+            history_id: None,
+            created_at_ms: 0,
+            expires_at_ms: u64::MAX,
+            status: "pending".into(),
+            auto_submit: false,
+        };
+        let mut settings = crate::settings::Settings::default();
+        assert!(recovery_allowed(&settings, &item));
+        settings.private_apps = Some(vec!["vault.exe".into()]);
+        assert!(!recovery_allowed(&settings, &item));
+        settings.private_apps = None;
+        settings.save_history = Some(false);
+        assert!(!recovery_allowed(&settings, &item));
+        settings.save_history = Some(true);
+        item.target_exe = "notepad.exe".into();
+        assert!(recovery_allowed(&settings, &item));
     }
 }

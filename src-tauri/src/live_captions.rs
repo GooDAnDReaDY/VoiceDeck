@@ -75,6 +75,9 @@ pub struct LiveCaptionsManager {
     /// Audio source of the active session; kept separate from settings so the
     /// UI can never claim a source that is not actually being captured (#522).
     active_source: Mutex<Option<String>>,
+    /// Serializes generation checks with state emission so a late worker can
+    /// never publish an active caption after the terminal stop event (#515).
+    events: Mutex<()>,
     generation: AtomicU64,
 }
 
@@ -84,6 +87,25 @@ pub struct LiveCaptionsManager {
 fn is_current_session(app: &AppHandle, id: u64) -> bool {
     app.try_state::<LiveCaptionsManager>()
         .is_some_and(|mgr| mgr.generation.load(Ordering::SeqCst) == id)
+}
+
+fn emit_session_state(
+    app: &AppHandle,
+    id: u64,
+    active: bool,
+    status: &str,
+    source: &str,
+    translation: &str,
+    dropped: u64,
+    message: Option<&str>,
+) -> bool {
+    let mgr = app.state::<LiveCaptionsManager>();
+    let _events = mgr.events.lock().unwrap_or_else(|e| e.into_inner());
+    if mgr.generation.load(Ordering::SeqCst) != id {
+        return false;
+    }
+    emit_state(app, active, status, source, translation, dropped, message);
+    true
 }
 
 /// Validate a BCP-47-like language code or "auto" used by live captions.
@@ -523,14 +545,22 @@ pub fn stop(app: &AppHandle) -> Result<(), String> {
             let _ = session.join.join();
         }
     } else {
-        log::warn!("live captions: graceful stop timed out; cancelling session thread");
-        mgr.generation.fetch_add(1, Ordering::SeqCst);
-        if let Ok(mut slot) = mgr.active_source.lock() {
-            *slot = None;
+        let _events = mgr.events.lock().unwrap_or_else(|e| e.into_inner());
+        if session.join.is_finished() {
+            drop(_events);
+            if let Some(session) = guard.take() {
+                let _ = session.join.join();
+            }
+        } else {
+            log::warn!("live captions: graceful stop timed out; cancelling session thread");
+            mgr.generation.fetch_add(1, Ordering::SeqCst);
+            if let Ok(mut slot) = mgr.active_source.lock() {
+                *slot = None;
+            }
+            let _ = guard.take();
+            hide_live_window(app);
+            emit_state(app, false, "stopped", "", "", 0, None);
         }
-        let _ = guard.take();
-        hide_live_window(app);
-        emit_state(app, false, "stopped", "", "", 0, None);
     }
     drop(guard);
     Ok(())
@@ -742,17 +772,16 @@ fn worker_loop(
                 "Не удалось загрузить модель распознавания",
                 "The speech model could not be loaded",
             );
-            if is_current_session(&app, id) {
-                emit_state(
-                    &app,
-                    true,
-                    "listening",
-                    "",
-                    "",
-                    dropped.load(Ordering::Relaxed),
-                    Some(&msg),
-                );
-            }
+            let _ = emit_session_state(
+                &app,
+                id,
+                true,
+                "listening",
+                "",
+                "",
+                dropped.load(Ordering::Relaxed),
+                Some(&msg),
+            );
             continue;
         }
         let text = match crate::engine_manager::transcribe_clip_only(&em, &samples) {
@@ -812,17 +841,16 @@ fn worker_loop(
                 accumulator.translation.push_str(&translation);
             }
         }
-        if is_current_session(&app, id) {
-            emit_state(
-                &app,
-                true,
-                "caption",
-                &cleaned,
-                &translation,
-                dropped.load(Ordering::Relaxed),
-                None,
-            );
-        }
+        let _ = emit_session_state(
+            &app,
+            id,
+            true,
+            "caption",
+            &cleaned,
+            &translation,
+            dropped.load(Ordering::Relaxed),
+            None,
+        );
     }
 }
 
@@ -950,39 +978,43 @@ fn run_session(
             Err(error) => log::warn!("live captions: history record failed: {error}"),
         }
     }
-    if !is_current_session(&app, id) {
-        log::info!("live captions: stale session thread finished after stop");
-        return;
-    }
-    if let Ok(mut slot) = app.state::<LiveCaptionsManager>().active_source.lock() {
-        // Only clear if this session still owns the active source.
-        if slot.as_deref() == Some(source_label) {
-            *slot = None;
+    {
+        let mgr = app.state::<LiveCaptionsManager>();
+        let _events = mgr.events.lock().unwrap_or_else(|e| e.into_inner());
+        if mgr.generation.load(Ordering::SeqCst) != id {
+            log::info!("live captions: stale session thread finished after stop");
+            return;
         }
-    }
-    hide_live_window(&app);
-    if let Some(error) = capture_error {
-        log::warn!("live captions: capture error: {error}");
-        let msg = crate::overlay::localized_error(&app, &error);
-        emit_state(
-            &app,
-            false,
-            "error",
-            "",
-            "",
-            dropped.load(Ordering::Relaxed),
-            Some(&msg),
-        );
-    } else {
-        emit_state(
-            &app,
-            false,
-            "stopped",
-            "",
-            "",
-            dropped.load(Ordering::Relaxed),
-            None,
-        );
+        if let Ok(mut slot) = mgr.active_source.lock() {
+            // Only clear if this session still owns the active source.
+            if slot.as_deref() == Some(source_label) {
+                *slot = None;
+            }
+        }
+        hide_live_window(&app);
+        if let Some(error) = capture_error {
+            log::warn!("live captions: capture error: {error}");
+            let msg = crate::overlay::localized_error(&app, &error);
+            emit_state(
+                &app,
+                false,
+                "error",
+                "",
+                "",
+                dropped.load(Ordering::Relaxed),
+                Some(&msg),
+            );
+        } else {
+            emit_state(
+                &app,
+                false,
+                "stopped",
+                "",
+                "",
+                dropped.load(Ordering::Relaxed),
+                None,
+            );
+        }
     }
     log::info!(
         "live captions: session stopped, {} chars",
