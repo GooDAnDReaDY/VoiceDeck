@@ -381,7 +381,8 @@ mod tests {
         );
         order.lock().unwrap().push(seq1);
         queue.finish(seq1, "delivered");
-        rx2.recv_timeout(Duration::from_secs(2)).expect("second delivered");
+        rx2.recv_timeout(Duration::from_secs(2))
+            .expect("second delivered");
         waiter.join().unwrap();
         assert_eq!(*order.lock().unwrap(), vec![seq1, seq2]);
         let _ = std::fs::remove_file(path);
@@ -395,7 +396,14 @@ mod tests {
             let queue = DeliveryQueue::new(Some(path.clone()));
             let seq = queue.reserve();
             assert_eq!(
-                queue.begin(seq, "after crash", 7, "app", Some("h1"), Duration::from_secs(60)),
+                queue.begin(
+                    seq,
+                    "after crash",
+                    7,
+                    "app",
+                    Some("h1"),
+                    Duration::from_secs(60)
+                ),
                 Turn::Ready
             );
             // Simulate the process dying before finish(): drop without finish.

@@ -27,12 +27,12 @@ mod compute;
 mod corrections;
 mod cpu_guard;
 mod crash;
+mod delivery_queue;
 mod dictionary;
 mod doctor;
 mod download_throttle;
 mod egress;
 mod end_word;
-mod delivery_queue;
 mod engine_manager;
 mod file_queue;
 mod file_transcribe;
@@ -43,11 +43,11 @@ mod history;
 mod history_chat;
 mod history_search;
 mod hooks;
-mod import_hub;
 mod hotkey_manager;
-mod insert_verify;
 #[cfg(target_os = "linux")]
 mod hotkey_portal;
+mod import_hub;
+mod insert_verify;
 #[cfg(windows)]
 mod keyboard_hook;
 #[cfg(target_os = "linux")]

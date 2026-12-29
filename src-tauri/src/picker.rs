@@ -153,8 +153,14 @@ fn position_picker(app: &AppHandle, win: &tauri::WebviewWindow) -> Result<(), St
     let win_size = win.outer_size().map_err(|e| format!("win size: {e}"))?;
     let mut x = mpos.x as f64 + (msize.width as f64 - win_size.width as f64) / 2.0;
     let mut y = mpos.y as f64 + (msize.height as f64 - win_size.height as f64) / 3.0;
-    x = x.clamp(mpos.x as f64 + 12.0, (mpos.x + msize.width as i32) as f64 - win_size.width as f64 - 12.0);
-    y = y.clamp(mpos.y as f64 + 12.0, (mpos.y + msize.height as i32) as f64 - win_size.height as f64 - 12.0);
+    x = x.clamp(
+        mpos.x as f64 + 12.0,
+        (mpos.x + msize.width as i32) as f64 - win_size.width as f64 - 12.0,
+    );
+    y = y.clamp(
+        mpos.y as f64 + 12.0,
+        (mpos.y + msize.height as i32) as f64 - win_size.height as f64 - 12.0,
+    );
     win.set_position(PhysicalPosition::new(x as i32, y as i32))
         .map_err(|e| format!("set position: {e}"))?;
     Ok(())
@@ -193,7 +199,9 @@ pub fn show(app: &AppHandle) -> Result<(), String> {
         *slot = target;
     }
     position_picker(app, &win)?;
-    app.state::<PickerState>().open.store(true, Ordering::SeqCst);
+    app.state::<PickerState>()
+        .open
+        .store(true, Ordering::SeqCst);
     win.show().map_err(|e| format!("show picker: {e}"))?;
     let _ = win.set_focus();
     let _ = app.emit("picker-open", ());
@@ -229,7 +237,10 @@ fn choose_impl(app: &AppHandle, id: &str, raw: bool, action: &str) -> Result<(),
     if action == "copy" {
         crate::paste::copy_to_clipboard(&text)?;
         hide(app);
-        log::info!("picker: copied history entry {id} ({} chars)", text.chars().count());
+        log::info!(
+            "picker: copied history entry {id} ({} chars)",
+            text.chars().count()
+        );
         return Ok(());
     }
     hide(app);
@@ -250,7 +261,10 @@ fn choose_impl(app: &AppHandle, id: &str, raw: bool, action: &str) -> Result<(),
         let _ = crate::paste::copy_to_clipboard(&text);
         return Err("could not paste into the target window; copied to clipboard".into());
     }
-    log::info!("picker: inserted history entry {id} ({} chars)", text.chars().count());
+    log::info!(
+        "picker: inserted history entry {id} ({} chars)",
+        text.chars().count()
+    );
     Ok(())
 }
 

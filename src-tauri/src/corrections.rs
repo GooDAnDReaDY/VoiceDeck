@@ -133,6 +133,6 @@ pub(crate) fn focused_field_text(expected_window: isize) -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn focused_field_text(_expected_window: isize) -> Option<String> {
+pub(crate) fn focused_field_text(_expected_window: isize) -> Option<String> {
     None
 }

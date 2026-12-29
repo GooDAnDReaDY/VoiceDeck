@@ -1079,7 +1079,8 @@ mod imp {
             Ok(()) => return Ok(()),
             Err(e) if e == super::WINDOW_CHANGED => return Err(e),
             Err(e) => {
-                if verify_field && crate::insert_verify::field_contains_text(expected_window, text) {
+                if verify_field && crate::insert_verify::field_contains_text(expected_window, text)
+                {
                     log::info!(
                         "paste: reliable path failed ({e}) but the text is already in the field; skipping fallback"
                     );
@@ -1943,7 +1944,11 @@ fn paste_transcript_with_selection(
     } else {
         None
     };
-    if read_supported && before.as_deref().is_some_and(|value| value.contains(verify_text)) {
+    if read_supported
+        && before
+            .as_deref()
+            .is_some_and(|value| value.contains(verify_text))
+    {
         log::info!("paste: target already contains the transcript; suppressing duplicate");
         return PasteOutcome {
             inserted: true,
@@ -2010,37 +2015,35 @@ fn paste_transcript_with_selection(
                     }
                 }
             }
-            outcome.insert_status = Some(
-                if !read_supported || before.is_none() {
-                    "insert_unverified".to_string()
-                } else {
-                    let after = crate::corrections::focused_field_text(expected_window);
-                    let decided = crate::insert_verify::decide_insert_outcome(
-                        before.as_deref(),
-                        after.as_deref(),
-                        verify_text,
-                        true,
+            outcome.insert_status = Some(if !read_supported || before.is_none() {
+                "insert_unverified".to_string()
+            } else {
+                let after = crate::corrections::focused_field_text(expected_window);
+                let decided = crate::insert_verify::decide_insert_outcome(
+                    before.as_deref(),
+                    after.as_deref(),
+                    verify_text,
+                    true,
+                );
+                log::info!("paste: verification outcome={}", decided.as_str());
+                if decided == crate::insert_verify::InsertOutcome::Failed {
+                    outcome.inserted = false;
+                    let msg = crate::overlay::localized_message(
+                        app,
+                        "Не удалось подтвердить вставку текста",
+                        "Could not confirm the inserted text",
                     );
-                    log::info!("paste: verification outcome={}", decided.as_str());
-                    if decided == crate::insert_verify::InsertOutcome::Failed {
-                        outcome.inserted = false;
-                        let msg = crate::overlay::localized_message(
-                            app,
-                            "Не удалось подтвердить вставку текста",
-                            "Could not confirm the inserted text",
-                        );
-                        crate::notices::publish(
-                            app,
-                            "paste.failed",
-                            "error",
-                            &msg,
-                            serde_json::json!({ "reason": "insert_not_confirmed" }),
-                            12_000,
-                        );
-                    }
-                    decided.as_str().to_string()
-                },
-            );
+                    crate::notices::publish(
+                        app,
+                        "paste.failed",
+                        "error",
+                        &msg,
+                        serde_json::json!({ "reason": "insert_not_confirmed" }),
+                        12_000,
+                    );
+                }
+                decided.as_str().to_string()
+            });
             outcome
         }
         Err(e) if e == WINDOW_CHANGED => {

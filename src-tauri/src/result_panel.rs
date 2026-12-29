@@ -99,10 +99,7 @@ pub fn resolve_delivery(ctx: DeliveryContext) -> (DeliveryRoute, &'static str) {
 /// answers: a multi-line answer must not be pasted into a shell prompt.
 pub fn is_terminal_exe(exe: &str) -> bool {
     let lower = exe.trim().to_ascii_lowercase();
-    let base = lower
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(lower.as_str());
+    let base = lower.rsplit(['/', '\\']).next().unwrap_or(lower.as_str());
     let stem = base.strip_suffix(".exe").unwrap_or(base);
     matches!(
         stem,
@@ -208,7 +205,9 @@ pub fn hide(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub fn get_assistant_result(state: tauri::State<'_, AssistantResultState>) -> Option<AssistantResultPayload> {
+pub fn get_assistant_result(
+    state: tauri::State<'_, AssistantResultState>,
+) -> Option<AssistantResultPayload> {
     state.last.lock().ok().and_then(|last| last.clone())
 }
 
@@ -272,7 +271,9 @@ pub fn result_panel_copy(app: tauri::AppHandle, window: tauri::Window) -> Result
             return;
         };
         let current = crate::paste::current_clipboard_text();
-        if let Some(target) = restore_plan(save.previous.as_deref(), current.as_deref(), &save.copied) {
+        if let Some(target) =
+            restore_plan(save.previous.as_deref(), current.as_deref(), &save.copied)
+        {
             if let Err(error) = crate::paste::copy_to_clipboard(target.as_deref().unwrap_or("")) {
                 log::warn!("assistant result panel: clipboard restore failed: {error}");
             }
@@ -362,13 +363,7 @@ mod tests {
             DeliveryRoute::Panel
         );
         assert_eq!(
-            resolve_delivery(ctx(
-                DeliveryMode::Auto,
-                true,
-                PANEL_LENGTH_THRESHOLD,
-                false
-            ))
-            .0,
+            resolve_delivery(ctx(DeliveryMode::Auto, true, PANEL_LENGTH_THRESHOLD, false)).0,
             DeliveryRoute::Insert
         );
         assert_eq!(

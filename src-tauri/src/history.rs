@@ -1569,6 +1569,8 @@ pub fn set_delivery(app: &tauri::AppHandle, id: &str, delivery: &str) -> Result<
     write_entries(&path, &entries)
 }
 
+pub type ImportKeySet = std::collections::HashSet<(String, String)>;
+
 pub struct ImportedHistoryInput {
     pub external_id: String,
     pub created_at: String,
@@ -1579,12 +1581,7 @@ pub struct ImportedHistoryInput {
 }
 
 /// Existing import provenance keys for preview deduplication (#415).
-pub fn import_existing_keys(
-    app: &tauri::AppHandle,
-) -> (
-    std::collections::HashSet<(String, String)>,
-    std::collections::HashSet<(String, String)>,
-) {
+pub fn import_existing_keys(app: &tauri::AppHandle) -> (ImportKeySet, ImportKeySet) {
     let mut by_id = std::collections::HashSet::new();
     let mut by_content = std::collections::HashSet::new();
     let Ok(path) = index_path(app) else {
@@ -1621,10 +1618,12 @@ pub fn record_imported(
     let mut entries = read_entries(&path);
     let mut by_id: std::collections::HashSet<(String, String)> = entries
         .iter()
-        .filter_map(|entry| match (entry.import_source.as_deref(), entry.external_id.as_deref()) {
-            (Some(source), Some(external)) => Some((source.to_string(), external.to_string())),
-            _ => None,
-        })
+        .filter_map(
+            |entry| match (entry.import_source.as_deref(), entry.external_id.as_deref()) {
+                (Some(source), Some(external)) => Some((source.to_string(), external.to_string())),
+                _ => None,
+            },
+        )
         .collect();
     let mut by_content: std::collections::HashSet<(String, String)> = entries
         .iter()

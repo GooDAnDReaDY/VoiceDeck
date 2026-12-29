@@ -22,8 +22,8 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::Emitter;
 use sha2::{Digest, Sha256};
+use tauri::Emitter;
 
 use crate::snippets::Snippet;
 
@@ -104,7 +104,11 @@ fn hash_id(source: &str, kind: &str, parts: &[&str]) -> String {
     format!("{}:{}", kind, &digest[..16])
 }
 
-pub fn normalize_source_hint(raw: Option<&str>, name: &str, content_source: Option<&str>) -> String {
+pub fn normalize_source_hint(
+    raw: Option<&str>,
+    name: &str,
+    content_source: Option<&str>,
+) -> String {
     let label = |value: &str| -> Option<String> {
         let trimmed = value.trim().to_ascii_lowercase().replace(['_', ' '], "-");
         match trimmed.as_str() {
@@ -192,7 +196,10 @@ fn iso_to_epoch(raw: &str) -> Option<u64> {
 fn normalize_timestamp(raw: Option<&Value>) -> String {
     match raw {
         Some(Value::Number(n)) => {
-            let value = n.as_u64().or_else(|| n.as_f64().map(|f| f.max(0.0) as u64)).unwrap_or(0);
+            let value = n
+                .as_u64()
+                .or_else(|| n.as_f64().map(|f| f.max(0.0) as u64))
+                .unwrap_or(0);
             if value > 10_000_000_000 {
                 (value / 1000).to_string()
             } else {
@@ -304,11 +311,18 @@ fn parse_snippet_value(value: &Value, out: &mut Vec<Snippet>) {
 }
 
 fn parse_history_object(obj: &serde_json::Map<String, Value>, out: &mut Vec<ImportedHistory>) {
-    let text = ["text", "transcription", "content", "sanitized", "result", "cleaned"]
-        .iter()
-        .find_map(|key| obj.get(*key).and_then(|v| text_from(Some(v))))
-        .map(|value| value.trim().to_string())
-        .unwrap_or_default();
+    let text = [
+        "text",
+        "transcription",
+        "content",
+        "sanitized",
+        "result",
+        "cleaned",
+    ]
+    .iter()
+    .find_map(|key| obj.get(*key).and_then(|v| text_from(Some(v))))
+    .map(|value| value.trim().to_string())
+    .unwrap_or_default();
     if text.is_empty() || text.chars().count() > MAX_HISTORY_TEXT_CHARS {
         return;
     }
@@ -318,9 +332,16 @@ fn parse_history_object(obj: &serde_json::Map<String, Value>, out: &mut Vec<Impo
             .find_map(|key| obj.get(*key).and_then(|v| text_from(Some(v))))
             .map(|value| value.trim().chars().take(128).collect()),
         created_at: Some(normalize_timestamp(
-            ["created_at", "timestamp", "date", "createdAt", "started_at", "time"]
-                .iter()
-                .find_map(|key| obj.get(*key)),
+            [
+                "created_at",
+                "timestamp",
+                "date",
+                "createdAt",
+                "started_at",
+                "time",
+            ]
+            .iter()
+            .find_map(|key| obj.get(*key)),
         )),
         text,
         translation: ["translation", "translated_text"]
@@ -339,7 +360,11 @@ fn parse_history_object(obj: &serde_json::Map<String, Value>, out: &mut Vec<Impo
     });
 }
 
-fn collect_value(value: &Value, parsed: &mut ParsedImport, content_source: Option<&mut Option<String>>) {
+fn collect_value(
+    value: &Value,
+    parsed: &mut ParsedImport,
+    content_source: Option<&mut Option<String>>,
+) {
     match value {
         Value::Array(items) => {
             let mut content_source = content_source;
@@ -361,7 +386,13 @@ fn collect_value(value: &Value, parsed: &mut ParsedImport, content_source: Optio
                 }
             }
             let mut handled_wrapper = false;
-            for key in ["custom_words", "dictionary", "dictionary_words", "words", "terms"] {
+            for key in [
+                "custom_words",
+                "dictionary",
+                "dictionary_words",
+                "words",
+                "terms",
+            ] {
                 if let Some(value) = obj.get(key) {
                     handled_wrapper = true;
                     if let Value::Array(items) = value {
@@ -379,23 +410,29 @@ fn collect_value(value: &Value, parsed: &mut ParsedImport, content_source: Optio
                     }
                 }
             }
-            for key in ["history", "entries", "dictations", "transcriptions", "items"] {
+            for key in [
+                "history",
+                "entries",
+                "dictations",
+                "transcriptions",
+                "items",
+            ] {
                 if let Some(Value::Array(items)) = obj.get(key) {
                     handled_wrapper = true;
                     for item in items {
                         match item {
-                            Value::Object(entry) => parse_history_object(entry, &mut parsed.history),
-                            Value::String(text) => {
-                                if !text.trim().is_empty() {
-                                    parsed.history.push(ImportedHistory {
-                                        external_id: None,
-                                        created_at: None,
-                                        text: text.trim().to_string(),
-                                        translation: None,
-                                        raw_text: None,
-                                        duration_ms: None,
-                                    });
-                                }
+                            Value::Object(entry) => {
+                                parse_history_object(entry, &mut parsed.history)
+                            }
+                            Value::String(text) if !text.trim().is_empty() => {
+                                parsed.history.push(ImportedHistory {
+                                    external_id: None,
+                                    created_at: None,
+                                    text: text.trim().to_string(),
+                                    translation: None,
+                                    raw_text: None,
+                                    duration_ms: None,
+                                });
                             }
                             _ => {}
                         }
@@ -411,7 +448,10 @@ fn collect_value(value: &Value, parsed: &mut ParsedImport, content_source: Optio
                     || obj.contains_key("content")
                 {
                     parse_history_object(obj, &mut parsed.history);
-                } else if obj.contains_key("term") || obj.contains_key("word") || obj.contains_key("heard") {
+                } else if obj.contains_key("term")
+                    || obj.contains_key("word")
+                    || obj.contains_key("heard")
+                {
                     parse_dictionary_value(value, &mut parsed.dictionary);
                 }
             }
@@ -442,7 +482,9 @@ fn split_csv_line(line: &str) -> Vec<String> {
         }
     }
     out.push(current);
-    out.into_iter().map(|cell| cell.trim().to_string()).collect()
+    out.into_iter()
+        .map(|cell| cell.trim().to_string())
+        .collect()
 }
 
 fn parse_csv(content: &str, parsed: &mut ParsedImport) {
@@ -604,7 +646,11 @@ pub(crate) fn parse_import(
     let mut seen_history = std::collections::HashSet::new();
     parsed.history.retain(|entry| {
         let ext = entry.external_id.clone().unwrap_or_default();
-        seen_history.insert((ext, entry.text.clone(), entry.created_at.clone().unwrap_or_default()))
+        seen_history.insert((
+            ext,
+            entry.text.clone(),
+            entry.created_at.clone().unwrap_or_default(),
+        ))
     });
     Ok(parsed)
 }
@@ -668,19 +714,18 @@ pub(crate) fn plan_import(
 
     plan.history_counts.total = parsed.history.len();
     for (index, entry) in parsed.history.iter().enumerate() {
-        let created_at = entry.created_at.clone().unwrap_or_else(|| now_epoch().to_string());
-        let external_id = entry.external_id.clone().filter(|id| !id.trim().is_empty()).unwrap_or_else(|| {
-            external_id_for(
-                source,
-                "history",
-                &[&created_at, &entry.text],
-            )
-        });
+        let created_at = entry
+            .created_at
+            .clone()
+            .unwrap_or_else(|| now_epoch().to_string());
+        let external_id = entry
+            .external_id
+            .clone()
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_else(|| external_id_for(source, "history", &[&created_at, &entry.text]));
         let id_key = (source.to_string(), external_id.clone());
         let content_key = (created_at.clone(), entry.text.clone());
-        if existing_ids.contains(&id_key)
-            || existing_content.contains(&content_key)
-        {
+        if existing_ids.contains(&id_key) || existing_content.contains(&content_key) {
             plan.history_counts.duplicates += 1;
             continue;
         }
@@ -688,7 +733,15 @@ pub(crate) fn plan_import(
         normalized.created_at = Some(created_at);
         normalized.external_id = Some(external_id);
         plan.history.push(normalized);
-        plan.history_external.push((index, plan.history.last().unwrap().external_id.clone().unwrap_or_default()));
+        plan.history_external.push((
+            index,
+            plan.history
+                .last()
+                .unwrap()
+                .external_id
+                .clone()
+                .unwrap_or_default(),
+        ));
         plan.history_counts.new += 1;
     }
     plan
@@ -709,10 +762,7 @@ fn read_limited(path: &str) -> Result<String, String> {
 fn existing_history_sets(
     app: &tauri::AppHandle,
     parsed: &ParsedImport,
-) -> (
-    std::collections::HashSet<(String, String)>,
-    std::collections::HashSet<(String, String)>,
-) {
+) -> (crate::history::ImportKeySet, crate::history::ImportKeySet) {
     let _ = parsed;
     crate::history::import_existing_keys(app)
 }
@@ -822,7 +872,10 @@ pub fn import_hub_apply(
             .iter()
             .map(|entry| crate::history::ImportedHistoryInput {
                 external_id: entry.external_id.clone().unwrap_or_default(),
-                created_at: entry.created_at.clone().unwrap_or_else(|| now_epoch().to_string()),
+                created_at: entry
+                    .created_at
+                    .clone()
+                    .unwrap_or_else(|| now_epoch().to_string()),
                 text: entry.text.clone(),
                 translation: entry.translation.clone(),
                 raw_text: entry.raw_text.clone(),
@@ -896,7 +949,8 @@ mod tests {
         assert_eq!(parsed.format, "csv");
         assert_eq!(parsed.dictionary.len(), 2);
 
-        let jsonl = "{\"text\":\"one\",\"created_at\":\"1767000000\"}\n{\"text\":\"two\",\"id\":\"x2\"}\n";
+        let jsonl =
+            "{\"text\":\"one\",\"created_at\":\"1767000000\"}\n{\"text\":\"two\",\"id\":\"x2\"}\n";
         let parsed = parse_import("history.jsonl", jsonl, None).unwrap();
         assert_eq!(parsed.format, "jsonl");
         assert_eq!(parsed.history.len(), 2);
@@ -943,7 +997,11 @@ mod tests {
         assert_eq!(second.history_counts.new, 0);
         assert_eq!(second.history_counts.duplicates, 1);
         // Preview counts equal imported + skipped for each importer.
-        for counts in [&first.dictionary_counts, &first.snippet_counts, &first.history_counts] {
+        for counts in [
+            &first.dictionary_counts,
+            &first.snippet_counts,
+            &first.history_counts,
+        ] {
             assert_eq!(counts.new + counts.duplicates, counts.total);
         }
     }

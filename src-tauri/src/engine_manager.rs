@@ -2138,15 +2138,13 @@ pub(crate) fn transcribe_samples(
                 && !out_text.trim().is_empty()
             {
                 let delivery_exe = session_app_exe(target_exe, target_window);
-                let (route, reason) = crate::result_panel::resolve_delivery(
-                    crate::result_panel::DeliveryContext {
+                let (route, reason) =
+                    crate::result_panel::resolve_delivery(crate::result_panel::DeliveryContext {
                         mode: crate::result_panel::delivery_mode(&settings),
-                        field_available: target_window != 0
-                            && !crate::paste::secure_input_active(),
+                        field_available: target_window != 0 && !crate::paste::secure_input_active(),
                         answer_chars: out_text.chars().count(),
                         denylisted: crate::result_panel::is_denylisted(&settings, &delivery_exe),
-                    },
-                );
+                    });
                 log::info!("assistant delivery: {} ({reason})", route.as_str());
                 assistant_delivery_route = route.as_str();
                 if route == crate::result_panel::DeliveryRoute::Panel {
@@ -2155,7 +2153,8 @@ pub(crate) fn transcribe_samples(
             }
             if assistant_applied && !voice_edit_applied {
                 if let Some(id) = history_id.as_deref() {
-                    if let Err(e) = crate::history::set_delivery(app, id, assistant_delivery_route) {
+                    if let Err(e) = crate::history::set_delivery(app, id, assistant_delivery_route)
+                    {
                         log::warn!("history delivery meta failed: {e}");
                     } else {
                         let _ = app.emit("history-updated", ());
@@ -2246,14 +2245,11 @@ pub(crate) fn transcribe_samples(
                     target_window,
                     Some(&profile_selection),
                 );
-                let insert_status = paste
-                    .insert_status
-                    .as_deref()
-                    .unwrap_or(if paste.inserted {
-                        "insert_unverified"
-                    } else {
-                        "insert_failed"
-                    });
+                let insert_status = paste.insert_status.as_deref().unwrap_or(if paste.inserted {
+                    "insert_unverified"
+                } else {
+                    "insert_failed"
+                });
                 log::info!("delivery queue: insert outcome={insert_status}");
                 if let Some(id) = history_id.as_deref() {
                     if let Err(e) = crate::history::set_insert_status(app, id, insert_status) {
@@ -2263,11 +2259,13 @@ pub(crate) fn transcribe_samples(
                     }
                 }
                 if let Some(ticket) = delivery_ticket.as_mut() {
-                    ticket.finish(if paste.inserted || insert_status == "duplicate_suppressed" {
-                        "delivered"
-                    } else {
-                        "failed"
-                    });
+                    ticket.finish(
+                        if paste.inserted || insert_status == "duplicate_suppressed" {
+                            "delivered"
+                        } else {
+                            "failed"
+                        },
+                    );
                 }
                 if let (Some(id), Some(action)) =
                     (history_id.as_deref(), paste.post_insert_action.as_deref())
@@ -2609,7 +2607,9 @@ pub(crate) fn detect_language_best_effort(
     if samples.len() < 8_000 {
         return None;
     }
-    let preferred = crate::settings::load(app).spoken_languages.unwrap_or_default();
+    let preferred = crate::settings::load(app)
+        .spoken_languages
+        .unwrap_or_default();
     ensure_langid(app, mgr).ok()?;
     let window = samples.len().min(5 * 16_000);
     match detect_language_samples(app, mgr, &samples[..window], &preferred) {

@@ -95,10 +95,7 @@ pub(crate) fn normalize_language_code(raw: &str) -> Option<String> {
         return None;
     }
     for part in parts {
-        if part.is_empty()
-            || part.len() > 8
-            || !part.chars().all(|c| c.is_ascii_alphanumeric())
-        {
+        if part.is_empty() || part.len() > 8 || !part.chars().all(|c| c.is_ascii_alphanumeric()) {
             return None;
         }
     }
@@ -287,15 +284,15 @@ pub fn set_live_captions_prefs(
         None => None,
     };
     let from = match from {
-        Some(value) => Some(
-            normalize_language_code(&value).ok_or("invalid live captions source language")?,
-        ),
+        Some(value) => {
+            Some(normalize_language_code(&value).ok_or("invalid live captions source language")?)
+        }
         None => None,
     };
     let to = match to {
         Some(value) => {
-            let code = normalize_language_code(&value)
-                .ok_or("invalid live captions target language")?;
+            let code =
+                normalize_language_code(&value).ok_or("invalid live captions target language")?;
             if code == "auto" {
                 return Err("invalid live captions target language".into());
             }
@@ -393,10 +390,12 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     cfg.pre_roll_ms = 0;
 
     let am = app.state::<crate::audio_manager::AudioManager>();
-    let started_source = if prefs.source == "mic" { "mic" } else { "system" };
-    if let Err(error) = crate::audio_manager::start_capture_quiet(app, &am, cfg, true) {
-        return Err(error);
-    }
+    let started_source = if prefs.source == "mic" {
+        "mic"
+    } else {
+        "system"
+    };
+    crate::audio_manager::start_capture_quiet(app, &am, cfg, true)?;
     if let Err(error) = show_live_window(app) {
         let _ = crate::audio_manager::stop_capture_quiet(app, &am);
         return Err(error);
@@ -516,10 +515,7 @@ impl SegmentQueue {
             if guard.closed {
                 return None;
             }
-            guard = self
-                .ready
-                .wait(guard)
-                .unwrap_or_else(|e| e.into_inner());
+            guard = self.ready.wait(guard).unwrap_or_else(|e| e.into_inner());
         }
     }
 
@@ -689,8 +685,7 @@ fn worker_loop(
         let cleaned = crate::streaming::built_in_cleanup(&app, &settings, &text)
             .trim()
             .to_string();
-        if cleaned.is_empty() || crate::streaming::is_short_hallucination(&cleaned, samples.len())
-        {
+        if cleaned.is_empty() || crate::streaming::is_short_hallucination(&cleaned, samples.len()) {
             continue;
         }
         let mut translation = String::new();
@@ -765,7 +760,12 @@ fn run_session(
         match crate::audio_manager::drain_stream(&am) {
             Ok((samples, speech)) => {
                 if !samples.is_empty() {
-                    append_samples(&mut all_samples, &samples, &mut total_samples, &mut truncated);
+                    append_samples(
+                        &mut all_samples,
+                        &samples,
+                        &mut total_samples,
+                        &mut truncated,
+                    );
                     pending.extend_from_slice(&samples);
                     if speech {
                         speech_seen = true;
@@ -781,7 +781,13 @@ fn run_session(
             }
         }
         if pending.len() >= MAX_SEGMENT_SAMPLES || (speech_seen && silence >= SILENCE_SAMPLES) {
-            flush_segment(&queue, &dropped, &mut pending, &mut speech_seen, &mut silence);
+            flush_segment(
+                &queue,
+                &dropped,
+                &mut pending,
+                &mut speech_seen,
+                &mut silence,
+            );
         }
         std::thread::sleep(Duration::from_millis(120));
     }
@@ -789,7 +795,12 @@ fn run_session(
     if capture_error.is_none() {
         if let Ok((samples, speech)) = crate::audio_manager::drain_stream(&am) {
             if !samples.is_empty() {
-                append_samples(&mut all_samples, &samples, &mut total_samples, &mut truncated);
+                append_samples(
+                    &mut all_samples,
+                    &samples,
+                    &mut total_samples,
+                    &mut truncated,
+                );
                 pending.extend_from_slice(&samples);
                 if speech {
                     speech_seen = true;
@@ -798,7 +809,13 @@ fn run_session(
         }
     }
     if speech_seen && !pending.is_empty() {
-        flush_segment(&queue, &dropped, &mut pending, &mut speech_seen, &mut silence);
+        flush_segment(
+            &queue,
+            &dropped,
+            &mut pending,
+            &mut speech_seen,
+            &mut silence,
+        );
     }
     let _ = crate::audio_manager::stop_capture_quiet(&app, &am);
     queue.close();
@@ -812,10 +829,7 @@ fn run_session(
         log::warn!("live captions: worker still busy after stop; detaching");
     }
 
-    let accumulated = texts
-        .lock()
-        .map(|text| text.clone())
-        .unwrap_or_default();
+    let accumulated = texts.lock().map(|text| text.clone()).unwrap_or_default();
     let settings = crate::settings::load(&app);
     if settings.live_captions_save_history.unwrap_or(false)
         && settings.save_history_enabled()
