@@ -38,6 +38,8 @@ the upstream license before use.
 | Underdog Bark 3.0 / Pro / Clean | CC-BY-4.0 | Conway Research Parakeet TDT fine-tunes; GGUF by joshthomasdev; downloaded on request. |
 | Granite Speech 5.0 470M TurboCTC Multilingual | Apache-2.0 | IBM multilingual release; GGUF by 17slever17; downloaded on request. |
 | Moonshine Base/Tiny Ukrainian | Moonshine AI Community License | Ukrainian Moonshine fine-tunes by UsefulSensors; GGUF by handy-computer; downloaded on request. |
+| Whisper Large v3 Turbo RU-EN Code-Switch | Apache-2.0 | Russian-English code-switch fine-tune by coriollon; GGUF by hellohugme; downloaded on request. |
+| Qwen3-ASR 0.6B zh-TW | CC-BY-SA-4.0 | Taiwan Mandarin fine-tune of Qwen3-ASR (Apache-2.0 base) by Maxkuo; GGUF by Maxkuo; downloaded on request. |
 | Parakeet TDT v3 / Unified EN | CC-BY-4.0 | NVIDIA; attribution required |
 | OPUS-MT (Helsinki-NLP) | CC-BY-4.0 | attribution required |
 | M2M100 418M | MIT | multilingual translation |

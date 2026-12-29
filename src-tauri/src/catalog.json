@@ -4216,6 +4216,78 @@
         "size": 35466976,
         "sha256": "748eeee3a5892022e47c9fb30fd5d4089e335851fbd5728c2991bc6f3836353f"
       }
+    },
+    {
+      "id": "whisper-large-v3-turbo-ru-codeswitch",
+      "name": "Whisper Large v3 Turbo RU-EN Code-Switch",
+      "description": "Whisper turbo tuned for Russian speech with English technical terms.",
+      "family": "whisper",
+      "license": "Apache-2.0",
+      "parameters": "809M",
+      "languages": [
+        "ru",
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false,
+        "punctuation": true,
+        "capitalization": true
+      },
+      "quality_wer_pct": {
+        "ru": 11.8,
+        "en": null
+      },
+      "quality_score": {
+        "ru": 6,
+        "en": 7
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "hellohugme/whisper-large-v3-turbo-russian-codeswitch-gguf",
+        "revision": "6f8ad552585b478fd8c2fefc5ad2d33104b31cd3",
+        "filename": "whisper-turbo-ru-codeswitch-Q8_0.gguf",
+        "size": 886381920,
+        "sha256": "2d30d614e1dafa7710e9b2d9067fcf67757d7da4f6be7c98bc2b9e510abcbac5"
+      }
+    },
+    {
+      "id": "qwen3-asr-0.6b-zh-tw",
+      "name": "Qwen3-ASR 0.6B zh-TW",
+      "description": "Taiwan Mandarin fine-tune of Qwen3-ASR with Traditional Chinese and Mandarin-English code-switching support.",
+      "family": "qwen3_asr",
+      "license": "CC-BY-SA-4.0",
+      "parameters": "0.6B",
+      "languages": [
+        "zh",
+        "en"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false,
+        "punctuation": false,
+        "capitalization": false
+      },
+      "quality_wer_pct": {
+        "zh": 5.78,
+        "en": 16.96
+      },
+      "quality_score": {
+        "zh": 8,
+        "en": 4
+      },
+      "recommended_for": [
+        "zh"
+      ],
+      "file": {
+        "repository": "Maxkuo/Qwen3-ASR-0.6B-zh-TW-GGUF",
+        "revision": "2e06a6e5de1307802f745c8951115a9d88bb6e04",
+        "filename": "Qwen3-ASR-0.6B-zh-TW-Q8_0.gguf",
+        "size": 850423840,
+        "sha256": "b8274f47d1024c54eb0436d98fffefa6ed933b9950db3b3baeb64e60889017b1"
+      }
     }
   ]
 }
