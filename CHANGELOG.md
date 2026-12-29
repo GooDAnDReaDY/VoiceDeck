@@ -6,6 +6,166 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.11 — 2026-12-29
+
+**English**
+
+### Added
+
+- **MCP controls and integrations.** MCP tools are split into domains
+  (`dictionary.read`, `history.read`, `models.read`, `dictation.trigger`,
+  `files.trigger`) with approval modes, session/always grants and in-app
+  approval cards; an append-only JSONL audit log records calls before and
+  after execution. New tools cover the dictionary, history search, models and
+  triggers, and an authenticated `voicedeck --mcp-stdio` bridge connects
+  desktop MCP clients.
+- **Ordered output pipeline.** Output steps (snippets, voice commands,
+  cleanup, dictionary, trailing space) run in a configurable order, with
+  per-app overrides, a Try preview for each step, and the applied step list in
+  History.
+- **Dictionary upgrades.** Sounds-like aliases (`Term <~ alias`), `heard =>`
+  deletion rules, decode-time vocabulary bias (off / normal / strong), and a
+  portable `voicedeck-dictionary` v1 JSON format with preview, merge and undo.
+- **Per-site profiles.** Domain and URL-path profiles with normalized host
+  matching extend app profiles; on Windows the active browser URL is looked up
+  through UI Automation, and History stores the app, host, profile and match
+  source.
+- **History and audio.** Transcripts store word timings and export proper
+  SRT/VTT subtitles; the loopback API returns segments/words in `verbose_json`
+  and serves `/v1/history/{id}/subtitles`; clicking a word or speaker row plays
+  its audio clip in History.
+- **Files and meetings.** File transcription accepts up to three-hour lectures,
+  the queue holds 500 active jobs, and the picker selects multiple files at
+  once; files longer than 60 minutes get a diarization notice. Auto-detected
+  meetings show a cancellable five-second confirmation countdown with a config
+  hotkey and API/MCP endpoints.
+- **Hotkeys, overlay and startup.** Side-specific modifiers (`lctrl`,
+  `rshift`, `ralt`, …) and configurable cancel modes (instant, double, off);
+  long dictations show a transcription progress percentage on the island; a
+  model preload switch controls startup loading and reports its elapsed time.
+- **Cleanup and catalog.** A deterministic Russian spelling guard handles
+  unambiguous pairs before the cleanup model. The catalog adds **Whisper Large
+  v3 Turbo RU-EN Code-Switch** for Russian speech with English technical terms
+  and **Qwen3-ASR 0.6B zh-TW** for Taiwan Mandarin and Mandarin-English
+  code-switching — now 94 ASR models plus the language-ID detector (95
+  entries).
+
+### Changed
+
+- **Polishing order.** Deterministic dictionary rules still run after the
+  spelling guard and before/after the cleanup model according to the configured
+  pipeline; custom words and aliases stay protected.
+- **Logging and diagnostics.** Model preload logs its real result and elapsed
+  milliseconds; log files and stderr pass through one redaction boundary.
+
+### Fixed
+
+- **Installer and GPU fallback.** Windows installers once again include the
+  `ggml-cpu-*.dll` backends (missing since 0.2.8 because of a Windows path
+  separator bug), the release workflow verifies their presence, and a GPU model
+  load failure retries on CPU and quarantines the failing backend.
+- **History privacy and playback.** Turning history off during capture discards
+  the active crash spool, and an in-flight callback or capture start can no
+  longer recreate it; retranscription cancel is scoped to its owner; word clip
+  playback rejects stale responses and non-recording files.
+- **Updates.** Staged packages are bound to their channel; a channel switch
+  clears pending availability and staged files; late manifests, in-flight
+  checks and manual installations revalidate the channel before showing or
+  installing anything.
+- **File transcription API.** Decode errors use stable error codes, failed
+  files are recorded, OpenAI-compatible errors map to HTTP 400, and m4a/mp4/mov
+  files with `moov` at the end are accepted.
+- **Reliability and CI.** MCP audit writes are serialized and approvals queue
+  independently; word timings stay monotonic across overlapped chunks; the
+  SourceForge cleanup workflow succeeds when credentials are absent.
+
+### Security
+
+- Log records redact secret-named JSON keys, query parameters, authorization
+  headers, bearer tokens and registered credential values; MCP audit entries
+  keep metadata without leaking call payloads.
+
+**Русский**
+
+### Добавлено
+
+- **Управление MCP и интеграции.** Инструменты MCP разделены на домены
+  (`dictionary.read`, `history.read`, `models.read`, `dictation.trigger`,
+  `files.trigger`) с режимами подтверждения, правами на сессию/навсегда и
+  карточками одобрения в приложении; JSONL-журнал аудита записывает вызовы до
+  и после выполнения. Добавлены инструменты словаря, поиска по истории,
+  моделей и триггеров, а аутентифицированный мост `voicedeck --mcp-stdio`
+  подключает настольные MCP-клиенты.
+- **Упорядоченный конвейер вывода.** Шаги вывода (сниппеты, голосовые
+  команды, очистка, словарь, пробел в конце) выполняются в настраиваемом
+  порядке, с переопределением для приложений, предпросмотром Try для каждого
+  шага и списком применённых шагов в Истории.
+- **Словарь.** Алиасы по звучанию (`Term <~ alias`), правила удаления
+  `heard =>`, сила словарных подсказок при распознавании (выкл / обычная /
+  сильная) и переносимый формат `voicedeck-dictionary` v1 с предпросмотром,
+  слиянием и отменой.
+- **Профили сайтов.** Профили по домену и пути URL с нормализованным
+  совпадением хоста дополняют профили приложений; в Windows активный URL
+  браузера определяется через UI Automation, а История хранит приложение, хост,
+  профиль и источник совпадения.
+- **История и аудио.** В записях хранятся таймкоды слов и экспортируются
+  полноценные субтитры SRT/VTT; loopback API отдаёт сегменты/слова в
+  `verbose_json` и поддерживает `/v1/history/{id}/subtitles`; клик по слову
+  или реплике спикера проигрывает её аудиофрагмент в Истории.
+- **Файлы и встречи.** Расшифровка файлов принимает лекции до трёх часов,
+  очередь держит 500 активных задач, а выбор файлов работает пакетно; для
+  файлов длиннее 60 минут показывается уведомление о диаризации. Для
+  автоопределённых встреч добавляется отменяемый пятисекундный обратный
+  отсчёт с настраиваемым хоткеем и эндпоинтами API/MCP.
+- **Хоткеи, островок и запуск.** Различаются левые и правые модификаторы
+  (`lctrl`, `rshift`, `ralt`, …), режимы отмены диктовки (мгновенно, двойное
+  нажатие, выкл), длинные диктовки показывают процент распознавания на
+  островке, переключатель предзагрузки модели управляет загрузкой при старте и
+  сообщает затраченное время.
+- **Полировка и каталог.** Детерминированная проверка русской орфографии
+  обрабатывает однозначные пары до модели полировки. В каталог добавлены
+  **Whisper Large v3 Turbo RU-EN Code-Switch** для русской речи с английскими
+  техническими терминами и **Qwen3-ASR 0.6B zh-TW** для тайваньского мандарина
+  и смешанной китайско-английской речи — теперь 94 ASR-модели плюс детектор
+  языка (95 записей).
+
+### Изменено
+
+- **Порядок полировки.** Детерминированные правила словаря по-прежнему идут
+  после орфографической проверки и до/после модели полировки согласно
+  настроенному конвейеру; свои слова и алиасы защищены.
+- **Журналирование и диагностика.** Предзагрузка модели пишет реальный
+  результат и время в миллисекундах; логи и stderr проходят через единую
+  границу сокрытия секретов.
+
+### Исправлено
+
+- **Установщик и откат GPU.** В установщик Windows снова попадают бэкенды
+  `ggml-cpu-*.dll` (их не было с 0.2.8 из-за ошибки с разделителем пути в
+  Windows), release-workflow проверяет их наличие, а ошибка загрузки модели на
+  GPU повторяется на CPU с карантином сбойного бэкенда.
+- **Приватность истории и воспроизведение.** Выключение истории во время
+  записи удаляет активный аварийный spool, и ни уже начавшийся колбэк, ни
+  запоздавший запуск захвата не могут создать его снова; отмена повторной
+  расшифровки привязана к владельцу; воспроизведение фрагментов слов
+  отбрасывает устаревшие ответы и не читает посторонние аудиофайлы.
+- **Обновления.** Подготовленный пакет привязан к своему каналу; смена канала
+  очищает доступность и staged-файлы; запоздавшие манифесты, идущие проверки и
+  ручная установка перепроверяют канал до показа или установки.
+- **API расшифровки файлов.** Ошибки декодирования используют стабильные коды,
+  неудачные файлы сохраняются в истории, ошибки OpenAI-совместимого API
+  возвращают HTTP 400, а m4a/mp4/mov с `moov` в конце принимаются.
+- **Надёжность и CI.** Записи MCP-аудита сериализованы, подтверждения встают в
+  независимую очередь; таймкоды слов остаются монотонными на стыках
+  перекрывающихся чанков; workflow очистки SourceForge завершается успешно без
+  учётных данных.
+
+### Безопасность
+
+- В логах скрываются секретные JSON-ключи, параметры запросов, заголовки
+  авторизации, bearer-токены и зарегистрированные значения учётных данных;
+  записи MCP-аудита хранят метаданные без утечки содержимого вызовов.
+
 ## 0.2.10 — 2026-12-28
 
 **English**

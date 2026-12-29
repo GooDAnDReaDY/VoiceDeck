@@ -1,4 +1,4 @@
 untrusted comment: signature from rsign secret key
-RUTrAp/g7fvtb1BJyQ6qZhMUzTiZepmPGpVumU04wM7X0Imgf+TOAdhTBRXr2k9Ildfz+Jv8bUO9Ty7RQ20egG2z5V7F47tUegA=
-trusted comment: timestamp:1798407006	file:catalog.json	prehashed
-FS3TwBoo9vH2XgztzQh0aonJ+j9CzFVEdxeC0ajhVrhWl15D64o82yumzbi4ItDhFAr6fJizUP2ZLC0uN6ZnDA==
+RUTrAp/g7fvtb0G5kC8v1YR/Ix3oOr/uIM64StJ56MFDOLpx1JV2yWMMCO1YQgbTsE61EDdpJHn0LLstCamEL095cHTPFmMO+Aw=
+trusted comment: timestamp:1798530245	file:catalog.json	prehashed
+Ocs3qWJ0xCVZWLmeSbDxczZ0m5977g0gNGngR9rsZ4gJ751TV+wVDeGZrej4gXvkA1CCIQCeTheojc9z4EHHCw==
