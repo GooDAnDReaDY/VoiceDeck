@@ -6,6 +6,7 @@
 //! retried to avoid silently sending text to another provider.
 
 use std::fmt;
+use std::io::BufRead;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -366,6 +367,200 @@ fn request(
     Ok(out)
 }
 
+fn extract_message_text(value: &serde_json::Value, anthropic: bool) -> String {
+    if anthropic {
+        value["content"]
+            .as_array()
+            .and_then(|parts| {
+                parts
+                    .iter()
+                    .find(|p| p["type"].as_str() == Some("text"))
+                    .and_then(|p| p["text"].as_str())
+            })
+            .unwrap_or("")
+            .to_string()
+    } else {
+        value["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    }
+}
+
+fn stream_delta(value: &serde_json::Value, anthropic: bool) -> Option<&str> {
+    if anthropic {
+        value["delta"]["text"]
+            .as_str()
+            .or_else(|| value["content_block"]["text"].as_str())
+    } else {
+        value["choices"][0]["delta"]["content"]
+            .as_str()
+            .or_else(|| value["choices"][0]["message"]["content"].as_str())
+    }
+}
+
+/// Streaming call used by the assistant result panel (#375). Emits provider
+/// chunks as they arrive; non-streaming JSON responses are emitted as one
+/// chunk so the final accumulated text is always identical.
+fn request_stream(
+    target: &Target,
+    system: &str,
+    user: &str,
+    timeout: Duration,
+    temperature: f64,
+    on_chunk: &mut dyn FnMut(&str),
+) -> Result<String, LlmError> {
+    if let Err(reason) = crate::egress::check_endpoint(&target.url, crate::egress::Mode::AiProvider)
+    {
+        return Err(LlmError::Rejected(reason));
+    }
+    let is_anthropic = target.format == "anthropic";
+    let max_tokens = max_output_tokens(user);
+    let body = if is_anthropic {
+        serde_json::json!({
+            "model": target.model,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": true,
+            "system": [{
+                "type": "text",
+                "text": system,
+                "cache_control": {"type": "ephemeral"}
+            }],
+            "messages": [{"role": "user", "content": user}]
+        })
+    } else {
+        serde_json::json!({
+            "model": target.model,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": true,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user}
+            ]
+        })
+    };
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .max_redirects(0)
+            .timeout_per_call(Some(timeout))
+            .http_status_as_error(false)
+            .build(),
+    );
+    let mut req = agent.post(&target.url);
+    req = req.header("Content-Type", "application/json");
+    if is_anthropic {
+        req = req.header("anthropic-version", "2023-06-01");
+        if let Some(key) = target.key.as_deref() {
+            req = req.header("x-api-key", key);
+        }
+    } else if let Some(key) = target.key.as_deref() {
+        req = req.header("Authorization", &format!("Bearer {key}"));
+    }
+    let started = std::time::Instant::now();
+    let resp = match req.send(&body.to_string()) {
+        Ok(resp) => resp,
+        Err(e) => {
+            let msg = format!("{} недоступен: {e}", target.provider);
+            let lower = e.to_string().to_lowercase();
+            if started.elapsed() + Duration::from_millis(150) >= timeout
+                || lower.contains("timed out")
+                || lower.contains("timeout")
+            {
+                return Err(LlmError::Timeout(msg));
+            }
+            return Err(LlmError::Transient(msg));
+        }
+    };
+    let status = resp.status().as_u16();
+    if (300..400).contains(&status) {
+        return Err(LlmError::Transient(
+            "LLM endpoint redirects are not allowed".into(),
+        ));
+    }
+    if !(200..300).contains(&status) {
+        let msg = format!("{} ответил HTTP {status}", target.provider);
+        return if status == 429 || status >= 500 {
+            Err(LlmError::Transient(msg))
+        } else {
+            Err(LlmError::Rejected(msg))
+        };
+    }
+    let mut reader = std::io::BufReader::new(resp.into_body().into_reader());
+    let mut out = String::new();
+    let mut raw_json = String::new();
+    let mut saw_data = false;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line).map_err(|e| {
+            let msg = format!("{}: ответ: {e}", target.provider);
+            let lower = e.to_string().to_lowercase();
+            if started.elapsed() + Duration::from_millis(150) >= timeout
+                || lower.contains("timed out")
+                || lower.contains("timeout")
+            {
+                LlmError::Timeout(msg)
+            } else {
+                LlmError::Transient(msg)
+            }
+        })?;
+        if n == 0 {
+            break;
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(data) = trimmed.strip_prefix("data:") {
+            let data = data.trim();
+            if data == "[DONE]" {
+                break;
+            }
+            if data.is_empty() {
+                continue;
+            }
+            saw_data = true;
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                if let Some(chunk) = stream_delta(&value, is_anthropic) {
+                    if !chunk.is_empty() {
+                        out.push_str(chunk);
+                        on_chunk(chunk);
+                    }
+                }
+            }
+        } else if !saw_data {
+            raw_json.push_str(&line);
+        }
+    }
+    if !saw_data {
+        let value: serde_json::Value = serde_json::from_str(raw_json.trim()).map_err(|e| {
+            LlmError::Transient(format!("{}: некорректный JSON: {e}", target.provider))
+        })?;
+        let cached = parse_cached_tokens(&value, is_anthropic);
+        if cached > 0 {
+            SESSION_CACHED_TOKENS.fetch_add(cached, Ordering::Relaxed);
+        }
+        let text = extract_message_text(&value, is_anthropic);
+        if text.trim().is_empty() {
+            return Err(LlmError::Transient(format!(
+                "{} вернул пустой ответ",
+                target.provider
+            )));
+        }
+        on_chunk(&text);
+        return Ok(text);
+    }
+    if out.trim().is_empty() {
+        return Err(LlmError::Transient(format!(
+            "{} вернул пустой ответ",
+            target.provider
+        )));
+    }
+    Ok(out)
+}
+
 static SESSION_CACHED_TOKENS: AtomicU64 = AtomicU64::new(0);
 
 /// Provider-specific prompt-cache usage in the current process/session (#294).
@@ -426,6 +621,83 @@ pub(crate) fn complete(
                 fb.provider
             );
             match request(&fb, system, user, timeout, temperature) {
+                Ok(text) => Ok(Reply {
+                    text,
+                    provider: fb.provider,
+                    used_fallback: true,
+                }),
+                Err(fb_err) => {
+                    let msg = format!(
+                        "{}: {err}; fallback {}: {fb_err}",
+                        primary.provider, fb.provider
+                    );
+                    if err.is_timeout() || fb_err.is_timeout() {
+                        Err(LlmError::Timeout(msg))
+                    } else {
+                        Err(LlmError::Transient(msg))
+                    }
+                }
+            }
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Streaming variant of `complete`: emits chunks through `on_chunk` and
+/// falls back only when the primary failed before emitting anything.
+pub(crate) fn complete_stream(
+    system: &str,
+    user: &str,
+    s: &Settings,
+    timeout: Duration,
+    temperature: f64,
+    on_chunk: &mut dyn FnMut(&str),
+) -> Result<Reply, LlmError> {
+    let primary = primary(s);
+    if !cloud_consent_allows(s, &primary.url) {
+        audit_cloud(&primary.provider, &primary.url, user.chars().count(), false);
+        return Err(LlmError::Rejected(
+            "cloud-consent-required: разрешите облачную обработку в Studio → Эксперт → Правила или выберите локальную модель".into(),
+        ));
+    }
+    audit_cloud(&primary.provider, &primary.url, user.chars().count(), true);
+    let mut emitted = false;
+    let first = {
+        let mut cb = |chunk: &str| {
+            emitted = true;
+            on_chunk(chunk);
+        };
+        request_stream(&primary, system, user, timeout, temperature, &mut cb)
+    };
+    match first {
+        Ok(text) => Ok(Reply {
+            text,
+            provider: primary.provider,
+            used_fallback: false,
+        }),
+        Err(err) if err.transient() && !emitted => {
+            let Some(fb) = fallback(s, &primary) else {
+                return Err(err);
+            };
+            if !cloud_consent_allows(s, &fb.url) {
+                audit_cloud(&fb.provider, &fb.url, user.chars().count(), false);
+                return Err(err);
+            }
+            audit_cloud(&fb.provider, &fb.url, user.chars().count(), true);
+            log::warn!(
+                "llm: {} failed ({}); trying fallback {}",
+                primary.provider,
+                err,
+                fb.provider
+            );
+            let second = {
+                let mut cb = |chunk: &str| {
+                    emitted = true;
+                    on_chunk(chunk);
+                };
+                request_stream(&fb, system, user, timeout, temperature, &mut cb)
+            };
+            match second {
                 Ok(text) => Ok(Reply {
                     text,
                     provider: fb.provider,
@@ -568,6 +840,50 @@ mod tests {
             let _ = stream.write_all(response.as_bytes());
         });
         (format!("http://{addr}/v1/chat/completions"), rx)
+    }
+
+    #[test]
+    fn streaming_emits_sse_chunks_byte_for_byte() {
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}
+
+data: {\"choices\":[{\"delta\":{\"content\":\"lo \\\"world\\\"\"}}]}
+
+data: [DONE]
+
+";
+        let (url, rx) = serve_once("200 OK", body);
+        let mut s = Settings::default();
+        s.postprocess_provider = Some("custom".into());
+        s.postprocess_url = Some(url);
+        s.postprocess_model = Some("local".into());
+        let mut chunks = Vec::new();
+        let reply = complete_stream("sys", "user", &s, Duration::from_secs(5), 0.2, &mut |c| {
+            chunks.push(c.to_string());
+        })
+        .expect("stream reply");
+        assert_eq!(chunks, vec!["Hel", "lo \"world\""]);
+        assert_eq!(reply.text, chunks.concat());
+        let raw = rx.recv().expect("request");
+        assert!(raw.contains("\"stream\":true"));
+    }
+
+    #[test]
+    fn streaming_non_sse_json_emits_single_chunk() {
+        let (url, _rx) = serve_once(
+            "200 OK",
+            r#"{"choices":[{"message":{"content":"plain answer"}}]}"#,
+        );
+        let mut s = Settings::default();
+        s.postprocess_provider = Some("custom".into());
+        s.postprocess_url = Some(url);
+        s.postprocess_model = Some("local".into());
+        let mut chunks = Vec::new();
+        let reply = complete_stream("sys", "user", &s, Duration::from_secs(5), 0.2, &mut |c| {
+            chunks.push(c.to_string());
+        })
+        .expect("reply");
+        assert_eq!(chunks, vec!["plain answer"]);
+        assert_eq!(reply.text, "plain answer");
     }
 
     #[test]

@@ -1114,6 +1114,9 @@
     "dictionary": "القاموس",
     "snippets": "المقاطع",
     "history": "السجل",
-    "evict_warning": "تحذير: سيؤدي هذا الاستيراد إلى حذف {{entries}} من إدخالات السجل الموجودة و{{audio}} من ملفات WAV."
+    "evict_warning": "تحذير: سيؤدي هذا الاستيراد إلى حذف {{entries}} من إدخالات السجل الموجودة و{{audio}} من ملفات WAV.",
+    "history_disabled_warning": "حفظ السجل معطّل في الإعدادات — لن يتم استيراد صفوف السجل.",
+    "history_repeated_warning": "سيتم تخطي {{count}} صفًا مكررًا داخل هذا الملف.",
+    "malformed_lines_warning": "تم تخطي صفوف JSONL التالفة: {{lines}}."
   }
 }

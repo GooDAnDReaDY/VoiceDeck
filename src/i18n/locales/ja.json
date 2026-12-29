@@ -1114,6 +1114,9 @@
     "dictionary": "辞書",
     "snippets": "スニペット",
     "history": "履歴",
-    "evict_warning": "警告：このインポートにより既存の履歴 {{entries}} 件と WAV ファイル {{audio}} 個が削除されます。"
+    "evict_warning": "警告：このインポートにより既存の履歴 {{entries}} 件と WAV ファイル {{audio}} 個が削除されます。",
+    "history_disabled_warning": "設定で履歴の保存が無効になっているため、履歴行はインポートされません。",
+    "history_repeated_warning": "このファイル内の重複行 {{count}} 件はスキップされます。",
+    "malformed_lines_warning": "破損した JSONL 行をスキップしました: {{lines}}。"
   }
 }

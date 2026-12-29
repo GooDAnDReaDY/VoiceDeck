@@ -57,6 +57,9 @@ pub struct LiveCaptionsState {
     pub translation: String,
     pub dropped: u64,
     pub message: Option<String>,
+    /// Source actually used by the running capture ("mic"/"system"), or None
+    /// when no session is capturing (#522).
+    pub active_source: Option<String>,
     pub prefs: LiveCaptionsPrefs,
 }
 
@@ -69,6 +72,9 @@ struct Session {
 pub struct LiveCaptionsManager {
     session: Mutex<Option<Session>>,
     last: Mutex<Option<LiveCaptionsState>>,
+    /// Audio source of the active session; kept separate from settings so the
+    /// UI can never claim a source that is not actually being captured (#522).
+    active_source: Mutex<Option<String>>,
     generation: AtomicU64,
 }
 
@@ -150,6 +156,12 @@ fn emit_state(
     message: Option<&str>,
 ) {
     let prefs = prefs_from_settings(&crate::settings::load(app));
+    let active_source = if active {
+        app.try_state::<LiveCaptionsManager>()
+            .and_then(|mgr| mgr.active_source.lock().ok().and_then(|slot| slot.clone()))
+    } else {
+        None
+    };
     let state = LiveCaptionsState {
         active,
         status: status.to_string(),
@@ -157,6 +169,7 @@ fn emit_state(
         translation: translation.to_string(),
         dropped,
         message: message.map(str::to_string),
+        active_source,
         prefs,
     };
     if let Ok(mut last) = app.state::<LiveCaptionsManager>().last.lock() {
@@ -228,10 +241,18 @@ pub fn get_live_captions_state(app: tauri::AppHandle) -> LiveCaptionsState {
         .lock()
         .ok()
         .and_then(|guard| guard.clone());
+    let running_source = app.try_state::<LiveCaptionsManager>().and_then(|mgr| {
+        if active {
+            mgr.active_source.lock().ok().and_then(|slot| slot.clone())
+        } else {
+            None
+        }
+    });
     match last {
         Some(mut state) => {
             state.active = active;
             state.prefs = prefs;
+            state.active_source = running_source;
             if !active && state.status != "error" {
                 state.status = "stopped".into();
             }
@@ -244,6 +265,7 @@ pub fn get_live_captions_state(app: tauri::AppHandle) -> LiveCaptionsState {
             translation: String::new(),
             dropped: 0,
             message: None,
+            active_source: running_source,
             prefs,
         },
     }
@@ -300,6 +322,25 @@ pub fn set_live_captions_prefs(
         }
         None => None,
     };
+    if let Some(next_source) = source.as_deref() {
+        // #522: changing the source while a session is capturing would only
+        // relabel settings while the old device keeps recording. Block it
+        // until the session is stopped.
+        let running = app
+            .state::<LiveCaptionsManager>()
+            .active_source
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone());
+        if let Some(running) = running {
+            if running != next_source {
+                return Err(
+                    "live captions are running on another source; stop them before changing the audio source"
+                        .into(),
+                );
+            }
+        }
+    }
     crate::settings::update(&app, |s| {
         if let Some(value) = source {
             s.live_captions_source = Some(value);
@@ -400,6 +441,9 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         let _ = crate::audio_manager::stop_capture_quiet(app, &am);
         return Err(error);
     }
+    if let Ok(mut slot) = mgr.active_source.lock() {
+        *slot = Some(started_source.to_string());
+    }
     let id = mgr.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = Arc::clone(&stop);
@@ -415,30 +459,38 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
 }
 
 pub fn stop(app: &AppHandle) -> Result<(), String> {
-    let session = {
-        let mgr = app.state::<LiveCaptionsManager>();
-        let mut guard = mgr
-            .session
-            .lock()
-            .map_err(|_| "live captions state poisoned")?;
-        guard.take()
+    let mgr = app.state::<LiveCaptionsManager>();
+    let mut guard = mgr
+        .session
+        .lock()
+        .map_err(|_| "live captions state poisoned")?;
+    let Some(session) = guard.as_ref() else {
+        hide_live_window(app);
+        return Ok(());
     };
-    if let Some(session) = session {
-        app.state::<LiveCaptionsManager>()
-            .generation
-            .fetch_add(1, Ordering::SeqCst);
-        session.stop.store(true, Ordering::Relaxed);
-        let deadline = Instant::now() + Duration::from_secs(6);
-        while !session.join.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        if session.join.is_finished() {
-            let _ = session.join.join();
-        } else {
-            log::warn!("live captions: stop timed out; detaching session thread");
-        }
+    // #515: graceful stop. Do not bump the generation before the final drain:
+    // the worker of this session must still process the tail audio and emit
+    // exactly one terminal state. Only a timeout falls back to cancellation.
+    session.stop.store(true, Ordering::Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while !session.join.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
     }
-    hide_live_window(app);
+    if session.join.is_finished() {
+        if let Some(session) = guard.take() {
+            let _ = session.join.join();
+        }
+    } else {
+        log::warn!("live captions: graceful stop timed out; cancelling session thread");
+        mgr.generation.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut slot) = mgr.active_source.lock() {
+            *slot = None;
+        }
+        let _ = guard.take();
+        hide_live_window(app);
+        emit_state(app, false, "stopped", "", "", 0, None);
+    }
+    drop(guard);
     Ok(())
 }
 
@@ -858,6 +910,12 @@ fn run_session(
     if !is_current_session(&app, id) {
         log::info!("live captions: stale session thread finished after stop");
         return;
+    }
+    if let Ok(mut slot) = app.state::<LiveCaptionsManager>().active_source.lock() {
+        // Only clear if this session still owns the active source.
+        if slot.as_deref() == Some(source_label) {
+            *slot = None;
+        }
     }
     hide_live_window(&app);
     if let Some(error) = capture_error {

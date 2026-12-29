@@ -1114,6 +1114,9 @@
     "dictionary": "Dictionary",
     "snippets": "Snippets",
     "history": "History",
-    "evict_warning": "Warning: this import will remove {{entries}} existing history rows and {{audio}} WAV files."
+    "evict_warning": "Warning: this import will remove {{entries}} existing history rows and {{audio}} WAV files.",
+    "history_disabled_warning": "History saving is disabled in settings — history rows will not be imported.",
+    "history_repeated_warning": "{{count}} repeated rows inside this file will be skipped.",
+    "malformed_lines_warning": "Damaged JSONL lines skipped: {{lines}}."
   }
 }

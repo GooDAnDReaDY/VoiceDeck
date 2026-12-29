@@ -1,6 +1,7 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { useTranslation } from "react-i18next";
 
 interface LivePrefs {
@@ -36,6 +37,7 @@ const fallbackPrefs: LivePrefs = {
 export default function LiveOverlay() {
   const { t } = useTranslation();
   const [state, setState] = useState<LiveState | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const initial = localStorage.getItem("voicedeck.theme") === "light" ? "light" : "dark";
@@ -64,6 +66,22 @@ export default function LiveOverlay() {
     };
   }, []);
 
+  // #516: grow/shrink the native overlay to the rendered card so large
+  // caption fonts are never clipped by the original 140 px height.
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || !state) return;
+    const win = getCurrentWindow();
+    const apply = () => {
+      const height = Math.max(110, Math.min(420, Math.ceil(card.scrollHeight + 16)));
+      win.setSize(new LogicalSize(860, height)).catch(() => {});
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [state]);
+
   if (!state) return null;
   if (!state.active && state.status === "stopped") return null;
 
@@ -76,6 +94,7 @@ export default function LiveOverlay() {
 
   return (
     <div
+      ref={cardRef}
       className="live-caption-card"
       role="status"
       aria-live="polite"

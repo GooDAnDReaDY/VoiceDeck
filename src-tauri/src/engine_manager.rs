@@ -855,6 +855,94 @@ fn check_audio_arbitration(app: &tauri::AppHandle) {
     }
 }
 
+/// Streams an assistant answer into the result panel when that route is
+/// already guaranteed (panel mode, denylisted/private target, no field), or
+/// once an auto-routed answer grows past the panel threshold (#375). Any early
+/// return drops the guard and discards an unfinished stream.
+struct AssistantPanelStream {
+    app: tauri::AppHandle,
+    action: Option<String>,
+    guaranteed: bool,
+    started: bool,
+    completed: bool,
+    buffered: String,
+}
+
+impl AssistantPanelStream {
+    fn new(app: &tauri::AppHandle, guaranteed: bool, action: Option<&str>) -> Self {
+        Self {
+            app: app.clone(),
+            action: action.map(str::to_string),
+            guaranteed,
+            started: false,
+            completed: false,
+            buffered: String::new(),
+        }
+    }
+
+    fn start_if_guaranteed(&mut self) {
+        if self.guaranteed
+            && !self.started
+            && crate::result_panel::start_stream(&self.app, "", self.action.as_deref()).is_ok()
+        {
+            self.started = true;
+        }
+    }
+
+    fn on_chunk(&mut self, chunk: &str) {
+        if chunk.is_empty() {
+            return;
+        }
+        self.buffered.push_str(chunk);
+        if self.started {
+            crate::result_panel::stream_chunk(&self.app, chunk);
+        } else if self.buffered.chars().count() > crate::result_panel::PANEL_LENGTH_THRESHOLD
+            && crate::result_panel::start_stream(&self.app, &self.buffered, self.action.as_deref())
+                .is_ok()
+        {
+            self.started = true;
+        }
+    }
+
+    fn complete(&mut self) {
+        self.completed = true;
+    }
+}
+
+impl Drop for AssistantPanelStream {
+    fn drop(&mut self) {
+        if self.started && !self.completed {
+            crate::result_panel::discard_stream(&self.app);
+        }
+    }
+}
+
+fn panel_guaranteed(
+    settings: &crate::settings::Settings,
+    target_window: isize,
+    target_exe: &str,
+) -> bool {
+    let delivery_exe = session_app_exe(target_exe, target_window);
+    let (route, _) = crate::result_panel::resolve_delivery(crate::result_panel::DeliveryContext {
+        mode: crate::result_panel::delivery_mode(settings),
+        field_available: target_window != 0 && !crate::paste::secure_input_active(),
+        answer_chars: 0,
+        denylisted: crate::result_panel::is_denylisted(settings, &delivery_exe),
+    });
+    route == crate::result_panel::DeliveryRoute::Panel
+}
+
+fn assistant_with_stream(
+    app: &tauri::AppHandle,
+    stream: &mut Option<AssistantPanelStream>,
+    guaranteed: bool,
+    call: impl FnOnce(&mut dyn FnMut(&str)) -> Result<String, String>,
+) -> Result<String, String> {
+    let state = stream.get_or_insert_with(|| AssistantPanelStream::new(app, guaranteed, None));
+    state.start_if_guaranteed();
+    call(&mut |chunk| state.on_chunk(chunk))
+}
+
 pub(crate) fn transcribe_samples(
     app: &tauri::AppHandle,
     mgr: &EngineManager,
@@ -1309,6 +1397,8 @@ pub(crate) fn transcribe_samples(
                 preset_text = Some(styled.unwrap_or(body));
                 spoken_style = Some(style);
             }
+            let mut panel_stream: Option<AssistantPanelStream> = None;
+            let stream_panel_guaranteed = panel_guaranteed(&settings, target_window, target_exe);
             // One deterministic intent layer for on-demand AI processing.
             // It runs before the automatic translation stage so a spoken
             // command is not swallowed by the translate-everything mode.
@@ -1513,8 +1603,15 @@ pub(crate) fn transcribe_samples(
                                 crate::ai_intent::Kind::Summary => "summary",
                                 _ => "fix",
                             };
-                            match crate::assistant::transform(
-                                &source, action, &target, 0, &settings,
+                            match assistant_with_stream(
+                                app,
+                                &mut panel_stream,
+                                stream_panel_guaranteed,
+                                |cb| {
+                                    crate::assistant::transform_streaming(
+                                        &source, action, &target, 0, &settings, cb,
+                                    )
+                                },
                             ) {
                                 Ok(res) if !res.trim().is_empty() => {
                                     log::info!("ai: voice command '{action}' applied");
@@ -1529,10 +1626,18 @@ pub(crate) fn transcribe_samples(
                     crate::ai_intent::Kind::Custom => {
                         let instruction = plan.instruction.as_deref().unwrap_or("");
                         if !plan.source.trim().is_empty() && !instruction.trim().is_empty() {
-                            match crate::assistant::transform_custom(
-                                &plan.source,
-                                instruction,
-                                &settings,
+                            match assistant_with_stream(
+                                app,
+                                &mut panel_stream,
+                                stream_panel_guaranteed,
+                                |cb| {
+                                    crate::assistant::transform_custom_streaming(
+                                        &plan.source,
+                                        instruction,
+                                        &settings,
+                                        cb,
+                                    )
+                                },
                             ) {
                                 Ok(res) => {
                                     log::info!("ai: custom instruction applied");
@@ -1596,8 +1701,16 @@ pub(crate) fn transcribe_samples(
                             let tgt = target
                                 .or_else(|| settings.translate_to.clone())
                                 .unwrap_or_else(|| "en".into());
-                            match crate::assistant::transform(&source, &action, &tgt, 0, &settings)
-                            {
+                            match assistant_with_stream(
+                                app,
+                                &mut panel_stream,
+                                stream_panel_guaranteed,
+                                |cb| {
+                                    crate::assistant::transform_streaming(
+                                        &source, &action, &tgt, 0, &settings, cb,
+                                    )
+                                },
+                            ) {
                                 Ok(res) => {
                                     log::info!("assistant: voice command '{action}' applied");
                                     final_text = res;
@@ -2195,6 +2308,8 @@ pub(crate) fn transcribe_samples(
                 if let Err(e) = crate::result_panel::show(app, text, None) {
                     log::warn!("assistant result panel failed: {e}");
                     let _ = crate::paste::copy_to_clipboard(text);
+                } else if let Some(stream) = panel_stream.as_mut() {
+                    stream.complete();
                 }
                 crate::overlay::set_state(app, "done", Some(text.chars().count() as u64), None);
                 crate::corrections::forget();
@@ -2224,6 +2339,22 @@ pub(crate) fn transcribe_samples(
                     ),
                     None => crate::delivery_queue::Turn::Ready,
                 };
+                if turn == crate::delivery_queue::Turn::Degraded {
+                    let msg = crate::overlay::localized_message(
+                        app,
+                        "Очередь доставки недоступна для записи — при сбое текст не восстановится",
+                        "Delivery queue is not writable — crash recovery is unavailable",
+                    );
+                    log::warn!("delivery queue: degraded mode (journal write failed)");
+                    crate::notices::publish(
+                        app,
+                        "delivery.not_durable",
+                        "warning",
+                        &msg,
+                        serde_json::json!({}),
+                        12_000,
+                    );
+                }
                 if turn == crate::delivery_queue::Turn::Expired {
                     log::warn!("delivery queue: transcript expired before its turn");
                     if let Some(id) = history_id.as_deref() {

@@ -21,6 +21,7 @@ maintained in English and Russian; the public history starts at 0.2.0.
 ### Fixed
 
 - **Interface language.** Selecting “Auto” no longer flips the UI to English or shows the `Invalid language tag: auto` error card: the preview window no longer passes the literal `auto` into i18next and invalid language tags are ignored when syncing windows.
+- **Delivery, captions, picker and Import Hub audit fixes.** Delivery waiting items are persisted and ordered against pending crash-recovery rows, journal failures are reported as degraded instead of Ready, private/history-disabled text never reaches the queue file, and crash recovery verifies the target field (or copies to the clipboard for manual recovery) instead of blindly pasting twice; auto-submit no longer reports a false insertion failure after the field is cleared. Live captions drain the tail on stop and resize the overlay for large fonts; source changes are blocked while capturing. The picker ignores stale searches, lets focused action buttons handle Enter themselves, retries after temporary errors and opens from the Wayland shortcut. The result panel receives real streamed provider chunks and repeated Copy keeps the original clipboard snapshot. Import Hub parses native History JSON exports, multiline CSV and plain TXT correctly, canonicalizes timestamps, keeps preview/apply counts aligned, reports repeated file rows/malformed JSONL lines, and uses stable keys for undated rows.
 
 **Русский**
 
@@ -35,6 +36,7 @@ maintained in English and Russian; the public history starts at 0.2.0.
 ### Исправлено
 
 - **Язык интерфейса.** Выбор «Авто» больше не переключает интерфейс на английский и не показывает карточку `Invalid language tag: auto`: окно предпросмотра больше не передаёт строку `auto` в i18next, а невалидные коды языка игнорируются при синхронизации окон.
+- **Исправления аудита доставки, субтитров, Picker и Import Hub.** Ожидающие элементы очереди доставки сохраняются на диск и учитываются в порядке вместе с pending-записями после сбоя; ошибка записи журнала даёт режим degraded вместо Ready; текст приватных приложений и при выключенной истории не попадает в файл очереди; аварийное восстановление проверяет поле (или кладёт текст в буфер для ручного восстановления) вместо слепой повторной вставки; автоотправка больше не показывает ложную ошибку вставки после очистки поля. Живые субтитры при остановке дообрабатывают хвост и меняют высоту оверлея под крупный шрифт; смена источника во время записи заблокирована. Picker игнорирует устаревшие результаты поиска, отдаёт Enter сфокусированным кнопкам, повторяет действие после временной ошибки и открывается с Wayland-горячей клавиши. Панель результата получает реальные потоковые чанки провайдера, а повторное копирование сохраняет исходный снимок буфера. Import Hub корректно читает нативный JSON-экспорт истории, многострочный CSV и обычный TXT, нормализует даты, согласует preview/apply, сообщает о повторах и повреждённых строках JSONL и использует стабильные ключи для записей без даты.
 
 ## 0.2.11 — 2026-12-29
 

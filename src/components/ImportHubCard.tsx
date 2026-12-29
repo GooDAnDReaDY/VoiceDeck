@@ -17,6 +17,9 @@ interface ImportPreview {
   history: ImportCounts;
   history_evicted_entries: number;
   history_evicted_audio: number;
+  history_blocked_reason?: string | null;
+  history_repeated_rows?: number;
+  malformed_lines?: number[];
 }
 
 interface PreviewState extends ImportPreview {
@@ -33,6 +36,9 @@ interface ImportResult {
   snippets_skipped: number;
   history_imported: number;
   history_skipped: number;
+  history_blocked_reason?: string | null;
+  history_repeated_rows?: number;
+  malformed_lines?: number[];
   errors: string[];
 }
 
@@ -178,6 +184,25 @@ export function ImportHubCard() {
               })}
             </div>
           ) : null}
+          {preview.history_blocked_reason === "save_history_disabled" ? (
+            <div className="text-[10.5px]" role="alert" style={{ color: "var(--vd-danger)" }}>
+              {t("import_hub.history_disabled_warning")}
+            </div>
+          ) : null}
+          {(preview.history_repeated_rows ?? 0) > 0 ? (
+            <div className="text-[10.5px]" role="alert" style={{ color: "var(--vd-danger)" }}>
+              {t("import_hub.history_repeated_warning", {
+                count: preview.history_repeated_rows,
+              })}
+            </div>
+          ) : null}
+          {(preview.malformed_lines?.length ?? 0) > 0 ? (
+            <div className="text-[10.5px]" role="alert" style={{ color: "var(--vd-danger)" }}>
+              {t("import_hub.malformed_lines_warning", {
+                lines: (preview.malformed_lines ?? []).join(", "),
+              })}
+            </div>
+          ) : null}
           <button type="button" className="vd-btn-cta" disabled={busy} onClick={() => void applyImport()}>
             {busy ? t("import_hub.applying") : t("import_hub.apply")}
           </button>
@@ -204,6 +229,25 @@ export function ImportHubCard() {
               duplicates: result.history_skipped,
             })}
           </div>
+          {result.history_blocked_reason === "save_history_disabled" ? (
+            <div className="text-[10.5px]" role="alert" style={{ color: "var(--vd-danger)" }}>
+              {t("import_hub.history_disabled_warning")}
+            </div>
+          ) : null}
+          {(result.history_repeated_rows ?? 0) > 0 ? (
+            <div className="text-[10.5px]" role="alert" style={{ color: "var(--vd-danger)" }}>
+              {t("import_hub.history_repeated_warning", {
+                count: result.history_repeated_rows,
+              })}
+            </div>
+          ) : null}
+          {(result.malformed_lines?.length ?? 0) > 0 ? (
+            <div className="text-[10.5px]" role="alert" style={{ color: "var(--vd-danger)" }}>
+              {t("import_hub.malformed_lines_warning", {
+                lines: (result.malformed_lines ?? []).join(", "),
+              })}
+            </div>
+          ) : null}
           {result.errors.length > 0 ? (
             <div className="text-[10.5px]" role="alert" style={{ color: "var(--vd-danger)" }}>
               {result.errors.join(" · ")}

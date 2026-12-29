@@ -1114,6 +1114,9 @@
     "dictionary": "शब्दकोश",
     "snippets": "स्निपेट",
     "history": "इतिहास",
-    "evict_warning": "चेतावनी: यह आयात {{entries}} मौजूदा इतिहास प्रविष्टियाँ और {{audio}} WAV फ़ाइलें हटा देगा।"
+    "evict_warning": "चेतावनी: यह आयात {{entries}} मौजूदा इतिहास प्रविष्टियाँ और {{audio}} WAV फ़ाइलें हटा देगा।",
+    "history_disabled_warning": "सेटिंग्स में इतिहास सहेजना बंद है — इतिहास पंक्तियाँ आयात नहीं होंगी।",
+    "history_repeated_warning": "इस फ़ाइल में दोहराई गई {{count}} पंक्तियाँ छोड़ दी जाएँगी।",
+    "malformed_lines_warning": "खराब JSONL पंक्तियाँ छोड़ दी गईं: {{lines}}।"
   }
 }

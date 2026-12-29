@@ -32,6 +32,9 @@ test("picker filters, switches Cleaned/Raw and inserts with the keyboard", async
   await page.getByRole("button", { name: "Raw", exact: true }).click();
   await expect(page.getByText("raw text one", { exact: true })).toBeVisible();
   await expect(page.getByText("no raw text", { exact: true })).toBeVisible();
+  // #518: a focused action button keeps its own Enter activation; the
+  // default insert shortcut belongs to the search field / a row.
+  await page.getByRole("searchbox").focus();
   await page.keyboard.press("Enter");
   await expect
     .poll(async () =>

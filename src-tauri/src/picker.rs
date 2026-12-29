@@ -218,54 +218,78 @@ pub fn picker_hide(app: tauri::AppHandle, window: tauri::Window) -> Result<(), S
     Ok(())
 }
 
+/// Restore the picker after a recoverable action failure (#519) so the user
+/// can press Copy/Insert again without closing and reopening the window.
+fn reopen_after_error(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("picker") {
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+    app.state::<PickerState>()
+        .open
+        .store(true, Ordering::SeqCst);
+}
+
 fn choose_impl(app: &AppHandle, id: &str, raw: bool, action: &str) -> Result<(), String> {
     if !matches!(action, "insert" | "copy") {
         return Err(format!("unknown picker action: {action}"));
     }
-    if !app
+    // Claim the open picker for one operation only; on any temporary error
+    // the claim is released below so retry works, while concurrent clicks
+    // still cannot run twice.
+    if app
         .state::<PickerState>()
         .open
-        .swap(false, Ordering::SeqCst)
+        .compare_exchange(true, false, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
     {
         return Err("picker is not open".into());
     }
-    let entry = crate::history::get_entry(app, id).ok_or("history entry not found")?;
-    let text = chosen_text(&entry, raw);
-    if text.is_empty() {
-        return Err("history entry has no text".into());
-    }
-    if action == "copy" {
-        crate::paste::copy_to_clipboard(&text)?;
+    let result = (|| -> Result<(), String> {
+        let entry = crate::history::get_entry(app, id).ok_or("history entry not found")?;
+        let text = chosen_text(&entry, raw);
+        if text.is_empty() {
+            return Err("history entry has no text".into());
+        }
+        if action == "copy" {
+            crate::paste::copy_to_clipboard(&text)?;
+            hide(app);
+            log::info!(
+                "picker: copied history entry {id} ({} chars)",
+                text.chars().count()
+            );
+            return Ok(());
+        }
         hide(app);
+        let target = app
+            .state::<PickerState>()
+            .target
+            .lock()
+            .map(|mut slot| std::mem::replace(&mut *slot, 0))
+            .unwrap_or(0);
+        if target != 0 {
+            let _ = crate::paste::focus_window(target);
+            // Give the previous window a moment to return to the foreground.
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        if !crate::paste::paste_transcript(app, &text, target) {
+            // Keep the chosen text on the clipboard as a rescue path, matching
+            // the normal failed-insert behaviour.
+            let _ = crate::paste::copy_to_clipboard(&text);
+            return Err("could not paste into the target window; copied to clipboard".into());
+        }
         log::info!(
-            "picker: copied history entry {id} ({} chars)",
+            "picker: inserted history entry {id} ({} chars)",
             text.chars().count()
         );
-        return Ok(());
+        Ok(())
+    })();
+    if result.is_err() {
+        // Copy failures leave the window visible; insert failures hid it
+        // before pasting. Reopen for both so a retry is possible.
+        reopen_after_error(app);
     }
-    hide(app);
-    let target = app
-        .state::<PickerState>()
-        .target
-        .lock()
-        .map(|mut slot| std::mem::replace(&mut *slot, 0))
-        .unwrap_or(0);
-    if target != 0 {
-        let _ = crate::paste::focus_window(target);
-        // Give the previous window a moment to return to the foreground.
-        std::thread::sleep(Duration::from_millis(150));
-    }
-    if !crate::paste::paste_transcript(app, &text, target) {
-        // Keep the chosen text on the clipboard as a rescue path, matching
-        // the normal failed-insert behaviour.
-        let _ = crate::paste::copy_to_clipboard(&text);
-        return Err("could not paste into the target window; copied to clipboard".into());
-    }
-    log::info!(
-        "picker: inserted history entry {id} ({} chars)",
-        text.chars().count()
-    );
-    Ok(())
+    result
 }
 
 #[tauri::command(rename_all = "snake_case")]

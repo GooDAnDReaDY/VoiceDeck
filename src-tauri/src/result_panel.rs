@@ -29,10 +29,34 @@ pub struct AssistantResultState {
     clipboard: Mutex<Option<ClipboardSave>>,
 }
 
+#[derive(Clone, Debug)]
 struct ClipboardSave {
     previous: Option<String>,
     copied: String,
     generation: u64,
+}
+
+/// Build the save for a new copy. Repeating the same answer while the clipboard
+/// still holds that answer keeps the snapshot from before the FIRST copy (#524);
+/// if the user copied something else in between, that new content becomes the
+/// snapshot to restore.
+fn next_clipboard_save(
+    existing: Option<&ClipboardSave>,
+    current: Option<String>,
+    text: &str,
+    generation: u64,
+) -> ClipboardSave {
+    let previous = match existing {
+        Some(save) if save.copied == text && current.as_deref() == Some(save.copied.as_str()) => {
+            save.previous.clone()
+        }
+        _ => current,
+    };
+    ClipboardSave {
+        previous,
+        copied: text.to_string(),
+        generation,
+    }
 }
 
 static COPY_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -198,6 +222,64 @@ pub fn show(app: &AppHandle, text: &str, action: Option<&str>) -> Result<(), Str
     Ok(())
 }
 
+/// Start streaming an assistant answer into the panel (#375). The window is
+/// shown immediately with `streaming: true`; subsequent chunks are appended
+/// through `stream_chunk`, and `show` delivers the final payload.
+pub fn start_stream(app: &AppHandle, initial: &str, action: Option<&str>) -> Result<(), String> {
+    let payload = AssistantResultPayload {
+        text: initial.to_string(),
+        action: action.map(str::to_string),
+        streaming: true,
+    };
+    if let Ok(mut last) = app.state::<AssistantResultState>().last.lock() {
+        *last = Some(payload.clone());
+    }
+    let win = app
+        .get_webview_window("result")
+        .ok_or("result panel window is unavailable")?;
+    position_bottom_right(app, &win)?;
+    let _ = win.set_focusable(false);
+    win.show().map_err(|e| format!("show result panel: {e}"))?;
+    let _ = win.set_focusable(true);
+    let _ = app.emit("assistant-result", payload);
+    log::info!("assistant result panel: streaming started");
+    Ok(())
+}
+
+/// Append one provider chunk to the streaming payload and notify the panel.
+pub fn stream_chunk(app: &AppHandle, chunk: &str) {
+    if chunk.is_empty() {
+        return;
+    }
+    let accepted = if let Ok(mut last) = app.state::<AssistantResultState>().last.lock() {
+        match last.as_mut() {
+            Some(payload) if payload.streaming => {
+                payload.text.push_str(chunk);
+                true
+            }
+            _ => false,
+        }
+    } else {
+        false
+    };
+    if accepted {
+        let _ = app.emit(
+            "assistant-result-chunk",
+            serde_json::json!({ "text": chunk }),
+        );
+    }
+}
+
+/// Drop an unfinished stream when the final route turned out to be insertion.
+pub fn discard_stream(app: &AppHandle) {
+    if let Ok(mut last) = app.state::<AssistantResultState>().last.lock() {
+        if last.as_ref().is_some_and(|payload| payload.streaming) {
+            *last = None;
+        }
+    }
+    hide(app);
+}
+
 pub fn hide(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("result") {
         let _ = win.hide();
@@ -234,26 +316,18 @@ pub fn result_panel_copy(app: tauri::AppHandle, window: tauri::Window) -> Result
         .map(|payload| payload.text.clone())
         .filter(|text| !text.trim().is_empty())
         .ok_or("there is no assistant result to copy")?;
-    let previous = crate::paste::current_clipboard_text();
+    let state = app.state::<AssistantResultState>();
+    let mut slot = state
+        .clipboard
+        .lock()
+        .map_err(|_| "assistant result state poisoned")?;
+    let current = crate::paste::current_clipboard_text();
     let generation = COPY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    {
-        let state = app.state::<AssistantResultState>();
-        let mut slot = state
-            .clipboard
-            .lock()
-            .map_err(|_| "assistant result state poisoned")?;
-        *slot = Some(ClipboardSave {
-            previous: previous.clone(),
-            copied: text.clone(),
-            generation,
-        });
-    }
-    if let Err(error) = crate::paste::copy_to_clipboard(&text) {
-        if let Ok(mut slot) = app.state::<AssistantResultState>().clipboard.lock() {
-            *slot = None;
-        }
-        return Err(error);
-    }
+    let save = next_clipboard_save(slot.as_ref(), current, &text, generation);
+    // Keep the previous pending save untouched if this copy fails.
+    crate::paste::copy_to_clipboard(&text)?;
+    *slot = Some(save);
+    drop(slot);
     let app2 = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(CLIPBOARD_RESTORE_DELAY);
@@ -418,5 +492,29 @@ mod tests {
         for exe in ["code.exe", "obsidian.exe", "notepad.exe", "chrome.exe"] {
             assert!(!is_terminal_exe(exe), "{exe}");
         }
+    }
+    #[test]
+    fn repeated_copy_preserves_original_snapshot_and_ignores_external_copy() {
+        let first = next_clipboard_save(None, Some("original clipboard".into()), "answer", 1);
+        assert_eq!(first.previous.as_deref(), Some("original clipboard"));
+        // Second copy of the same answer while clipboard still holds it.
+        let second = next_clipboard_save(Some(&first), Some("answer".into()), "answer", 2);
+        assert_eq!(
+            second.previous.as_deref(),
+            Some("original clipboard"),
+            "repeated copy lost the original clipboard"
+        );
+        // User copied something else between calls: that becomes the snapshot.
+        let third = next_clipboard_save(Some(&second), Some("user copy".into()), "answer", 3);
+        assert_eq!(third.previous.as_deref(), Some("user copy"));
+        // Restoring the copied answer must not overwrite the user's own copy.
+        assert_eq!(
+            restore_plan(second.previous.as_deref(), Some("user copy"), "answer"),
+            None
+        );
+        assert_eq!(
+            restore_plan(second.previous.as_deref(), Some("answer"), "answer"),
+            Some(Some("original clipboard".into()))
+        );
     }
 }

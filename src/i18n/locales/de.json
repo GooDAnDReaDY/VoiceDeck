@@ -1114,6 +1114,9 @@
     "dictionary": "Wörterbuch",
     "snippets": "Snippets",
     "history": "Verlauf",
-    "evict_warning": "Warnung: Dieser Import entfernt {{entries}} vorhandene Verlaufseinträge und {{audio}} WAV-Dateien."
+    "evict_warning": "Warnung: Dieser Import entfernt {{entries}} vorhandene Verlaufseinträge und {{audio}} WAV-Dateien.",
+    "history_disabled_warning": "Das Speichern des Verlaufs ist deaktiviert — Verlaufszeilen werden nicht importiert.",
+    "history_repeated_warning": "{{count}} doppelte Zeilen in dieser Datei werden übersprungen.",
+    "malformed_lines_warning": "Beschädigte JSONL-Zeilen übersprungen: {{lines}}."
   }
 }

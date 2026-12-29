@@ -51,6 +51,9 @@ struct QueueFile {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Turn {
     Ready,
+    /// Item is deliverable in this process, but the durable journal could not
+    /// be written, so crash recovery is unavailable (#508).
+    Degraded,
     Expired,
 }
 
@@ -90,30 +93,44 @@ impl DeliveryQueue {
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|raw| serde_json::from_str::<QueueFile>(&raw).ok())
             .unwrap_or_default();
+        // #520: live pending items from the previous process join the same
+        // FIFO sequence as new dictations immediately; a new ticket cannot
+        // overtake them while recovery is still starting. Expired items stay
+        // out of `unresolved` so they never block anything.
+        let now = now_ms();
+        let mut unresolved = BTreeSet::new();
+        let mut next_seq = file.next_seq;
+        for item in &file.items {
+            next_seq = next_seq.max(item.seq);
+            if item.status == "pending" && item.expires_at_ms > now {
+                unresolved.insert(item.seq);
+            }
+        }
         Self {
             path,
             inner: Mutex::new(Inner {
-                next_seq: file.next_seq,
+                next_seq,
                 items: file.items,
-                unresolved: BTreeSet::new(),
+                unresolved,
             }),
             changed: Condvar::new(),
         }
     }
 
-    fn persist_locked(&self, inner: &Inner) {
+    fn persist_locked(&self, inner: &Inner) -> Result<(), String> {
         let Some(path) = self.path.as_ref() else {
-            return;
+            return Ok(());
         };
         let file = QueueFile {
             next_seq: inner.next_seq,
             items: inner.items.clone(),
         };
-        if let Ok(body) = serde_json::to_string_pretty(&file) {
-            if let Err(error) = crate::atomic_file::write_atomic(path, body.as_bytes()) {
-                log::warn!("delivery queue: persist failed: {error}");
-            }
-        }
+        let body = serde_json::to_string_pretty(&file)
+            .map_err(|error| format!("serialize delivery queue: {error}"))?;
+        crate::atomic_file::write_atomic(path, body.as_bytes()).map_err(|error| {
+            log::warn!("delivery queue: persist failed: {error}");
+            error
+        })
     }
 
     /// Reserve a monotonic sequence number for a new transcription.
@@ -122,7 +139,7 @@ impl DeliveryQueue {
         inner.next_seq += 1;
         let seq = inner.next_seq;
         inner.unresolved.insert(seq);
-        self.persist_locked(&inner);
+        let _ = self.persist_locked(&inner);
         seq
     }
 
@@ -131,12 +148,14 @@ impl DeliveryQueue {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.unresolved.remove(&seq);
         inner.items.retain(|item| item.seq != seq);
-        self.persist_locked(&inner);
+        let _ = self.persist_locked(&inner);
         self.changed.notify_all();
     }
 
-    /// Wait for all lower sequences to resolve and persist this item as
-    /// pending. Returns `Expired` when the TTL elapsed before its turn.
+    /// Register and persist this item immediately (#521), then wait for all
+    /// lower sequences to resolve. Returns `Degraded` when the durable journal
+    /// could not be written (#508), `Expired` when the TTL elapsed before its
+    /// turn.
     #[allow(clippy::too_many_arguments)]
     pub fn begin(
         &self,
@@ -150,29 +169,11 @@ impl DeliveryQueue {
     ) -> Turn {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let deadline = now_ms().saturating_add(ttl.as_millis() as u64);
-        loop {
-            let blocked = inner.unresolved.iter().any(|&other| other < seq);
-            if !blocked {
-                break;
-            }
-            if now_ms() >= deadline {
-                inner.unresolved.remove(&seq);
-                inner.items.retain(|item| item.seq != seq);
-                self.persist_locked(&inner);
-                self.changed.notify_all();
-                log::warn!("delivery queue: seq {seq} expired while waiting for an earlier item");
-                return Turn::Expired;
-            }
-            let remaining = deadline.saturating_sub(now_ms());
-            let (guard, _) = self
-                .changed
-                .wait_timeout(inner, Duration::from_millis(remaining.max(1)))
-                .unwrap_or_else(|e| e.into_inner());
-            inner = guard;
-        }
-        // #503: private / history-disabled dictations must never leave
-        // their text in the durable journal; they still take part in FIFO
-        // ordering through `unresolved` while this process is alive.
+        let mut degraded = false;
+        // #521: a finished transcript waiting behind an earlier ticket must
+        // already be recoverable from the journal, not only after its turn.
+        // #503: private / history-disabled dictations never write text to
+        // disk; they still take part in FIFO ordering through `unresolved`.
         if persist {
             inner.items.retain(|item| item.seq != seq);
             inner.items.push(QueueItem {
@@ -185,10 +186,39 @@ impl DeliveryQueue {
                 expires_at_ms: deadline,
                 status: "pending".into(),
             });
-            self.persist_locked(&inner);
+            if self.persist_locked(&inner).is_err() {
+                // Keep delivering in-memory, but the caller gets an explicit
+                // non-durable status instead of a false "Ready" (#508).
+                inner.items.retain(|item| item.seq != seq);
+                degraded = true;
+            }
         }
-        log::info!("delivery queue: seq {seq} is ready to deliver (persisted={persist})");
-        Turn::Ready
+        loop {
+            let blocked = inner.unresolved.iter().any(|&other| other < seq);
+            if !blocked {
+                break;
+            }
+            if now_ms() >= deadline {
+                inner.unresolved.remove(&seq);
+                inner.items.retain(|item| item.seq != seq);
+                let _ = self.persist_locked(&inner);
+                self.changed.notify_all();
+                log::warn!("delivery queue: seq {seq} expired while waiting for an earlier item");
+                return Turn::Expired;
+            }
+            let remaining = deadline.saturating_sub(now_ms());
+            let (guard, _) = self
+                .changed
+                .wait_timeout(inner, Duration::from_millis(remaining.max(1)))
+                .unwrap_or_else(|e| e.into_inner());
+            inner = guard;
+        }
+        log::info!("delivery queue: seq {seq} is ready to deliver (persisted={persist}, degraded={degraded})");
+        if degraded {
+            Turn::Degraded
+        } else {
+            Turn::Ready
+        }
     }
 
     /// Resolve a sequence after the delivery attempt. `status` is
@@ -197,7 +227,7 @@ impl DeliveryQueue {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.items.retain(|item| item.seq != seq);
         inner.unresolved.remove(&seq);
-        self.persist_locked(&inner);
+        let _ = self.persist_locked(&inner);
         self.changed.notify_all();
         log::info!("delivery queue: seq {seq} finished ({status})");
     }
@@ -229,7 +259,7 @@ impl DeliveryQueue {
         }
         inner.items = retained;
         if !expired.is_empty() {
-            self.persist_locked(&inner);
+            let _ = self.persist_locked(&inner);
         }
         expired
     }
@@ -321,8 +351,68 @@ impl Drop for Ticket {
     }
 }
 
-/// Recover pending items after a crash: expired ones are dropped with a log
-/// entry, live ones are pasted into their original window exactly once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RecoveryAction {
+    /// The readable target field already contains the transcript: this is the
+    /// crash-after-effect-before-finish case (#507). Do not paste again.
+    Duplicate,
+    /// A readable field is focused, belongs to the target window and does not
+    /// contain the text yet: automatic retry is safe.
+    Paste,
+    /// The result cannot be verified (unreadable/private/terminal field, focus
+    /// lost, read failed). Never auto-repeat an insertion into an unreadable
+    /// field; expose the text on the clipboard for manual recovery instead.
+    Manual,
+}
+
+pub(crate) fn decide_recovery(
+    item: &QueueItem,
+    read_supported: bool,
+    field_text: Option<&str>,
+    foreground: isize,
+) -> RecoveryAction {
+    if !read_supported || item.target_window == 0 {
+        return RecoveryAction::Manual;
+    }
+    let Some(field) = field_text else {
+        return RecoveryAction::Manual;
+    };
+    if field.contains(&item.text) {
+        return RecoveryAction::Duplicate;
+    }
+    if foreground == item.target_window {
+        RecoveryAction::Paste
+    } else {
+        RecoveryAction::Manual
+    }
+}
+
+fn manual_recovery(app: &AppHandle, item: &QueueItem) -> &'static str {
+    let _ = crate::paste::copy_to_clipboard(&item.text);
+    let msg = crate::overlay::localized_message(
+        app,
+        "Диктовка не восстановлена автоматически — текст в буфере обмена",
+        "Transcript was not auto-repeated — it is on the clipboard",
+    );
+    crate::notices::publish(
+        app,
+        "delivery.manual",
+        "warning",
+        &msg,
+        serde_json::json!({ "seq": item.seq }),
+        12_000,
+    );
+    log::warn!(
+        "delivery queue: seq {} needs manual paste (text copied to clipboard)",
+        item.seq
+    );
+    "manual"
+}
+
+/// Recover pending items after a crash without blind duplicate insertion
+/// (#507). Expired ones are dropped with a log entry. Live ones are only
+/// re-pasted when the target field is readable and verifiably lacks the text;
+/// otherwise the transcript is put on the clipboard for manual recovery.
 pub fn recover(app: &AppHandle) {
     let Some(remaining) = queue_with(app, |queue| {
         for item in queue.expire_pending(now_ms()) {
@@ -338,22 +428,41 @@ pub fn recover(app: &AppHandle) {
     if remaining.is_empty() {
         return;
     }
+    let settings = crate::settings::load(app);
     std::thread::sleep(Duration::from_millis(800));
     for item in remaining {
         let outcome = if item.expires_at_ms <= now_ms() {
             "expired"
-        } else if item.target_window != 0
-            && crate::paste::foreground_window() == item.target_window
-            && crate::paste::paste_transcript(app, &item.text, item.target_window)
-        {
-            "delivered"
         } else {
-            log::warn!(
-                "delivery queue: recovered seq {} could not be pasted into its window; keeping it on the clipboard",
-                item.seq
-            );
-            let _ = crate::paste::copy_to_clipboard(&item.text);
-            "expired"
+            let read_supported = item.target_window != 0
+                && crate::insert_verify::read_allowed(&settings, &item.target_exe);
+            let field_text = if read_supported {
+                crate::corrections::focused_field_text(item.target_window)
+            } else {
+                None
+            };
+            match decide_recovery(
+                &item,
+                read_supported,
+                field_text.as_deref(),
+                crate::paste::foreground_window(),
+            ) {
+                RecoveryAction::Duplicate => {
+                    log::info!(
+                        "delivery queue: seq {} already present in the target field; suppressing duplicate",
+                        item.seq
+                    );
+                    "duplicate_suppressed"
+                }
+                RecoveryAction::Paste => {
+                    if crate::paste::paste_transcript(app, &item.text, item.target_window) {
+                        "delivered"
+                    } else {
+                        manual_recovery(app, &item)
+                    }
+                }
+                RecoveryAction::Manual => manual_recovery(app, &item),
+            }
         };
         let _ = queue_with(app, |queue| queue.finish_recovered(item.seq, outcome));
     }
@@ -543,5 +652,169 @@ mod tests {
             "finish blocked by waiting ticket: {elapsed:?}"
         );
         let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn waiting_item_is_persisted_before_earlier_ticket_finishes() {
+        let path = temp_path("waiting-persist");
+        let _ = std::fs::remove_file(&path);
+        let queue = Arc::new(DeliveryQueue::new(Some(path.clone())));
+        let seq1 = queue.reserve();
+        let seq2 = queue.reserve();
+        assert_eq!(
+            queue.begin(seq1, "first", 1, "app", None, true, Duration::from_secs(5)),
+            Turn::Ready
+        );
+        let q2 = Arc::clone(&queue);
+        let waiter = std::thread::spawn(move || {
+            q2.begin(seq2, "second", 1, "app", None, true, Duration::from_secs(5))
+        });
+        // Wait until seq2 has written its pending row while still blocked.
+        let mut saw_both = false;
+        for _ in 0..100 {
+            let disk = DeliveryQueue::new(Some(path.clone()));
+            let pending = disk.pending();
+            if pending.len() == 2 {
+                assert_eq!(pending[0].text, "first");
+                assert_eq!(pending[1].text, "second");
+                saw_both = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            saw_both,
+            "waiting transcript was not persisted before its turn"
+        );
+        queue.finish(seq1, "delivered");
+        assert_eq!(waiter.join().unwrap(), Turn::Ready);
+        queue.finish(seq2, "delivered");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn persist_failure_reports_degraded_instead_of_ready() {
+        let dir =
+            std::env::temp_dir().join(format!("vd-delivery-queue-dir-{}", std::process::id()));
+        let _ = std::fs::remove_file(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let queue = DeliveryQueue::new(Some(dir.clone()));
+        let seq = queue.reserve();
+        let turn = queue.begin(seq, "text", 1, "app", None, true, Duration::from_secs(5));
+        assert_eq!(
+            turn,
+            Turn::Degraded,
+            "write failure must not look like Ready"
+        );
+        queue.finish(seq, "delivered");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_pending_items_block_new_ticket_until_recovery_finishes() {
+        let path = temp_path("startup-order");
+        let _ = std::fs::remove_file(&path);
+        let old_seq = {
+            let old = DeliveryQueue::new(Some(path.clone()));
+            let seq = old.reserve();
+            assert_eq!(
+                old.begin(
+                    seq,
+                    "older pending",
+                    1,
+                    "app",
+                    None,
+                    true,
+                    Duration::from_secs(30)
+                ),
+                Turn::Ready
+            );
+            seq
+        };
+        let queue = Arc::new(DeliveryQueue::new(Some(path.clone())));
+        let new_seq = queue.reserve();
+        assert!(new_seq > old_seq);
+        let q2 = Arc::clone(&queue);
+        let waiter = std::thread::spawn(move || {
+            q2.begin(
+                new_seq,
+                "newest live",
+                1,
+                "app",
+                None,
+                true,
+                Duration::from_secs(2),
+            )
+        });
+        std::thread::sleep(Duration::from_millis(120));
+        assert!(
+            !waiter.is_finished(),
+            "new dictation overtook pending recovery item"
+        );
+        // Mark the old pending item recovered; the waiter should now unblock.
+        queue.finish_recovered(old_seq, "delivered");
+        assert_eq!(waiter.join().unwrap(), Turn::Ready);
+        queue.finish(new_seq, "delivered");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn expired_startup_items_do_not_block_new_tickets() {
+        let path = temp_path("startup-expired");
+        let _ = std::fs::remove_file(&path);
+        {
+            let old = DeliveryQueue::new(Some(path.clone()));
+            let seq = old.reserve();
+            old.begin(seq, "stale", 1, "app", None, true, Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        let queue = DeliveryQueue::new(Some(path.clone()));
+        let seq = queue.reserve();
+        assert_eq!(
+            queue.begin(seq, "fresh", 1, "app", None, true, Duration::from_secs(2)),
+            Turn::Ready,
+            "expired pending item blocked a new dictation"
+        );
+        queue.finish(seq, "delivered");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn recovery_never_repastes_into_unreadable_field() {
+        let item = QueueItem {
+            seq: 1,
+            text: "hello".into(),
+            target_window: 42,
+            target_exe: "app".into(),
+            history_id: None,
+            created_at_ms: 0,
+            expires_at_ms: u64::MAX,
+            status: "pending".into(),
+        };
+        // Crash after effect before finish: unreadable field cannot confirm
+        // delivery, so recovery must not inject a second copy.
+        assert_eq!(
+            decide_recovery(&item, false, None, 42),
+            RecoveryAction::Manual
+        );
+        assert_eq!(
+            decide_recovery(&item, true, None, 42),
+            RecoveryAction::Manual
+        );
+        // Readable field already containing the transcript: duplicate.
+        assert_eq!(
+            decide_recovery(&item, true, Some("prefix hello suffix"), 42),
+            RecoveryAction::Duplicate
+        );
+        // Readable field without text and still focused: safe retry.
+        assert_eq!(
+            decide_recovery(&item, true, Some("prefix "), 42),
+            RecoveryAction::Paste
+        );
+        // Focus moved elsewhere: manual clipboard, no blind retry.
+        assert_eq!(
+            decide_recovery(&item, true, Some("prefix "), 7),
+            RecoveryAction::Manual
+        );
     }
 }

@@ -1114,6 +1114,9 @@
     "dictionary": "词典",
     "snippets": "片段",
     "history": "历史记录",
-    "evict_warning": "注意：本次导入将删除 {{entries}} 条现有历史记录和 {{audio}} 个 WAV 文件。"
+    "evict_warning": "注意：本次导入将删除 {{entries}} 条现有历史记录和 {{audio}} 个 WAV 文件。",
+    "history_disabled_warning": "设置中已关闭历史记录保存 — 历史记录行将不会被导入。",
+    "history_repeated_warning": "此文件中重复的 {{count}} 行将被跳过。",
+    "malformed_lines_warning": "已跳过损坏的 JSONL 行：{{lines}}。"
   }
 }

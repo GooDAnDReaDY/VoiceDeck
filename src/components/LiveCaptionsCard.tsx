@@ -23,6 +23,7 @@ interface LiveState {
   translation: string;
   dropped: number;
   message: string | null;
+  active_source?: string | null;
   prefs: LivePrefs;
 }
 
@@ -57,6 +58,7 @@ export function LiveCaptionsCard({ simple = false }: { simple?: boolean }) {
   const { t } = useTranslation();
   const [prefs, setPrefs] = useState<LivePrefs>(defaultPrefs);
   const [active, setActive] = useState(false);
+  const [activeSource, setActiveSource] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -73,6 +75,7 @@ export function LiveCaptionsCard({ simple = false }: { simple?: boolean }) {
         .then((next) => {
           if (alive && next) {
             setActive(!!next.active);
+            setActiveSource(next.active ? next.active_source ?? null : null);
             if (next.prefs) setPrefs(next.prefs);
             if (next.active && next.message) setError(next.message);
           }
@@ -84,6 +87,7 @@ export function LiveCaptionsCard({ simple = false }: { simple?: boolean }) {
     const unState = listen<LiveState>("live-captions", (event) => {
       if (!alive) return;
       setActive(!!event.payload.active);
+      setActiveSource(event.payload.active ? event.payload.active_source ?? null : null);
       if (event.payload.prefs) setPrefs(event.payload.prefs);
       if (event.payload.message) setError(event.payload.message);
     });
@@ -110,7 +114,14 @@ export function LiveCaptionsCard({ simple = false }: { simple?: boolean }) {
       .then((saved) => {
         if (saved) setPrefs(saved);
       })
-      .catch((reason) => setError(String(reason)));
+      .catch((reason) => {
+        setError(String(reason));
+        invoke<LivePrefs>("get_live_captions_prefs")
+          .then((saved) => {
+            if (saved) setPrefs(saved);
+          })
+          .catch(() => {});
+      });
   };
 
   const start = () => {
@@ -138,12 +149,19 @@ export function LiveCaptionsCard({ simple = false }: { simple?: boolean }) {
       </p>
       <SettingRow label={t("live_captions.source")} hint={t("live_captions.hint_source")}>
         <Segmented
-          value={(prefs.source === "mic" ? "mic" : "system") as "system" | "mic"}
+          disabled={active}
+          value={(active && activeSource
+            ? activeSource
+            : prefs.source === "mic"
+              ? "mic"
+              : "system") as "system" | "mic"}
           options={[
             { value: "system", label: t("overview.system") },
             { value: "mic", label: t("overview.mic") },
           ]}
-          onChange={(source) => save({ source })}
+          onChange={(source) => {
+            if (!active) save({ source });
+          }}
         />
       </SettingRow>
       <SettingRow label={t("live_captions.from")} hint={t("live_captions.hint_from")}>
@@ -231,7 +249,11 @@ export function LiveCaptionsCard({ simple = false }: { simple?: boolean }) {
           </button>
         )}
         <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
-          {active ? t("live_captions.active") : t("live_captions.inactive")}
+          {active
+            ? `${t("live_captions.active")} · ${
+                activeSource === "mic" ? t("overview.mic") : t("overview.system")
+              }`
+            : t("live_captions.inactive")}
         </span>
       </div>
       <p className="text-[11px] m-0" style={{ color: "var(--vd-muted)" }}>

@@ -31,14 +31,20 @@ export default function PickerWindow() {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const busyRef = useRef(false);
+  // #517: only the answer to the newest query may replace the visible list.
+  const loadSeq = useRef(0);
 
   const load = useCallback((search: string) => {
+    const seq = ++loadSeq.current;
     invoke<PickerEntry[]>("picker_entries", { query: search, limit: 50 })
       .then((list) => {
+        if (seq !== loadSeq.current) return;
         setEntries(Array.isArray(list) ? list : []);
         setSelected(0);
       })
-      .catch((reason) => setError(String(reason)));
+      .catch((reason) => {
+        if (seq === loadSeq.current) setError(String(reason));
+      });
   }, []);
 
   useEffect(() => {
@@ -92,8 +98,10 @@ export default function PickerWindow() {
       setBusy(true);
       setError("");
       invoke("picker_choose", { id: entry.id, raw, action }).catch((reason) => {
-        setError(String(reason));
+        // #519: a temporary failure must leave the picker retryable.
+        busyRef.current = false;
         setBusy(false);
+        setError(String(reason));
       });
     },
     [busy, raw],
@@ -120,6 +128,12 @@ export default function PickerWindow() {
       return;
     }
     if (event.key === "Enter") {
+      // #518: let a focused action button (Copy, Insert, Close, mode toggle)
+      // perform its own native activation. Rows and the search field still
+      // run the default insert action.
+      const target = event.target as HTMLElement | null;
+      const button = target?.closest("button");
+      if (button && !button.hasAttribute("data-picker-row")) return;
       event.preventDefault();
       choose(entries[selected], "insert");
     }
@@ -184,6 +198,7 @@ export default function PickerWindow() {
               type="button"
               key={entry.id}
               role="option"
+              data-picker-row="true"
               aria-selected={index === selected}
               data-index={index}
               className={`picker-row${index === selected ? " is-selected" : ""}`}

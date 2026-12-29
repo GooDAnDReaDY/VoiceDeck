@@ -1102,19 +1102,13 @@ pub(crate) fn portal_action(
             }
         }
         "paste_last" => {
+            // #523: the Wayland portal must open the same Paste Last picker as
+            // the Windows/X11 shortcut (search, Cleaned/Raw, cancel), not
+            // directly paste the latest transcript.
             if pressed {
-                match crate::history::latest_text(app) {
-                    Some(text) => {
-                        crate::paste::paste_transcript(app, &text, 0);
-                    }
-                    None => {
-                        let msg = crate::overlay::localized_message(
-                            app,
-                            "Нет недавних диктовок",
-                            "No recent dictations",
-                        );
-                        crate::overlay::set_state(app, "error", Some(0), Some(&msg));
-                    }
+                if let Err(error) = crate::picker::show(app) {
+                    log::warn!("picker: {error}");
+                    crate::overlay::set_state(app, "error", Some(0), Some(&error));
                 }
             }
         }

@@ -5,6 +5,7 @@
   ],
   "permissions": [
     "core:default",
+    "core:window:allow-set-size",
     "allow-get-theme",
     "allow-get-ui-language",
     "allow-get-live-captions-state"

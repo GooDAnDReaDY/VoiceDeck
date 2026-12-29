@@ -998,12 +998,12 @@ mod imp {
         terminal_direct: bool,
         expected_window: isize,
         verify_field: bool,
-    ) -> Result<(), String> {
+    ) -> Result<super::PasteReport, String> {
         if text.trim().is_empty() {
             return Err("nothing to paste".into());
         }
         if method == "none" {
-            return Ok(());
+            return Ok(super::PasteReport::default());
         }
         if foreground_elevated() {
             return Err("Целевое окно запущено от администратора: вставка недоступна".into());
@@ -1017,11 +1017,20 @@ mod imp {
         let typed = flatten_control_chars(text);
         if method == "direct" {
             type_unicode(&typed, 6);
+            // #525: verify the field BEFORE Enter, which may clear it.
+            let confirmed_before_submit = if verify_field && expected_window != 0 && typed == text {
+                crate::corrections::focused_field_text(expected_window)
+                    .map(|value| value.contains(text))
+            } else {
+                None
+            };
             if let Some(key) = submit {
                 std::thread::sleep(Duration::from_millis(50));
                 send_submit(key);
             }
-            return Ok(());
+            return Ok(super::PasteReport {
+                confirmed_before_submit,
+            });
         }
         // Terminals reject or mangle synthetic clipboard paste in some hosts;
         // typing is the reliable path there.
@@ -1048,17 +1057,25 @@ mod imp {
         .any(|n| fg_exe.contains(n));
         if method != "direct" && terminal_direct && is_terminal {
             type_unicode(&typed, 2);
+            let confirmed_before_submit = if verify_field && expected_window != 0 && typed == text {
+                crate::corrections::focused_field_text(expected_window)
+                    .map(|value| value.contains(text))
+            } else {
+                None
+            };
             if let Some(key) = submit {
                 std::thread::sleep(Duration::from_millis(50));
                 send_submit(key);
             }
-            return Ok(());
+            return Ok(super::PasteReport {
+                confirmed_before_submit,
+            });
         }
         // Restore mode: a non-text clipboard (images, files) cannot be
         // snapshotted, so typing keeps it intact. Leave mode may replace it.
         if restore_clipboard && clipboard_has_non_text() {
             type_unicode(&typed, 0);
-            return Ok(());
+            return Ok(super::PasteReport::default());
         }
         // Reliable path: delayed rendering + read receipt; auto-submit waits
         // until the target actually reads the transcript. The clipboard must
@@ -1076,7 +1093,7 @@ mod imp {
             restore_clipboard,
             expected_window,
         ) {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(super::PasteReport::default()),
             Err(e) if e == super::WINDOW_CHANGED => return Err(e),
             Err(e) => {
                 if verify_field && crate::insert_verify::field_contains_text(expected_window, text)
@@ -1084,7 +1101,7 @@ mod imp {
                     log::info!(
                         "paste: reliable path failed ({e}) but the text is already in the field; skipping fallback"
                     );
-                    return Ok(());
+                    return Ok(super::PasteReport::default());
                 }
                 log::warn!("paste: reliable path failed ({e}); falling back");
             }
@@ -1096,7 +1113,7 @@ mod imp {
         };
         if !clipboard_set_transcript(&clip) {
             type_unicode(&typed, 0);
-            return Ok(());
+            return Ok(super::PasteReport::default());
         }
         let our_seq = unsafe { GetClipboardSequenceNumber() };
         let delay = paste_delay_ms.max(60);
@@ -1129,7 +1146,7 @@ mod imp {
             send_submit(key);
             log::info!("paste: submit key '{key}' sent");
         }
-        Ok(())
+        Ok(super::PasteReport::default())
     }
 }
 
@@ -1498,12 +1515,12 @@ mod linux_imp {
         terminal_direct: bool,
         expected_window: isize,
         _verify_field: bool,
-    ) -> Result<(), String> {
+    ) -> Result<super::PasteReport, String> {
         if expected_window != 0 && super::foreground_window() != expected_window {
             return Err(super::WINDOW_CHANGED.into());
         }
         if method == "none" {
-            return Ok(());
+            return Ok(super::PasteReport::default());
         }
         let delay = Duration::from_millis(paste_delay_ms);
         // Same contract as the Windows typing paths: no control characters,
@@ -1517,7 +1534,7 @@ mod linux_imp {
                 std::thread::sleep(Duration::from_millis(50));
                 submit_key(key)?;
             }
-            return Ok(());
+            return Ok(super::PasteReport::default());
         }
         if method != "clipboard" {
             return Err(format!("unknown paste method '{method}'"));
@@ -1559,7 +1576,7 @@ mod linux_imp {
             std::thread::sleep(Duration::from_millis(50));
             submit_key(key)?;
         }
-        Ok(())
+        Ok(super::PasteReport::default())
     }
 
     /// Copy the selection and restore the previous clipboard text.
@@ -1719,7 +1736,7 @@ pub fn paste_text(
     terminal_direct: bool,
     expected_window: isize,
     verify_field: bool,
-) -> Result<(), String> {
+) -> Result<PasteReport, String> {
     imp::paste_text(
         text,
         method,
@@ -1745,7 +1762,7 @@ pub fn paste_text(
     terminal_direct: bool,
     expected_window: isize,
     verify_field: bool,
-) -> Result<(), String> {
+) -> Result<PasteReport, String> {
     linux_imp::paste_text(
         text,
         method,
@@ -1770,7 +1787,7 @@ pub fn paste_text(
     _terminal_direct: bool,
     _expected_window: isize,
     _verify_field: bool,
-) -> Result<(), String> {
+) -> Result<PasteReport, String> {
     Err("paste is not implemented on this platform".into())
 }
 
@@ -1835,6 +1852,15 @@ pub fn copy_selection() -> Result<String, String> {
 #[cfg(all(not(windows), not(target_os = "linux")))]
 pub fn copy_selection() -> Result<String, String> {
     Err("selection copy is not implemented on this platform".into())
+}
+
+/// What paste_text could verify before it pressed the submit key (#525).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PasteReport {
+    /// `Some(true)`: the field contained the text right after typing and
+    /// before auto-submit. `Some(false)`: it did not. `None`: unavailable or
+    /// submit happens later (reliable clipboard path).
+    pub confirmed_before_submit: Option<bool>,
 }
 
 /// Result of one insertion, including optional per-app post-insert action (#349).
@@ -1968,7 +1994,7 @@ fn paste_transcript_with_selection(
         expected_window,
         read_supported,
     ) {
-        Ok(()) => {
+        Ok(report) => {
             log::info!("paste: ok via {method}");
             note_insert(expected_window);
             let _ = app.emit("paste-done", ());
@@ -2019,12 +2045,29 @@ fn paste_transcript_with_selection(
                 "insert_unverified".to_string()
             } else {
                 let after = crate::corrections::focused_field_text(expected_window);
-                let decided = crate::insert_verify::decide_insert_outcome(
-                    before.as_deref(),
-                    after.as_deref(),
-                    verify_text,
-                    true,
-                );
+                let decided = if let Some(confirmed) = report.confirmed_before_submit {
+                    if confirmed {
+                        crate::insert_verify::InsertOutcome::Confirmed
+                    } else {
+                        crate::insert_verify::InsertOutcome::Failed
+                    }
+                } else {
+                    let decided = crate::insert_verify::decide_insert_outcome(
+                        before.as_deref(),
+                        after.as_deref(),
+                        verify_text,
+                        true,
+                    );
+                    // #525: with auto-submit the post snapshot may be taken
+                    // after Enter cleared the field. We cannot call that a
+                    // failure; only a verification captured before submit
+                    // (or a no-submit insertion) can report insert_failed.
+                    if decided == crate::insert_verify::InsertOutcome::Failed && submit.is_some() {
+                        crate::insert_verify::InsertOutcome::Unverified
+                    } else {
+                        decided
+                    }
+                };
                 log::info!("paste: verification outcome={}", decided.as_str());
                 if decided == crate::insert_verify::InsertOutcome::Failed {
                     outcome.inserted = false;

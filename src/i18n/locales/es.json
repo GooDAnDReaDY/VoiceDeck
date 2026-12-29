@@ -1114,6 +1114,9 @@
     "dictionary": "Diccionario",
     "snippets": "Fragmentos",
     "history": "Historial",
-    "evict_warning": "Aviso: esta importación eliminará {{entries}} entradas existentes del historial y {{audio}} archivos WAV."
+    "evict_warning": "Aviso: esta importación eliminará {{entries}} entradas existentes del historial y {{audio}} archivos WAV.",
+    "history_disabled_warning": "Guardar el historial está desactivado en ajustes — las filas del historial no se importarán.",
+    "history_repeated_warning": "Se omitirán {{count}} filas repetidas dentro de este archivo.",
+    "malformed_lines_warning": "Líneas JSONL dañadas omitidas: {{lines}}."
   }
 }

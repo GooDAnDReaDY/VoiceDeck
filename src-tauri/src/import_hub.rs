@@ -47,6 +47,8 @@ pub struct ParsedImport {
     pub dictionary: Vec<String>,
     pub snippets: Vec<Snippet>,
     pub history: Vec<ImportedHistory>,
+    /// Physical line numbers of JSONL records that failed to parse (#514).
+    pub malformed_lines: Vec<usize>,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -67,6 +69,12 @@ pub struct ImportPreview {
     /// Existing History rows / WAV files that this import would evict (#504).
     pub history_evicted_entries: usize,
     pub history_evicted_audio: usize,
+    /// Why History rows are skipped before content checks (#513).
+    pub history_blocked_reason: Option<String>,
+    /// Entries repeated inside the same file by external id/content (#513).
+    pub history_repeated_rows: usize,
+    /// JSONL lines that could not be parsed (#514).
+    pub malformed_lines: Vec<usize>,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -79,6 +87,9 @@ pub struct ImportResult {
     pub snippets_skipped: usize,
     pub history_imported: usize,
     pub history_skipped: usize,
+    pub history_blocked_reason: Option<String>,
+    pub history_repeated_rows: usize,
+    pub malformed_lines: Vec<usize>,
     pub errors: Vec<String>,
 }
 
@@ -90,6 +101,7 @@ pub struct ImportPlan {
     pub dictionary_counts: ImportCounts,
     pub snippet_counts: ImportCounts,
     pub history_counts: ImportCounts,
+    pub history_repeated_rows: usize,
     pub dictionary_external: Vec<(String, String)>, // (rule, external_id)
     pub history_external: Vec<(usize, String)>,     // (history index, external_id)
 }
@@ -168,59 +180,97 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 fn iso_to_epoch(raw: &str) -> Option<u64> {
-    let s = raw.trim();
-    if s.len() < 19 {
+    // Byte-safe fixed-format ISO parser (#512): a localized string with
+    // non-ASCII characters must never panic on a UTF-8 slice boundary.
+    let bytes = raw.trim().as_bytes();
+    if bytes.len() < 19 {
         return None;
     }
-    let year: i64 = s[0..4].parse().ok()?;
-    let month: i64 = s[5..7].parse().ok()?;
-    let day: i64 = s[8..10].parse().ok()?;
-    let hour: i64 = s[11..13].parse().ok()?;
-    let minute: i64 = s[14..16].parse().ok()?;
-    let second: i64 = s[17..19].parse().ok()?;
-    let mut secs = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second;
-    // Optional numeric offset: +03:00 / -0500.
-    let rest = &s[19..];
-    if let Some(pos) = rest.find(['+', '-']) {
-        let offset = &rest[pos..];
-        if offset.len() >= 3 {
-            let sign = if offset.starts_with('-') { -1 } else { 1 };
-            let hh: i64 = offset[1..3].parse().ok()?;
-            let mm: i64 = if offset.len() >= 6 {
-                offset[4..6].parse().unwrap_or(0)
-            } else {
-                0
-            };
-            secs -= sign * (hh * 3600 + mm * 60);
+    let digits = |range: std::ops::Range<usize>| -> Option<i64> {
+        let part = bytes.get(range)?;
+        if !part.iter().all(|b| b.is_ascii_digit()) {
+            return None;
         }
+        std::str::from_utf8(part).ok()?.parse().ok()
+    };
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    let year = digits(0..4)?;
+    let month = digits(5..7)?;
+    let day = digits(8..10)?;
+    let hour = digits(11..13)?;
+    let minute = digits(14..16)?;
+    let second = digits(17..19)?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    let mut secs = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second;
+    // Optional numeric offset: +03:00 or -0530. Fractional seconds / Z are ignored.
+    let rest = &bytes[19..];
+    if let Some(pos) = rest.iter().position(|&b| b == b'+' || b == b'-') {
+        let offset = &rest[pos..];
+        if offset.len() < 5 || !offset[1..3].iter().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let hh: i64 = std::str::from_utf8(&offset[1..3]).ok()?.parse().ok()?;
+        let mm_range = if offset.len() >= 6 && offset[3] == b':' {
+            4..6
+        } else {
+            3..5
+        };
+        let mm_part = offset.get(mm_range)?;
+        if !mm_part.iter().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let mm: i64 = std::str::from_utf8(mm_part).ok()?.parse().ok()?;
+        let sign = if offset[0] == b'-' { -1 } else { 1 };
+        secs -= sign * (hh * 3600 + mm * 60);
     }
     (secs >= 0).then_some(secs as u64)
 }
 
-fn normalize_timestamp(raw: Option<&Value>) -> String {
-    match raw {
-        Some(Value::Number(n)) => {
+fn normalize_epoch_value(value: u64) -> String {
+    if value > 10_000_000_000 {
+        (value / 1000).to_string()
+    } else {
+        value.to_string()
+    }
+}
+
+/// Return a canonical epoch-seconds string, or None when the value is missing
+/// or unsupported. Callers use a deterministic fallback ("0") so repeated
+/// imports of the same undated row keep the same dedup key (#510).
+fn normalize_timestamp(raw: Option<&Value>) -> Option<String> {
+    match raw? {
+        Value::Number(n) => {
             let value = n
                 .as_u64()
-                .or_else(|| n.as_f64().map(|f| f.max(0.0) as u64))
-                .unwrap_or(0);
-            if value > 10_000_000_000 {
-                (value / 1000).to_string()
-            } else {
-                value.to_string()
-            }
+                .or_else(|| n.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64))?;
+            Some(normalize_epoch_value(value))
         }
-        Some(Value::String(s)) => {
+        Value::String(s) => {
             let trimmed = s.trim();
             if trimmed.is_empty() {
-                return now_epoch().to_string();
+                return None;
             }
             if trimmed.chars().all(|ch| ch.is_ascii_digit()) {
-                return trimmed.to_string();
+                let value = trimmed.parse::<u64>().ok()?;
+                return Some(normalize_epoch_value(value));
             }
-            iso_to_epoch(trimmed).unwrap_or_else(now_epoch).to_string()
+            iso_to_epoch(trimmed).map(|value| value.to_string())
         }
-        _ => now_epoch().to_string(),
+        _ => None,
     }
 }
 
@@ -334,8 +384,9 @@ fn parse_history_object(obj: &serde_json::Map<String, Value>, out: &mut Vec<Impo
         external_id: ["external_id", "id", "uuid"]
             .iter()
             .find_map(|key| obj.get(*key).and_then(|v| text_from(Some(v))))
-            .map(|value| value.trim().chars().take(128).collect()),
-        created_at: Some(normalize_timestamp(
+            .map(|value| value.trim().chars().take(128).collect::<String>())
+            .filter(|value| !value.is_empty()),
+        created_at: normalize_timestamp(
             [
                 "created_at",
                 "timestamp",
@@ -346,7 +397,7 @@ fn parse_history_object(obj: &serde_json::Map<String, Value>, out: &mut Vec<Impo
             ]
             .iter()
             .find_map(|key| obj.get(*key)),
-        )),
+        ),
         text,
         translation: ["translation", "translated_text"]
             .iter()
@@ -362,6 +413,76 @@ fn parse_history_object(obj: &serde_json::Map<String, Value>, out: &mut Vec<Impo
             .iter()
             .find_map(|key| obj.get(*key).and_then(|v| num_from(Some(v)))),
     });
+}
+
+fn history_text_present(obj: &serde_json::Map<String, Value>) -> bool {
+    [
+        "text",
+        "transcription",
+        "content",
+        "sanitized",
+        "result",
+        "cleaned",
+    ]
+    .iter()
+    .any(|key| {
+        obj.get(*key)
+            .and_then(|value| text_from(Some(value)))
+            .is_some_and(|value| !value.trim().is_empty())
+    })
+}
+
+fn history_meta_present(obj: &serde_json::Map<String, Value>) -> bool {
+    [
+        "id",
+        "external_id",
+        "uuid",
+        "created_at",
+        "timestamp",
+        "date",
+        "createdAt",
+        "started_at",
+        "time",
+        "duration_ms",
+        "duration",
+        "audio_file",
+        "model",
+    ]
+    .iter()
+    .any(|key| obj.get(*key).is_some_and(|value| !value.is_null()))
+}
+
+/// A VoiceDeck HistoryEntry (or generic history row) has history text plus
+/// history metadata; its `words`/`trigger`/`snippets` fields may be null and
+/// must not turn it into a dictionary/snippet object (#509).
+fn looks_like_history_entry(obj: &serde_json::Map<String, Value>) -> bool {
+    let trigger = obj
+        .get("trigger")
+        .or_else(|| obj.get("shortcut"))
+        .and_then(|value| text_from(Some(value)))
+        .is_some_and(|value| !value.trim().is_empty());
+    history_text_present(obj) && history_meta_present(obj) && !trigger
+}
+
+fn dictionary_fields_present(obj: &serde_json::Map<String, Value>) -> bool {
+    let has_term = ["term", "word", "heard", "wrong"].iter().any(|key| {
+        obj.get(*key)
+            .and_then(|v| text_from(Some(v)))
+            .is_some_and(|v| !v.trim().is_empty())
+    });
+    let has_replacement = ["replacement", "to", "right", "correct", "suggestion"]
+        .iter()
+        .any(|key| {
+            obj.get(*key)
+                .and_then(|v| text_from(Some(v)))
+                .is_some_and(|v| !v.trim().is_empty())
+        });
+    let has_text = ["text", "from"].iter().any(|key| {
+        obj.get(*key)
+            .and_then(|v| text_from(Some(v)))
+            .is_some_and(|v| !v.trim().is_empty())
+    });
+    has_term || (has_text && has_replacement)
 }
 
 fn collect_value(
@@ -389,28 +510,38 @@ fn collect_value(
                     }
                 }
             }
+            let history_entry = looks_like_history_entry(obj);
+            let snippet_trigger = obj
+                .get("trigger")
+                .or_else(|| obj.get("shortcut"))
+                .and_then(|value| text_from(Some(value)))
+                .is_some_and(|value| !value.trim().is_empty());
             let mut handled_wrapper = false;
-            for key in [
-                "custom_words",
-                "dictionary",
-                "dictionary_words",
-                "words",
-                "terms",
-            ] {
-                if let Some(value) = obj.get(key) {
-                    handled_wrapper = true;
-                    if let Value::Array(items) = value {
-                        for item in items {
-                            parse_dictionary_value(item, &mut parsed.dictionary);
-                        }
-                    }
-                }
-            }
-            for key in ["snippets", "text_expansions", "shortcuts"] {
+            for key in ["custom_words", "dictionary", "dictionary_words", "terms"] {
                 if let Some(Value::Array(items)) = obj.get(key) {
                     handled_wrapper = true;
                     for item in items {
-                        parse_snippet_value(item, &mut parsed.snippets);
+                        parse_dictionary_value(item, &mut parsed.dictionary);
+                    }
+                }
+            }
+            // `words` is a dictionary wrapper in generic exports, but a
+            // HistoryEntry carries `words` as word timings (or null) (#509).
+            if !history_entry {
+                if let Some(Value::Array(items)) = obj.get("words") {
+                    handled_wrapper = true;
+                    for item in items {
+                        parse_dictionary_value(item, &mut parsed.dictionary);
+                    }
+                }
+            }
+            if !snippet_trigger {
+                for key in ["snippets", "text_expansions", "shortcuts"] {
+                    if let Some(Value::Array(items)) = obj.get(key) {
+                        handled_wrapper = true;
+                        for item in items {
+                            parse_snippet_value(item, &mut parsed.snippets);
+                        }
                     }
                 }
             }
@@ -444,13 +575,13 @@ fn collect_value(
                 }
             }
             if !handled_wrapper {
-                // A bare item (single snippet/history row/dictionary object).
-                if obj.contains_key("trigger") || obj.contains_key("shortcut") {
+                // Decide a bare object by its actual field types/content,
+                // never by the mere presence of null optional fields (#509).
+                if snippet_trigger {
                     parse_snippet_value(value, &mut parsed.snippets);
-                } else if obj.contains_key("text")
-                    || obj.contains_key("transcription")
-                    || obj.contains_key("content")
-                {
+                } else if dictionary_fields_present(obj) {
+                    parse_dictionary_value(value, &mut parsed.dictionary);
+                } else if history_text_present(obj) {
                     parse_history_object(obj, &mut parsed.history);
                 } else if obj.contains_key("term")
                     || obj.contains_key("word")
@@ -464,41 +595,159 @@ fn collect_value(
     }
 }
 
-fn split_csv_line(line: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    let mut chars = line.chars().peekable();
-    let mut quoted = false;
+/// Streaming RFC-4180-style CSV parser (#511): handles CRLF, commas, doubled
+/// quotes and newlines inside quoted fields; malformed quotes are an error.
+fn parse_csv_records(content: &str) -> Result<Vec<Vec<String>>, String> {
+    let mut records: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut field_quoted = false;
+    let mut line = 1usize;
+    let mut chars = content.chars().peekable();
     while let Some(ch) = chars.next() {
+        if in_quotes {
+            match ch {
+                '"' => {
+                    if chars.peek() == Some(&'"') {
+                        field.push('"');
+                        chars.next();
+                    } else {
+                        in_quotes = false;
+                    }
+                }
+                '\r' => {
+                    if chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    field.push('\n');
+                    line += 1;
+                }
+                '\n' => {
+                    field.push('\n');
+                    line += 1;
+                }
+                other => field.push(other),
+            }
+            continue;
+        }
         match ch {
             '"' => {
-                if quoted && chars.peek() == Some(&'"') {
-                    current.push('"');
-                    chars.next();
+                if field.is_empty() && !field_quoted {
+                    in_quotes = true;
+                    field_quoted = true;
                 } else {
-                    quoted = !quoted;
+                    return Err(format!("CSV line {line}: unexpected quote"));
                 }
             }
-            ',' if !quoted => {
-                out.push(std::mem::take(&mut current));
+            ',' => {
+                row.push(std::mem::take(&mut field).trim().to_string());
+                field_quoted = false;
             }
-            _ => current.push(ch),
+            '\r' | '\n' => {
+                if ch == '\r' && chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                row.push(std::mem::take(&mut field).trim().to_string());
+                field_quoted = false;
+                if !(row.len() == 1 && row[0].is_empty()) {
+                    records.push(std::mem::take(&mut row));
+                } else {
+                    row.clear();
+                }
+                line += 1;
+            }
+            other => {
+                if field_quoted {
+                    // Allow whitespace between a closing quote and delimiter.
+                    if !other.is_whitespace() {
+                        return Err(format!("CSV line {line}: unexpected character after quote"));
+                    }
+                } else {
+                    field.push(other);
+                }
+            }
         }
     }
-    out.push(current);
-    out.into_iter()
-        .map(|cell| cell.trim().to_string())
-        .collect()
+    if in_quotes {
+        return Err(format!("CSV line {line}: unterminated quoted field"));
+    }
+    if !field.is_empty() || field_quoted || !row.is_empty() {
+        row.push(field.trim().to_string());
+        if !(row.len() == 1 && row[0].is_empty()) {
+            records.push(row);
+        }
+    }
+    Ok(records)
 }
 
-fn parse_csv(content: &str, parsed: &mut ParsedImport) {
-    let lines: Vec<&str> = content.lines().filter(|l| !l.trim().is_empty()).collect();
-    if lines.is_empty() {
-        return;
+const CSV_HEADERS: &[&str] = &[
+    "trigger",
+    "shortcut",
+    "from",
+    "key",
+    "replacement",
+    "expansion",
+    "to",
+    "value",
+    "text",
+    "transcription",
+    "content",
+    "dictation",
+    "cleaned",
+    "result",
+    "sanitized",
+    "created_at",
+    "timestamp",
+    "date",
+    "time",
+    "id",
+    "external_id",
+    "uuid",
+    "duration_ms",
+    "duration",
+    "term",
+    "word",
+    "heard",
+    "wrong",
+    "right",
+    "correct",
+    "translation",
+    "translated_text",
+    "raw_text",
+    "original_text",
+    "raw",
+    "original",
+];
+
+fn looks_like_csv(content: &str) -> bool {
+    let first_line = content.lines().next().unwrap_or("").trim();
+    if !first_line.contains(',') {
+        return false;
     }
-    let header: Vec<String> = split_csv_line(lines[0])
-        .into_iter()
-        .map(|cell| cell.to_ascii_lowercase())
+    let Ok(records) = parse_csv_records(first_line) else {
+        return false;
+    };
+    let Some(header) = records.first() else {
+        return false;
+    };
+    if header.len() < 2 {
+        return false;
+    }
+    header.iter().any(|cell| {
+        let lower = cell.to_ascii_lowercase();
+        CSV_HEADERS.contains(&lower.as_str())
+    })
+}
+
+fn parse_csv(content: &str, parsed: &mut ParsedImport) -> Result<(), String> {
+    let records = parse_csv_records(content)?;
+    if records.is_empty() {
+        return Ok(());
+    }
+    let header: Vec<String> = records[0]
+        .iter()
+        .map(|cell| cell.trim().to_ascii_lowercase())
         .collect();
     let col = |names: &[&str]| -> Option<usize> {
         header
@@ -507,22 +756,31 @@ fn parse_csv(content: &str, parsed: &mut ParsedImport) {
     };
     let trigger_col = col(&["trigger", "shortcut", "from", "key"]);
     let replacement_col = col(&["replacement", "expansion", "to", "value"]);
-    let text_col = col(&["text", "transcription", "content", "dictation"]);
+    let text_col = col(&[
+        "text",
+        "transcription",
+        "content",
+        "dictation",
+        "cleaned",
+        "result",
+        "sanitized",
+    ]);
     let created_col = col(&["created_at", "timestamp", "date", "time"]);
     let id_col = col(&["id", "external_id", "uuid"]);
     let duration_col = col(&["duration_ms", "duration"]);
+    let translation_col = col(&["translation", "translated_text"]);
+    let raw_col = col(&["raw_text", "original_text", "raw", "original"]);
     let dict_right_col = col(&["replacement", "to", "right", "correct"]);
     let dict_left_col = col(&["term", "word", "heard", "wrong", "from", "text"]);
-    let rows = if trigger_col.is_some()
+    let has_header = trigger_col.is_some()
         || text_col.is_some()
-        || col(&["term", "word", "heard", "wrong"]).is_some()
-    {
-        &lines[1..]
+        || col(&["term", "word", "heard", "wrong"]).is_some();
+    let rows: &[Vec<String>] = if has_header {
+        &records[1..]
     } else {
-        &lines[..]
+        &records[..]
     };
-    for line in rows {
-        let cells = split_csv_line(line);
+    for cells in rows {
         if let (Some(t), Some(r)) = (trigger_col, replacement_col) {
             let trigger = cells.get(t).cloned().unwrap_or_default();
             let replacement = cells.get(r).cloned().unwrap_or_default();
@@ -554,6 +812,16 @@ fn parse_csv(content: &str, parsed: &mut ParsedImport) {
                     obj.insert("duration_ms".into(), Value::Number(value.into()));
                 }
             }
+            if let Some(c) = translation_col {
+                if let Some(value) = cells.get(c).filter(|v| !v.is_empty()) {
+                    obj.insert("translation".into(), Value::String(value.clone()));
+                }
+            }
+            if let Some(c) = raw_col {
+                if let Some(value) = cells.get(c).filter(|v| !v.is_empty()) {
+                    obj.insert("raw_text".into(), Value::String(value.clone()));
+                }
+            }
             parse_history_object(&obj, &mut parsed.history);
             continue;
         }
@@ -580,6 +848,33 @@ fn parse_csv(content: &str, parsed: &mut ParsedImport) {
             parse_dictionary_value(&Value::String(first.clone()), &mut parsed.dictionary);
         }
     }
+    Ok(())
+}
+
+fn parse_jsonl_lines(
+    content: &str,
+    parsed: &mut ParsedImport,
+    content_source: &mut Option<String>,
+) {
+    parsed.format = "jsonl".into();
+    for (index, line) in content.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<Value>(line) {
+            Ok(value) => collect_value(&value, parsed, Some(content_source)),
+            Err(_) => parsed.malformed_lines.push(index + 1),
+        }
+    }
+}
+
+fn malformed_jsonl_error(lines: &[usize]) -> String {
+    let list: Vec<String> = lines.iter().map(|n| n.to_string()).collect();
+    format!(
+        "invalid JSONL: no valid records; malformed lines: {}",
+        list.join(", ")
+    )
 }
 
 /// Parse an export file. Format is detected by content: JSON, JSONL, CSV or
@@ -603,35 +898,47 @@ pub(crate) fn parse_import(
             collect_value(&value, &mut parsed, Some(&mut content_source));
             parsed.format = "json".into();
         } else {
-            for line in trimmed.lines() {
-                let line = line.trim();
-                if line.is_empty() {
-                    continue;
-                }
-                let Ok(value) = serde_json::from_str::<Value>(line) else {
-                    continue;
-                };
-                collect_value(&value, &mut parsed, Some(&mut content_source));
+            parse_jsonl_lines(trimmed, &mut parsed, &mut content_source);
+            if parsed.history.is_empty()
+                && parsed.dictionary.is_empty()
+                && parsed.snippets.is_empty()
+                && !parsed.malformed_lines.is_empty()
+            {
+                return Err(malformed_jsonl_error(&parsed.malformed_lines));
             }
-            parsed.format = "jsonl".into();
         }
-    } else if lower_name.ends_with(".csv") || (trimmed.contains(',') && trimmed.contains('\n')) {
-        parse_csv(trimmed, &mut parsed);
+    } else if lower_name.ends_with(".csv") || looks_like_csv(trimmed) {
+        parse_csv(trimmed, &mut parsed)?;
         parsed.format = "csv".into();
     } else {
-        for line in trimmed.lines() {
+        let mut saw_json_like = false;
+        for (index, line) in trimmed.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
             if line.starts_with('{') {
-                if let Ok(value) = serde_json::from_str::<Value>(line) {
-                    collect_value(&value, &mut parsed, Some(&mut content_source));
-                    parsed.format = "jsonl".into();
-                    continue;
+                saw_json_like = true;
+                match serde_json::from_str::<Value>(line) {
+                    Ok(value) => {
+                        collect_value(&value, &mut parsed, Some(&mut content_source));
+                        parsed.format = "jsonl".into();
+                    }
+                    Err(_) => parsed.malformed_lines.push(index + 1),
                 }
+                continue;
             }
             parse_dictionary_value(&Value::String(line.to_string()), &mut parsed.dictionary);
+        }
+        if saw_json_like {
+            parsed.format = "jsonl".into();
+            if parsed.history.is_empty()
+                && parsed.dictionary.is_empty()
+                && parsed.snippets.is_empty()
+                && !parsed.malformed_lines.is_empty()
+            {
+                return Err(malformed_jsonl_error(&parsed.malformed_lines));
+            }
         }
         if parsed.format.is_empty() {
             parsed.format = "txt".into();
@@ -717,11 +1024,18 @@ pub(crate) fn plan_import(
     }
 
     plan.history_counts.total = parsed.history.len();
+    if !settings.save_history_enabled() {
+        // #513: history saving is disabled, so preview must not promise rows
+        // that apply will inevitably skip. Every row is reported skipped.
+        plan.history_counts.duplicates = parsed.history.len();
+        return plan;
+    }
+    let mut seen_ids = existing_ids.clone();
+    let mut seen_content = existing_content.clone();
     for (index, entry) in parsed.history.iter().enumerate() {
-        let created_at = entry
-            .created_at
-            .clone()
-            .unwrap_or_else(|| now_epoch().to_string());
+        // #510: missing/unsupported dates use a deterministic "0" so a
+        // repeated import of the same undated row keeps the same dedup key.
+        let created_at = entry.created_at.clone().unwrap_or_else(|| "0".to_string());
         let external_id = entry
             .external_id
             .clone()
@@ -729,10 +1043,15 @@ pub(crate) fn plan_import(
             .unwrap_or_else(|| external_id_for(source, "history", &[&created_at, &entry.text]));
         let id_key = (source.to_string(), external_id.clone());
         let content_key = (created_at.clone(), entry.text.clone());
-        if existing_ids.contains(&id_key) || existing_content.contains(&content_key) {
+        if seen_ids.contains(&id_key) || seen_content.contains(&content_key) {
             plan.history_counts.duplicates += 1;
+            if !existing_ids.contains(&id_key) && !existing_content.contains(&content_key) {
+                plan.history_repeated_rows += 1;
+            }
             continue;
         }
+        seen_ids.insert(id_key);
+        seen_content.insert(content_key);
         let mut normalized = entry.clone();
         normalized.created_at = Some(created_at);
         normalized.external_id = Some(external_id);
@@ -865,6 +1184,8 @@ pub fn import_hub_preview(
     let mut plan = plan_import(&parsed, &settings, &ids, &content_keys);
     let (history_evicted_entries, history_evicted_audio) =
         apply_history_storage_plan(&app, &mut plan);
+    let history_blocked_reason = (!settings.save_history_enabled() && !parsed.history.is_empty())
+        .then(|| "save_history_disabled".to_string());
     Ok(ImportPreview {
         source: parsed.source,
         format: parsed.format,
@@ -874,6 +1195,9 @@ pub fn import_hub_preview(
         history: plan.history_counts,
         history_evicted_entries,
         history_evicted_audio,
+        history_blocked_reason,
+        history_repeated_rows: plan.history_repeated_rows,
+        malformed_lines: parsed.malformed_lines.clone(),
     })
 }
 
@@ -898,12 +1222,17 @@ pub fn import_hub_apply(
     let (ids, content_keys) = existing_history_sets(&app, &parsed);
     let mut plan = plan_import(&parsed, &settings, &ids, &content_keys);
     let _ = apply_history_storage_plan(&app, &mut plan);
+    let history_blocked_reason = (!settings.save_history_enabled() && !parsed.history.is_empty())
+        .then(|| "save_history_disabled".to_string());
     let mut result = ImportResult {
         source: parsed.source.clone(),
         format: parsed.format.clone(),
         dictionary_skipped: plan.dictionary_counts.duplicates,
         snippets_skipped: plan.snippet_counts.duplicates,
         history_skipped: plan.history_counts.duplicates,
+        history_blocked_reason,
+        history_repeated_rows: plan.history_repeated_rows,
+        malformed_lines: parsed.malformed_lines.clone(),
         ..Default::default()
     };
 
@@ -1112,5 +1441,188 @@ mod tests {
         assert!(verify_import_preview(&hash, bytes, Some("wispr-flow")).is_err());
         // Missing confirmation -> rejected.
         assert!(verify_import_preview("", bytes, Some("generic")).is_err());
+    }
+    #[test]
+    fn native_voicedeck_history_export_json_imports_and_dedups() {
+        // Mirrors History -> Export -> JSON: an array of HistoryEntry rows
+        // with optional null `words`/`trigger` fields (#509).
+        let raw = r#"[
+          {
+            "id": "vd-export-1",
+            "created_at": "1798441200",
+            "duration_ms": 1200,
+            "source": "mic",
+            "trigger": null,
+            "model": "gigaam",
+            "text": "Hello from native export",
+            "audio_file": "x.wav",
+            "words": null,
+            "translation": null,
+            "raw_text": null,
+            "import_source": null,
+            "external_id": null
+          }
+        ]"#;
+        let parsed = parse_import("voicedeck-history.json", raw, Some("voicedeck")).unwrap();
+        assert_eq!(parsed.format, "json");
+        assert!(parsed.dictionary.is_empty());
+        assert!(parsed.snippets.is_empty());
+        assert_eq!(parsed.history.len(), 1);
+        assert_eq!(parsed.history[0].text, "Hello from native export");
+        assert_eq!(parsed.history[0].created_at.as_deref(), Some("1798441200"));
+        assert_eq!(
+            parsed.history[0].external_id.as_deref(),
+            Some("vd-export-1")
+        );
+        let settings = crate::settings::Settings::default();
+        let ids = std::collections::HashSet::new();
+        let content = std::collections::HashSet::new();
+        let first = plan_import(&parsed, &settings, &ids, &content);
+        assert_eq!(first.history_counts.new, 1);
+        let mut ids2 = ids.clone();
+        let mut content2 = content.clone();
+        for entry in &first.history {
+            ids2.insert((
+                parsed.source.clone(),
+                entry.external_id.clone().unwrap_or_default(),
+            ));
+            content2.insert((
+                entry.created_at.clone().unwrap_or_default(),
+                entry.text.clone(),
+            ));
+        }
+        let second = plan_import(&parsed, &settings, &ids2, &content2);
+        assert_eq!(second.history_counts.new, 0);
+        assert_eq!(second.history_counts.duplicates, 1);
+    }
+
+    #[test]
+    fn undated_row_keeps_stable_dedup_key_across_runs() {
+        let raw = "{\"text\":\"row without date or id\"}\n";
+        let parsed_a = parse_import("rows.jsonl", raw, Some("generic")).unwrap();
+        assert_eq!(parsed_a.history.len(), 1);
+        assert_eq!(parsed_a.history[0].created_at, None);
+        let settings = crate::settings::Settings::default();
+        let ids = std::collections::HashSet::new();
+        let content = std::collections::HashSet::new();
+        let first = plan_import(&parsed_a, &settings, &ids, &content);
+        assert_eq!(first.history_counts.new, 1);
+        let entry = &first.history[0];
+        assert_eq!(entry.created_at.as_deref(), Some("0"));
+        // Re-parse/re-plan at another moment: the key must be identical.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let parsed_b = parse_import("rows.jsonl", raw, Some("generic")).unwrap();
+        let mut ids2 = ids.clone();
+        let mut content2 = content.clone();
+        ids2.insert((
+            parsed_a.source.clone(),
+            entry.external_id.clone().unwrap_or_default(),
+        ));
+        content2.insert((
+            entry.created_at.clone().unwrap_or_default(),
+            entry.text.clone(),
+        ));
+        let second = plan_import(&parsed_b, &settings, &ids2, &content2);
+        assert_eq!(second.history_counts.new, 0);
+        assert_eq!(second.history_counts.duplicates, 1);
+    }
+
+    #[test]
+    fn csv_multiline_quotes_fields_and_txt_punctuation() {
+        let csv = "text,created_at,translation,raw_text\r\n\"first line\r\nsecond line, with comma and \"\"quote\"\"\",1767000000,\"Перевод\",\"raw, text\"\r\n";
+        let parsed = parse_import("history.csv", csv, Some("generic")).unwrap();
+        assert_eq!(parsed.format, "csv");
+        assert_eq!(parsed.history.len(), 1);
+        let row = &parsed.history[0];
+        assert!(row
+            .text
+            .contains("first line\nsecond line, with comma and \"quote\""));
+        assert_eq!(row.created_at.as_deref(), Some("1767000000"));
+        assert_eq!(row.translation.as_deref(), Some("Перевод"));
+        assert_eq!(row.raw_text.as_deref(), Some("raw, text"));
+
+        // A comma in plain TXT is punctuation, not a CSV delimiter (#511).
+        let txt = parse_import("places.txt", "Dallas, Texas\n", Some("generic")).unwrap();
+        assert_eq!(txt.format, "txt");
+        assert_eq!(txt.dictionary, vec!["Dallas, Texas".to_string()]);
+
+        // Unterminated quote is a real error, not silent corruption.
+        assert!(parse_import("bad.csv", "text\n\"unterminated", Some("generic")).is_err());
+    }
+
+    #[test]
+    fn timestamps_normalize_numbers_and_strings_and_never_panic() {
+        let numeric_ms = serde_json::json!(1767000000000u64);
+        let string_ms = serde_json::json!("1767000000000");
+        assert_eq!(
+            normalize_timestamp(Some(&numeric_ms)).as_deref(),
+            Some("1767000000")
+        );
+        assert_eq!(
+            normalize_timestamp(Some(&string_ms)).as_deref(),
+            Some("1767000000")
+        );
+        let compact = iso_to_epoch("2026-12-28T10:00:00-0530");
+        let colon = iso_to_epoch("2026-12-28T10:00:00-05:30");
+        assert_eq!(compact, colon);
+        // Non-ASCII localized dates must return None, never slice-panic.
+        let localized = serde_json::json!("2026年12月28日 10:00:00");
+        assert_eq!(normalize_timestamp(Some(&localized)), None);
+        // CSV, JSON and JSONL with the same date yield the same canonical value.
+        let json = parse_import(
+            "a.json",
+            r#"{"history":[{"text":"x","created_at":"1767000000000"}]}"#,
+            Some("generic"),
+        )
+        .unwrap();
+        let jsonl = parse_import(
+            "a.jsonl",
+            "{\"text\":\"x\",\"created_at\":1767000000000}\n",
+            Some("generic"),
+        )
+        .unwrap();
+        let csv = parse_import(
+            "a.csv",
+            "text,created_at\nx,1767000000000\n",
+            Some("generic"),
+        )
+        .unwrap();
+        assert_eq!(json.history[0].created_at, jsonl.history[0].created_at);
+        assert_eq!(json.history[0].created_at, csv.history[0].created_at);
+        assert_eq!(json.history[0].created_at.as_deref(), Some("1767000000"));
+    }
+
+    #[test]
+    fn preview_and_apply_plan_agree_for_duplicate_ids_and_disabled_history() {
+        let raw = "{\"id\":\"same-id\",\"text\":\"first\",\"created_at\":\"1767000000\"}\n{\"id\":\"same-id\",\"text\":\"second\",\"created_at\":\"1767000001\"}\n";
+        let parsed = parse_import("dups.jsonl", raw, Some("generic")).unwrap();
+        let settings = crate::settings::Settings::default();
+        let ids = std::collections::HashSet::new();
+        let content = std::collections::HashSet::new();
+        let plan = plan_import(&parsed, &settings, &ids, &content);
+        assert_eq!(plan.history_counts.total, 2);
+        assert_eq!(plan.history_counts.new, 1);
+        assert_eq!(plan.history_counts.duplicates, 1);
+        assert_eq!(plan.history_repeated_rows, 1);
+        assert_eq!(plan.history.len(), 1);
+
+        let mut no_history = settings.clone();
+        no_history.save_history = Some(false);
+        let disabled = plan_import(&parsed, &no_history, &ids, &content);
+        assert_eq!(disabled.history_counts.total, 2);
+        assert_eq!(disabled.history_counts.new, 0);
+        assert_eq!(disabled.history_counts.duplicates, 2);
+        assert!(disabled.history.is_empty());
+    }
+
+    #[test]
+    fn malformed_jsonl_lines_are_reported_and_full_failure_is_an_error() {
+        let raw = "{\"text\":\"one\",\"created_at\":\"1767000000\"}\n{not json\n{\"text\":\"three\",\"id\":\"h3\",\"created_at\":\"1767000002\"}\n";
+        let parsed = parse_import("partial.jsonl", raw, Some("generic")).unwrap();
+        assert_eq!(parsed.format, "jsonl");
+        assert_eq!(parsed.history.len(), 2);
+        assert_eq!(parsed.malformed_lines, vec![2]);
+        let all_bad = "{not json\n{also bad\n";
+        assert!(parse_import("bad.jsonl", all_bad, Some("generic")).is_err());
     }
 }

@@ -764,7 +764,8 @@ body.translation-root { background: transparent; overflow: hidden; }
 body.live-root { background: transparent; overflow: hidden; }
 .live-caption-card {
   position: relative;
-  height: calc(100vh - 16px);
+  min-height: calc(100vh - 16px);
+  height: auto;
   margin: 8px;
   padding: 10px 14px;
   display: flex;
