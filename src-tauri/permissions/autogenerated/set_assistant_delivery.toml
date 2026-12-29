@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-assistant-delivery"
+description = "Enables the set_assistant_delivery command without any pre-configured scope."
+commands.allow = ["set_assistant_delivery"]
+
+[[permission]]
+identifier = "deny-set-assistant-delivery"
+description = "Denies the set_assistant_delivery command without any pre-configured scope."
+commands.deny = ["set_assistant_delivery"]

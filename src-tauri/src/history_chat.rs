@@ -289,6 +289,7 @@ mod tests {
             original_text: None,
             raw_text: None,
             assistant_action: None,
+            delivery: None,
             cleanup_skipped: false,
             cleanup_skip_reason: None,
             cleanup_skip_warning: None,

@@ -971,3 +971,51 @@ body.picker-root { background: transparent; overflow: hidden; }
   font-size: 10px;
   color: var(--vd-muted);
 }
+
+/* Assistant result panel (#375). */
+body.result-root { background: transparent; overflow: hidden; }
+.result-card {
+  height: calc(100vh - 16px);
+  margin: 8px;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--vd-island-bg);
+  border: 1px solid var(--vd-border-strong);
+  border-radius: 14px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.38);
+  color: var(--vd-text);
+  overflow: hidden;
+}
+.result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vd-muted);
+}
+.result-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.result-streaming { color: var(--vd-accent-text); }
+.result-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.result-hint {
+  flex: 1;
+  font-size: 10px;
+  color: var(--vd-muted);
+}
+.result-error { font-size: 11px; color: var(--vd-danger); }

@@ -888,7 +888,13 @@
     "no": "Annuler",
     "original": "Original",
     "restore": "Restaurer l’original",
-    "insert": "Insérer au curseur"
+    "insert": "Insérer au curseur",
+    "delivery": "Livraison de la réponse de l’assistant",
+    "hint_delivery": "Auto insère les réponses courtes au curseur et affiche les réponses longues ou sensibles dans le panneau de résultat.",
+    "delivery_auto": "Auto",
+    "delivery_insert": "Toujours insérer",
+    "delivery_panel": "Toujours panneau",
+    "open_panel": "Ouvrir dans le panneau de résultat"
   },
   "sync": {
     "title": "Synchronisation entre PC",
@@ -1077,5 +1083,13 @@
     "copy": "Copier",
     "close": "Fermer",
     "keyboard_hint": "↑↓ choisir · Enter insérer · Esc fermer"
+  },
+  "result_panel": {
+    "title": "Résultat de l’assistant",
+    "copy": "Copier",
+    "copied": "Copié",
+    "close": "Fermer",
+    "streaming": "Réception de la réponse…",
+    "copy_hint": "Le presse-papiers précédent revient dans 20 s."
   }
 }

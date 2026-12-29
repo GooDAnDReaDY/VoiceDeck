@@ -888,7 +888,13 @@
     "no": "Cancelar",
     "original": "Original",
     "restore": "Restaurar original",
-    "insert": "Inserir no cursor"
+    "insert": "Inserir no cursor",
+    "delivery": "Entrega da resposta do assistente",
+    "hint_delivery": "Automático insere respostas curtas no cursor e mostra respostas longas ou sensíveis no painel de resultado.",
+    "delivery_auto": "Automático",
+    "delivery_insert": "Sempre inserir",
+    "delivery_panel": "Sempre painel",
+    "open_panel": "Abrir no painel de resultado"
   },
   "sync": {
     "title": "Sincronizar entre PCs",
@@ -1077,5 +1083,13 @@
     "copy": "Copiar",
     "close": "Fechar",
     "keyboard_hint": "↑↓ escolher · Enter inserir · Esc fechar"
+  },
+  "result_panel": {
+    "title": "Resultado do assistente",
+    "copy": "Copiar",
+    "copied": "Copiado",
+    "close": "Fechar",
+    "streaming": "Recebendo resposta…",
+    "copy_hint": "A área de transferência anterior volta em 20 s."
   }
 }

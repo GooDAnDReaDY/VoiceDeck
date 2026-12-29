@@ -112,6 +112,20 @@
         "resizable": false,
         "visible": false,
         "shadow": false
+      },
+      {
+        "label": "result",
+        "title": "VoiceDeck Assistant",
+        "url": "result.html",
+        "width": 500,
+        "height": 340,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "visible": false,
+        "shadow": false
       }
     ],
     "security": {

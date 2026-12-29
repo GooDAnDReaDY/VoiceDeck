@@ -888,7 +888,13 @@
     "no": "Cancelar",
     "original": "Original",
     "restore": "Restaurar original",
-    "insert": "Insertar en el cursor"
+    "insert": "Insertar en el cursor",
+    "delivery": "Entrega de la respuesta del asistente",
+    "hint_delivery": "Automático inserta respuestas cortas en el cursor y muestra las largas o sensibles en el panel de resultado.",
+    "delivery_auto": "Automático",
+    "delivery_insert": "Insertar siempre",
+    "delivery_panel": "Siempre panel",
+    "open_panel": "Abrir en el panel de resultado"
   },
   "sync": {
     "title": "Sincronización entre PCs",
@@ -1077,5 +1083,13 @@
     "copy": "Copiar",
     "close": "Cerrar",
     "keyboard_hint": "↑↓ elegir · Enter insertar · Esc cerrar"
+  },
+  "result_panel": {
+    "title": "Resultado del asistente",
+    "copy": "Copiar",
+    "copied": "Copiado",
+    "close": "Cerrar",
+    "streaming": "Recibiendo respuesta…",
+    "copy_hint": "El portapapeles anterior vuelve en 20 s."
   }
 }

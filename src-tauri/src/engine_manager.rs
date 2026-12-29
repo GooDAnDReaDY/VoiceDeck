@@ -1609,6 +1609,7 @@ pub(crate) fn transcribe_samples(
             // Voice editing (#296): the transcript is the instruction and
             // the selected text is the document. The edited text replaces
             // the selection; a failure leaves the selection untouched.
+            let mut voice_edit_applied = false;
             if let Some(selection) = edit_selection {
                 match crate::postprocess::run_edit_checked(selection, &final_text, &settings) {
                     crate::postprocess::EditOutcome {
@@ -1617,6 +1618,7 @@ pub(crate) fn transcribe_samples(
                         log::info!("edit: instruction applied to the selection");
                         final_text = res;
                         assistant_applied = true;
+                        voice_edit_applied = true;
                     }
                     crate::postprocess::EditOutcome {
                         rejected: Some(reason),
@@ -2124,6 +2126,39 @@ pub(crate) fn transcribe_samples(
                     }
                 }
             }
+            let mut assistant_panel_text: Option<String> = None;
+            let mut assistant_delivery_route = "insert";
+            if assistant_applied
+                && !voice_edit_applied
+                && !translated_last
+                && assistant_translation.is_none()
+                && !out_text.trim().is_empty()
+            {
+                let delivery_exe = session_app_exe(target_exe, target_window);
+                let (route, reason) = crate::result_panel::resolve_delivery(
+                    crate::result_panel::DeliveryContext {
+                        mode: crate::result_panel::delivery_mode(&settings),
+                        field_available: target_window != 0
+                            && !crate::paste::secure_input_active(),
+                        answer_chars: out_text.chars().count(),
+                        denylisted: crate::result_panel::is_denylisted(&settings, &delivery_exe),
+                    },
+                );
+                log::info!("assistant delivery: {} ({reason})", route.as_str());
+                assistant_delivery_route = route.as_str();
+                if route == crate::result_panel::DeliveryRoute::Panel {
+                    assistant_panel_text = Some(out_text.clone());
+                }
+            }
+            if assistant_applied && !voice_edit_applied {
+                if let Some(id) = history_id.as_deref() {
+                    if let Err(e) = crate::history::set_delivery(app, id, assistant_delivery_route) {
+                        log::warn!("history delivery meta failed: {e}");
+                    } else {
+                        let _ = app.emit("history-updated", ());
+                    }
+                }
+            }
             if translated_last {
                 if let Some(source) = translation_source.as_deref() {
                     crate::translation::show(app, source, &out_text);
@@ -2152,8 +2187,16 @@ pub(crate) fn transcribe_samples(
             }
             let _ = app.emit("transcript-ready", serde_json::json!({"text": out_text}));
             // The whole point of the app: put the text at the cursor, or
-            // copy it when the user prefers to insert manually.
-            if settings.copy_only.unwrap_or(false) {
+            // copy it when the user prefers to insert manually. Assistant
+            // answers routed to the result panel never touch the document.
+            if let Some(text) = assistant_panel_text.as_deref() {
+                if let Err(e) = crate::result_panel::show(app, text, None) {
+                    log::warn!("assistant result panel failed: {e}");
+                    let _ = crate::paste::copy_to_clipboard(text);
+                }
+                crate::overlay::set_state(app, "done", Some(text.chars().count() as u64), None);
+                crate::corrections::forget();
+            } else if settings.copy_only.unwrap_or(false) {
                 match crate::paste::copy_to_clipboard(&out_text) {
                     Ok(()) => log::info!("copy-only: transcript placed on the clipboard"),
                     Err(e) => log::warn!("copy-only: clipboard write failed: {e}"),

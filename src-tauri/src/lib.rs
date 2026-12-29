@@ -78,6 +78,7 @@ mod project_context;
 mod punct_rules;
 mod recovery;
 mod redact;
+mod result_panel;
 mod runtime_packages;
 mod secrets;
 mod sentence_shape;
@@ -1669,6 +1670,7 @@ pub fn run() {
         .manage(preview::PreviewState::default())
         .manage(live_captions::LiveCaptionsManager::default())
         .manage(picker::PickerState::default())
+        .manage(result_panel::AssistantResultState::default())
         .manage(local_llm::LocalLlmManager::default())
         .manage(streaming::StreamingManager::default())
         .manage(media_pause::MediaPause::new())
@@ -1714,6 +1716,12 @@ pub fn run() {
             picker::picker_entries,
             picker::picker_choose,
             picker::picker_hide,
+            result_panel::get_assistant_result,
+            result_panel::result_panel_copy,
+            result_panel::result_panel_hide,
+            result_panel::get_assistant_delivery,
+            result_panel::set_assistant_delivery,
+            result_panel::result_panel_open,
             translation_mt::mt_translate,
             overlay::overlay_hide,
             app_commands::get_audio_prefs,

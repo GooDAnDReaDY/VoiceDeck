@@ -44,11 +44,15 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const [cleanupCheck, setCleanupCheck] = useState<"idle" | "busy" | "current">("idle");
   const [cleanupChecked, setCleanupChecked] = useState("");
   const [aiBlocked, setAiBlocked] = useState<{ reason?: string } | null>(null);
+  const [assistantDelivery, setAssistantDelivery] = useState("auto");
   const [cleanupLimit, setCleanupLimit] = useState("80");
   const refreshAi = () =>
     invoke<AiStatus>("get_ai_status").then(setAiStatus).catch(() => {});
   useEffect(() => {
     refreshAi();
+    invoke<string>("get_assistant_delivery")
+      .then((value) => setAssistantDelivery(value === "insert" || value === "panel" ? value : "auto"))
+      .catch(() => {});
     try {
       const pending = sessionStorage.getItem("vd-ai-blocked");
       if (pending) {
@@ -721,6 +725,25 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                   })
                 }
               />
+            </div>
+            <div className="flex justify-between items-center gap-3">
+              <HintLabel text={t("assistant.delivery")} hint={t("assistant.hint_delivery")} />
+              <select
+                className="vd-input text-[11px] w-36"
+                aria-label={t("assistant.delivery")}
+                value={assistantDelivery}
+                onChange={(e) => {
+                  const mode = e.target.value;
+                  setAssistantDelivery(mode);
+                  invoke<string>("set_assistant_delivery", { mode })
+                    .then((saved) => setAssistantDelivery(saved || mode))
+                    .catch(() => {});
+                }}
+              >
+                <option value="auto">{t("assistant.delivery_auto")}</option>
+                <option value="insert">{t("assistant.delivery_insert")}</option>
+                <option value="panel">{t("assistant.delivery_panel")}</option>
+              </select>
             </div>
             <div className="flex justify-between items-center">
               <HintLabel text={t("general.auto_route")} hint={t("general.hint_auto_route")} />

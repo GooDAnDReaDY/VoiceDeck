@@ -888,7 +888,13 @@
     "no": "Cancel",
     "original": "Original",
     "restore": "Restore original",
-    "insert": "Insert at cursor"
+    "insert": "Insert at cursor",
+    "delivery": "Assistant answer delivery",
+    "hint_delivery": "Auto inserts short answers at the cursor and shows long or sensitive answers in the result panel.",
+    "delivery_auto": "Auto",
+    "delivery_insert": "Always insert",
+    "delivery_panel": "Always panel",
+    "open_panel": "Open in result panel"
   },
   "sync": {
     "title": "Sync between PCs",
@@ -1077,5 +1083,13 @@
     "copy": "Copy",
     "close": "Close",
     "keyboard_hint": "↑↓ choose · Enter insert · Esc close"
+  },
+  "result_panel": {
+    "title": "Assistant result",
+    "copy": "Copy",
+    "copied": "Copied",
+    "close": "Close",
+    "streaming": "Receiving answer…",
+    "copy_hint": "The previous clipboard returns in 20 s."
   }
 }

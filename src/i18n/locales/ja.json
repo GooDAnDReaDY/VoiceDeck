@@ -888,7 +888,13 @@
     "no": "キャンセル",
     "original": "元のテキスト",
     "restore": "元に戻す",
-    "insert": "カーソル位置に挿入"
+    "insert": "カーソル位置に挿入",
+    "delivery": "アシスタント回答の配信方法",
+    "hint_delivery": "自動は短い回答をカーソルに挿入し、長い回答や機密性の高い回答は結果パネルに表示します。",
+    "delivery_auto": "自動",
+    "delivery_insert": "常に挿入",
+    "delivery_panel": "常にパネル",
+    "open_panel": "結果パネルで開く"
   },
   "sync": {
     "title": "PC 間の同期",
@@ -1077,5 +1083,13 @@
     "copy": "コピー",
     "close": "閉じる",
     "keyboard_hint": "↑↓ 選択 · Enter 挿入 · Esc 閉じる"
+  },
+  "result_panel": {
+    "title": "アシスタントの結果",
+    "copy": "コピー",
+    "copied": "コピーしました",
+    "close": "閉じる",
+    "streaming": "回答を受信中…",
+    "copy_hint": "以前のクリップボードは 20 秒後に戻ります。"
   }
 }

@@ -311,6 +311,8 @@ export const fixtures: Record<string, unknown> = {
     },
   },
   picker_entries: [],
+  get_assistant_result: null,
+  get_assistant_delivery: "auto",
 };
 
 /**
@@ -320,7 +322,7 @@ export const fixtures: Record<string, unknown> = {
  */
 export async function installTauriMock(
   page: Page,
-  label: "studio" | "main" | "overlay" | "preview" | "live" | "picker",
+  label: "studio" | "main" | "overlay" | "preview" | "live" | "picker" | "result",
   overrides: Record<string, unknown> = {},
 ) {
   await page.addInitScript(

@@ -313,6 +313,8 @@ pub struct Settings {
     pub dismissed_words: Option<Vec<String>>,
     /// Voice-triggered assistant commands (#45 phase 3).
     pub assistant_voice_commands: Option<bool>,
+    /// Assistant result delivery (#375): "auto" (default), "insert" or "panel".
+    pub assistant_delivery: Option<String>,
     /// Translation source language ("auto" by default) (#48).
     pub translate_from: Option<String>,
     /// Translation style: "neutral" | "formal" | "informal" (#48).
@@ -1028,6 +1030,12 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
         }
     }
 
+    if let Some(mode) = next.assistant_delivery.as_deref() {
+        if !matches!(mode, "auto" | "insert" | "panel") {
+            next.assistant_delivery = current.assistant_delivery.clone();
+            refused += 1;
+        }
+    }
     if let Some(source) = next.live_captions_source.as_deref() {
         if !matches!(source, "system" | "mic") {
             next.live_captions_source = current.live_captions_source.clone();

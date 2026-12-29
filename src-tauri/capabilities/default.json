@@ -204,6 +204,12 @@
     "allow-live-captions-stop",
     "allow-picker-entries",
     "allow-picker-choose",
-    "allow-picker-hide"
+    "allow-picker-hide",
+    "allow-get-assistant-result",
+    "allow-result-panel-copy",
+    "allow-result-panel-hide",
+    "allow-get-assistant-delivery",
+    "allow-set-assistant-delivery",
+    "allow-result-panel-open"
   ]
 }

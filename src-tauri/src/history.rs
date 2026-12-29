@@ -125,6 +125,9 @@ pub struct HistoryEntry {
     pub raw_text: Option<String>,
     #[serde(default)]
     pub assistant_action: Option<String>,
+    /// Assistant result delivery route (#375): insert | panel.
+    #[serde(default)]
+    pub delivery: Option<String>,
     /// LLM cleanup was skipped by the capability/length rule (#323).
     #[serde(default)]
     pub cleanup_skipped: bool,
@@ -635,6 +638,7 @@ pub fn record_with_duration(
         original_text: None,
         raw_text: None,
         assistant_action: None,
+        delivery: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -779,6 +783,7 @@ pub fn record_from_wav_with(
         original_text: None,
         raw_text: None,
         assistant_action: None,
+        delivery: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -1272,6 +1277,7 @@ pub(crate) fn meeting_event_entry(
         original_text: None,
         raw_text: None,
         assistant_action: None,
+        delivery: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -1351,6 +1357,7 @@ pub(crate) fn dictation_cancelled_entry(
         original_text: None,
         raw_text: None,
         assistant_action: None,
+        delivery: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -1429,6 +1436,7 @@ pub(crate) fn file_failed_entry(
         original_text: None,
         raw_text: None,
         assistant_action: None,
+        delivery: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -1520,6 +1528,20 @@ pub fn set_post_insert(
     };
     entry.post_insert_action = Some(action.to_string());
     entry.post_insert_result = Some(result.to_string());
+    write_entries(&path, &entries)
+}
+
+pub fn set_delivery(app: &tauri::AppHandle, id: &str, delivery: &str) -> Result<(), String> {
+    if !matches!(delivery, "insert" | "panel") {
+        return Err("invalid assistant delivery route".into());
+    }
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.delivery = Some(delivery.to_string());
     write_entries(&path, &entries)
 }
 
@@ -3378,6 +3400,7 @@ mod tests {
                 original_text: None,
                 raw_text: None,
                 assistant_action: None,
+                delivery: None,
                 cleanup_skipped: false,
                 cleanup_skip_reason: None,
                 cleanup_skip_warning: None,
@@ -3435,6 +3458,7 @@ mod tests {
             original_text: None,
             raw_text: None,
             assistant_action: None,
+            delivery: None,
             cleanup_skipped: false,
             cleanup_skip_reason: None,
             cleanup_skip_warning: None,
@@ -3788,6 +3812,7 @@ mod recovery_buffer_tests {
             original_text: None,
             raw_text: None,
             assistant_action: None,
+            delivery: None,
             cleanup_skipped: false,
             cleanup_skip_reason: None,
             cleanup_skip_warning: None,

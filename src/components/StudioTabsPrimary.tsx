@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   History as HistoryIcon,
+  PanelTop,
   Pause,
   Pencil,
   Play,
@@ -1861,6 +1862,17 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                         : ""}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
+                      {activeEntry.delivery === "panel" ? (
+                        <button
+                          type="button"
+                          onClick={() => invoke("result_panel_open", { id: activeEntry.id }).catch(() => {})}
+                          className="vd-btn px-2 py-1"
+                          title={t("assistant.open_panel")}
+                          aria-label={t("assistant.open_panel")}
+                        >
+                          <PanelTop size={13} />
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         onClick={() => (editingId === activeEntry.id ? cancelEdit() : startEdit(activeEntry))}

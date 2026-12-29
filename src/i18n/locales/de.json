@@ -888,7 +888,13 @@
     "no": "Abbrechen",
     "original": "Original",
     "restore": "Original wiederherstellen",
-    "insert": "Am Cursor einfügen"
+    "insert": "Am Cursor einfügen",
+    "delivery": "Zustellung der Assistentenantwort",
+    "hint_delivery": "Automatisch fügt kurze Antworten am Cursor ein und zeigt lange oder sensible Antworten im Ergebnispanel.",
+    "delivery_auto": "Automatisch",
+    "delivery_insert": "Immer einfügen",
+    "delivery_panel": "Immer Panel",
+    "open_panel": "Im Ergebnispanel öffnen"
   },
   "sync": {
     "title": "Synchronisierung zwischen PCs",
@@ -1077,5 +1083,13 @@
     "copy": "Kopieren",
     "close": "Schließen",
     "keyboard_hint": "↑↓ wählen · Enter einfügen · Esc schließen"
+  },
+  "result_panel": {
+    "title": "Assistentenergebnis",
+    "copy": "Kopieren",
+    "copied": "Kopiert",
+    "close": "Schließen",
+    "streaming": "Antwort wird empfangen…",
+    "copy_hint": "Die vorherige Zwischenablage kehrt nach 20 s zurück."
   }
 }

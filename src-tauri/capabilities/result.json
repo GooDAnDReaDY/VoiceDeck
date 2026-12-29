@@ -1,0 +1,14 @@
+{
+  "identifier": "result",
+  "windows": [
+    "result"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-get-theme",
+    "allow-get-ui-language",
+    "allow-get-assistant-result",
+    "allow-result-panel-copy",
+    "allow-result-panel-hide"
+  ]
+}

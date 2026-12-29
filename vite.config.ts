@@ -17,6 +17,7 @@ export default defineConfig({
         preview: fileURLToPath(new URL("./preview.html", import.meta.url)),
         live: fileURLToPath(new URL("./live.html", import.meta.url)),
         picker: fileURLToPath(new URL("./picker.html", import.meta.url)),
+        result: fileURLToPath(new URL("./result.html", import.meta.url)),
       },
     },
   },

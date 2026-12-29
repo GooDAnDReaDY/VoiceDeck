@@ -317,6 +317,7 @@ export interface HistoryEntry {
   original_text?: string | null;
   raw_text?: string | null;
   assistant_action?: string | null;
+  delivery?: string | null;
   cleanup_skipped?: boolean;
   cleanup_skip_reason?: string | null;
   cleanup_skip_warning?: string | null;

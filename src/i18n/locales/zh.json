@@ -888,7 +888,13 @@
     "no": "取消",
     "original": "原文",
     "restore": "恢复原文",
-    "insert": "插入到光标处"
+    "insert": "插入到光标处",
+    "delivery": "助手回答的投递方式",
+    "hint_delivery": "自动模式会在光标处插入简短回答，并在结果面板中显示较长或敏感的回答。",
+    "delivery_auto": "自动",
+    "delivery_insert": "总是插入",
+    "delivery_panel": "总是面板",
+    "open_panel": "在结果面板中打开"
   },
   "sync": {
     "title": "PC 之间同步",
@@ -1077,5 +1083,13 @@
     "copy": "复制",
     "close": "关闭",
     "keyboard_hint": "↑↓ 选择 · Enter 插入 · Esc 关闭"
+  },
+  "result_panel": {
+    "title": "助手结果",
+    "copy": "复制",
+    "copied": "已复制",
+    "close": "关闭",
+    "streaming": "正在接收回答…",
+    "copy_hint": "之前的剪贴板内容将在 20 秒后恢复。"
   }
 }
