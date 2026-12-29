@@ -201,6 +201,9 @@
     "allow-set-live-captions-prefs",
     "allow-get-live-captions-state",
     "allow-live-captions-start",
-    "allow-live-captions-stop"
+    "allow-live-captions-stop",
+    "allow-picker-entries",
+    "allow-picker-choose",
+    "allow-picker-hide"
   ]
 }

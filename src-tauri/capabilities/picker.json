@@ -1,0 +1,14 @@
+{
+  "identifier": "picker",
+  "windows": [
+    "picker"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-get-theme",
+    "allow-get-ui-language",
+    "allow-picker-entries",
+    "allow-picker-choose",
+    "allow-picker-hide"
+  ]
+}

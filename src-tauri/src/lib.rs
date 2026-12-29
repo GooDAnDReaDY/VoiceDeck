@@ -70,6 +70,7 @@ mod overlay;
 mod paste;
 mod paste_fallback;
 mod paths;
+mod picker;
 mod postprocess;
 mod preview;
 mod profanity;
@@ -1667,6 +1668,7 @@ pub fn run() {
         .manage(translation::TranslationState::default())
         .manage(preview::PreviewState::default())
         .manage(live_captions::LiveCaptionsManager::default())
+        .manage(picker::PickerState::default())
         .manage(local_llm::LocalLlmManager::default())
         .manage(streaming::StreamingManager::default())
         .manage(media_pause::MediaPause::new())
@@ -1709,6 +1711,9 @@ pub fn run() {
             live_captions::get_live_captions_state,
             live_captions::live_captions_start,
             live_captions::live_captions_stop,
+            picker::picker_entries,
+            picker::picker_choose,
+            picker::picker_hide,
             translation_mt::mt_translate,
             overlay::overlay_hide,
             app_commands::get_audio_prefs,
@@ -2126,6 +2131,9 @@ pub fn run() {
                 }
                 tauri::WindowEvent::Focused(false) if label == "main" => {
                     tray::hide_if_idle(window.app_handle());
+                }
+                tauri::WindowEvent::Focused(false) if label == "picker" => {
+                    picker::hide(window.app_handle());
                 }
                 _ => {}
             }

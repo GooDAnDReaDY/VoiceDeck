@@ -310,6 +310,7 @@ export const fixtures: Record<string, unknown> = {
       save_history: false,
     },
   },
+  picker_entries: [],
 };
 
 /**
@@ -319,7 +320,7 @@ export const fixtures: Record<string, unknown> = {
  */
 export async function installTauriMock(
   page: Page,
-  label: "studio" | "main" | "overlay" | "preview" | "live",
+  label: "studio" | "main" | "overlay" | "preview" | "live" | "picker",
   overrides: Record<string, unknown> = {},
 ) {
   await page.addInitScript(

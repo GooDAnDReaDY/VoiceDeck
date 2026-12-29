@@ -1063,5 +1063,19 @@
     "offline_note": "Reconnaissance et traduction locales — aucune requête cloud.",
     "hotkey": "Sous-titres en direct",
     "hint_hotkey": "Appuyez une fois pour démarrer, de nouveau pour arrêter."
+  },
+  "picker": {
+    "title": "Dictées récentes",
+    "placeholder": "Rechercher des dictées…",
+    "empty": "Aucune dictée récente pour l’instant.",
+    "empty_search": "Aucun résultat.",
+    "mode": "Variante du texte",
+    "cleaned": "Nettoyé",
+    "raw": "Brut",
+    "raw_missing": "pas de texte brut",
+    "insert": "Insérer",
+    "copy": "Copier",
+    "close": "Fermer",
+    "keyboard_hint": "↑↓ choisir · Enter insérer · Esc fermer"
   }
 }

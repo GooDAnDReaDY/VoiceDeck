@@ -1063,5 +1063,19 @@
     "offline_note": "Erkennung und Übersetzung laufen lokal — keine Cloud-Anfragen.",
     "hotkey": "Live-Untertitel",
     "hint_hotkey": "Einmal drücken zum Starten, erneut zum Stoppen."
+  },
+  "picker": {
+    "title": "Letzte Diktate",
+    "placeholder": "Diktate durchsuchen…",
+    "empty": "Noch keine letzten Diktate.",
+    "empty_search": "Keine Treffer.",
+    "mode": "Textvariante",
+    "cleaned": "Bereinigt",
+    "raw": "Roh",
+    "raw_missing": "kein Rohtext",
+    "insert": "Einfügen",
+    "copy": "Kopieren",
+    "close": "Schließen",
+    "keyboard_hint": "↑↓ wählen · Enter einfügen · Esc schließen"
   }
 }

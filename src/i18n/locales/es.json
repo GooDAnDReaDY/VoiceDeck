@@ -1063,5 +1063,19 @@
     "offline_note": "El reconocimiento y la traducción son locales — sin peticiones a la nube.",
     "hotkey": "Subtítulos en vivo",
     "hint_hotkey": "Pulsa una vez para iniciar y otra para detener."
+  },
+  "picker": {
+    "title": "Dictados recientes",
+    "placeholder": "Buscar dictados…",
+    "empty": "Aún no hay dictados recientes.",
+    "empty_search": "Nada coincide con la búsqueda.",
+    "mode": "Variante de texto",
+    "cleaned": "Limpio",
+    "raw": "Original",
+    "raw_missing": "sin texto original",
+    "insert": "Insertar",
+    "copy": "Copiar",
+    "close": "Cerrar",
+    "keyboard_hint": "↑↓ elegir · Enter insertar · Esc cerrar"
   }
 }

@@ -1063,5 +1063,19 @@
     "offline_note": "Reconhecimento e tradução locais — sem requisições à nuvem.",
     "hotkey": "Legendas ao vivo",
     "hint_hotkey": "Pressione uma vez para iniciar e de novo para parar."
+  },
+  "picker": {
+    "title": "Ditados recentes",
+    "placeholder": "Pesquisar ditados…",
+    "empty": "Ainda não há ditados recentes.",
+    "empty_search": "Nada encontrado.",
+    "mode": "Variante do texto",
+    "cleaned": "Limpo",
+    "raw": "Original",
+    "raw_missing": "sem texto original",
+    "insert": "Inserir",
+    "copy": "Copiar",
+    "close": "Fechar",
+    "keyboard_hint": "↑↓ escolher · Enter inserir · Esc fechar"
   }
 }

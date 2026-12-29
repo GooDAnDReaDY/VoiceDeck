@@ -731,18 +731,9 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
             if event.state() != ShortcutState::Pressed {
                 return;
             }
-            match crate::history::latest_text(app) {
-                Some(text) => {
-                    crate::paste::paste_transcript(app, &text, 0);
-                }
-                None => {
-                    let msg = crate::overlay::localized_message(
-                        app,
-                        "Нет недавних диктовок",
-                        "No recent dictations",
-                    );
-                    crate::overlay::set_state(app, "error", Some(0), Some(&msg))
-                }
+            if let Err(error) = crate::picker::show(app) {
+                log::warn!("picker: {error}");
+                crate::overlay::set_state(app, "error", Some(0), Some(&error));
             }
         });
     }
@@ -858,19 +849,12 @@ pub(crate) fn dispatch_side_hotkey(app: &tauri::AppHandle, role: &str, pressed: 
             }
         }
         "translate_selection" if pressed => translate_selection_now(app),
-        "paste_last" if pressed => match crate::history::latest_text(app) {
-            Some(text) => {
-                crate::paste::paste_transcript(app, &text, 0);
+        "paste_last" if pressed => {
+            if let Err(error) = crate::picker::show(app) {
+                log::warn!("picker: {error}");
+                crate::overlay::set_state(app, "error", Some(0), Some(&error));
             }
-            None => {
-                let msg = crate::overlay::localized_message(
-                    app,
-                    "Нет недавних диктовок",
-                    "No recent dictations",
-                );
-                crate::overlay::set_state(app, "error", Some(0), Some(&msg));
-            }
-        },
+        }
         "search" if pressed => {
             crate::tray::show_main(app);
             let _ = app.emit("open-search", ());

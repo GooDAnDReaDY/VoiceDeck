@@ -98,6 +98,20 @@
         "resizable": false,
         "visible": false,
         "shadow": false
+      },
+      {
+        "label": "picker",
+        "title": "VoiceDeck Paste Last",
+        "url": "picker.html",
+        "width": 440,
+        "height": 520,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "visible": false,
+        "shadow": false
       }
     ],
     "security": {

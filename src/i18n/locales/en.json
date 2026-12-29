@@ -1063,5 +1063,19 @@
     "offline_note": "Recognition and translation run locally — no cloud requests.",
     "hotkey": "Live captions",
     "hint_hotkey": "Press once to start live captions, press again to stop."
+  },
+  "picker": {
+    "title": "Recent dictations",
+    "placeholder": "Search dictations…",
+    "empty": "No recent dictations yet.",
+    "empty_search": "Nothing matches this search.",
+    "mode": "Text variant",
+    "cleaned": "Cleaned",
+    "raw": "Raw",
+    "raw_missing": "no raw text",
+    "insert": "Insert",
+    "copy": "Copy",
+    "close": "Close",
+    "keyboard_hint": "↑↓ choose · Enter insert · Esc close"
   }
 }

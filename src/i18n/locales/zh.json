@@ -1063,5 +1063,19 @@
     "offline_note": "识别与翻译均在本地运行——不发送云端请求。",
     "hotkey": "实时字幕",
     "hint_hotkey": "按一次开始实时字幕，再按一次停止。"
+  },
+  "picker": {
+    "title": "最近的听写",
+    "placeholder": "搜索听写…",
+    "empty": "还没有最近的听写。",
+    "empty_search": "没有匹配的结果。",
+    "mode": "文本版本",
+    "cleaned": "清理后",
+    "raw": "原始",
+    "raw_missing": "无原始文本",
+    "insert": "插入",
+    "copy": "复制",
+    "close": "关闭",
+    "keyboard_hint": "↑↓ 选择 · Enter 插入 · Esc 关闭"
   }
 }

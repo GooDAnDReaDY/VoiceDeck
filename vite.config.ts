@@ -16,6 +16,7 @@ export default defineConfig({
         translation: fileURLToPath(new URL("./translation.html", import.meta.url)),
         preview: fileURLToPath(new URL("./preview.html", import.meta.url)),
         live: fileURLToPath(new URL("./live.html", import.meta.url)),
+        picker: fileURLToPath(new URL("./picker.html", import.meta.url)),
       },
     },
   },

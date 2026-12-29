@@ -1063,5 +1063,19 @@
     "offline_note": "認識と翻訳はローカルで動作します — クラウド通信はありません。",
     "hotkey": "ライブ字幕",
     "hint_hotkey": "1 回押すと開始、もう 1 回押すと停止します。"
+  },
+  "picker": {
+    "title": "最近のディクテーション",
+    "placeholder": "ディクテーションを検索…",
+    "empty": "最近のディクテーションはありません。",
+    "empty_search": "一致するものがありません。",
+    "mode": "テキストの種類",
+    "cleaned": "整形済み",
+    "raw": "原文",
+    "raw_missing": "原文なし",
+    "insert": "挿入",
+    "copy": "コピー",
+    "close": "閉じる",
+    "keyboard_hint": "↑↓ 選択 · Enter 挿入 · Esc 閉じる"
   }
 }
