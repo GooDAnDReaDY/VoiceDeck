@@ -66,6 +66,7 @@ pub fn read_allowed(settings: &crate::settings::Settings, exe: &str) -> bool {
 
 /// Best-effort check whether the target field already contains `text`.
 /// Returns false when reading is unavailable.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn field_contains_text(expected_window: isize, text: &str) -> bool {
     if expected_window == 0 || text.is_empty() {
         return false;
