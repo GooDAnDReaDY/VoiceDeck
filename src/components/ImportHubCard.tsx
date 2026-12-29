@@ -1,0 +1,195 @@
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useTranslation } from "react-i18next";
+
+interface ImportCounts {
+  total: number;
+  new: number;
+  duplicates: number;
+}
+
+interface ImportPreview {
+  source: string;
+  format: string;
+  dictionary: ImportCounts;
+  snippets: ImportCounts;
+  history: ImportCounts;
+}
+
+interface ImportResult {
+  source: string;
+  format: string;
+  dictionary_imported: number;
+  dictionary_skipped: number;
+  snippets_imported: number;
+  snippets_skipped: number;
+  history_imported: number;
+  history_skipped: number;
+  errors: string[];
+}
+
+const SOURCES = ["auto", "voicedeck", "wispr-flow", "superwhisper", "generic"] as const;
+
+function countsLabel(t: (key: string, values?: Record<string, unknown>) => string, counts: ImportCounts) {
+  return t("import_hub.counts", {
+    total: counts.total,
+    fresh: counts.new,
+    duplicates: counts.duplicates,
+  });
+}
+
+export function ImportHubCard() {
+  const { t } = useTranslation();
+  const [source, setSource] = useState<string>("auto");
+  const [path, setPath] = useState<string | null>(null);
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const chooseFile = async () => {
+    setError("");
+    setResult(null);
+    setPreview(null);
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const picked = await open({
+        multiple: false,
+        filters: [
+          {
+            name: t("import_hub.file_filter"),
+            extensions: ["json", "jsonl", "csv", "txt"],
+          },
+        ],
+      });
+      if (typeof picked !== "string") return;
+      setPath(picked);
+      const hint = source === "auto" ? null : source;
+      const next = await invoke<ImportPreview>("import_hub_preview", {
+        path: picked,
+        source_hint: hint,
+      });
+      setPreview(next);
+    } catch (reason) {
+      setError(String(reason));
+    }
+  };
+
+  const applyImport = async () => {
+    if (!path || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const hint = source === "auto" ? null : source;
+      const next = await invoke<ImportResult>("import_hub_apply", {
+        path,
+        source_hint: hint,
+      });
+      setResult(next);
+      setPreview(null);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="vd-card p-4 space-y-2 text-xs">
+      <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>
+        {t("import_hub.title")}
+      </div>
+      <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
+        {t("import_hub.hint")}
+      </p>
+      <p className="text-[10px] m-0" style={{ color: "var(--vd-muted)" }}>
+        {t("import_hub.legal")}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="text-[10.5px]" htmlFor="import-hub-source">
+          {t("import_hub.source")}
+        </label>
+        <select
+          id="import-hub-source"
+          className="vd-input w-40"
+          value={source}
+          onChange={(event) => {
+            setSource(event.target.value);
+            setPreview(null);
+            setResult(null);
+            setError("");
+          }}
+        >
+          {SOURCES.map((value) => (
+            <option key={value} value={value}>
+              {t(`import_hub.source_${value.replace("-", "_")}`)}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="vd-btn" onClick={() => void chooseFile()}>
+          {t("import_hub.choose")}
+        </button>
+      </div>
+      <p className="text-[10px] m-0" style={{ color: "var(--vd-muted)" }}>
+        {t("import_hub.formats")}
+      </p>
+      {path ? (
+        <p className="text-[10px] mono m-0 break-all" style={{ color: "var(--vd-muted)" }}>
+          {path}
+        </p>
+      ) : null}
+      {preview ? (
+        <div className="space-y-1" role="status">
+          <div className="text-[10.5px]">
+            {t("import_hub.preview_title", { source: preview.source, format: preview.format })}
+          </div>
+          <div>
+            {t("import_hub.dictionary")}: {countsLabel(t, preview.dictionary)}
+          </div>
+          <div>
+            {t("import_hub.snippets")}: {countsLabel(t, preview.snippets)}
+          </div>
+          <div>
+            {t("import_hub.history")}: {countsLabel(t, preview.history)}
+          </div>
+          <button type="button" className="vd-btn-cta" disabled={busy} onClick={() => void applyImport()}>
+            {busy ? t("import_hub.applying") : t("import_hub.apply")}
+          </button>
+        </div>
+      ) : null}
+      {result ? (
+        <div className="space-y-1" role="status">
+          <div>{t("import_hub.done", { source: result.source, format: result.format })}</div>
+          <div>
+            {t("import_hub.dictionary")}: {t("import_hub.result_line", {
+              fresh: result.dictionary_imported,
+              duplicates: result.dictionary_skipped,
+            })}
+          </div>
+          <div>
+            {t("import_hub.snippets")}: {t("import_hub.result_line", {
+              fresh: result.snippets_imported,
+              duplicates: result.snippets_skipped,
+            })}
+          </div>
+          <div>
+            {t("import_hub.history")}: {t("import_hub.result_line", {
+              fresh: result.history_imported,
+              duplicates: result.history_skipped,
+            })}
+          </div>
+          {result.errors.length > 0 ? (
+            <div className="text-[10.5px]" role="alert" style={{ color: "var(--vd-danger)" }}>
+              {result.errors.join(" · ")}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? (
+        <p className="text-[10.5px] m-0" role="alert" style={{ color: "var(--vd-danger)" }}>
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}

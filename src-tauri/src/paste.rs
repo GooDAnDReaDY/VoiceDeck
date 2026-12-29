@@ -997,6 +997,7 @@ mod imp {
         restore_clipboard: bool,
         terminal_direct: bool,
         expected_window: isize,
+        verify_field: bool,
     ) -> Result<(), String> {
         if text.trim().is_empty() {
             return Err("nothing to paste".into());
@@ -1077,7 +1078,16 @@ mod imp {
         ) {
             Ok(()) => return Ok(()),
             Err(e) if e == super::WINDOW_CHANGED => return Err(e),
-            Err(e) => log::warn!("paste: reliable path failed ({e}); falling back"),
+            Err(e) => {
+                if verify_field && crate::insert_verify::field_contains_text(expected_window, text)
+                {
+                    log::info!(
+                        "paste: reliable path failed ({e}) but the text is already in the field; skipping fallback"
+                    );
+                    return Ok(());
+                }
+                log::warn!("paste: reliable path failed ({e}); falling back");
+            }
         }
         let saved = if restore_clipboard {
             clipboard_get_text()
@@ -1487,6 +1497,7 @@ mod linux_imp {
         restore_clipboard: bool,
         terminal_direct: bool,
         expected_window: isize,
+        _verify_field: bool,
     ) -> Result<(), String> {
         if expected_window != 0 && super::foreground_window() != expected_window {
             return Err(super::WINDOW_CHANGED.into());
@@ -1707,6 +1718,7 @@ pub fn paste_text(
     restore_clipboard: bool,
     terminal_direct: bool,
     expected_window: isize,
+    verify_field: bool,
 ) -> Result<(), String> {
     imp::paste_text(
         text,
@@ -1717,6 +1729,7 @@ pub fn paste_text(
         restore_clipboard,
         terminal_direct,
         expected_window,
+        verify_field,
     )
 }
 
@@ -1731,6 +1744,7 @@ pub fn paste_text(
     restore_clipboard: bool,
     terminal_direct: bool,
     expected_window: isize,
+    verify_field: bool,
 ) -> Result<(), String> {
     linux_imp::paste_text(
         text,
@@ -1741,6 +1755,7 @@ pub fn paste_text(
         restore_clipboard,
         terminal_direct,
         expected_window,
+        verify_field,
     )
 }
 
@@ -1754,6 +1769,7 @@ pub fn paste_text(
     _restore_clipboard: bool,
     _terminal_direct: bool,
     _expected_window: isize,
+    _verify_field: bool,
 ) -> Result<(), String> {
     Err("paste is not implemented on this platform".into())
 }
@@ -1827,6 +1843,9 @@ pub struct PasteOutcome {
     pub inserted: bool,
     pub post_insert_action: Option<String>,
     pub post_insert_result: Option<String>,
+    /// Idempotent insertion outcome (#496): insert_confirmed |
+    /// duplicate_suppressed | insert_unverified | insert_failed.
+    pub insert_status: Option<String>,
 }
 
 #[cfg(windows)]
@@ -1916,6 +1935,28 @@ fn paste_transcript_with_selection(
     let restore_clipboard =
         restore_clipboard_for(settings.clipboard_handling.as_deref().unwrap_or("restore"));
     let terminal_direct = settings.terminal_direct.unwrap_or(true);
+    let verify_text = text;
+    let read_supported = expected_window != 0
+        && !verify_text.is_empty()
+        && crate::insert_verify::read_allowed(&settings, &target_exe);
+    let before = if read_supported {
+        crate::corrections::focused_field_text(expected_window)
+    } else {
+        None
+    };
+    if read_supported
+        && before
+            .as_deref()
+            .is_some_and(|value| value.contains(verify_text))
+    {
+        log::info!("paste: target already contains the transcript; suppressing duplicate");
+        return PasteOutcome {
+            inserted: true,
+            post_insert_action: None,
+            post_insert_result: None,
+            insert_status: Some("duplicate_suppressed".into()),
+        };
+    }
     match paste_text(
         text,
         &method,
@@ -1925,6 +1966,7 @@ fn paste_transcript_with_selection(
         restore_clipboard,
         terminal_direct,
         expected_window,
+        read_supported,
     ) {
         Ok(()) => {
             log::info!("paste: ok via {method}");
@@ -1934,6 +1976,7 @@ fn paste_transcript_with_selection(
                 inserted: true,
                 post_insert_action: None,
                 post_insert_result: None,
+                insert_status: None,
             };
             if let Some((key, delay_ms)) = post_insert {
                 let blocked_reason = |settings: &crate::settings::Settings| {
@@ -1972,6 +2015,35 @@ fn paste_transcript_with_selection(
                     }
                 }
             }
+            outcome.insert_status = Some(if !read_supported || before.is_none() {
+                "insert_unverified".to_string()
+            } else {
+                let after = crate::corrections::focused_field_text(expected_window);
+                let decided = crate::insert_verify::decide_insert_outcome(
+                    before.as_deref(),
+                    after.as_deref(),
+                    verify_text,
+                    true,
+                );
+                log::info!("paste: verification outcome={}", decided.as_str());
+                if decided == crate::insert_verify::InsertOutcome::Failed {
+                    outcome.inserted = false;
+                    let msg = crate::overlay::localized_message(
+                        app,
+                        "Не удалось подтвердить вставку текста",
+                        "Could not confirm the inserted text",
+                    );
+                    crate::notices::publish(
+                        app,
+                        "paste.failed",
+                        "error",
+                        &msg,
+                        serde_json::json!({ "reason": "insert_not_confirmed" }),
+                        12_000,
+                    );
+                }
+                decided.as_str().to_string()
+            });
             outcome
         }
         Err(e) if e == WINDOW_CHANGED => {
@@ -1999,6 +2071,7 @@ fn paste_transcript_with_selection(
                 inserted: false,
                 post_insert_action: None,
                 post_insert_result: None,
+                insert_status: Some("insert_failed".into()),
             }
         }
         Err(e) if e == CLIPBOARD_FALLBACK => {
@@ -2025,6 +2098,7 @@ fn paste_transcript_with_selection(
                 inserted: false,
                 post_insert_action: None,
                 post_insert_result: None,
+                insert_status: Some("insert_failed".into()),
             }
         }
         Err(e) => {
@@ -2045,6 +2119,7 @@ fn paste_transcript_with_selection(
                 inserted: false,
                 post_insert_action: None,
                 post_insert_result: None,
+                insert_status: Some("insert_failed".into()),
             }
         }
     }

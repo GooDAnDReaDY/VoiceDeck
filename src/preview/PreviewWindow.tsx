@@ -10,7 +10,7 @@ interface PreviewPayload {
 }
 
 export default function PreviewWindow() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [data, setData] = useState<PreviewPayload | null>(null);
   const [seconds, setSeconds] = useState(0);
 
@@ -22,11 +22,6 @@ export default function PreviewWindow() {
         const mode = theme === "light" ? "light" : "dark";
         document.documentElement.setAttribute("data-theme", mode);
         localStorage.setItem("voicedeck.theme", mode);
-      })
-      .catch(() => {});
-    invoke<string | null>("get_ui_language")
-      .then((language) => {
-        if (language) i18n.changeLanguage(language).catch(() => {});
       })
       .catch(() => {});
     invoke<PreviewPayload | null>("get_preview_display")
@@ -50,7 +45,7 @@ export default function PreviewWindow() {
       un.then((f) => f());
       unTheme.then((f) => f());
     };
-  }, [i18n]);
+  }, []);
 
   useEffect(() => {
     if (!data) return;

@@ -438,6 +438,31 @@ pub(crate) fn start_capture(
     config: CaptureConfig,
     private: bool,
 ) -> Result<String, String> {
+    start_capture_with(app, manager, config, private, true)
+}
+
+/// Start capture without touching the dictation status file, capture-state
+/// events or the recording island. Live captions own their own window and
+/// must not make the app look like a dictation is running (#391).
+pub(crate) fn start_capture_quiet(
+    app: &AppHandle,
+    manager: &AudioManager,
+    config: CaptureConfig,
+    private: bool,
+) -> Result<String, String> {
+    start_capture_with(app, manager, config, private, false)
+}
+
+fn start_capture_with(
+    app: &AppHandle,
+    manager: &AudioManager,
+    config: CaptureConfig,
+    private: bool,
+    announce: bool,
+) -> Result<String, String> {
+    if announce && crate::live_captions::is_active(app) {
+        return Err("live captions are active".into());
+    }
     if crate::meeting::is_active(app) {
         return Err("meeting recording is active".into());
     }
@@ -451,7 +476,7 @@ pub(crate) fn start_capture(
     // slow disk or device open would stall every audio command (audit
     // 0.1.112, L15). The lock is taken only for state installation.
     let prefs = crate::settings::load(app);
-    let pause_media = prefs.pause_media_while_recording.unwrap_or(false);
+    let pause_media = announce && prefs.pause_media_while_recording.unwrap_or(false);
     let host = cpal::default_host();
     let system = config.source == vd_core::audio::Source::System;
     let (candidates, desired) = if system {
@@ -757,9 +782,11 @@ pub(crate) fn start_capture(
     };
     // Status-file validation and fsync stay outside the audio lock (L15),
     // mirroring the finish path.
-    crate::status_file::write(app, "recording");
-    let _ = app.emit("capture-state", "recording");
-    crate::overlay::set_state(app, "recording", None, None);
+    if announce {
+        crate::status_file::write(app, "recording");
+        let _ = app.emit("capture-state", "recording");
+        crate::overlay::set_state(app, "recording", None, None);
+    }
     Ok(started)
 }
 /// Build one input stream for a candidate and point the shared pipeline at
@@ -1075,11 +1102,17 @@ fn run_audio_thread(
 }
 
 pub(crate) fn stop_capture(app: &AppHandle, manager: &AudioManager) -> Result<usize, String> {
-    finish_capture(app, manager, true)
+    finish_capture(app, manager, true, true)
 }
 
 pub(crate) fn cancel_capture(app: &AppHandle, manager: &AudioManager) -> Result<usize, String> {
-    finish_capture(app, manager, false)
+    finish_capture(app, manager, false, true)
+}
+
+/// Stop a quiet (non-dictation) capture without writing the dictation status
+/// file, emitting capture-state or hiding the recording island.
+pub(crate) fn stop_capture_quiet(app: &AppHandle, manager: &AudioManager) -> Result<usize, String> {
+    finish_capture(app, manager, true, false)
 }
 
 /// Resume media only when this session paused it. Called after the capture
@@ -1097,6 +1130,7 @@ fn finish_capture(
     app: &tauri::AppHandle,
     manager: &AudioManager,
     keep_clip: bool,
+    announce: bool,
 ) -> Result<usize, String> {
     let (tail_ms, session) = {
         let mut inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
@@ -1153,15 +1187,19 @@ fn finish_capture(
     // Joining the spool writer must not run under the audio lock: a slow
     // disk would otherwise block capture_state, pause and the next start.
     crate::recovery::discard();
-    if let Some(peak) = tune_peak {
-        maybe_tune_input_gain(app, peak);
+    if announce {
+        if let Some(peak) = tune_peak {
+            maybe_tune_input_gain(app, peak);
+        }
     }
 
     // Validation + fsync of the status file must stay outside the audio lock.
-    crate::status_file::write(app, "idle");
-    let _ = app.emit("capture-state", "idle");
-    if !keep_clip {
-        crate::overlay::set_state(app, "hidden", None, None);
+    if announce {
+        crate::status_file::write(app, "idle");
+        let _ = app.emit("capture-state", "idle");
+        if !keep_clip {
+            crate::overlay::set_state(app, "hidden", None, None);
+        }
     }
     Ok(stored)
 }

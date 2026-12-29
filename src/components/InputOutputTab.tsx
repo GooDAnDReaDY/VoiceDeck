@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Segmented, Switch } from "./UiControls";
 import { AdvancedCard, SettingRow, SettingsCard } from "./SettingsPrimitives";
+import { LiveCaptionsCard } from "./LiveCaptionsCard";
 import type { DeviceInfo, LanguagePrefs } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 
@@ -89,7 +90,7 @@ export function InputOutputTab({
 }) {
   const { t, hotkey, saveHotkey, mics, audio, saveAudio, output, saveOutput, writing, saveWriting } = deck;
   const [capturing, setCapturing] = useState<
-    null | "transcribe" | "cancel" | "postprocess" | "paste_last" | "translate" | "command" | "search" | "edit" | "undo" | "translate_selection"
+    null | "transcribe" | "cancel" | "postprocess" | "paste_last" | "translate" | "command" | "search" | "edit" | "undo" | "translate_selection" | "live_captions"
   >(null);
   const [captureNotice, setCaptureNotice] = useState("");
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
@@ -339,6 +340,8 @@ export function InputOutputTab({
         saveHotkey({ ...hotkey, undo: combo });
       } else if (target === "translate_selection") {
         saveHotkey({ ...hotkey, translate_selection: combo });
+      } else if (target === "live_captions") {
+        saveHotkey({ ...hotkey, live_captions: combo });
       } else {
         saveHotkey({ ...hotkey, transcribe: combo });
       }
@@ -450,6 +453,27 @@ export function InputOutputTab({
               {capturing === "paste_last"
                 ? t("general.press_keys")
                 : hotkey?.paste_last || "—"}
+            </button>
+          </SettingRow>
+
+          <SettingRow
+            label={t("live_captions.hotkey")}
+            hint={t("live_captions.hint_hotkey")}
+            hidden={simple}
+          >
+            <button
+              type="button"
+              onClick={() => setCapturing("live_captions")}
+              className="vd-btn mono font-semibold min-w-[118px] justify-center"
+              style={
+                capturing === "live_captions"
+                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
+                  : undefined
+              }
+            >
+              {capturing === "live_captions"
+                ? t("general.press_keys")
+                : hotkey?.live_captions || "—"}
             </button>
           </SettingRow>
 
@@ -948,6 +972,8 @@ export function InputOutputTab({
             />
           </SettingRow>
         </SettingsCard>
+
+        <LiveCaptionsCard simple={simple} />
 
         <SettingsCard icon={Languages} title={t("general.card_language")}>
           <SettingRow

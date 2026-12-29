@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   History as HistoryIcon,
+  PanelTop,
   Pause,
   Pencil,
   Play,
@@ -156,7 +157,7 @@ export function OverviewTab({
       ? Math.max(0, Math.round((stats.words / 40) * 60 - durationSecs))
       : null;
   const fmtNumber = (value: number) =>
-    value.toLocaleString(i18n.language || undefined);
+    value.toLocaleString(i18n.resolvedLanguage || undefined);
   const savedLabel =
     savedSecs === null
       ? "—"
@@ -1827,7 +1828,9 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                             ? t("nav.meeting")
                             : activeEntry.source === "api"
                               ? "API"
-                              : t("overview.mic")}{" "}
+                              : activeEntry.source === "import"
+                                ? t("import_hub.history")
+                                : t("overview.mic")}{" "}
                       · <span className="mono">{activeEntry.model}</span>
                       {activeEntry.original_filename
                         ? ` · ${activeEntry.original_filename}`
@@ -1861,6 +1864,17 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                         : ""}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
+                      {activeEntry.delivery === "panel" ? (
+                        <button
+                          type="button"
+                          onClick={() => invoke("result_panel_open", { id: activeEntry.id }).catch(() => {})}
+                          className="vd-btn px-2 py-1"
+                          title={t("assistant.open_panel")}
+                          aria-label={t("assistant.open_panel")}
+                        >
+                          <PanelTop size={13} />
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         onClick={() => (editingId === activeEntry.id ? cancelEdit() : startEdit(activeEntry))}

@@ -82,6 +82,7 @@ fn paste_plain(app: &tauri::AppHandle, text: &str) {
         restore,
         settings.terminal_direct.unwrap_or(true),
         0,
+        false,
     ) {
         log::warn!("command: paste failed: {e}");
     }

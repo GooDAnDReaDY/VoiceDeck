@@ -55,6 +55,7 @@ export interface HotkeyConfig {
   edit?: string;
   undo?: string;
   translate_selection?: string;
+  live_captions?: string;
 }
 
 export interface Capabilities {
@@ -316,6 +317,10 @@ export interface HistoryEntry {
   original_text?: string | null;
   raw_text?: string | null;
   assistant_action?: string | null;
+  delivery?: string | null;
+  insert_status?: string | null;
+  import_source?: string | null;
+  external_id?: string | null;
   cleanup_skipped?: boolean;
   cleanup_skip_reason?: string | null;
   cleanup_skip_warning?: string | null;

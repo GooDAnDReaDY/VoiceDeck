@@ -34,6 +34,7 @@ const ACTIONS: &[(&str, &str)] = &[
     ("pause", "Pause or resume recording"),
     ("paste_last", "Paste the latest dictation"),
     ("translate_selection", "Translate the selected text"),
+    ("live_captions", "Toggle live bilingual captions"),
 ];
 
 fn configured_shortcut<'a>(cfg: &'a HotkeyConfig, action: &str) -> &'a str {
@@ -47,6 +48,7 @@ fn configured_shortcut<'a>(cfg: &'a HotkeyConfig, action: &str) -> &'a str {
         "pause" => &cfg.pause,
         "paste_last" => &cfg.paste_last,
         "translate_selection" => &cfg.translate_selection,
+        "live_captions" => &cfg.live_captions,
         _ => "",
     }
 }

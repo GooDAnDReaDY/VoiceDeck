@@ -284,6 +284,36 @@ export const fixtures: Record<string, unknown> = {
     corrected: "Raw text.",
     timeout_ms: 8000,
   },
+  get_live_captions_prefs: {
+    source: "system",
+    from: "en",
+    to: "ru",
+    show_original: true,
+    font_size: 20,
+    opacity: 80,
+    save_history: false,
+  },
+  get_live_captions_state: {
+    active: false,
+    status: "stopped",
+    source: "",
+    translation: "",
+    dropped: 0,
+    message: null,
+    prefs: {
+      source: "system",
+      from: "en",
+      to: "ru",
+      show_original: true,
+      font_size: 20,
+      opacity: 80,
+      save_history: false,
+    },
+  },
+  picker_entries: [],
+  get_assistant_result: null,
+  get_assistant_delivery: "auto",
+  import_hub_preview: { source: "generic", format: "json", dictionary: { total: 0, new: 0, duplicates: 0 }, snippets: { total: 0, new: 0, duplicates: 0 }, history: { total: 0, new: 0, duplicates: 0 } },
 };
 
 /**
@@ -293,7 +323,7 @@ export const fixtures: Record<string, unknown> = {
  */
 export async function installTauriMock(
   page: Page,
-  label: "studio" | "main" | "overlay" | "preview",
+  label: "studio" | "main" | "overlay" | "preview" | "live" | "picker" | "result",
   overrides: Record<string, unknown> = {},
 ) {
   await page.addInitScript(

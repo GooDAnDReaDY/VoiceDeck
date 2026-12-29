@@ -104,7 +104,7 @@ pub fn harvest(app: &tauri::AppHandle) {
 /// `expected_window`. The element may be a child control with its own window
 /// handle, so the root ancestor is what gets compared.
 #[cfg(windows)]
-fn focused_field_text(expected_window: isize) -> Option<String> {
+pub(crate) fn focused_field_text(expected_window: isize) -> Option<String> {
     use windows::core::Interface;
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
@@ -133,6 +133,6 @@ fn focused_field_text(expected_window: isize) -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn focused_field_text(_expected_window: isize) -> Option<String> {
+pub(crate) fn focused_field_text(_expected_window: isize) -> Option<String> {
     None
 }

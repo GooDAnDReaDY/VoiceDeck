@@ -125,6 +125,18 @@ pub struct HistoryEntry {
     pub raw_text: Option<String>,
     #[serde(default)]
     pub assistant_action: Option<String>,
+    /// Assistant result delivery route (#375): insert | panel.
+    #[serde(default)]
+    pub delivery: Option<String>,
+    /// Idempotent insertion outcome (#496): insert_confirmed |
+    /// duplicate_suppressed | insert_unverified | insert_failed | expired.
+    #[serde(default)]
+    pub insert_status: Option<String>,
+    /// Import Hub provenance (#415): importer name and original external id.
+    #[serde(default)]
+    pub import_source: Option<String>,
+    #[serde(default)]
+    pub external_id: Option<String>,
     /// LLM cleanup was skipped by the capability/length rule (#323).
     #[serde(default)]
     pub cleanup_skipped: bool,
@@ -635,6 +647,10 @@ pub fn record_with_duration(
         original_text: None,
         raw_text: None,
         assistant_action: None,
+        delivery: None,
+        insert_status: None,
+        import_source: None,
+        external_id: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -779,6 +795,10 @@ pub fn record_from_wav_with(
         original_text: None,
         raw_text: None,
         assistant_action: None,
+        delivery: None,
+        insert_status: None,
+        import_source: None,
+        external_id: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -1272,6 +1292,10 @@ pub(crate) fn meeting_event_entry(
         original_text: None,
         raw_text: None,
         assistant_action: None,
+        delivery: None,
+        insert_status: None,
+        import_source: None,
+        external_id: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -1351,6 +1375,10 @@ pub(crate) fn dictation_cancelled_entry(
         original_text: None,
         raw_text: None,
         assistant_action: None,
+        delivery: None,
+        insert_status: None,
+        import_source: None,
+        external_id: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -1429,6 +1457,10 @@ pub(crate) fn file_failed_entry(
         original_text: None,
         raw_text: None,
         assistant_action: None,
+        delivery: None,
+        insert_status: None,
+        import_source: None,
+        external_id: None,
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
@@ -1520,6 +1552,192 @@ pub fn set_post_insert(
     };
     entry.post_insert_action = Some(action.to_string());
     entry.post_insert_result = Some(result.to_string());
+    write_entries(&path, &entries)
+}
+
+pub fn set_delivery(app: &tauri::AppHandle, id: &str, delivery: &str) -> Result<(), String> {
+    if !matches!(delivery, "insert" | "panel") {
+        return Err("invalid assistant delivery route".into());
+    }
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.delivery = Some(delivery.to_string());
+    write_entries(&path, &entries)
+}
+
+pub type ImportKeySet = std::collections::HashSet<(String, String)>;
+
+pub struct ImportedHistoryInput {
+    pub external_id: String,
+    pub created_at: String,
+    pub text: String,
+    pub translation: Option<String>,
+    pub raw_text: Option<String>,
+    pub duration_ms: u64,
+}
+
+/// Existing import provenance keys for preview deduplication (#415).
+pub fn import_existing_keys(app: &tauri::AppHandle) -> (ImportKeySet, ImportKeySet) {
+    let mut by_id = std::collections::HashSet::new();
+    let mut by_content = std::collections::HashSet::new();
+    let Ok(path) = index_path(app) else {
+        return (by_id, by_content);
+    };
+    for entry in read_entries(&path) {
+        if let (Some(source), Some(external)) =
+            (entry.import_source.as_deref(), entry.external_id.as_deref())
+        {
+            by_id.insert((source.to_string(), external.to_string()));
+        }
+        if entry.source == "import" {
+            by_content.insert((entry.created_at.clone(), entry.text.clone()));
+        }
+    }
+    (by_id, by_content)
+}
+
+/// Append imported History entries with `source=import`, preserving the
+/// original timestamps and skipping duplicates by (source, external_id) or
+/// (created_at, text). Returns (imported, skipped).
+pub fn record_imported(
+    app: &tauri::AppHandle,
+    import_source: &str,
+    inputs: &[ImportedHistoryInput],
+) -> Result<(usize, usize), String> {
+    let dir = data_dir(app)?;
+    let path = index_path(app)?;
+    let settings = crate::settings::load(app);
+    if !settings.save_history_enabled() {
+        return Ok((0, inputs.len()));
+    }
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let mut by_id: std::collections::HashSet<(String, String)> = entries
+        .iter()
+        .filter_map(
+            |entry| match (entry.import_source.as_deref(), entry.external_id.as_deref()) {
+                (Some(source), Some(external)) => Some((source.to_string(), external.to_string())),
+                _ => None,
+            },
+        )
+        .collect();
+    let mut by_content: std::collections::HashSet<(String, String)> = entries
+        .iter()
+        .filter(|entry| entry.source == "import")
+        .map(|entry| (entry.created_at.clone(), entry.text.clone()))
+        .collect();
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    for input in inputs {
+        let text = input.text.trim();
+        if text.is_empty() {
+            skipped += 1;
+            continue;
+        }
+        let id_key = (import_source.to_string(), input.external_id.clone());
+        let content_key = (input.created_at.clone(), text.to_string());
+        if by_id.contains(&id_key) || by_content.contains(&content_key) {
+            skipped += 1;
+            continue;
+        }
+        let (id, _) = new_id();
+        entries.push(HistoryEntry {
+            id,
+            created_at: input.created_at.clone(),
+            duration_ms: input.duration_ms,
+            source: "import".into(),
+            app: None,
+            app_bundle_id: None,
+            host: None,
+            profile_id: None,
+            matched_by: None,
+            applied_steps: None,
+            trigger: None,
+            confirmed: None,
+            original_filename: None,
+            status: None,
+            cancel_reason: None,
+            cancel_mode: None,
+            error_code: None,
+            model: "import".into(),
+            text: text.to_string(),
+            translation: input.translation.clone().filter(|t| !t.trim().is_empty()),
+            audio_file: String::new(),
+            favorite: false,
+            tags: vec!["import".into()],
+            warnings: Vec::new(),
+            summary: None,
+            segments: None,
+            words: None,
+            original_text: None,
+            raw_text: input.raw_text.clone().filter(|r| !r.trim().is_empty()),
+            assistant_action: None,
+            delivery: None,
+            insert_status: None,
+            import_source: Some(import_source.to_string()),
+            external_id: Some(input.external_id.clone()),
+            cleanup_skipped: false,
+            cleanup_skip_reason: None,
+            cleanup_skip_warning: None,
+            stop_reason: None,
+            post_insert_action: None,
+            post_insert_result: None,
+            language: None,
+            language_source: None,
+            previous_text: None,
+            previous_model: None,
+            dictionary_applied: false,
+            applied_dictionary_rules: Vec::new(),
+            device_id: None,
+            variants: Vec::new(),
+        });
+        by_id.insert(id_key);
+        by_content.insert(content_key);
+        imported += 1;
+    }
+    let mut plan = plan_prune(
+        &mut entries,
+        settings.history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
+        settings.retention_days,
+    );
+    if let Some(limit_bytes) = settings.audio_storage_limit_bytes() {
+        let sizes = recording_bytes_by_file(&dir);
+        let evicted = plan_audio_budget(&mut entries, &sizes, limit_bytes, None);
+        if !evicted.is_empty() {
+            plan.changed = true;
+            plan.delete_files.extend(evicted);
+        }
+    }
+    if imported > 0 || plan.changed {
+        write_entries(&path, &entries)?;
+    }
+    drop(_guard);
+    remove_files(&dir, plan.delete_files);
+    Ok((imported, skipped))
+}
+
+pub fn set_insert_status(app: &tauri::AppHandle, id: &str, status: &str) -> Result<(), String> {
+    if !matches!(
+        status,
+        "insert_confirmed"
+            | "duplicate_suppressed"
+            | "insert_unverified"
+            | "insert_failed"
+            | "expired"
+    ) {
+        return Err("invalid insert status".into());
+    }
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.insert_status = Some(status.to_string());
     write_entries(&path, &entries)
 }
 
@@ -3378,6 +3596,10 @@ mod tests {
                 original_text: None,
                 raw_text: None,
                 assistant_action: None,
+                delivery: None,
+                insert_status: None,
+                import_source: None,
+                external_id: None,
                 cleanup_skipped: false,
                 cleanup_skip_reason: None,
                 cleanup_skip_warning: None,
@@ -3435,6 +3657,10 @@ mod tests {
             original_text: None,
             raw_text: None,
             assistant_action: None,
+            delivery: None,
+            insert_status: None,
+            import_source: None,
+            external_id: None,
             cleanup_skipped: false,
             cleanup_skip_reason: None,
             cleanup_skip_warning: None,
@@ -3788,6 +4014,10 @@ mod recovery_buffer_tests {
             original_text: None,
             raw_text: None,
             assistant_action: None,
+            delivery: None,
+            insert_status: None,
+            import_source: None,
+            external_id: None,
             cleanup_skipped: false,
             cleanup_skip_reason: None,
             cleanup_skip_warning: None,

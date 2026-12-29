@@ -196,6 +196,22 @@
     "allow-list-meeting-history",
     "allow-open-history-audio",
     "allow-retranscribe-history-variant",
-    "allow-set-history-variant"
+    "allow-set-history-variant",
+    "allow-get-live-captions-prefs",
+    "allow-set-live-captions-prefs",
+    "allow-get-live-captions-state",
+    "allow-live-captions-start",
+    "allow-live-captions-stop",
+    "allow-picker-entries",
+    "allow-picker-choose",
+    "allow-picker-hide",
+    "allow-get-assistant-result",
+    "allow-result-panel-copy",
+    "allow-result-panel-hide",
+    "allow-get-assistant-delivery",
+    "allow-set-assistant-delivery",
+    "allow-result-panel-open",
+    "allow-import-hub-preview",
+    "allow-import-hub-apply"
   ]
 }

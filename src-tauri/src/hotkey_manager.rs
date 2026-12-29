@@ -177,6 +177,9 @@ pub struct HotkeyConfig {
     /// Translate the text selected in the focused window (#458).
     #[serde(default = "default_translate_selection")]
     pub translate_selection: String,
+    /// Toggle live bilingual captions (#391).
+    #[serde(default = "default_live_captions")]
+    pub live_captions: String,
 }
 
 fn default_mouse_button() -> String {
@@ -215,6 +218,10 @@ fn default_translate_selection() -> String {
     "ctrl+alt+y".into()
 }
 
+fn default_live_captions() -> String {
+    "ctrl+alt+l".into()
+}
+
 fn default_paste_last() -> String {
     "ctrl+alt+v".into()
 }
@@ -237,6 +244,7 @@ impl Default for HotkeyConfig {
             edit: default_edit(),
             undo: default_undo(),
             translate_selection: default_translate_selection(),
+            live_captions: default_live_captions(),
         }
     }
 }
@@ -628,6 +636,7 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
     let paste_last = cfg.paste_last.trim();
     let search = cfg.search.trim();
     let pause = cfg.pause.trim();
+    let live_captions = cfg.live_captions.trim();
 
     if !post.is_empty() && post != transcribe {
         register_optional(app, "postprocess", post, |app, event| {
@@ -722,18 +731,9 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
             if event.state() != ShortcutState::Pressed {
                 return;
             }
-            match crate::history::latest_text(app) {
-                Some(text) => {
-                    crate::paste::paste_transcript(app, &text, 0);
-                }
-                None => {
-                    let msg = crate::overlay::localized_message(
-                        app,
-                        "Нет недавних диктовок",
-                        "No recent dictations",
-                    );
-                    crate::overlay::set_state(app, "error", Some(0), Some(&msg))
-                }
+            if let Err(error) = crate::picker::show(app) {
+                log::warn!("picker: {error}");
+                crate::overlay::set_state(app, "error", Some(0), Some(&error));
             }
         });
     }
@@ -767,6 +767,38 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
             if event.state() == ShortcutState::Pressed {
                 crate::audio_manager::toggle_pause(app);
             }
+        });
+    }
+
+    // Live bilingual captions (#391): press to start, press again to stop.
+    if !live_captions.is_empty()
+        && live_captions != transcribe
+        && live_captions != post
+        && live_captions != translate
+        && live_captions != command
+        && live_captions != paste_last
+        && live_captions != search
+        && live_captions != pause
+    {
+        register_optional(app, "live_captions", live_captions, |app, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                if let Err(error) = crate::live_captions::toggle(&handle) {
+                    log::warn!("live captions toggle failed: {error}");
+                    let msg = crate::overlay::localized_error(&handle, &error);
+                    crate::notices::publish(
+                        &handle,
+                        "live-captions.failed",
+                        "error",
+                        &msg,
+                        serde_json::json!({}),
+                        8_000,
+                    );
+                }
+            });
         });
     }
 
@@ -817,19 +849,12 @@ pub(crate) fn dispatch_side_hotkey(app: &tauri::AppHandle, role: &str, pressed: 
             }
         }
         "translate_selection" if pressed => translate_selection_now(app),
-        "paste_last" if pressed => match crate::history::latest_text(app) {
-            Some(text) => {
-                crate::paste::paste_transcript(app, &text, 0);
+        "paste_last" if pressed => {
+            if let Err(error) = crate::picker::show(app) {
+                log::warn!("picker: {error}");
+                crate::overlay::set_state(app, "error", Some(0), Some(&error));
             }
-            None => {
-                let msg = crate::overlay::localized_message(
-                    app,
-                    "Нет недавних диктовок",
-                    "No recent dictations",
-                );
-                crate::overlay::set_state(app, "error", Some(0), Some(&msg));
-            }
-        },
+        }
         "search" if pressed => {
             crate::tray::show_main(app);
             let _ = app.emit("open-search", ());
@@ -1096,6 +1121,16 @@ pub(crate) fn portal_action(
         "translate_selection" => {
             if pressed {
                 translate_selection_now(app);
+            }
+        }
+        "live_captions" => {
+            if pressed {
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    if let Err(error) = crate::live_captions::toggle(&handle) {
+                        log::warn!("live captions toggle failed: {error}");
+                    }
+                });
             }
         }
         other => log::debug!("wayland portal: unknown shortcut action {other}"),
@@ -1745,6 +1780,11 @@ fn changed_shortcut_roles(old: &HotkeyConfig, new: &HotkeyConfig) -> Vec<&'stati
             old.translate_selection.trim(),
             new.translate_selection.trim(),
         ),
+        (
+            "live_captions",
+            old.live_captions.trim(),
+            new.live_captions.trim(),
+        ),
     ];
     roles
         .iter()
@@ -2110,6 +2150,7 @@ pub fn set_hotkey_config(
         ("paste-last", &config.paste_last),
         ("search", &config.search),
         ("pause", &config.pause),
+        ("live-captions", &config.live_captions),
     ] {
         if !combo.trim().is_empty() {
             validate_shortcut(role, combo)?;
@@ -2199,6 +2240,7 @@ mod rebind_tests {
                 "edit" => cfg.edit = value.to_string(),
                 "undo" => cfg.undo = value.to_string(),
                 "translate_selection" => cfg.translate_selection = value.to_string(),
+                "live_captions" => cfg.live_captions = value.to_string(),
                 other => panic!("unknown field {other}"),
             }
         }
@@ -2238,15 +2280,17 @@ mod rebind_tests {
             ("edit", "ctrl+shift+7"),
             ("undo", "ctrl+shift+8"),
             ("translate_selection", "ctrl+shift+9"),
+            ("live_captions", "ctrl+shift+0"),
         ]);
         let changed = changed_shortcut_roles(&old, &new);
-        assert_eq!(changed.len(), 9, "{changed:?}");
+        assert_eq!(changed.len(), 10, "{changed:?}");
         assert!(changed.contains(&"pause"));
         assert!(changed.contains(&"search"));
         assert!(changed.contains(&"command"));
         assert!(changed.contains(&"edit"));
         assert!(changed.contains(&"undo"));
         assert!(changed.contains(&"translate_selection"));
+        assert!(changed.contains(&"live_captions"));
     }
 
     #[test]

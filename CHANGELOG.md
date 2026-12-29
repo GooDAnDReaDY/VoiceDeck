@@ -6,6 +6,36 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.12 — 2026-12-29
+
+**English**
+
+### Added
+
+- **Live Bilingual Overlay.** A never-focusable floating overlay shows live offline subtitles for system audio or the microphone with a local translation: source line, translation, adjustable font size and background opacity, an optional History entry per session, and a toggle hotkey (`Ctrl+Alt+L`). Segments use VAD pauses plus a bounded drop-oldest queue so captions stay near real time; no cloud requests are made.
+- **Paste Last Picker.** `Ctrl+Alt+V` now opens the recent dictations picker with search, Cleaned/Raw toggle, keyboard navigation, copy and re-insert into the window that was active before the picker opened. The picker refuses to open during recording and can never paste twice from a double Enter.
+- **Assistant Result Panel.** Assistant answers are routed by a single delivery resolver (`auto | always insert | always panel`): short answers in an available field are inserted, while long answers (over 280 chars), denylisted/secure/terminal targets or unavailable fields open a floating result panel with Copy and close. Copy restores the previous clipboard after 20 seconds when it still holds the answer. History stores `delivery=insert|panel` and can reopen a panel result.
+- **Reliable Delivery.** A crash-safe persistent FIFO delivery queue serializes transcription delivery by start order (monotonic `seq`, TTL configurable via `delivery_queue_ttl_secs`, default 60 s) and recovers pending items after a restart. Idempotent insertion snapshots the target field before pasting, suppresses duplicates, confirms the text after the paste and records `insert_confirmed | duplicate_suppressed | insert_unverified | insert_failed` in History; the clipboard-restoring fallback chain is unchanged.
+- **Import Hub.** Settings → System & Logs → Import Hub imports dictionary rules, snippets and history from a VoiceDeck backup or generic JSON/JSONL/CSV/TXT exports (Wispr Flow / Superwhisper / generic labels) with preview counts, stable deduplication and idempotent re-import. Imported history keeps original timestamps, gets `source=import` and an `external_id`; one failing importer does not block the others.
+
+### Fixed
+
+- **Interface language.** Selecting “Auto” no longer flips the UI to English or shows the `Invalid language tag: auto` error card: the preview window no longer passes the literal `auto` into i18next and invalid language tags are ignored when syncing windows.
+
+**Русский**
+
+### Добавлено
+
+- **Живые субтитры и перевод.** Плавающий оверлей, который никогда не забирает фокус, показывает субтитры системного звука или микрофона в реальном времени с локальным переводом: строка оригинала, перевод, настраиваемые размер шрифта и прозрачность фона, опциональное сохранение сеанса в Историю и горячая клавиша (`Ctrl+Alt+L`). Фразы режутся по паузам VAD, ограниченная очередь отбрасывает устаревшие черновики; облачные запросы не используются.
+- **Выбор последней диктовки.** `Ctrl+Alt+V` теперь открывает список последних диктовок с поиском, переключением «Чистый/Исходный», навигацией с клавиатуры, копированием и повторной вставкой в окно, активное до открытия списка. Список не открывается во время записи и защищён от двойной вставки при двойном Enter.
+- **Панель результата ассистента.** Ответы ассистента проходят через единый резолвер доставки (`авто | всегда вставлять | всегда панель`): короткий ответ в доступном поле вставляется, а длинный (свыше 280 символов), защищённое/терминальное/запрещённое приложение или недоступное поле открывают плавающую панель с копированием и закрытием. Копирование возвращает прежний буфер обмена через 20 секунд, если там всё ещё лежит ответ. В истории хранится `delivery=insert|panel`, ответ можно открыть из истории повторно.
+- **Надёжная доставка.** Персистентная FIFO-очередь доставки сериализует тексты по порядку начала транскрипции (монотонный `seq`, TTL в `delivery_queue_ttl_secs`, по умолчанию 60 с) и восстанавливает ожидающие элементы после перезапуска. Идемпотентная вставка снимает снимок поля до вставки, подавляет дубли, подтверждает текст после вставки и пишет в историю `insert_confirmed | duplicate_suppressed | insert_unverified | insert_failed`; цепочка fallback с восстановлением буфера обмена не изменена.
+- **Import Hub.** В «Система и логи» → Import Hub импортируются правила словаря, сниппеты и история из бэкапа VoiceDeck или универсальных экспортов JSON/JSONL/CSV/TXT (метки Wispr Flow / Superwhisper / общий экспорт) с предпросмотром количества, стабильной дедупликацией и идемпотентным повторным импортом. Импортированная история сохраняет исходные таймстемпы, получает `source=import` и `external_id`; сбой одного импортёра не блокирует остальные.
+
+### Исправлено
+
+- **Язык интерфейса.** Выбор «Авто» больше не переключает интерфейс на английский и не показывает карточку `Invalid language tag: auto`: окно предпросмотра больше не передаёт строку `auto` в i18next, а невалидные коды языка игнорируются при синхронизации окон.
+
 ## 0.2.11 — 2026-12-29
 
 **English**

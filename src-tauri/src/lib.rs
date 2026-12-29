@@ -27,6 +27,7 @@ mod compute;
 mod corrections;
 mod cpu_guard;
 mod crash;
+mod delivery_queue;
 mod dictionary;
 mod doctor;
 mod download_throttle;
@@ -45,10 +46,13 @@ mod hooks;
 mod hotkey_manager;
 #[cfg(target_os = "linux")]
 mod hotkey_portal;
+mod import_hub;
+mod insert_verify;
 #[cfg(windows)]
 mod keyboard_hook;
 #[cfg(target_os = "linux")]
 mod linux_audio;
+mod live_captions;
 mod llm;
 mod local_llm;
 mod loopback_api;
@@ -69,6 +73,7 @@ mod overlay;
 mod paste;
 mod paste_fallback;
 mod paths;
+mod picker;
 mod postprocess;
 mod preview;
 mod profanity;
@@ -76,6 +81,7 @@ mod project_context;
 mod punct_rules;
 mod recovery;
 mod redact;
+mod result_panel;
 mod runtime_packages;
 mod secrets;
 mod sentence_shape;
@@ -1425,6 +1431,7 @@ fn print_cli_help() {
 
 /// Cancel an active session and release paused media before a process exit.
 pub(crate) fn shutdown_cleanup(app: &tauri::AppHandle) {
+    crate::live_captions::shutdown(app);
     crate::engine_manager::expect_worker_exit();
     crate::recovery::discard();
     if !crate::hotkey_manager::abort_session(app) {
@@ -1664,6 +1671,10 @@ pub fn run() {
         .manage(runtime_packages::RuntimePackagesManager::default())
         .manage(translation::TranslationState::default())
         .manage(preview::PreviewState::default())
+        .manage(live_captions::LiveCaptionsManager::default())
+        .manage(picker::PickerState::default())
+        .manage(result_panel::AssistantResultState::default())
+        .manage(delivery_queue::DeliveryQueueState::default())
         .manage(local_llm::LocalLlmManager::default())
         .manage(streaming::StreamingManager::default())
         .manage(media_pause::MediaPause::new())
@@ -1701,6 +1712,22 @@ pub fn run() {
             preview::preview_choose,
             translation::translation_hide,
             translation::get_translation_display,
+            live_captions::get_live_captions_prefs,
+            live_captions::set_live_captions_prefs,
+            live_captions::get_live_captions_state,
+            live_captions::live_captions_start,
+            live_captions::live_captions_stop,
+            picker::picker_entries,
+            picker::picker_choose,
+            picker::picker_hide,
+            result_panel::get_assistant_result,
+            result_panel::result_panel_copy,
+            result_panel::result_panel_hide,
+            result_panel::get_assistant_delivery,
+            result_panel::set_assistant_delivery,
+            result_panel::result_panel_open,
+            import_hub::import_hub_preview,
+            import_hub::import_hub_apply,
             translation_mt::mt_translate,
             overlay::overlay_hide,
             app_commands::get_audio_prefs,
@@ -1977,6 +2004,9 @@ pub fn run() {
             crate::crash::install(app.handle());
             crate::update_worker::spawn(app.handle().clone());
             crate::loopback_api::autostart(app.handle());
+            // Recover pending FIFO delivery items left by a crash (#499).
+            let delivery_handle = app.handle().clone();
+            std::thread::spawn(move || crate::delivery_queue::recover(&delivery_handle));
             // A long spool is decoded in blocks but can still take time:
             // restore it off the setup thread so the UI appears at once.
             let recovery_handle = app.handle().clone();
@@ -2118,6 +2148,9 @@ pub fn run() {
                 }
                 tauri::WindowEvent::Focused(false) if label == "main" => {
                     tray::hide_if_idle(window.app_handle());
+                }
+                tauri::WindowEvent::Focused(false) if label == "picker" => {
+                    picker::hide(window.app_handle());
                 }
                 _ => {}
             }

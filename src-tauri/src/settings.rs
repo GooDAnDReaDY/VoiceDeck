@@ -21,6 +21,7 @@ pub enum WordSource {
     Manual,
     Voice,
     Learned,
+    Import,
 }
 
 /// Provenance and counters for one word rule, keyed by the rule string.
@@ -313,6 +314,10 @@ pub struct Settings {
     pub dismissed_words: Option<Vec<String>>,
     /// Voice-triggered assistant commands (#45 phase 3).
     pub assistant_voice_commands: Option<bool>,
+    /// Assistant result delivery (#375): "auto" (default), "insert" or "panel".
+    pub assistant_delivery: Option<String>,
+    /// FIFO delivery queue TTL in seconds (#499): 5..600, default 60.
+    pub delivery_queue_ttl_secs: Option<u32>,
     /// Translation source language ("auto" by default) (#48).
     pub translate_from: Option<String>,
     /// Translation style: "neutral" | "formal" | "informal" (#48).
@@ -343,6 +348,20 @@ pub struct Settings {
     pub last_seen_version: Option<String>,
     /// Target language for translation (default "en").
     pub translate_to: Option<String>,
+    /// Live bilingual captions (#391): "system" (default) or "mic".
+    pub live_captions_source: Option<String>,
+    /// Live captions source language ("auto" or an ISO code, default "en").
+    pub live_captions_from: Option<String>,
+    /// Live captions translation target (default "ru").
+    pub live_captions_to: Option<String>,
+    /// Show the original line above the translation (default true).
+    pub live_captions_show_original: Option<bool>,
+    /// Overlay font size in px (12..48, default 20).
+    pub live_captions_font_size: Option<u32>,
+    /// Overlay background opacity in percent (20..100, default 80).
+    pub live_captions_opacity: Option<u32>,
+    /// Save a finished live-captions session to History (default false).
+    pub live_captions_save_history: Option<bool>,
     /// LLM post-processing (#33).
     pub postprocess_enabled: Option<bool>,
     pub postprocess_url: Option<String>,
@@ -1012,6 +1031,42 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
             next.ui_language = current.ui_language.clone();
             refused += 1;
         }
+    }
+
+    if let Some(ttl) = next.delivery_queue_ttl_secs {
+        next.delivery_queue_ttl_secs = Some(ttl.clamp(5, 600));
+    }
+    if let Some(mode) = next.assistant_delivery.as_deref() {
+        if !matches!(mode, "auto" | "insert" | "panel") {
+            next.assistant_delivery = current.assistant_delivery.clone();
+            refused += 1;
+        }
+    }
+    if let Some(source) = next.live_captions_source.as_deref() {
+        if !matches!(source, "system" | "mic") {
+            next.live_captions_source = current.live_captions_source.clone();
+            refused += 1;
+        }
+    }
+    if let Some(code) = next.live_captions_from.as_deref() {
+        if crate::live_captions::normalize_language_code(code).is_none() {
+            next.live_captions_from = current.live_captions_from.clone();
+            refused += 1;
+        }
+    }
+    if let Some(code) = next.live_captions_to.as_deref() {
+        let valid = crate::live_captions::normalize_language_code(code)
+            .is_some_and(|normalized| normalized != "auto");
+        if !valid {
+            next.live_captions_to = current.live_captions_to.clone();
+            refused += 1;
+        }
+    }
+    if let Some(size) = next.live_captions_font_size {
+        next.live_captions_font_size = Some(size.clamp(12, 48));
+    }
+    if let Some(opacity) = next.live_captions_opacity {
+        next.live_captions_opacity = Some(opacity.clamp(20, 100));
     }
 
     // Only the two shipped themes exist.
