@@ -841,16 +841,16 @@
     "body": "",
     "highlights": [
       {
-        "title": "Composants de nouveau stables",
-        "desc": "La détection des GPU s’exécute sur un fil dédié à grande pile : ouvrir Composants ne bloque plus ni ne plante."
+        "title": "Sous-titres en direct, sélecteur et panneau de l’assistant",
+        "desc": "Sous-titres du son système et du micro avec traduction locale, dernières dictées via Ctrl+Alt+V et panneau de l’assistant avec texte en streaming."
       },
       {
-        "title": "Traduisez vers n’importe quelle langue",
-        "desc": "Une paire source-cible explicite, le russe étant désormais disponible comme cible. OPUS-MT / M2M100 / NLLB choisissent le meilleur modèle local pour votre paire."
+        "title": "Livraison fiable et Import Hub",
+        "desc": "La file de livraison résiste aux arrêts et évite les insertions en double ; dictionnaire, snippets et historique s’importent depuis JSON, JSONL, CSV et TXT avec aperçu."
       },
       {
-        "title": "19 modèles locaux de nettoyage",
-        "desc": "Dix nouveaux modèles d’assistance, des variantes 2B les plus légères aux meilleurs rédacteurs sous 5B, avec des recommandations selon le matériel."
+        "title": "Corrections d’audit",
+        "desc": "File, import, sous-titres, sélecteur, panneau de l’assistant et insertion sont plus fiables : les textes privés restent hors du journal, les dates et CSV sont lus correctement et la fenêtre de sous-titres reste à l’écran."
       }
     ]
   },

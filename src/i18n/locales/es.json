@@ -841,16 +841,16 @@
     "body": "",
     "highlights": [
       {
-        "title": "Componentes estable de nuevo",
-        "desc": "El descubrimiento de GPU se ejecuta en un hilo dedicado con pila grande: abrir Componentes ya no se cuelga ni falla."
+        "title": "Subtítulos en vivo, selector y panel del asistente",
+        "desc": "Subtítulos de audio del sistema y micrófono con traducción local, últimas dictados con Ctrl+Alt+V y panel del asistente con texto en streaming."
       },
       {
-        "title": "Traduce a cualquier idioma",
-        "desc": "Un par explícito de origen y destino, con el ruso ahora disponible como destino. OPUS-MT / M2M100 / NLLB eligen el mejor modelo local para tu par."
+        "title": "Entrega fiable e Import Hub",
+        "desc": "La cola de entrega sobrevive a fallos y evita inserciones duplicadas; diccionario, fragmentos e historial se importan desde JSON, JSONL, CSV y TXT con vista previa."
       },
       {
-        "title": "19 modelos locales de limpieza",
-        "desc": "Diez modelos nuevos de asistencia, desde las variantes 2B más ligeras hasta los mejores redactores por debajo de 5B, con recomendaciones según el hardware."
+        "title": "Correcciones de auditoría",
+        "desc": "Cola, importación, subtítulos, selector, panel del asistente e inserción son más fiables: los textos privados no llegan al registro, las fechas y CSV se leen bien y la ventana de subtítulos no sale de la pantalla."
       }
     ]
   },

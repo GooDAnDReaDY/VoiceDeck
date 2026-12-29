@@ -841,16 +841,16 @@
     "body": "",
     "highlights": [
       {
-        "title": "Komponenten sind wieder stabil",
-        "desc": "Die GPU-Erkennung läuft in einem eigenen Thread mit großem Stack: das Öffnen der Komponenten hängt oder stürzt nicht mehr."
+        "title": "Live-Untertitel, Picker und Assistentenbereich",
+        "desc": "Untertitel für Systemton und Mikrofon mit lokaler Übersetzung, letzte Diktate per Ctrl+Alt+V und Assistentenantworten mit gestreamtem Text."
       },
       {
-        "title": "Übersetzung in jede Sprache",
-        "desc": "Ein explizites Quell-Ziel-Paar, Russisch ist jetzt als Ziel wählbar. OPUS-MT / M2M100 / NLLB wählen das beste lokale Modell für Ihr Paar."
+        "title": "Zuverlässige Zustellung und Import Hub",
+        "desc": "Die Zustellwarteschlange übersteht Abstürze, doppelte Einfügungen werden unterdrückt, und Wörterbuch, Snippets sowie Verlauf lassen sich aus JSON, JSONL, CSV und TXT mit Vorschau importieren."
       },
       {
-        "title": "19 lokale Bereinigungsmodelle",
-        "desc": "Zehn neue Assistentenmodelle, von den leichtesten 2B-Varianten bis zu den besten Textern unter 5B, mit hardwarebewussten Empfehlungen."
+        "title": "Audit-Korrekturen",
+        "desc": "Warteschlange, Import, Untertitel, Picker, Assistentenbereich und Einfügen sind robuster: private Texte landen nicht im Journal, Datumsangaben und CSV werden korrekt gelesen, das Untertitelfenster bleibt im Bildschirm."
       }
     ]
   },

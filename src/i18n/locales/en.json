@@ -841,16 +841,16 @@
     "body": "",
     "highlights": [
       {
-        "title": "Components is stable again",
-        "desc": "GPU discovery runs on a dedicated big-stack thread: opening Components no longer hangs or crashes."
+        "title": "Live captions, picker and assistant panel",
+        "desc": "System-audio and microphone captions with local translation, recent dictations on Ctrl+Alt+V, and an assistant result panel with streamed text."
       },
       {
-        "title": "Translate into any language",
-        "desc": "One explicit source to target pair, with Russian now selectable as a target. OPUS-MT / M2M100 / NLLB pick the best local model for your pair."
+        "title": "Reliable delivery and Import Hub",
+        "desc": "Crash-safe delivery queue with duplicate suppression, plus dictionary, snippets and history import from JSON, JSONL, CSV and TXT with preview."
       },
       {
-        "title": "19 local cleanup models",
-        "desc": "Ten new assistant models, including text-tuned options from the lightest 2B edits to the best writer feel below 5B, with hardware-aware recommendations."
+        "title": "Audit fixes",
+        "desc": "Queue, import, captions, picker, assistant panel and insertion are more reliable: private text stays out of the journal, dates and CSV parse correctly, and the captions window stays on screen."
       }
     ]
   },
