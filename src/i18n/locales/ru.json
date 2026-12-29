@@ -1113,6 +1113,7 @@
     "result_line": "{{fresh}} добавлено, {{duplicates}} пропущено",
     "dictionary": "Словарь",
     "snippets": "Сниппеты",
-    "history": "История"
+    "history": "История",
+    "evict_warning": "Внимание: импорт удалит {{entries}} существующих записей истории и {{audio}} WAV-файлов."
   }
 }

@@ -60,9 +60,13 @@ pub struct ImportCounts {
 pub struct ImportPreview {
     pub source: String,
     pub format: String,
+    pub content_sha256: String,
     pub dictionary: ImportCounts,
     pub snippets: ImportCounts,
     pub history: ImportCounts,
+    /// Existing History rows / WAV files that this import would evict (#504).
+    pub history_evicted_entries: usize,
+    pub history_evicted_audio: usize,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -747,7 +751,77 @@ pub(crate) fn plan_import(
     plan
 }
 
-fn read_limited(path: &str) -> Result<String, String> {
+fn apply_history_storage_plan(app: &tauri::AppHandle, plan: &mut ImportPlan) -> (usize, usize) {
+    let created: Vec<String> = plan
+        .history
+        .iter()
+        .map(|entry| entry.created_at.clone().unwrap_or_default())
+        .collect();
+    let storage = crate::history::plan_import_storage(app, &created);
+    let mut kept = Vec::new();
+    let mut kept_external = Vec::new();
+    let mut dropped = 0usize;
+    for (index, entry) in plan.history.drain(..).enumerate() {
+        if storage.keep.get(index).copied().unwrap_or(true) {
+            if let Some((_, external)) = plan
+                .history_external
+                .iter()
+                .find(|(stored_index, _)| *stored_index == index)
+            {
+                kept_external.push(
+                    entry
+                        .external_id
+                        .clone()
+                        .unwrap_or_else(|| external.clone()),
+                );
+            }
+            kept.push(entry);
+        } else {
+            dropped += 1;
+        }
+    }
+    plan.history = kept;
+    plan.history_external = kept_external.into_iter().enumerate().collect();
+    plan.history_counts.new = plan.history.len();
+    plan.history_counts.duplicates += dropped;
+    (storage.evicted_entries, storage.evicted_audio)
+}
+
+pub(crate) fn import_fingerprint(bytes: &[u8], source_hint: Option<&str>) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher.update(b"\0");
+    hasher.update(
+        source_hint
+            .unwrap_or("auto")
+            .trim()
+            .to_ascii_lowercase()
+            .as_bytes(),
+    );
+    let digest: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    digest
+}
+
+/// Bind apply to the exact content + options the user confirmed in preview (#506).
+pub(crate) fn verify_import_preview(
+    expected: &str,
+    bytes: &[u8],
+    source_hint: Option<&str>,
+) -> Result<(), String> {
+    if expected.trim().is_empty() {
+        return Err("preview confirmation is required; run preview first".into());
+    }
+    if !import_fingerprint(bytes, source_hint).eq_ignore_ascii_case(expected.trim()) {
+        return Err("file or import options changed since preview; run preview again".into());
+    }
+    Ok(())
+}
+
+fn read_limited(path: &str) -> Result<Vec<u8>, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("cannot open file: {e}"))?;
     if meta.len() > MAX_IMPORT_BYTES {
         return Err(format!(
@@ -756,7 +830,11 @@ fn read_limited(path: &str) -> Result<String, String> {
             MAX_IMPORT_BYTES / (1024 * 1024)
         ));
     }
-    std::fs::read_to_string(path).map_err(|e| format!("cannot read file: {e}"))
+    std::fs::read(path).map_err(|e| format!("cannot read file: {e}"))
+}
+
+fn bytes_to_text(bytes: &[u8]) -> Result<String, String> {
+    String::from_utf8(bytes.to_vec()).map_err(|_| "file is not valid UTF-8 text".to_string())
 }
 
 fn existing_history_sets(
@@ -775,7 +853,8 @@ pub fn import_hub_preview(
     source_hint: Option<String>,
 ) -> Result<ImportPreview, String> {
     crate::require_studio(&window)?;
-    let content = read_limited(&path)?;
+    let bytes = read_limited(&path)?;
+    let content = bytes_to_text(&bytes)?;
     let name = std::path::Path::new(&path)
         .file_name()
         .and_then(|n| n.to_str())
@@ -783,13 +862,18 @@ pub fn import_hub_preview(
     let parsed = parse_import(name, &content, source_hint.as_deref())?;
     let settings = crate::settings::load(&app);
     let (ids, content_keys) = existing_history_sets(&app, &parsed);
-    let plan = plan_import(&parsed, &settings, &ids, &content_keys);
+    let mut plan = plan_import(&parsed, &settings, &ids, &content_keys);
+    let (history_evicted_entries, history_evicted_audio) =
+        apply_history_storage_plan(&app, &mut plan);
     Ok(ImportPreview {
         source: parsed.source,
         format: parsed.format,
+        content_sha256: import_fingerprint(&bytes, source_hint.as_deref()),
         dictionary: plan.dictionary_counts,
         snippets: plan.snippet_counts,
         history: plan.history_counts,
+        history_evicted_entries,
+        history_evicted_audio,
     })
 }
 
@@ -799,9 +883,12 @@ pub fn import_hub_apply(
     window: tauri::Window,
     path: String,
     source_hint: Option<String>,
+    expected_sha256: String,
 ) -> Result<ImportResult, String> {
     crate::require_studio(&window)?;
-    let content = read_limited(&path)?;
+    let bytes = read_limited(&path)?;
+    verify_import_preview(&expected_sha256, &bytes, source_hint.as_deref())?;
+    let content = bytes_to_text(&bytes)?;
     let name = std::path::Path::new(&path)
         .file_name()
         .and_then(|n| n.to_str())
@@ -809,7 +896,8 @@ pub fn import_hub_apply(
     let parsed = parse_import(name, &content, source_hint.as_deref())?;
     let settings = crate::settings::load(&app);
     let (ids, content_keys) = existing_history_sets(&app, &parsed);
-    let plan = plan_import(&parsed, &settings, &ids, &content_keys);
+    let mut plan = plan_import(&parsed, &settings, &ids, &content_keys);
+    let _ = apply_history_storage_plan(&app, &mut plan);
     let mut result = ImportResult {
         source: parsed.source.clone(),
         format: parsed.format.clone(),
@@ -1010,5 +1098,19 @@ mod tests {
     fn iso_timestamps_convert_to_epoch_seconds() {
         assert_eq!(iso_to_epoch("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(iso_to_epoch("2026-12-28T10:00:00+03:00"), Some(1798441200));
+    }
+    #[test]
+    fn preview_fingerprint_binds_content_and_options() {
+        let bytes = b"{\"dictionary\":[\"a\"]}";
+        let hash = import_fingerprint(bytes, Some("generic"));
+        assert!(verify_import_preview(&hash, bytes, Some("generic")).is_ok());
+        // Same path but content changed after preview -> rejected.
+        assert!(
+            verify_import_preview(&hash, b"{\"dictionary\":[\"b\"]}", Some("generic")).is_err()
+        );
+        // Option (source) changed after preview -> rejected.
+        assert!(verify_import_preview(&hash, bytes, Some("wispr-flow")).is_err());
+        // Missing confirmation -> rejected.
+        assert!(verify_import_preview("", bytes, Some("generic")).is_err());
     }
 }

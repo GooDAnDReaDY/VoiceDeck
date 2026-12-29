@@ -1113,6 +1113,7 @@
     "result_line": "تم استيراد {{fresh}} وتخطي {{duplicates}}",
     "dictionary": "القاموس",
     "snippets": "المقاطع",
-    "history": "السجل"
+    "history": "السجل",
+    "evict_warning": "تحذير: سيؤدي هذا الاستيراد إلى حذف {{entries}} من إدخالات السجل الموجودة و{{audio}} من ملفات WAV."
   }
 }

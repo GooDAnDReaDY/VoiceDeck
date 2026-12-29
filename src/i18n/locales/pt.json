@@ -1113,6 +1113,7 @@
     "result_line": "{{fresh}} importados, {{duplicates}} ignorados",
     "dictionary": "Dicionário",
     "snippets": "Snippets",
-    "history": "Histórico"
+    "history": "Histórico",
+    "evict_warning": "Aviso: esta importação removerá {{entries}} entradas existentes do histórico e {{audio}} arquivos WAV."
   }
 }

@@ -336,6 +336,59 @@ pub(crate) fn built_in_cleanup(
     }
 }
 
+/// Speech-only cleanup for live captions (#505). Dictionary terms, filler
+/// removal, learned fixes and number shaping are safe; snippets, `{{clipboard}}`,
+/// profile/date variables and spoken commands are deliberately disabled so
+/// media speech can never expand into clipboard or profile contents.
+pub(crate) fn caption_cleanup(
+    app: &AppHandle,
+    settings: &crate::settings::Settings,
+    text: &str,
+) -> String {
+    let punct_language = settings
+        .dictation_language
+        .clone()
+        .filter(|value| !value.trim().is_empty() && !value.eq_ignore_ascii_case("auto"))
+        .or_else(|| settings.model_language.clone());
+    let punct_rules = crate::punct_rules::load_for_language(app, punct_language.as_deref());
+    caption_cleanup_text(settings, &punct_rules, text)
+}
+
+pub(crate) fn caption_cleanup_text(
+    settings: &crate::settings::Settings,
+    punct_rules: &[crate::punct_rules::PunctRule],
+    text: &str,
+) -> String {
+    let words = settings.custom_words.clone().unwrap_or_default();
+    let fillers = settings.custom_filler_words.clone().unwrap_or_default();
+    let learned_fixes = settings.learned_fixes.clone().unwrap_or_default();
+    let cleaned = crate::engine_manager::postprocess(
+        text,
+        &crate::engine_manager::CleanupOptions {
+            custom_words: &words,
+            custom_filler_words: &fillers,
+            word_correction_threshold: settings
+                .word_correction_threshold
+                .unwrap_or(crate::engine_manager::DEFAULT_WORD_CORRECTION_THRESHOLD),
+            remove_fillers: settings.remove_fillers.unwrap_or(true),
+            trailing_space: false,
+            voice_commands: false,
+            snippets: &[],
+            snippet_vars: &crate::snippets::Variables::default(),
+            punct_rules,
+            keep_paragraphs: settings.keep_paragraphs(),
+            keep_bullets: settings.keep_bullets(),
+            learned_fixes: &learned_fixes,
+            numbers: crate::sentence_shape::NumberStyle::from_settings(settings),
+        },
+    );
+    if settings.profanity_filter.unwrap_or(false) {
+        crate::profanity::mask(&cleaned)
+    } else {
+        cleaned
+    }
+}
+
 fn finalize_segment(
     app: &AppHandle,
     pending: &mut Vec<f32>,
@@ -1526,5 +1579,30 @@ mod tests {
             4
         ));
         assert_eq!(total, 8);
+    }
+    #[test]
+    fn caption_cleanup_never_expands_clipboard_or_profile_snippets() {
+        let mut settings = crate::settings::Settings::default();
+        settings.snippets = Some(vec![crate::snippets::Snippet {
+            trigger: "sig".into(),
+            replacement: "{{clipboard}} {{first_name}} {{email}} {{date}}".into(),
+        }]);
+        settings.profile_first_name = Some("SECRET_NAME".into());
+        settings.profile_email = Some("secret@example.com".into());
+        let out = caption_cleanup_text(&settings, &[], "sig");
+        assert_eq!(
+            out.trim(),
+            "sig",
+            "caption must not expand snippets: {out:?}"
+        );
+        for leaked in ["SECRET_NAME", "secret@example.com", "{{"] {
+            assert!(!out.contains(leaked), "caption leaked {leaked}: {out:?}");
+        }
+        // Spoken command words are speech in captions, not commands.
+        let spoken = caption_cleanup_text(&settings, &[], "привет запятая мир");
+        assert!(
+            spoken.contains("запятая"),
+            "caption expanded spoken command: {spoken:?}"
+        );
     }
 }

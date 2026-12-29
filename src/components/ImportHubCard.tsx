@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 
@@ -11,9 +11,17 @@ interface ImportCounts {
 interface ImportPreview {
   source: string;
   format: string;
+  content_sha256: string;
   dictionary: ImportCounts;
   snippets: ImportCounts;
   history: ImportCounts;
+  history_evicted_entries: number;
+  history_evicted_audio: number;
+}
+
+interface PreviewState extends ImportPreview {
+  path: string;
+  sourceHint: string | null;
 }
 
 interface ImportResult {
@@ -42,15 +50,20 @@ export function ImportHubCard() {
   const { t } = useTranslation();
   const [source, setSource] = useState<string>("auto");
   const [path, setPath] = useState<string | null>(null);
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [preview, setPreview] = useState<PreviewState | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Monotonic request id: a late preview answer for a previously picked file
+  // must never activate Import for the current selection (#506).
+  const previewSeq = useRef(0);
 
   const chooseFile = async () => {
+    const seq = ++previewSeq.current;
     setError("");
     setResult(null);
     setPreview(null);
+    setPath(null);
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const picked = await open({
@@ -62,32 +75,35 @@ export function ImportHubCard() {
           },
         ],
       });
-      if (typeof picked !== "string") return;
+      if (typeof picked !== "string" || seq !== previewSeq.current) return;
       setPath(picked);
       const hint = source === "auto" ? null : source;
       const next = await invoke<ImportPreview>("import_hub_preview", {
         path: picked,
         source_hint: hint,
       });
-      setPreview(next);
+      if (seq !== previewSeq.current) return;
+      setPreview({ ...next, path: picked, sourceHint: hint });
     } catch (reason) {
-      setError(String(reason));
+      if (seq === previewSeq.current) setError(String(reason));
     }
   };
 
   const applyImport = async () => {
-    if (!path || busy) return;
+    if (!preview || busy || preview.path !== path) return;
+    const confirmed = preview;
     setBusy(true);
     setError("");
     try {
-      const hint = source === "auto" ? null : source;
       const next = await invoke<ImportResult>("import_hub_apply", {
-        path,
-        source_hint: hint,
+        path: confirmed.path,
+        source_hint: confirmed.sourceHint,
+        expected_sha256: confirmed.content_sha256,
       });
       setResult(next);
       setPreview(null);
     } catch (reason) {
+      setPreview(null);
       setError(String(reason));
     } finally {
       setBusy(false);
@@ -114,8 +130,10 @@ export function ImportHubCard() {
           className="vd-input w-40"
           value={source}
           onChange={(event) => {
+            previewSeq.current += 1;
             setSource(event.target.value);
             setPreview(null);
+            setPath(null);
             setResult(null);
             setError("");
           }}
@@ -152,6 +170,14 @@ export function ImportHubCard() {
           <div>
             {t("import_hub.history")}: {countsLabel(t, preview.history)}
           </div>
+          {preview.history_evicted_entries > 0 || preview.history_evicted_audio > 0 ? (
+            <div className="text-[10.5px]" role="alert" style={{ color: "var(--vd-danger)" }}>
+              {t("import_hub.evict_warning", {
+                entries: preview.history_evicted_entries,
+                audio: preview.history_evicted_audio,
+              })}
+            </div>
+          ) : null}
           <button type="button" className="vd-btn-cta" disabled={busy} onClick={() => void applyImport()}>
             {busy ? t("import_hub.applying") : t("import_hub.apply")}
           </button>

@@ -1113,6 +1113,7 @@
     "result_line": "{{fresh}} imported, {{duplicates}} skipped",
     "dictionary": "Dictionary",
     "snippets": "Snippets",
-    "history": "History"
+    "history": "History",
+    "evict_warning": "Warning: this import will remove {{entries}} existing history rows and {{audio}} WAV files."
   }
 }

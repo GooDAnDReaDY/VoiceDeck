@@ -1113,6 +1113,7 @@
     "result_line": "{{fresh}} आयात, {{duplicates}} छोड़े गए",
     "dictionary": "शब्दकोश",
     "snippets": "स्निपेट",
-    "history": "इतिहास"
+    "history": "इतिहास",
+    "evict_warning": "चेतावनी: यह आयात {{entries}} मौजूदा इतिहास प्रविष्टियाँ और {{audio}} WAV फ़ाइलें हटा देगा।"
   }
 }

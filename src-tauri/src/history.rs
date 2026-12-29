@@ -356,15 +356,22 @@ fn plan_prune(
     if let Some(limit) = limit.filter(|l| *l > 0) {
         let excess = entries.len().saturating_sub(limit as usize);
         if excess > 0 {
-            let mut drop_at: Vec<usize> = Vec::new();
-            for (idx, entry) in entries.iter().enumerate() {
-                if drop_at.len() >= excess {
-                    break;
-                }
-                if !entry.favorite {
-                    drop_at.push(idx);
-                }
-            }
+            // Retention is chronological (#504): imported older rows may sit
+            // at the end of the JSONL, so position in the array must never
+            // decide which dictation and WAV are deleted.
+            let mut candidates: Vec<usize> = entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| !entry.favorite)
+                .map(|(idx, _)| idx)
+                .collect();
+            candidates.sort_by(|&a, &b| {
+                let ta = entries[a].created_at.parse::<u64>().unwrap_or(0);
+                let tb = entries[b].created_at.parse::<u64>().unwrap_or(0);
+                ta.cmp(&tb).then_with(|| entries[a].id.cmp(&entries[b].id))
+            });
+            let mut drop_at: Vec<usize> = candidates.into_iter().take(excess).collect();
+            drop_at.sort_unstable();
             for idx in drop_at.into_iter().rev() {
                 let removed = entries.remove(idx);
                 if !removed.audio_file.is_empty() {
@@ -1600,6 +1607,118 @@ pub fn import_existing_keys(app: &tauri::AppHandle) -> (ImportKeySet, ImportKeyS
     (by_id, by_content)
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct ImportStoragePlan {
+    /// Which incoming entries survive the history limit after insertion.
+    pub keep: Vec<bool>,
+    /// Existing entries that the limit will remove.
+    pub evicted_entries: usize,
+    /// Existing WAV files that will be deleted (limit or retention).
+    pub evicted_audio: usize,
+}
+
+pub(crate) fn plan_import_storage_entries(
+    entries: &[HistoryEntry],
+    created_ats: &[String],
+    limit: Option<u32>,
+    retention_days: Option<u32>,
+    now: u64,
+) -> ImportStoragePlan {
+    struct Row {
+        created: u64,
+        id: String,
+        existing: bool,
+        new_idx: Option<usize>,
+        favorite: bool,
+        has_audio: bool,
+    }
+    let mut rows: Vec<Row> = entries
+        .iter()
+        .map(|entry| Row {
+            created: entry.created_at.parse::<u64>().unwrap_or(0),
+            id: entry.id.clone(),
+            existing: true,
+            new_idx: None,
+            favorite: entry.favorite,
+            has_audio: !entry.audio_file.is_empty(),
+        })
+        .collect();
+    for (index, created) in created_ats.iter().enumerate() {
+        rows.push(Row {
+            created: created.parse::<u64>().unwrap_or(0),
+            id: format!("__import_new_{index}"),
+            existing: false,
+            new_idx: Some(index),
+            favorite: false,
+            has_audio: false,
+        });
+    }
+    let mut plan = ImportStoragePlan {
+        keep: vec![true; created_ats.len()],
+        ..Default::default()
+    };
+    if let Some(days) = retention_days.filter(|days| *days > 0) {
+        let cutoff = now.saturating_sub(days as u64 * 86_400);
+        for row in rows.iter_mut() {
+            if row.existing
+                && row.has_audio
+                && !row.favorite
+                && row.created > 0
+                && row.created < cutoff
+            {
+                row.has_audio = false;
+                plan.evicted_audio += 1;
+            }
+        }
+    }
+    let limit = limit.unwrap_or(DEFAULT_HISTORY_LIMIT);
+    if limit > 0 {
+        let excess = rows.len().saturating_sub(limit as usize);
+        if excess > 0 {
+            let mut candidates: Vec<usize> = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| !row.favorite)
+                .map(|(index, _)| index)
+                .collect();
+            candidates.sort_by(|&a, &b| {
+                rows[a]
+                    .created
+                    .cmp(&rows[b].created)
+                    .then_with(|| rows[a].id.cmp(&rows[b].id))
+            });
+            for index in candidates.into_iter().take(excess) {
+                if rows[index].existing {
+                    plan.evicted_entries += 1;
+                    if rows[index].has_audio {
+                        plan.evicted_audio += 1;
+                    }
+                } else if let Some(new_index) = rows[index].new_idx {
+                    plan.keep[new_index] = false;
+                }
+            }
+        }
+    }
+    plan
+}
+
+pub fn plan_import_storage(app: &tauri::AppHandle, created_ats: &[String]) -> ImportStoragePlan {
+    let Some(limit_entries) = index_path(app).ok().map(|path| read_entries(&path)) else {
+        return ImportStoragePlan {
+            keep: vec![true; created_ats.len()],
+            ..Default::default()
+        };
+    };
+    let settings = crate::settings::load(app);
+    plan_import_storage_entries(
+        &limit_entries,
+        created_ats,
+        settings.history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
+        settings.retention_days,
+        now_secs(),
+    )
+}
+
 /// Append imported History entries with `source=import`, preserving the
 /// original timestamps and skipping duplicates by (source, external_id) or
 /// (created_at, text). Returns (imported, skipped).
@@ -1632,6 +1751,7 @@ pub fn record_imported(
         .collect();
     let mut imported = 0usize;
     let mut skipped = 0usize;
+    let mut imported_ids: Vec<String> = Vec::new();
     for input in inputs {
         let text = input.text.trim();
         if text.is_empty() {
@@ -1645,6 +1765,7 @@ pub fn record_imported(
             continue;
         }
         let (id, _) = new_id();
+        imported_ids.push(id.clone());
         entries.push(HistoryEntry {
             id,
             created_at: input.created_at.clone(),
@@ -1712,6 +1833,15 @@ pub fn record_imported(
             plan.delete_files.extend(evicted);
         }
     }
+    // #504: imported old rows can themselves be the oldest records and be
+    // pruned by the chronological limit. Count only rows that survived.
+    let survived = imported_ids
+        .iter()
+        .filter(|id| entries.iter().any(|entry| &entry.id == *id))
+        .count();
+    let pruned_imported = imported.saturating_sub(survived);
+    imported = survived;
+    skipped += pruned_imported;
     if imported > 0 || plan.changed {
         write_entries(&path, &entries)?;
     }
@@ -3932,6 +4062,61 @@ mod transcript_variant_tests {
         assert_eq!(entry.variants[0].model, "model-c");
         assert!(entry.variants[0].is_active);
         assert_eq!(entry.text, "new text");
+    }
+
+    #[test]
+    fn prune_keeps_newer_native_dictation_when_older_import_is_appended() {
+        let mut fresh = base();
+        fresh.id = "fresh".into();
+        fresh.created_at = "2000".into();
+        fresh.audio_file = "fresh.wav".into();
+        let mut old = base();
+        old.id = "old-import".into();
+        old.created_at = "1000".into();
+        old.audio_file = "old.wav".into();
+        old.source = "import".into();
+        let mut entries = vec![fresh, old];
+        let plan = plan_prune(&mut entries, Some(1), None);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].id, "fresh",
+            "newer native dictation must survive"
+        );
+        assert_eq!(plan.delete_files, vec!["old.wav"]);
+    }
+
+    #[test]
+    fn import_storage_plan_reports_evicted_rows_and_wav() {
+        let mut existing = base();
+        existing.id = "existing".into();
+        existing.created_at = "1000".into();
+        existing.audio_file = "existing.wav".into();
+        let plan = plan_import_storage_entries(
+            std::slice::from_ref(&existing),
+            &["2000".to_string()],
+            Some(1),
+            None,
+            2000,
+        );
+        assert!(plan.keep[0]);
+        assert_eq!(plan.evicted_entries, 1);
+        assert_eq!(plan.evicted_audio, 1);
+
+        // Old imported entry is the one pruned: newer existing survives.
+        let mut fresh = existing.clone();
+        fresh.id = "fresh".into();
+        fresh.created_at = "2000".into();
+        fresh.audio_file = "fresh.wav".into();
+        let plan = plan_import_storage_entries(
+            std::slice::from_ref(&fresh),
+            &["1000".to_string()],
+            Some(1),
+            None,
+            2000,
+        );
+        assert!(!plan.keep[0]);
+        assert_eq!(plan.evicted_entries, 0);
+        assert_eq!(plan.evicted_audio, 0);
     }
 }
 

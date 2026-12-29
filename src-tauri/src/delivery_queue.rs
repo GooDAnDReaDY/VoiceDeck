@@ -24,8 +24,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -146,6 +145,7 @@ impl DeliveryQueue {
         target_window: isize,
         target_exe: &str,
         history_id: Option<&str>,
+        persist: bool,
         ttl: Duration,
     ) -> Turn {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -170,19 +170,24 @@ impl DeliveryQueue {
                 .unwrap_or_else(|e| e.into_inner());
             inner = guard;
         }
-        inner.items.retain(|item| item.seq != seq);
-        inner.items.push(QueueItem {
-            seq,
-            text: text.to_string(),
-            target_window,
-            target_exe: target_exe.to_string(),
-            history_id: history_id.map(str::to_string),
-            created_at_ms: now_ms(),
-            expires_at_ms: deadline,
-            status: "pending".into(),
-        });
-        self.persist_locked(&inner);
-        log::info!("delivery queue: seq {seq} is ready to deliver");
+        // #503: private / history-disabled dictations must never leave
+        // their text in the durable journal; they still take part in FIFO
+        // ordering through `unresolved` while this process is alive.
+        if persist {
+            inner.items.retain(|item| item.seq != seq);
+            inner.items.push(QueueItem {
+                seq,
+                text: text.to_string(),
+                target_window,
+                target_exe: target_exe.to_string(),
+                history_id: history_id.map(str::to_string),
+                created_at_ms: now_ms(),
+                expires_at_ms: deadline,
+                status: "pending".into(),
+            });
+            self.persist_locked(&inner);
+        }
+        log::info!("delivery queue: seq {seq} is ready to deliver (persisted={persist})");
         Turn::Ready
     }
 
@@ -236,61 +241,74 @@ impl DeliveryQueue {
 
 #[derive(Default)]
 pub struct DeliveryQueueState {
-    queue: Mutex<Option<DeliveryQueue>>,
+    queue: Mutex<Option<Arc<DeliveryQueue>>>,
 }
 
-static QUEUE_INSTANCE: AtomicU64 = AtomicU64::new(0);
-
-fn queue_with<T>(app: &AppHandle, f: impl FnOnce(&DeliveryQueue) -> T) -> Option<T> {
+fn queue_arc(app: &AppHandle) -> Option<Arc<DeliveryQueue>> {
     let state = app.try_state::<DeliveryQueueState>()?;
     let mut slot = state.queue.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.is_none() {
-        *slot = Some(DeliveryQueue::new(state_path()));
-    }
-    let queue = slot.as_ref()?;
-    Some(f(queue))
+    Some(Arc::clone(slot.get_or_insert_with(|| {
+        Arc::new(DeliveryQueue::new(state_path()))
+    })))
+}
+
+fn queue_with<T>(app: &AppHandle, f: impl FnOnce(&DeliveryQueue) -> T) -> Option<T> {
+    // #502: never hold the outer state mutex while `f` waits on the queue's
+    // Condvar; otherwise a waiting Ticket::begin blocks another ticket's
+    // finish until the TTL expires.
+    let queue = queue_arc(app)?;
+    Some(f(&queue))
 }
 
 /// RAII delivery slot: a reserved sequence is cancelled automatically when
 /// the transcription returns early (empty text, error, panel route).
 pub struct Ticket {
-    app: AppHandle,
+    queue: Arc<DeliveryQueue>,
     pub seq: u64,
     resolved: bool,
 }
 
 impl Ticket {
     pub fn reserve(app: &AppHandle) -> Option<Self> {
-        let seq = queue_with(app, |queue| queue.reserve())?;
-        QUEUE_INSTANCE.fetch_add(1, Ordering::Relaxed);
-        Some(Self {
-            app: app.clone(),
-            seq,
-            resolved: false,
-        })
+        let queue = queue_arc(app)?;
+        Some(Self::reserve_on(queue))
     }
 
+    fn reserve_on(queue: Arc<DeliveryQueue>) -> Self {
+        let seq = queue.reserve();
+        Self {
+            queue,
+            seq,
+            resolved: false,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn begin(
         &mut self,
         text: &str,
         target_window: isize,
         target_exe: &str,
         history_id: Option<&str>,
+        persist: bool,
         ttl: Duration,
     ) -> Turn {
-        let seq = self.seq;
-        queue_with(&self.app, |queue| {
-            queue.begin(seq, text, target_window, target_exe, history_id, ttl)
-        })
-        .unwrap_or(Turn::Expired)
+        self.queue.begin(
+            self.seq,
+            text,
+            target_window,
+            target_exe,
+            history_id,
+            persist,
+            ttl,
+        )
     }
 
     pub fn finish(&mut self, status: &str) {
         if self.resolved {
             return;
         }
-        let seq = self.seq;
-        let _ = queue_with(&self.app, |queue| queue.finish(seq, status));
+        self.queue.finish(self.seq, status);
         self.resolved = true;
     }
 }
@@ -298,8 +316,7 @@ impl Ticket {
 impl Drop for Ticket {
     fn drop(&mut self) {
         if !self.resolved {
-            let seq = self.seq;
-            let _ = queue_with(&self.app, |queue| queue.cancel(seq));
+            self.queue.cancel(self.seq);
         }
     }
 }
@@ -366,7 +383,15 @@ mod tests {
         let q2 = Arc::clone(&queue);
         let o2 = Arc::clone(&order);
         let waiter = std::thread::spawn(move || {
-            let turn = q2.begin(seq2, "second", 1, "app", None, Duration::from_secs(10));
+            let turn = q2.begin(
+                seq2,
+                "second",
+                1,
+                "app",
+                None,
+                true,
+                Duration::from_secs(10),
+            );
             assert_eq!(turn, Turn::Ready);
             o2.lock().unwrap().push(seq2);
             tx2.send(()).unwrap();
@@ -376,7 +401,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(120));
         assert!(order.lock().unwrap().is_empty());
         assert_eq!(
-            queue.begin(seq1, "first", 1, "app", None, Duration::from_secs(10)),
+            queue.begin(seq1, "first", 1, "app", None, true, Duration::from_secs(10)),
             Turn::Ready
         );
         order.lock().unwrap().push(seq1);
@@ -402,6 +427,7 @@ mod tests {
                     7,
                     "app",
                     Some("h1"),
+                    true,
                     Duration::from_secs(60)
                 ),
                 Turn::Ready
@@ -429,7 +455,7 @@ mod tests {
         let queue = DeliveryQueue::new(Some(path.clone()));
         let seq = queue.reserve();
         assert_eq!(
-            queue.begin(seq, "stale", 1, "app", None, Duration::from_millis(1)),
+            queue.begin(seq, "stale", 1, "app", None, true, Duration::from_millis(1)),
             Turn::Ready
         );
         std::thread::sleep(Duration::from_millis(5));
@@ -450,11 +476,72 @@ mod tests {
         let seq2 = queue.reserve();
         let q2 = Arc::clone(&queue);
         let waiter = std::thread::spawn(move || {
-            q2.begin(seq2, "second", 1, "app", None, Duration::from_secs(2))
+            q2.begin(seq2, "second", 1, "app", None, true, Duration::from_secs(2))
         });
         queue.cancel(seq1);
         assert_eq!(waiter.join().unwrap(), Turn::Ready);
         queue.finish(seq2, "delivered");
+        let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn private_delivery_is_not_persisted_to_disk_or_recoverable() {
+        let path = temp_path("private");
+        let _ = std::fs::remove_file(&path);
+        let queue = DeliveryQueue::new(Some(path.clone()));
+        let seq = queue.reserve();
+        assert_eq!(
+            queue.begin(
+                seq,
+                "SECRET_PRIVATE_TEXT",
+                11,
+                "vault",
+                None,
+                false,
+                Duration::from_secs(60)
+            ),
+            Turn::Ready
+        );
+        let raw = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            !raw.contains("SECRET_PRIVATE_TEXT"),
+            "private text leaked: {raw}"
+        );
+        let reopened = DeliveryQueue::new(Some(path.clone()));
+        assert!(reopened.pending().is_empty());
+        queue.finish(seq, "delivered");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn ticket_wrapper_finishes_fifo_without_waiting_for_ttl() {
+        let path = temp_path("ticket-fifo");
+        let _ = std::fs::remove_file(&path);
+        let queue = Arc::new(DeliveryQueue::new(Some(path.clone())));
+        let mut first = Ticket::reserve_on(Arc::clone(&queue));
+        let mut second = Ticket::reserve_on(Arc::clone(&queue));
+        assert_eq!(
+            first.begin("first", 1, "app", None, true, Duration::from_secs(2)),
+            Turn::Ready
+        );
+        let started = std::time::Instant::now();
+        let waiter = std::thread::spawn(move || {
+            let turn = second.begin("second", 1, "app", None, true, Duration::from_millis(500));
+            second.finish("delivered");
+            turn
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        first.finish("delivered");
+        let turn = waiter.join().unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(
+            turn,
+            Turn::Ready,
+            "second ticket expired instead of FIFO delivery"
+        );
+        assert!(
+            elapsed < Duration::from_millis(400),
+            "finish blocked by waiting ticket: {elapsed:?}"
+        );
         let _ = std::fs::remove_file(path);
     }
 }

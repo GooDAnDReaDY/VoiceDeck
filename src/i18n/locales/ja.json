@@ -1113,6 +1113,7 @@
     "result_line": "{{fresh}} 件取り込み、{{duplicates}} 件スキップ",
     "dictionary": "辞書",
     "snippets": "スニペット",
-    "history": "履歴"
+    "history": "履歴",
+    "evict_warning": "警告：このインポートにより既存の履歴 {{entries}} 件と WAV ファイル {{audio}} 個が削除されます。"
   }
 }

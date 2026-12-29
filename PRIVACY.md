@@ -22,6 +22,9 @@ directory unless you change the settings:
 - downloaded speech models, local translation models, and local LLM files;
 - local logs, and optional recovery-buffer entries while a dictation is in
   progress;
+- `delivery-queue.json`: pending transcript delivery items for crash recovery;
+  transcript text is never written there for private apps or when history saving
+  is disabled;
 - audio of meeting recordings that could not be processed, kept in a
   `meeting-recovery` subfolder of the application data directory until you
   delete it;

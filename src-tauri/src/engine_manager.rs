@@ -2205,6 +2205,11 @@ pub(crate) fn transcribe_samples(
                 }
             } else {
                 let delivery_exe = session_app_exe(target_exe, target_window);
+                // #503: the durable queue follows the same storage policy as
+                // History: private apps and history-disabled sessions never
+                // persist transcript text to disk.
+                let persist_delivery =
+                    crate::history::dictation_history_allowed(&settings, &delivery_exe);
                 let ttl = std::time::Duration::from_secs(
                     settings.delivery_queue_ttl_secs.unwrap_or(60).clamp(5, 600) as u64,
                 );
@@ -2214,6 +2219,7 @@ pub(crate) fn transcribe_samples(
                         target_window,
                         &delivery_exe,
                         history_id.as_deref(),
+                        persist_delivery,
                         ttl,
                     ),
                     None => crate::delivery_queue::Turn::Ready,

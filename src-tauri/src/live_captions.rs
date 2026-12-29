@@ -682,7 +682,7 @@ fn worker_loop(
                 continue;
             }
         };
-        let cleaned = crate::streaming::built_in_cleanup(&app, &settings, &text)
+        let cleaned = crate::streaming::caption_cleanup(&app, &settings, &text)
             .trim()
             .to_string();
         if cleaned.is_empty() || crate::streaming::is_short_hallucination(&cleaned, samples.len()) {

@@ -1113,6 +1113,7 @@
     "result_line": "{{fresh}} importiert, {{duplicates}} übersprungen",
     "dictionary": "Wörterbuch",
     "snippets": "Snippets",
-    "history": "Verlauf"
+    "history": "Verlauf",
+    "evict_warning": "Warnung: Dieser Import entfernt {{entries}} vorhandene Verlaufseinträge und {{audio}} WAV-Dateien."
   }
 }

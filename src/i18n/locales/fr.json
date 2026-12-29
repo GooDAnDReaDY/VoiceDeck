@@ -1113,6 +1113,7 @@
     "result_line": "{{fresh}} importés, {{duplicates}} ignorés",
     "dictionary": "Dictionnaire",
     "snippets": "Extraits",
-    "history": "Historique"
+    "history": "Historique",
+    "evict_warning": "Attention : cet import supprimera {{entries}} entrées existantes de l’historique et {{audio}} fichiers WAV."
   }
 }
