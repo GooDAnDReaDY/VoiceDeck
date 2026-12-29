@@ -1,0 +1,12 @@
+{
+  "identifier": "live",
+  "windows": [
+    "live"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-get-theme",
+    "allow-get-ui-language",
+    "allow-get-live-captions-state"
+  ]
+}

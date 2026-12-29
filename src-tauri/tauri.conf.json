@@ -83,6 +83,21 @@
         "resizable": false,
         "visible": false,
         "shadow": false
+      },
+      {
+        "label": "live",
+        "title": "VoiceDeck Live Captions",
+        "url": "live.html",
+        "width": 860,
+        "height": 140,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "resizable": false,
+        "visible": false,
+        "shadow": false
       }
     ],
     "security": {

@@ -174,7 +174,7 @@ impl LocalAgreement {
     }
 }
 
-fn normalize_segment(samples: &mut [f32]) {
+pub(crate) fn normalize_segment(samples: &mut [f32]) {
     let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
     if peak > 0.0005 && peak < 0.7 {
         let gain = (0.7 / peak).min(10.0);
@@ -278,7 +278,11 @@ fn strip_trailing_hallucination(text: &str) -> String {
 /// used: the user dictionary, filler removal, spoken punctuation, snippets
 /// and punctuation rules, each as `settings` switches it. Local and
 /// deterministic, so it is safe to run on the History copy too (#442).
-fn built_in_cleanup(app: &AppHandle, settings: &crate::settings::Settings, text: &str) -> String {
+pub(crate) fn built_in_cleanup(
+    app: &AppHandle,
+    settings: &crate::settings::Settings,
+    text: &str,
+) -> String {
     let words = settings.custom_words.clone().unwrap_or_default();
     let fillers = settings.custom_filler_words.clone().unwrap_or_default();
     let learned_fixes = settings.learned_fixes.clone().unwrap_or_default();

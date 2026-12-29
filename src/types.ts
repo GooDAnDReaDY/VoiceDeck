@@ -55,6 +55,7 @@ export interface HotkeyConfig {
   edit?: string;
   undo?: string;
   translate_selection?: string;
+  live_captions?: string;
 }
 
 export interface Capabilities {

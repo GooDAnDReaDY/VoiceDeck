@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-live-captions-stop"
+description = "Enables the live_captions_stop command without any pre-configured scope."
+commands.allow = ["live_captions_stop"]
+
+[[permission]]
+identifier = "deny-live-captions-stop"
+description = "Denies the live_captions_stop command without any pre-configured scope."
+commands.deny = ["live_captions_stop"]

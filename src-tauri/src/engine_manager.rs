@@ -2490,6 +2490,26 @@ fn ensure_langid(app: &tauri::AppHandle, mgr: &EngineManager) -> Result<(), Stri
     Ok(())
 }
 
+/// Best-effort spoken-language detection for a live-caption segment (#391).
+/// Uses the installed language-ID model; returns `None` when it is missing or
+/// the segment is too short to classify confidently.
+pub(crate) fn detect_language_best_effort(
+    app: &tauri::AppHandle,
+    mgr: &EngineManager,
+    samples: &[f32],
+) -> Option<String> {
+    if samples.len() < 8_000 {
+        return None;
+    }
+    let preferred = crate::settings::load(app).spoken_languages.unwrap_or_default();
+    ensure_langid(app, mgr).ok()?;
+    let window = samples.len().min(5 * 16_000);
+    match detect_language_samples(app, mgr, &samples[..window], &preferred) {
+        Ok((lang, p, mass)) if p >= 0.35 && mass >= 0.2 => Some(lang),
+        _ => None,
+    }
+}
+
 fn detect_language_samples(
     _app: &tauri::AppHandle,
     mgr: &EngineManager,
