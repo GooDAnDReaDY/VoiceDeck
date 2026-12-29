@@ -47,12 +47,11 @@ i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false },
 });
 
-i18n.on("languageChanged", (lng) => localStorage.setItem("voicedeck.lang", lng));
-
 const RTL_LANGUAGES = ["ar"];
 
 function applyDocumentLanguage(lng: string) {
-  const normalized = normalizeLanguage(lng) ?? "en";
+  const normalized = normalizeLanguage(lng);
+  if (!normalized) return;
   document.documentElement.lang = normalized;
   document.documentElement.dir = RTL_LANGUAGES.includes(normalized) ? "rtl" : "ltr";
   localStorage.setItem("voicedeck.lang", normalized);
@@ -64,8 +63,9 @@ applyDocumentLanguage(stored);
 // Other WebView windows share localStorage; keep them in sync immediately.
 window.addEventListener("storage", (event) => {
   if (event.key !== "voicedeck.lang" || !event.newValue) return;
-  if (event.newValue !== normalizeLanguage(i18n.language)) {
-    void i18n.changeLanguage(event.newValue);
+  const next = normalizeLanguage(event.newValue);
+  if (next && next !== normalizeLanguage(i18n.language)) {
+    void i18n.changeLanguage(next);
   }
 });
 

@@ -156,7 +156,7 @@ export function OverviewTab({
       ? Math.max(0, Math.round((stats.words / 40) * 60 - durationSecs))
       : null;
   const fmtNumber = (value: number) =>
-    value.toLocaleString(i18n.language || undefined);
+    value.toLocaleString(i18n.resolvedLanguage || undefined);
   const savedLabel =
     savedSecs === null
       ? "—"
