@@ -43,6 +43,7 @@ mod history;
 mod history_chat;
 mod history_search;
 mod hooks;
+mod import_hub;
 mod hotkey_manager;
 mod insert_verify;
 #[cfg(target_os = "linux")]
@@ -1725,6 +1726,8 @@ pub fn run() {
             result_panel::get_assistant_delivery,
             result_panel::set_assistant_delivery,
             result_panel::result_panel_open,
+            import_hub::import_hub_preview,
+            import_hub::import_hub_apply,
             translation_mt::mt_translate,
             overlay::overlay_hide,
             app_commands::get_audio_prefs,

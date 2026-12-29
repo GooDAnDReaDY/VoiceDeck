@@ -309,6 +309,8 @@ mod tests {
             assistant_action: None,
             delivery: None,
             insert_status: None,
+            import_source: None,
+            external_id: None,
             cleanup_skipped: false,
             cleanup_skip_reason: None,
             cleanup_skip_warning: None,

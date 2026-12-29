@@ -21,6 +21,7 @@ pub enum WordSource {
     Manual,
     Voice,
     Learned,
+    Import,
 }
 
 /// Provenance and counters for one word rule, keyed by the rule string.

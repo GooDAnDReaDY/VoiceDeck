@@ -43,6 +43,8 @@ const APP_COMMANDS: &[&str] = &[
     "get_assistant_delivery",
     "set_assistant_delivery",
     "result_panel_open",
+    "import_hub_preview",
+    "import_hub_apply",
     "get_preview_display",
     "preview_choose",
     "mt_translate",

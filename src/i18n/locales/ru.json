@@ -1091,5 +1091,28 @@
     "close": "Закрыть",
     "streaming": "Получаю ответ…",
     "copy_hint": "Прежний буфер обмена вернётся через 20 с."
+  },
+  "import_hub": {
+    "title": "Import Hub",
+    "hint": "Перенесите словарь, сниппеты и историю из резервной копии VoiceDeck или экспорта другого приложения диктовки.",
+    "legal": "Импортируйте только собственные экспортированные данные. Неизвестные поля пропускаются и учитываются в отчёте.",
+    "source": "Источник",
+    "source_auto": "Автоопределение",
+    "source_voicedeck": "VoiceDeck",
+    "source_wispr_flow": "Wispr Flow",
+    "source_superwhisper": "Superwhisper",
+    "source_generic": "Общий экспорт",
+    "formats": "Поддерживаются: JSON (бэкап VoiceDeck, общий экспорт), JSONL, CSV и TXT-списки словаря.",
+    "file_filter": "Файлы импорта",
+    "choose": "Выбрать файл экспорта…",
+    "preview_title": "Предпросмотр · {{source}} · {{format}}",
+    "counts": "всего {{total}}, новых {{fresh}}, дублей {{duplicates}}",
+    "apply": "Импортировать",
+    "applying": "Импорт…",
+    "done": "Импортировано · {{source}} · {{format}}",
+    "result_line": "{{fresh}} добавлено, {{duplicates}} пропущено",
+    "dictionary": "Словарь",
+    "snippets": "Сниппеты",
+    "history": "История"
   }
 }

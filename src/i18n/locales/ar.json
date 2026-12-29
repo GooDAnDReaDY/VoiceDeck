@@ -1091,5 +1091,28 @@
     "close": "إغلاق",
     "streaming": "جارٍ استلام الرد…",
     "copy_hint": "ستعود الحافظة السابقة خلال 20 ثانية."
+  },
+  "import_hub": {
+    "title": "مركز الاستيراد",
+    "hint": "انقل قاموسك ومقاطعك النصية وسجلك من نسخة VoiceDeck الاحتياطية أو تصدير تطبيق إملاء آخر.",
+    "legal": "استورد بياناتك المُصدَّرة فقط. يتم تجاهل الحقول غير المعروفة والإبلاغ عنها في العدّادات.",
+    "source": "المصدر",
+    "source_auto": "كشف تلقائي",
+    "source_voicedeck": "VoiceDeck",
+    "source_wispr_flow": "Wispr Flow",
+    "source_superwhisper": "Superwhisper",
+    "source_generic": "تصدير عام",
+    "formats": "المدعوم: JSON (نسخة VoiceDeck، تصدير عام)، JSONL، CSV، وقوائم القاموس TXT.",
+    "file_filter": "ملفات الاستيراد",
+    "choose": "اختر ملف التصدير…",
+    "preview_title": "معاينة · {{source}} · {{format}}",
+    "counts": "الإجمالي {{total}}، الجديد {{fresh}}، المكرر {{duplicates}}",
+    "apply": "استيراد",
+    "applying": "جارٍ الاستيراد…",
+    "done": "تم الاستيراد · {{source}} · {{format}}",
+    "result_line": "تم استيراد {{fresh}} وتخطي {{duplicates}}",
+    "dictionary": "القاموس",
+    "snippets": "المقاطع",
+    "history": "السجل"
   }
 }

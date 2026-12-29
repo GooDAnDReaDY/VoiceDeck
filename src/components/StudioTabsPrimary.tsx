@@ -1828,7 +1828,9 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                             ? t("nav.meeting")
                             : activeEntry.source === "api"
                               ? "API"
-                              : t("overview.mic")}{" "}
+                              : activeEntry.source === "import"
+                                ? t("import_hub.history")
+                                : t("overview.mic")}{" "}
                       · <span className="mono">{activeEntry.model}</span>
                       {activeEntry.original_filename
                         ? ` · ${activeEntry.original_filename}`

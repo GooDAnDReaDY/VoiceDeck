@@ -313,6 +313,7 @@ export const fixtures: Record<string, unknown> = {
   picker_entries: [],
   get_assistant_result: null,
   get_assistant_delivery: "auto",
+  import_hub_preview: { source: "generic", format: "json", dictionary: { total: 0, new: 0, duplicates: 0 }, snippets: { total: 0, new: 0, duplicates: 0 }, history: { total: 0, new: 0, duplicates: 0 } },
 };
 
 /**

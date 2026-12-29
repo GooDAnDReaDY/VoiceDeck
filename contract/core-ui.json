@@ -88,6 +88,8 @@
     "history_chat_ask",
     "ignore_vocabulary_word",
     "import_dict_bundle",
+    "import_hub_apply",
+    "import_hub_preview",
     "import_settings_bundle",
     "install_available_update",
     "install_local_llm_model",

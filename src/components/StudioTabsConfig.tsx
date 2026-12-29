@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Download, FolderOpen, Plus, RefreshCw, RotateCw, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { Segmented, Switch } from "./UiControls";
 import { StyleOptions } from "./StyleOptions";
+import { ImportHubCard } from "./ImportHubCard";
 import { BUILTIN_STYLES } from "../lib/styles";
 import { HintLabel } from "./SettingsPrimitives";
 import { LearningCard, WordWizard } from "./WordWizard";
@@ -2563,6 +2564,8 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
           </p>
         )}
       </div>
+
+      <ImportHubCard />
 
       <div className="vd-card p-4 space-y-2 text-xs">
         <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--vd-muted)" }}>

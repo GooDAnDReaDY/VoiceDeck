@@ -1091,5 +1091,28 @@
     "close": "बंद करें",
     "streaming": "उत्तर प्राप्त हो रहा है…",
     "copy_hint": "पिछला क्लिपबोर्ड 20 सेकंड में वापस आ जाएगा।"
+  },
+  "import_hub": {
+    "title": "Import Hub",
+    "hint": "VoiceDeck बैकअप या किसी अन्य डिक्टेशन ऐप के निर्यात से अपना शब्दकोश, स्निपेट और इतिहास लाएँ।",
+    "legal": "केवल अपने स्वयं के निर्यात किए गए डेटा आयात करें। अज्ञात फ़ील्ड छोड़ दिए जाते हैं और गिनती में दिखाए जाते हैं।",
+    "source": "स्रोत",
+    "source_auto": "स्वतः पहचानें",
+    "source_voicedeck": "VoiceDeck",
+    "source_wispr_flow": "Wispr Flow",
+    "source_superwhisper": "Superwhisper",
+    "source_generic": "सामान्य निर्यात",
+    "formats": "समर्थित: JSON (VoiceDeck बैकअप, सामान्य निर्यात), JSONL, CSV और TXT शब्दकोश सूचियाँ।",
+    "file_filter": "आयात फ़ाइलें",
+    "choose": "निर्यात फ़ाइल चुनें…",
+    "preview_title": "पूर्वावलोकन · {{source}} · {{format}}",
+    "counts": "कुल {{total}}, नए {{fresh}}, डुप्लिकेट {{duplicates}}",
+    "apply": "आयात करें",
+    "applying": "आयात हो रहा है…",
+    "done": "आयात हो गया · {{source}} · {{format}}",
+    "result_line": "{{fresh}} आयात, {{duplicates}} छोड़े गए",
+    "dictionary": "शब्दकोश",
+    "snippets": "स्निपेट",
+    "history": "इतिहास"
   }
 }

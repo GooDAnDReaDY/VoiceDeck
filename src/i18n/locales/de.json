@@ -1091,5 +1091,28 @@
     "close": "Schließen",
     "streaming": "Antwort wird empfangen…",
     "copy_hint": "Die vorherige Zwischenablage kehrt nach 20 s zurück."
+  },
+  "import_hub": {
+    "title": "Import Hub",
+    "hint": "Übernehmen Sie Wörterbuch, Snippets und Verlauf aus einem VoiceDeck-Backup oder dem Export einer anderen Diktier-App.",
+    "legal": "Importieren Sie nur Ihre eigenen exportierten Daten. Unbekannte Felder werden übersprungen und in der Zählung ausgewiesen.",
+    "source": "Quelle",
+    "source_auto": "Automatisch erkennen",
+    "source_voicedeck": "VoiceDeck",
+    "source_wispr_flow": "Wispr Flow",
+    "source_superwhisper": "Superwhisper",
+    "source_generic": "Allgemeiner Export",
+    "formats": "Unterstützt: JSON (VoiceDeck-Backup, allgemeiner Export), JSONL, CSV und TXT-Wörterbuchlisten.",
+    "file_filter": "Importdateien",
+    "choose": "Exportdatei wählen…",
+    "preview_title": "Vorschau · {{source}} · {{format}}",
+    "counts": "{{total}} gesamt, {{fresh}} neu, {{duplicates}} Duplikate",
+    "apply": "Importieren",
+    "applying": "Wird importiert…",
+    "done": "Importiert · {{source}} · {{format}}",
+    "result_line": "{{fresh}} importiert, {{duplicates}} übersprungen",
+    "dictionary": "Wörterbuch",
+    "snippets": "Snippets",
+    "history": "Verlauf"
   }
 }

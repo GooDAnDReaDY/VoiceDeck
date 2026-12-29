@@ -1091,5 +1091,28 @@
     "close": "Fechar",
     "streaming": "Recebendo resposta…",
     "copy_hint": "A área de transferência anterior volta em 20 s."
+  },
+  "import_hub": {
+    "title": "Import Hub",
+    "hint": "Traga seu dicionário, snippets e histórico de um backup do VoiceDeck ou da exportação de outro app de ditado.",
+    "legal": "Importe apenas seus próprios dados exportados. Campos desconhecidos são ignorados e informados nas contagens.",
+    "source": "Origem",
+    "source_auto": "Detectar automaticamente",
+    "source_voicedeck": "VoiceDeck",
+    "source_wispr_flow": "Wispr Flow",
+    "source_superwhisper": "Superwhisper",
+    "source_generic": "Exportação genérica",
+    "formats": "Suporte: JSON (backup do VoiceDeck, exportação genérica), JSONL, CSV e listas de dicionário TXT.",
+    "file_filter": "Arquivos de importação",
+    "choose": "Escolher arquivo de exportação…",
+    "preview_title": "Prévia · {{source}} · {{format}}",
+    "counts": "{{total}} no total, {{fresh}} novos, {{duplicates}} duplicados",
+    "apply": "Importar",
+    "applying": "Importando…",
+    "done": "Importado · {{source}} · {{format}}",
+    "result_line": "{{fresh}} importados, {{duplicates}} ignorados",
+    "dictionary": "Dicionário",
+    "snippets": "Snippets",
+    "history": "Histórico"
   }
 }
