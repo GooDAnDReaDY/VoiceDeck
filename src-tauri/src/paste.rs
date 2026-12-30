@@ -1864,6 +1864,19 @@ mod macos_imp {
         }
     }
 
+    fn confirmed_before_submit(
+        verify_field: bool,
+        typed: &str,
+        text: &str,
+        expected_window: isize,
+    ) -> Option<bool> {
+        if verify_field && typed == text {
+            super::field_contains_settled(expected_window, text)
+        } else {
+            None
+        }
+    }
+
     pub fn paste_text(
         text: &str,
         method: &str,
@@ -1873,7 +1886,7 @@ mod macos_imp {
         restore_clipboard: bool,
         _terminal_direct: bool,
         expected_window: isize,
-        _verify_field: bool,
+        verify_field: bool,
     ) -> Result<super::PasteReport, String> {
         let _guard = clipboard_guard();
         ensure_target(expected_window)?;
@@ -1890,7 +1903,19 @@ mod macos_imp {
             if let Some(key) = submit {
                 std::thread::sleep(Duration::from_millis(50));
                 ensure_target(expected_window)?;
+                let confirmed =
+                    confirmed_before_submit(verify_field, &typed, text, expected_window);
+                if confirmed == Some(false) {
+                    return Ok(super::PasteReport {
+                        confirmed_before_submit: confirmed,
+                        submit_skipped: true,
+                    });
+                }
                 send_submit(key)?;
+                return Ok(super::PasteReport {
+                    confirmed_before_submit: confirmed,
+                    submit_skipped: false,
+                });
             }
             return Ok(super::PasteReport::default());
         }
@@ -1947,7 +1972,18 @@ mod macos_imp {
         if let Some(key) = submit {
             std::thread::sleep(Duration::from_millis(50));
             ensure_target(expected_window)?;
+            let confirmed = confirmed_before_submit(verify_field, &typed, text, expected_window);
+            if confirmed == Some(false) {
+                return Ok(super::PasteReport {
+                    confirmed_before_submit: confirmed,
+                    submit_skipped: true,
+                });
+            }
             send_submit(key)?;
+            return Ok(super::PasteReport {
+                confirmed_before_submit: confirmed,
+                submit_skipped: false,
+            });
         }
         Ok(super::PasteReport::default())
     }
@@ -2385,7 +2421,7 @@ fn send_post_insert_key(_key: &str) -> Result<(), String> {
 /// 30 polls x 20 ms (600 ms total) give a slow but working target time to
 /// show the text before the submission decision; only when the field never
 /// shows it within this window is the insertion treated as failed.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn field_contains_settled(expected_window: isize, text: &str) -> Option<bool> {
     if expected_window == 0 || text.is_empty() {
         return None;
