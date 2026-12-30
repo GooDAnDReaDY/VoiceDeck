@@ -28,8 +28,10 @@ enum PackagePlatform {
     All,
     /// Windows-only binaries (DLL backends, CUDA runtime).
     Windows,
-    /// Packages shipped for both Windows and Linux (the MT worker and models).
+    /// Packages shipped for Windows and Linux (the Vulkan backend module).
     WindowsLinux,
+    /// Packages shipped for all three desktop platforms (the MT worker and models).
+    Desktop,
 }
 
 impl PackagePlatform {
@@ -38,6 +40,7 @@ impl PackagePlatform {
             Self::All => true,
             Self::Windows => cfg!(windows),
             Self::WindowsLinux => cfg!(any(windows, target_os = "linux")),
+            Self::Desktop => cfg!(any(windows, target_os = "linux", target_os = "macos")),
         }
     }
 }
@@ -225,7 +228,16 @@ const MT_WORKER_FILES: &[FileSpec] = &[FileSpec {
     in_exe: false,
 }];
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+const MT_WORKER_FILES: &[FileSpec] = &[FileSpec {
+    name: "translate-worker-macos",
+    // Built on macos-15 (arm64) with the pinned toolchain.
+    size: 3_485_600,
+    sha256: "28d0ec26457b7d586e398e7a57206340e0c1d6dca0652548e2364bb70498ea97",
+    in_exe: false,
+}];
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 const MT_WORKER_FILES: &[FileSpec] = &[];
 
 /// SHA-256 of the packaged translation worker. `translation_mt` compares it
@@ -411,7 +423,7 @@ static OPUS_MT_PACKAGE: PackageDef = PackageDef {
     dir: "mt/opus-mt-ru-en",
     base_url: COMPONENTS_BASE,
     files: OPUS_MT_FILES,
-    platform: PackagePlatform::WindowsLinux,
+    platform: PackagePlatform::Desktop,
     system: no_system,
     installed: opus_mt_installed_status,
 };
@@ -424,7 +436,7 @@ static M2M100_PACKAGE: PackageDef = PackageDef {
     dir: "mt/m2m100",
     base_url: COMPONENTS_BASE,
     files: M2M100_FILES,
-    platform: PackagePlatform::WindowsLinux,
+    platform: PackagePlatform::Desktop,
     system: no_system,
     installed: m2m100_installed_status,
 };
@@ -438,7 +450,7 @@ static MT_WORKER_PACKAGE: PackageDef = PackageDef {
     dir: "mt/worker",
     base_url: COMPONENTS_BASE,
     files: MT_WORKER_FILES,
-    platform: PackagePlatform::WindowsLinux,
+    platform: PackagePlatform::Desktop,
     system: no_system,
     installed: mt_worker_installed_status,
 };
@@ -451,7 +463,7 @@ static NLLB_PACKAGE: PackageDef = PackageDef {
     dir: "mt/nllb",
     base_url: COMPONENTS_BASE,
     files: NLLB_FILES,
-    platform: PackagePlatform::WindowsLinux,
+    platform: PackagePlatform::Desktop,
     system: no_system,
     installed: nllb_installed_status,
 };
@@ -1059,7 +1071,17 @@ mod tests {
             assert!(ids.contains(&"mt-m2m100"));
             assert!(ids.contains(&"mt-nllb"));
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(target_os = "macos")]
+        {
+            assert!(!ids.contains(&"cuda-backend"));
+            assert!(!ids.contains(&"vulkan-backend"));
+            assert!(!ids.contains(&"vulkan-loader"));
+            assert!(ids.contains(&"mt-worker"));
+            assert!(ids.contains(&"mt-opus-ru-en"));
+            assert!(ids.contains(&"mt-m2m100"));
+            assert!(ids.contains(&"mt-nllb"));
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         assert_eq!(ids, vec!["silero-vad", "diarization-sortformer"]);
     }
 }
