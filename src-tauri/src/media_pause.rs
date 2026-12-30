@@ -348,12 +348,28 @@ fn platform_resume(ids: &[String]) {
     })
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn platform_pause() -> Vec<String> {
+    if crate::macos::media_remote_playing() == 1 && crate::macos::media_remote_send(1) {
+        vec!["mediaremote".to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn platform_resume(ids: &[String]) {
+    if !ids.is_empty() {
+        let _ = crate::macos::media_remote_send(0);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn platform_pause() -> Vec<String> {
     Vec::new()
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn platform_resume(_ids: &[String]) {}
 
 #[cfg(all(test, target_os = "linux"))]

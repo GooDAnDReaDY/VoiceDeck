@@ -30,6 +30,8 @@ extern "C" {
     fn vd_output_set_mute(muted: bool) -> bool;
     fn vd_output_get_volume(volume: *mut f32) -> bool;
     fn vd_output_set_volume(volume: f32) -> bool;
+    fn vd_media_remote_send(command: c_int) -> bool;
+    fn vd_media_remote_playing() -> c_int;
 }
 
 /// macOS virtual key codes used by paste/undo/submit.
@@ -174,4 +176,14 @@ pub(crate) fn output_volume() -> Option<f32> {
 
 pub(crate) fn set_output_volume(volume: f32) -> bool {
     unsafe { vd_output_set_volume(volume) }
+}
+
+/// MediaRemote commands: 0 play, 1 pause, 2 toggle play/pause.
+pub(crate) fn media_remote_send(command: i32) -> bool {
+    unsafe { vd_media_remote_send(command as c_int) }
+}
+
+/// -1 unknown/unavailable, 0 paused, 1 playing.
+pub(crate) fn media_remote_playing() -> i32 {
+    unsafe { vd_media_remote_playing() as i32 }
 }

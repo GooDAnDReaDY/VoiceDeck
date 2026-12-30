@@ -8,6 +8,7 @@
 #import <Carbon/Carbon.h>
 #import <CoreAudio/CoreAudio.h>
 #import <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -362,4 +363,58 @@ bool vd_output_set_volume(float volume) {
                                           kAudioDevicePropertyScopeOutput,
                                           kAudioObjectPropertyElementMain};
     return AudioObjectSetPropertyData(device, &address, 0, NULL, sizeof(value), &value) == noErr;
+}
+
+// ---- Media pause through the private MediaRemote framework ---------------
+// There is no public API for pausing arbitrary media on macOS; the Now
+// Playing service is reachable through MediaRemote via dlsym. Missing or
+// changed symbols simply disable the feature instead of failing dictation.
+
+typedef void (*vd_mr_send_fn)(int command, id options);
+typedef void (*vd_mr_playing_fn)(dispatch_queue_t queue, void (^handler)(Boolean playing));
+
+static void *vd_media_remote_handle(void) {
+    static void *handle = NULL;
+    static bool loaded = false;
+    if (!loaded) {
+        loaded = true;
+        handle = dlopen(
+            "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY);
+    }
+    return handle;
+}
+
+bool vd_media_remote_send(int command) {
+    void *handle = vd_media_remote_handle();
+    if (handle == NULL) {
+        return false;
+    }
+    vd_mr_send_fn send_command = (vd_mr_send_fn)dlsym(handle, "MRMediaRemoteSendCommand");
+    if (send_command == NULL) {
+        return false;
+    }
+    send_command(command, nil);
+    return true;
+}
+
+// -1 when the Now Playing state is unknown or unavailable, 0 paused, 1 playing.
+int vd_media_remote_playing(void) {
+    void *handle = vd_media_remote_handle();
+    if (handle == NULL) {
+        return -1;
+    }
+    vd_mr_playing_fn get_playing =
+        (vd_mr_playing_fn)dlsym(handle, "MRMediaRemoteGetNowPlayingApplicationIsPlaying");
+    if (get_playing == NULL) {
+        return -1;
+    }
+    dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+    __block int result = -1;
+    get_playing(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(Boolean playing) {
+        result = playing ? 1 : 0;
+        dispatch_semaphore_signal(semaphore);
+    });
+    dispatch_semaphore_wait(
+        semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)));
+    return result;
 }
