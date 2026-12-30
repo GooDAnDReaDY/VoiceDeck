@@ -358,10 +358,12 @@ mod macos_imp {
         pub channels: u16,
     }
 
-    const INFO: LoopbackInfo = LoopbackInfo {
-        rate: 48_000,
-        channels: 2,
-    };
+    fn info() -> LoopbackInfo {
+        LoopbackInfo {
+            rate: 48_000,
+            channels: 2,
+        }
+    }
 
     type SamplesCb = extern "C" fn(*const f32, usize, c_int, *mut c_void);
     type StatusCb = extern "C" fn(c_int, *const c_char, *mut c_void);
@@ -450,9 +452,9 @@ mod macos_imp {
         };
         if ok != 0 {
             if !guard.ready_sent {
-                if let Some(info) = &guard.info {
-                    let _ = info.send(Ok(LoopbackInfo { ..INFO }));
-                    let _ = info.send(Ok(LoopbackInfo { ..INFO }));
+                if let Some(sender) = &guard.info {
+                    let _ = sender.send(Ok(info()));
+                    let _ = sender.send(Ok(info()));
                 }
                 guard.ready_sent = true;
             }
