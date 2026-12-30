@@ -343,20 +343,208 @@ mod linux_imp {
     }
 }
 
+/// System-audio capture on macOS through ScreenCaptureKit (macOS 13+), fed
+/// by macos_audio.m. Emits interleaved stereo 48 kHz float frames and the
+/// same two-stage ready protocol as WASAPI and parec.
+#[cfg(target_os = "macos")]
+mod macos_imp {
+    use std::ffi::{c_char, c_int, c_void, CStr};
+    use std::sync::mpsc::Sender;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    pub struct LoopbackInfo {
+        pub rate: u32,
+        pub channels: u16,
+    }
+
+    const INFO: LoopbackInfo = LoopbackInfo {
+        rate: 48_000,
+        channels: 2,
+    };
+
+    type SamplesCb = extern "C" fn(*const f32, usize, c_int, *mut c_void);
+    type StatusCb = extern "C" fn(c_int, *const c_char, *mut c_void);
+
+    extern "C" {
+        fn vd_system_audio_start(
+            on_samples: SamplesCb,
+            samples_ctx: *mut c_void,
+            on_status: StatusCb,
+            status_ctx: *mut c_void,
+        ) -> c_int;
+        fn vd_system_audio_stop();
+    }
+
+    struct Shared {
+        on_samples: Option<Box<dyn FnMut(&[f32]) -> bool + Send>>,
+        info: Option<Sender<Result<LoopbackInfo, String>>>,
+        ready_sent: bool,
+        failed: bool,
+        stopped: bool,
+        last_delivery: Instant,
+    }
+
+    fn with_shared(ctx: *mut c_void) -> Option<Arc<Mutex<Shared>>> {
+        if ctx.is_null() {
+            return None;
+        }
+        // The owner keeps its Arc alive until after vd_system_audio_stop()
+        // drained the queue, so the pointer is valid for the whole callback.
+        let shared = unsafe {
+            Arc::increment_strong_count(ctx as *const Mutex<Shared>);
+            Arc::from_raw(ctx as *const Mutex<Shared>)
+        };
+        Some(shared)
+    }
+
+    extern "C" fn samples_trampoline(
+        samples: *const f32,
+        frames: usize,
+        channels: c_int,
+        ctx: *mut c_void,
+    ) {
+        if samples.is_null() || frames == 0 {
+            return;
+        }
+        let Some(shared) = with_shared(ctx) else {
+            return;
+        };
+        let mut guard = match shared.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if guard.stopped || guard.failed {
+            return;
+        }
+        let channels = channels.max(1) as usize;
+        let len = frames.saturating_mul(channels);
+        let slice = unsafe { std::slice::from_raw_parts(samples, len) };
+        guard.last_delivery = Instant::now();
+        let keep_going = match guard.on_samples.as_mut() {
+            Some(callback) if channels == 1 => {
+                let mut stereo = Vec::with_capacity(frames.saturating_mul(2));
+                for &sample in slice {
+                    stereo.push(sample);
+                    stereo.push(sample);
+                }
+                callback(&stereo)
+            }
+            Some(callback) => callback(slice),
+            None => false,
+        };
+        if !keep_going {
+            // Never call vd_system_audio_stop() from this queue: stop drains
+            // the queue with dispatch_sync and would wait on itself.
+            guard.stopped = true;
+        }
+    }
+
+    extern "C" fn status_trampoline(ok: c_int, message: *const c_char, ctx: *mut c_void) {
+        let Some(shared) = with_shared(ctx) else {
+            return;
+        };
+        let mut guard = match shared.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if ok != 0 {
+            if !guard.ready_sent {
+                if let Some(info) = &guard.info {
+                    let _ = info.send(Ok(LoopbackInfo { ..INFO }));
+                    let _ = info.send(Ok(LoopbackInfo { ..INFO }));
+                }
+                guard.ready_sent = true;
+            }
+            return;
+        }
+        let text = if message.is_null() {
+            "system audio capture failed".to_string()
+        } else {
+            unsafe { CStr::from_ptr(message) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        guard.failed = true;
+        if !guard.ready_sent {
+            if let Some(info) = &guard.info {
+                let _ = info.send(Err(text));
+            }
+        } else {
+            log::warn!("system audio capture error: {text}");
+        }
+        guard.stopped = true;
+    }
+
+    pub fn run_loopback(
+        on_samples: impl FnMut(&[f32]) -> bool,
+        info: Sender<Result<LoopbackInfo, String>>,
+    ) {
+        let shared = Arc::new(Mutex::new(Shared {
+            on_samples: Some(Box::new(on_samples)),
+            info: Some(info),
+            ready_sent: false,
+            failed: false,
+            stopped: false,
+            last_delivery: Instant::now(),
+        }));
+        let ctx = Arc::as_ptr(&shared) as *mut c_void;
+        let started =
+            unsafe { vd_system_audio_start(samples_trampoline, ctx, status_trampoline, ctx) };
+        if started != 0 {
+            // The status callback already reported the error.
+            unsafe { vd_system_audio_stop() };
+            return;
+        }
+        loop {
+            std::thread::sleep(Duration::from_millis(50));
+            let mut guard = match shared.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if guard.stopped || guard.failed {
+                break;
+            }
+            // ScreenCaptureKit sends no buffers while the system is silent:
+            // feed short silence chunks so a stop request is noticed promptly.
+            if guard.last_delivery.elapsed() > Duration::from_millis(120) {
+                let silence = vec![0.0f32; 4800 * 2];
+                guard.last_delivery = Instant::now();
+                let keep_going = match guard.on_samples.as_mut() {
+                    Some(callback) => callback(&silence),
+                    None => false,
+                };
+                if !keep_going {
+                    guard.stopped = true;
+                    break;
+                }
+            }
+        }
+        unsafe { vd_system_audio_stop() };
+        if let Ok(mut guard) = shared.lock() {
+            guard.on_samples = None;
+            guard.info = None;
+        }
+    }
+}
+
 #[cfg(windows)]
 pub use imp::{run_loopback, LoopbackInfo};
 
 #[cfg(target_os = "linux")]
 pub use linux_imp::{run_loopback, LoopbackInfo};
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub use macos_imp::{run_loopback, LoopbackInfo};
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub struct LoopbackInfo {
     pub rate: u32,
     pub channels: u16,
 }
 
 /// System-audio capture is not implemented on this platform yet (#85).
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn run_loopback(
     _on_samples: impl FnMut(&[f32]) -> bool,
     info: std::sync::mpsc::Sender<Result<LoopbackInfo, String>>,

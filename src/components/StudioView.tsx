@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { Activity, BookOpen, Cpu, History as HistoryIcon, Languages, LayoutGrid, MessageSquare, Package, Sliders, Sparkles, Users } from "lucide-react";
 import { LogoMark } from "./LogoMark";
 import { Segmented, StatusPill } from "./UiControls";
@@ -13,7 +14,6 @@ import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
 const SIMPLE_TABS: StudioTab[] = ["overview", "meeting", "history", "io", "models"];
-const MEETING_SUPPORTED = !/Macintosh|Mac OS X/i.test(navigator.userAgent || "");
 
 export function StudioView({
   deck,
@@ -27,6 +27,12 @@ export function StudioView({
   checkTick: number;
 }) {
   const { t, theme, setTheme, phase, recording, transcribing, fileBusy, version, error } = deck;
+  const [meetingSupported, setMeetingSupported] = useState(true);
+  useEffect(() => {
+    invoke<{ meetings?: boolean }>("platform_caps")
+      .then((caps) => setMeetingSupported(caps.meetings !== false))
+      .catch(() => {});
+  }, []);
 
   const openComponents = () => {
     setTab("components");
@@ -86,10 +92,10 @@ export function StudioView({
       ];
   const groups: NavGroup[] = rawGroups.map((group) => ({
     ...group,
-    items: group.items.filter((item) => item.id !== "meeting" || MEETING_SUPPORTED),
+    items: group.items.filter((item) => item.id !== "meeting" || meetingSupported),
   }));
   const effectiveTab =
-    (tab === "meeting" && !MEETING_SUPPORTED) || (simple && !simpleTabs.includes(tab))
+    (tab === "meeting" && !meetingSupported) || (simple && !simpleTabs.includes(tab))
       ? "overview"
       : tab;
   const changeMode = (next: "simple" | "expert") => {
@@ -97,7 +103,7 @@ export function StudioView({
     if (next === "simple" && !simpleTabs.includes(tab)) setTab("overview");
   };
   useEffect(() => {
-    if (tab === "meeting" && !MEETING_SUPPORTED) {
+    if (tab === "meeting" && !meetingSupported) {
       setTab("overview");
       return;
     }
@@ -111,7 +117,7 @@ export function StudioView({
             ? "models"
             : "overview";
     setTab(fallback);
-  }, [simple, simpleTabs, setTab, tab]);
+  }, [simple, simpleTabs, setTab, tab, meetingSupported]);
   const meetingActive = deck.meetingState !== "idle";
   return (
     <div className="studio-shell">

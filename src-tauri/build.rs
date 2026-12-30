@@ -225,6 +225,7 @@ fn main() {
         // setup.rs, audio_mute.rs). Frameworks are system-provided on macOS.
         cc::Build::new()
             .file("src/macos_platform.m")
+            .file("src/macos_audio.m")
             .flag("-fobjc-arc")
             .compile("vd_macos_platform");
         for framework in [
@@ -235,6 +236,8 @@ fn main() {
             "AVFoundation",
             "Carbon",
             "CoreAudio",
+            "ScreenCaptureKit",
+            "CoreMedia",
         ] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }

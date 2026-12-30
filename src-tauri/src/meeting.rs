@@ -379,7 +379,7 @@ fn push_pipeline(pipeline: &Arc<Mutex<AudioPipeline>>, first_ms: &Arc<AtomicU64>
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn mic_thread_main(
     selected: Option<String>,
     pipeline: Arc<Mutex<AudioPipeline>>,
@@ -554,7 +554,7 @@ fn mic_thread_main(
     drop(capture);
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn mic_thread_main(
     _selected: Option<String>,
     _pipeline: Arc<Mutex<AudioPipeline>>,
