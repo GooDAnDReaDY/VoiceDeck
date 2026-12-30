@@ -197,8 +197,12 @@ export function OverviewTab({
         .catch(() => {});
     refreshSetup();
     const unBlocked = listen("dictation-blocked", refreshSetup);
+    const unHotkey = listen("hotkey-status", refreshSetup);
+    const unSettings = listen("settings-changed", refreshSetup);
     return () => {
       void unBlocked.then((unlisten) => unlisten());
+      void unHotkey.then((unlisten) => unlisten());
+      void unSettings.then((unlisten) => unlisten());
     };
   }, []);
 

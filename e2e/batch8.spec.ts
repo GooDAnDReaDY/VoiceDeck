@@ -115,3 +115,20 @@ test("right Ctrl is captured as rctrl in the hotkey config", async ({ page }) =>
     )
     .toBe(true);
 });
+
+test("capturing a shortcut already assigned to another role is rejected in the UI", async ({ page }) => {
+  await installTauriMock(page, "studio", { get_hotkey_config: hotkeyFixture });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Input & Output" }).click();
+  const capture = page.getByRole("button", { name: "ctrl+alt+y" });
+  await expect(capture).toBeVisible();
+  await capture.click();
+  await page.keyboard.press("Control+Alt+t");
+  await expect(
+    page.getByText("This shortcut is already assigned to another action. Choose a different combination."),
+  ).toBeVisible();
+  await expect(capture).toHaveText("ctrl+alt+y");
+  expect(
+    (await recordedCalls(page)).some((c) => c.cmd === "set_hotkey_config"),
+  ).toBe(false);
+});

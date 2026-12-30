@@ -487,7 +487,8 @@
     "profile_hosts": "网站，每行一个",
     "profile_path_prefix": "路径前缀（可选）",
     "profile_domain_hint": "网站配置通过辅助功能在 Windows 浏览器中生效。如果无法读取页面地址，则使用应用配置。",
-    "profile_conflict": "{{pattern}} 被覆盖：{{winner}} 胜出"
+    "profile_conflict": "{{pattern}} 被覆盖：{{winner}} 胜出",
+    "hotkey_duplicate": "此快捷键已分配给其他操作。请选择其他组合。"
   },
   "models": {
     "custom_no_sha_warn": "警告：没有 SHA-256 校验值 — 下载时不会验证文件完整性。",

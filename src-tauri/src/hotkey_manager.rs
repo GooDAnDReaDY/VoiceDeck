@@ -255,6 +255,8 @@ pub struct HotkeyManager {
     pub(crate) mouse_button: AtomicU8,
     /// Whether the main shortcuts are currently registered with the OS.
     registered: AtomicBool,
+    /// Whether `init` has loaded the saved configuration into `inner.cfg`.
+    initialized: AtomicBool,
     registration_error: Mutex<Option<String>>,
 }
 
@@ -362,6 +364,7 @@ impl Default for HotkeyManager {
             events: Mutex::new(None),
             mouse_button: AtomicU8::new(0),
             registered: AtomicBool::new(false),
+            initialized: AtomicBool::new(false),
             registration_error: Mutex::new(None),
         }
     }
@@ -406,6 +409,11 @@ pub fn get_hotkey_status(app: tauri::AppHandle) -> HotkeyStatus {
 
 pub(crate) fn registration_status(app: &tauri::AppHandle) -> (bool, Option<String>) {
     let hm = app.state::<HotkeyManager>();
+    // Before `init` runs the registration result is not known yet. Treat it
+    // as pending rather than reporting a false red indicator during startup.
+    if !hm.initialized.load(Ordering::Acquire) {
+        return (true, None);
+    }
     let registered = hm.registered.load(Ordering::Relaxed);
     let error = hm
         .registration_error
@@ -415,11 +423,200 @@ pub(crate) fn registration_status(app: &tauri::AppHandle) -> (bool, Option<Strin
     (registered, error)
 }
 
+const HOTKEY_FIELDS: [&str; 12] = [
+    "transcribe",
+    "cancel",
+    "postprocess",
+    "translate",
+    "paste_last",
+    "live_captions",
+    "edit",
+    "undo",
+    "translate_selection",
+    "command",
+    "search",
+    "pause",
+];
+
+fn field_ref<'a>(cfg: &'a HotkeyConfig, field: &str) -> &'a str {
+    match field {
+        "transcribe" => &cfg.transcribe,
+        "cancel" => &cfg.cancel,
+        "postprocess" => &cfg.postprocess,
+        "translate" => &cfg.translate,
+        "paste_last" => &cfg.paste_last,
+        "live_captions" => &cfg.live_captions,
+        "edit" => &cfg.edit,
+        "undo" => &cfg.undo,
+        "translate_selection" => &cfg.translate_selection,
+        "command" => &cfg.command,
+        "search" => &cfg.search,
+        "pause" => &cfg.pause,
+        _ => "",
+    }
+}
+
+fn field_mut<'a>(cfg: &'a mut HotkeyConfig, field: &str) -> &'a mut String {
+    match field {
+        "transcribe" => &mut cfg.transcribe,
+        "cancel" => &mut cfg.cancel,
+        "postprocess" => &mut cfg.postprocess,
+        "translate" => &mut cfg.translate,
+        "paste_last" => &mut cfg.paste_last,
+        "live_captions" => &mut cfg.live_captions,
+        "edit" => &mut cfg.edit,
+        "undo" => &mut cfg.undo,
+        "translate_selection" => &mut cfg.translate_selection,
+        "command" => &mut cfg.command,
+        "search" => &mut cfg.search,
+        "pause" => &mut cfg.pause,
+        _ => unreachable!("unknown hotkey field"),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConflictSide {
+    Any,
+    Left,
+    Right,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ConflictCombo {
+    key: String,
+    mods: Vec<(char, ConflictSide)>,
+}
+
+fn parse_conflict_combo(combo: &str) -> Option<ConflictCombo> {
+    let tokens: Vec<&str> = combo
+        .split('+')
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    let key = tokens[tokens.len() - 1].to_ascii_lowercase();
+    let mut mods = Vec::new();
+    for token in &tokens[..tokens.len() - 1] {
+        let lower = token.to_ascii_lowercase();
+        let pair = match lower.as_str() {
+            "ctrl" | "control" => ('c', ConflictSide::Any),
+            "lctrl" | "ctrlleft" | "leftctrl" => ('c', ConflictSide::Left),
+            "rctrl" | "ctrlright" | "rightctrl" => ('c', ConflictSide::Right),
+            "shift" => ('s', ConflictSide::Any),
+            "lshift" | "shiftleft" | "leftshift" => ('s', ConflictSide::Left),
+            "rshift" | "shiftright" | "rightshift" => ('s', ConflictSide::Right),
+            "alt" | "option" => ('a', ConflictSide::Any),
+            "lalt" | "altleft" | "leftalt" => ('a', ConflictSide::Left),
+            "ralt" | "altright" | "rightalt" | "altgr" => ('a', ConflictSide::Right),
+            "super" | "win" | "cmd" | "command" | "meta" => ('w', ConflictSide::Any),
+            _ => return None,
+        };
+        mods.push(pair);
+    }
+    mods.sort_by_key(|(kind, _)| *kind);
+    Some(ConflictCombo { key, mods })
+}
+
+/// Two shortcuts collide when they use the same key and the same modifier
+/// kinds, and the side-specific rhs/generic modifier can fire on that chord.
+fn combos_conflict(a: &str, b: &str) -> bool {
+    let a = a.trim();
+    let b = b.trim();
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a.eq_ignore_ascii_case(b) {
+        return true;
+    }
+    let Some(pa) = parse_conflict_combo(a) else {
+        return false;
+    };
+    let Some(pb) = parse_conflict_combo(b) else {
+        return false;
+    };
+    if pa.key != pb.key || pa.mods.len() != pb.mods.len() {
+        return false;
+    }
+    for ((ka, sa), (kb, sb)) in pa.mods.iter().zip(pb.mods.iter()) {
+        if ka != kb {
+            return false;
+        }
+        if *sa != ConflictSide::Any && *sb != ConflictSide::Any && sa != sb {
+            return false;
+        }
+    }
+    true
+}
+
+/// Reject assigning one chord to two actions before touching live
+/// registration (#hotkey-duplicate). Duplicate combos previously reached the
+/// Windows global-shortcut registration and could hang the app.
+pub(crate) fn validate_unique_hotkeys(cfg: &HotkeyConfig) -> Result<(), String> {
+    let roles: Vec<(&str, &str)> = HOTKEY_FIELDS
+        .iter()
+        .map(|field| (*field, field_ref(cfg, field)))
+        .filter(|(_, combo)| !combo.trim().is_empty())
+        .collect();
+    for i in 0..roles.len() {
+        for j in (i + 1)..roles.len() {
+            if combos_conflict(roles[i].1, roles[j].1) {
+                return Err(format!(
+                    "hotkey '{}' is already assigned to {} and {}",
+                    roles[j].1.trim(),
+                    roles[i].0,
+                    roles[j].0
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Remove duplicate bindings from an old/damaged config, keeping the first
+/// (highest-priority) role and clearing later ones. Returns cleared fields.
+fn sanitize_duplicate_hotkeys(cfg: &mut HotkeyConfig) -> Vec<&'static str> {
+    let mut kept: Vec<String> = Vec::new();
+    let mut cleared = Vec::new();
+    for field in HOTKEY_FIELDS {
+        let combo = field_ref(cfg, field).trim().to_string();
+        if combo.is_empty() {
+            continue;
+        }
+        if kept.iter().any(|other| combos_conflict(other, &combo)) {
+            *field_mut(cfg, field) = String::new();
+            cleared.push(field);
+        } else {
+            kept.push(combo);
+        }
+    }
+    if cfg.cancel.trim().is_empty() {
+        let escape_conflicts = HOTKEY_FIELDS
+            .iter()
+            .any(|field| *field != "cancel" && combos_conflict(field_ref(cfg, field), "escape"));
+        cfg.cancel = if escape_conflicts {
+            "ctrl+alt+escape".into()
+        } else {
+            "escape".into()
+        };
+    }
+    cleared
+}
+
 fn load_cfg(app: &tauri::AppHandle) -> HotkeyConfig {
     let Some(path) = settings_path(app) else {
         return HotkeyConfig::default();
     };
-    let (cfg, corrupt_backup) = read_cfg(&path);
+    let (mut cfg, corrupt_backup) = read_cfg(&path);
+    let cleared = sanitize_duplicate_hotkeys(&mut cfg);
+    if !cleared.is_empty() {
+        log::warn!(
+            "hotkey config had duplicate shortcuts; cleared later role(s): {}",
+            cleared.join(", ")
+        );
+        save_cfg(app, &cfg);
+    }
     if let Some(backup) = corrupt_backup {
         log::warn!(
             "hotkey config was damaged; defaults loaded, the damaged file kept at {}",
@@ -518,12 +715,16 @@ pub fn init(app: &tauri::AppHandle) -> Result<(), String> {
         let mut inner = hm.inner.lock().map_err(|_| "hotkey state poisoned")?;
         inner.cfg = cfg.clone();
     }
+    hm.initialized.store(true, Ordering::Release);
     hm.mouse_button
         .store(mouse_button_code(&cfg.mouse_button), Ordering::Relaxed);
     #[cfg(windows)]
     crate::mouse_hook::set_button(mouse_button_code(&cfg.mouse_button));
     let result = register_main(app, &cfg);
     record_registration(app, &result);
+    // The UI may have queried config/setup before setup reached init.
+    let _ = app.emit("hotkey-status", ());
+    let _ = app.emit("settings-changed", ());
     result
 }
 
@@ -2113,11 +2314,13 @@ pub(crate) fn validate_shortcut(role: &str, combo: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub fn get_hotkey_config(app: tauri::AppHandle) -> HotkeyConfig {
-    app.state::<HotkeyManager>()
-        .inner
-        .lock()
-        .map(|g| g.cfg.clone())
-        .unwrap_or_default()
+    let hm = app.state::<HotkeyManager>();
+    if !hm.initialized.load(Ordering::Acquire) {
+        // The Studio frontend can query before setup reaches hotkey init;
+        // reading the saved file prevents a false "defaults" UI (#hotkey-init).
+        return load_cfg(&app);
+    }
+    hm.inner.lock().map(|g| g.cfg.clone()).unwrap_or_default()
 }
 
 #[tauri::command]
@@ -2134,6 +2337,7 @@ pub fn set_hotkey_config(
     // Validate every shortcut before touching the live registration.
     validate_shortcut("transcribe", &config.transcribe)?;
     validate_shortcut("cancel", &config.cancel)?;
+    validate_unique_hotkeys(&config)?;
     for (role, combo) in [
         ("post-process", &config.postprocess),
         ("translate", &config.translate),
@@ -2239,6 +2443,29 @@ mod rebind_tests {
             }
         }
         cfg
+    }
+
+    #[test]
+    fn duplicate_shortcuts_are_rejected_and_sanitized() {
+        let mut sample = cfg(&[]);
+        sample.postprocess = "lalt+f1".into();
+        sample.paste_last = "lalt+f1".into();
+        assert!(super::validate_unique_hotkeys(&sample).is_err());
+        // Generic and side forms overlap on the left key as well.
+        sample.paste_last = "alt+f1".into();
+        assert!(super::validate_unique_hotkeys(&sample).is_err());
+        // Opposite sides are distinct chords and stay allowed.
+        sample.paste_last = "ralt+f1".into();
+        assert!(super::validate_unique_hotkeys(&sample).is_ok());
+        // Sanitizing an old duplicate file keeps the first role and clears later one.
+        let mut old = cfg(&[]);
+        old.postprocess = "lalt+f1".into();
+        old.paste_last = "lalt+f1".into();
+        let cleared = super::sanitize_duplicate_hotkeys(&mut old);
+        assert_eq!(cleared, vec!["paste_last"]);
+        assert_eq!(old.postprocess, "lalt+f1");
+        assert!(old.paste_last.is_empty());
+        assert!(super::validate_unique_hotkeys(&old).is_ok());
     }
 
     #[test]

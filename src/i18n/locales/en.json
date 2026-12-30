@@ -487,7 +487,8 @@
     "profile_hosts": "Sites, one per line",
     "profile_path_prefix": "Path prefix (optional)",
     "profile_domain_hint": "Site profiles work in Windows browsers through accessibility. If the page address is unavailable, the app profile is used.",
-    "profile_conflict": "{{pattern}} is shadowed: {{winner}} wins"
+    "profile_conflict": "{{pattern}} is shadowed: {{winner}} wins",
+    "hotkey_duplicate": "This shortcut is already assigned to another action. Choose a different combination."
   },
   "models": {
     "custom_no_sha_warn": "Warning: no SHA-256 checksum — file integrity is not verified during download.",

@@ -487,7 +487,8 @@
     "profile_hosts": "Sites, um por linha",
     "profile_path_prefix": "Prefixo do caminho (opcional)",
     "profile_domain_hint": "Perfis de site funcionam em navegadores do Windows por acessibilidade. Se o endereço da página não estiver disponível, o perfil do aplicativo é usado.",
-    "profile_conflict": "{{pattern}} está encoberto: {{winner}} vence"
+    "profile_conflict": "{{pattern}} está encoberto: {{winner}} vence",
+    "hotkey_duplicate": "Este atalho já está atribuído a outra ação. Escolha outra combinação."
   },
   "models": {
     "custom_no_sha_warn": "Aviso: sem checksum SHA-256 — a integridade do arquivo não é verificada durante o download.",

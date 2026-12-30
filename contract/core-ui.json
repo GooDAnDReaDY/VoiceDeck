@@ -220,6 +220,7 @@
     "file-transcribe-warning",
     "history-retranscribe-progress",
     "history-updated",
+    "hotkey-status",
     "idle",
     "live-captions",
     "local-llm-error",

@@ -17,7 +17,7 @@ import {
 import { Segmented, Switch } from "./UiControls";
 import { AdvancedCard, SettingRow, SettingsCard } from "./SettingsPrimitives";
 import { LiveCaptionsCard } from "./LiveCaptionsCard";
-import type { DeviceInfo, LanguagePrefs } from "../types";
+import type { DeviceInfo, HotkeyConfig, LanguagePrefs } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
@@ -29,6 +29,93 @@ const DICTATION_LANGS = ["ru", "en", "uk", "de", "fr", "es", "it", "pt", "pl", "
 // USB pedal (F9, F12, Scroll Lock, Caps Lock) can drive dictation without a
 // chord while a stray letter never becomes a global shortcut.
 const SINGLE_KEY_RE = /^(f([1-9]|1[0-9]|2[0-4])|capslock|scrolllock|numlock|pause|printscreen|space)$/;
+
+
+const HOTKEY_ROLE_KEYS = [
+  "transcribe",
+  "cancel",
+  "postprocess",
+  "translate",
+  "paste_last",
+  "live_captions",
+  "edit",
+  "undo",
+  "translate_selection",
+  "command",
+  "search",
+  "pause",
+] as const;
+
+const HOTKEY_MOD_ALIASES: Record<string, [string, number]> = {
+  ctrl: ["c", 0],
+  control: ["c", 0],
+  lctrl: ["c", 1],
+  ctrlleft: ["c", 1],
+  leftctrl: ["c", 1],
+  rctrl: ["c", 2],
+  ctrlright: ["c", 2],
+  rightctrl: ["c", 2],
+  shift: ["s", 0],
+  lshift: ["s", 1],
+  shiftleft: ["s", 1],
+  leftshift: ["s", 1],
+  rshift: ["s", 2],
+  shiftright: ["s", 2],
+  rightshift: ["s", 2],
+  alt: ["a", 0],
+  option: ["a", 0],
+  lalt: ["a", 1],
+  altleft: ["a", 1],
+  leftalt: ["a", 1],
+  ralt: ["a", 2],
+  altright: ["a", 2],
+  rightalt: ["a", 2],
+  altgr: ["a", 2],
+  super: ["w", 0],
+  win: ["w", 0],
+  cmd: ["w", 0],
+  command: ["w", 0],
+  meta: ["w", 0],
+};
+
+function parseComboForConflict(combo: string): { key: string; mods: [string, number][] } | null {
+  const tokens = combo.split("+").map((token) => token.trim()).filter(Boolean);
+  if (tokens.length === 0) return null;
+  const key = tokens[tokens.length - 1].toLowerCase();
+  const mods: [string, number][] = [];
+  for (const token of tokens.slice(0, -1)) {
+    const pair = HOTKEY_MOD_ALIASES[token.toLowerCase()];
+    if (!pair) return null;
+    mods.push(pair);
+  }
+  mods.sort((a, b) => a[0].localeCompare(b[0]));
+  return { key, mods };
+}
+
+function combosConflict(a: string, b: string): boolean {
+  const left = a.trim();
+  const right = b.trim();
+  if (!left || !right) return false;
+  if (left.toLowerCase() === right.toLowerCase()) return true;
+  const pa = parseComboForConflict(left);
+  const pb = parseComboForConflict(right);
+  if (!pa || !pb || pa.key !== pb.key || pa.mods.length !== pb.mods.length) return false;
+  for (let i = 0; i < pa.mods.length; i += 1) {
+    const [ka, sa] = pa.mods[i];
+    const [kb, sb] = pb.mods[i];
+    if (ka !== kb) return false;
+    if (sa !== 0 && sb !== 0 && sa !== sb) return false;
+  }
+  return true;
+}
+
+function conflictsWithOtherRole(hotkey: HotkeyConfig, role: string, combo: string): boolean {
+  return HOTKEY_ROLE_KEYS.some((other) => {
+    if (other === role) return false;
+    const value = (hotkey as unknown as Record<string, unknown>)[other];
+    return typeof value === "string" && combosConflict(combo, value);
+  });
+}
 
 function clampNumber(raw: string, min: number, max: number, fallback: number): number {
   const value = Number(raw);
@@ -247,7 +334,8 @@ export function InputOutputTab({
   };
 
   useEffect(() => {
-    if (!capturing) return;
+    if (!capturing || !hotkey) return;
+    const currentHotkey = hotkey;
     setCaptureNotice("");
     captureMods.current.clear();
     const modifierCodes = [
@@ -260,6 +348,13 @@ export function InputOutputTab({
       "MetaLeft",
       "MetaRight",
     ];
+    const assignHotkey = (role: string, combo: string) => {
+      if (conflictsWithOtherRole(currentHotkey, role, combo)) {
+        setCaptureNotice(t("general.hotkey_duplicate"));
+        return;
+      }
+      saveHotkey({ ...currentHotkey, [role]: combo } as HotkeyConfig);
+    };
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       const target = capturing;
@@ -269,7 +364,7 @@ export function InputOutputTab({
       if (target === "cancel" && e.key === "Escape" && !hasModifier && hotkey) {
         captureMods.current.clear();
         setCapturing(null);
-        saveHotkey({ ...hotkey, cancel: "escape" });
+        assignHotkey("cancel", "escape");
         return;
       }
       if (e.key === "Escape" || !hotkey) {
@@ -322,29 +417,7 @@ export function InputOutputTab({
       captureMods.current.clear();
       setCapturing(null);
       const combo = [...mods, key].join("+");
-      if (target === "cancel") {
-        saveHotkey({ ...hotkey, cancel: combo });
-      } else if (target === "postprocess") {
-        saveHotkey({ ...hotkey, postprocess: combo });
-      } else if (target === "paste_last") {
-        saveHotkey({ ...hotkey, paste_last: combo });
-      } else if (target === "translate") {
-        saveHotkey({ ...hotkey, translate: combo });
-      } else if (target === "command") {
-        saveHotkey({ ...hotkey, command: combo });
-      } else if (target === "search") {
-        saveHotkey({ ...hotkey, search: combo });
-      } else if (target === "edit") {
-        saveHotkey({ ...hotkey, edit: combo });
-      } else if (target === "undo") {
-        saveHotkey({ ...hotkey, undo: combo });
-      } else if (target === "translate_selection") {
-        saveHotkey({ ...hotkey, translate_selection: combo });
-      } else if (target === "live_captions") {
-        saveHotkey({ ...hotkey, live_captions: combo });
-      } else {
-        saveHotkey({ ...hotkey, transcribe: combo });
-      }
+      assignHotkey(target, combo);
     };
     const onKeyUp = (e: KeyboardEvent) => {
       captureMods.current.delete(e.code);

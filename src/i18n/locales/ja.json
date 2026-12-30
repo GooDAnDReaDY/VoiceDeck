@@ -487,7 +487,8 @@
     "profile_hosts": "サイト（1 行に 1 つ）",
     "profile_path_prefix": "パスのプレフィックス（任意）",
     "profile_domain_hint": "サイトプロファイルは Windows のブラウザでアクセシビリティ経由で動作します。ページのアドレスを取得できない場合はアプリのプロファイルを使います。",
-    "profile_conflict": "{{pattern}} は上書きされます: {{winner}} が優先"
+    "profile_conflict": "{{pattern}} は上書きされます: {{winner}} が優先",
+    "hotkey_duplicate": "このショートカットは別の操作に割り当てられています。別の組み合わせを選んでください。"
   },
   "models": {
     "custom_no_sha_warn": "警告: SHA-256 チェックサムがありません — ダウンロード時のファイル整合性は検証されません。",
