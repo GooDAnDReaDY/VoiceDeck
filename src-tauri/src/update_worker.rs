@@ -670,6 +670,7 @@ struct MacUpdate {
     version: String,
     tag: String,
     url: String,
+    filename: String,
 }
 
 /// Latest macOS update found in GitHub Releases.
@@ -767,6 +768,7 @@ fn macos_release_check(allow_prerelease: bool) -> Result<Option<MacUpdate>, Stri
                     version,
                     tag: tag.to_string(),
                     url: url.to_string(),
+                    filename: name.to_string(),
                 }));
             }
         }
@@ -821,7 +823,7 @@ fn macos_expected_sha256(tag: &str, filename: &str) -> Result<String, String> {
 #[cfg(target_os = "macos")]
 fn download_and_open_dmg(
     app: &AppHandle,
-    version: &str,
+    filename: &str,
     tag: &str,
     url: &str,
 ) -> Result<(), String> {
@@ -831,8 +833,7 @@ fn download_and_open_dmg(
     if !url.starts_with("https://") {
         return Err("update URL is not HTTPS".into());
     }
-    let filename = format!("VoiceDeck_{version}_aarch64.dmg");
-    let expected_sha = macos_expected_sha256(tag, &filename)?;
+    let expected_sha = macos_expected_sha256(tag, filename)?;
     let dir = app
         .path()
         .app_data_dir()
@@ -911,9 +912,9 @@ fn install_macos_dmg(app: &AppHandle) -> Result<(), String> {
     let update = MACOS_DMG
         .lock()
         .ok()
-        .and_then(|mut slot| slot.take())
+        .and_then(|slot| slot.clone())
         .ok_or_else(|| "no macOS update available".to_string())?;
-    download_and_open_dmg(app, &update.version, &update.tag, &update.url)
+    download_and_open_dmg(app, &update.filename, &update.tag, &update.url)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1301,6 +1302,7 @@ fn macos_release_by_tag(tag: &str) -> Result<Option<MacUpdate>, String> {
                 version: tag.trim_start_matches('v').to_string(),
                 tag: tag.to_string(),
                 url: dmg_url.to_string(),
+                filename: name.to_string(),
             }));
         }
     }
@@ -1430,7 +1432,7 @@ pub async fn install_release_version(
             let update = macos_release_by_tag(&tag)?
                 .ok_or_else(|| format!("release {tag} has no macOS DMG"))?;
             log::info!("update rollback: downloading macOS DMG {}", update.version);
-            return download_and_open_dmg(&app, &update.version, &update.tag, &update.url);
+            return download_and_open_dmg(&app, &update.filename, &update.tag, &update.url);
         }
         #[cfg(not(target_os = "macos"))]
         {
