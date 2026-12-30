@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::{Action, ActionPerformed, ActionType, NotificationExt};
 use tauri_plugin_updater::UpdaterExt;
+#[cfg(target_os = "macos")]
+use ureq::ResponseExt;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(3 * 60 * 60);
 const STARTUP_DELAY: Duration = Duration::from_secs(10);
