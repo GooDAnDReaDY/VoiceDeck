@@ -37,7 +37,8 @@ test("cancel shortcut capture accepts a single function key and resets to Escape
   await page.goto(root);
   await page.getByRole("button", { name: "Input & Output" }).click();
   const row = page.getByRole("group", { name: "Cancel dictation" });
-  const capture = row.getByRole("button");
+  // The row now has a Reset button next to the capture button.
+  const capture = row.getByRole("button").first();
   await expect(capture).toHaveText("escape");
   await capture.click();
   await page.keyboard.press("F10");

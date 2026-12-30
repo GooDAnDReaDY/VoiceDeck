@@ -12,6 +12,8 @@ const APP_COMMANDS: &[&str] = &[
     "get_hotkey_config",
     "get_hotkey_status",
     "set_hotkey_config",
+    "get_hotkey_defaults",
+    "set_hotkey_capture",
     "list_models",
     "machine_info",
     "recommend_models",

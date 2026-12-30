@@ -59,6 +59,10 @@ fn pressed_mods() -> PressedMods {
 }
 
 fn handle_side_hotkey(vk: u32, pressed: bool) {
+    // A hotkey being captured in Studio must reach the capture handler.
+    if crate::hotkey_manager::capture_suspended() {
+        return;
+    }
     let Some(bindings) = SIDE_BINDINGS.get() else {
         return;
     };

@@ -488,7 +488,10 @@
     "profile_path_prefix": "Pfadpräfix (optional)",
     "profile_domain_hint": "Website-Profile funktionieren in Windows-Browsern über Bedienungshilfen. Ist die Seitenadresse nicht verfügbar, gilt das App-Profil.",
     "profile_conflict": "{{pattern}} wird überlagert: {{winner}} gewinnt",
-    "hotkey_duplicate": "Diese Tastenkombination ist bereits einer anderen Aktion zugeordnet. Wähle eine andere Kombination."
+    "hotkey_duplicate": "Diese Tastenkombination ist bereits einer anderen Aktion zugeordnet. Wähle eine andere Kombination.",
+    "hotkey_reset": "Zurücksetzen",
+    "hotkey_clear": "Löschen",
+    "hotkey_reset_all": "Alle Tastenkürzel zurücksetzen"
   },
   "models": {
     "custom_no_sha_warn": "Warnung: keine SHA-256-Prüfsumme — die Dateiintegrität wird beim Download nicht geprüft.",

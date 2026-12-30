@@ -488,7 +488,10 @@
     "profile_path_prefix": "パスのプレフィックス（任意）",
     "profile_domain_hint": "サイトプロファイルは Windows のブラウザでアクセシビリティ経由で動作します。ページのアドレスを取得できない場合はアプリのプロファイルを使います。",
     "profile_conflict": "{{pattern}} は上書きされます: {{winner}} が優先",
-    "hotkey_duplicate": "このショートカットは別の操作に割り当てられています。別の組み合わせを選んでください。"
+    "hotkey_duplicate": "このショートカットは別の操作に割り当てられています。別の組み合わせを選んでください。",
+    "hotkey_reset": "リセット",
+    "hotkey_clear": "クリア",
+    "hotkey_reset_all": "すべてのショートカットをリセット"
   },
   "models": {
     "custom_no_sha_warn": "警告: SHA-256 チェックサムがありません — ダウンロード時のファイル整合性は検証されません。",

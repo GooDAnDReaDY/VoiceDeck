@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-hotkey-defaults"
+description = "Enables the get_hotkey_defaults command without any pre-configured scope."
+commands.allow = ["get_hotkey_defaults"]
+
+[[permission]]
+identifier = "deny-get-hotkey-defaults"
+description = "Denies the get_hotkey_defaults command without any pre-configured scope."
+commands.deny = ["get_hotkey_defaults"]

@@ -488,7 +488,10 @@
     "profile_path_prefix": "Prefijo de ruta (opcional)",
     "profile_domain_hint": "Los perfiles de sitio funcionan en navegadores de Windows mediante accesibilidad. Si la dirección de la página no está disponible, se usa el perfil de la aplicación.",
     "profile_conflict": "{{pattern}} queda tapado: gana {{winner}}",
-    "hotkey_duplicate": "Este atajo ya está asignado a otra acción. Elige otra combinación."
+    "hotkey_duplicate": "Este atajo ya está asignado a otra acción. Elige otra combinación.",
+    "hotkey_reset": "Restablecer",
+    "hotkey_clear": "Borrar",
+    "hotkey_reset_all": "Restablecer todos los atajos"
   },
   "models": {
     "custom_no_sha_warn": "Aviso: sin suma de comprobación SHA-256 — la integridad del archivo no se verifica durante la descarga.",

@@ -488,7 +488,10 @@
     "profile_path_prefix": "Préfixe de chemin (facultatif)",
     "profile_domain_hint": "Les profils de site fonctionnent dans les navigateurs Windows via l’accessibilité. Si l’adresse de la page est indisponible, le profil d’application est utilisé.",
     "profile_conflict": "{{pattern}} est masqué : {{winner}} gagne",
-    "hotkey_duplicate": "Ce raccourci est déjà attribué à une autre action. Choisissez une autre combinaison."
+    "hotkey_duplicate": "Ce raccourci est déjà attribué à une autre action. Choisissez une autre combinaison.",
+    "hotkey_reset": "Réinitialiser",
+    "hotkey_clear": "Effacer",
+    "hotkey_reset_all": "Réinitialiser tous les raccourcis"
   },
   "models": {
     "custom_no_sha_warn": "Attention : aucune somme SHA-256 — l’intégrité du fichier n’est pas vérifiée pendant le téléchargement.",

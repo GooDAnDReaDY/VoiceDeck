@@ -488,7 +488,10 @@
     "profile_path_prefix": "Path prefix (optional)",
     "profile_domain_hint": "Site profiles work in Windows browsers through accessibility. If the page address is unavailable, the app profile is used.",
     "profile_conflict": "{{pattern}} is shadowed: {{winner}} wins",
-    "hotkey_duplicate": "This shortcut is already assigned to another action. Choose a different combination."
+    "hotkey_duplicate": "This shortcut is already assigned to another action. Choose a different combination.",
+    "hotkey_reset": "Reset",
+    "hotkey_clear": "Clear",
+    "hotkey_reset_all": "Reset all hotkeys"
   },
   "models": {
     "custom_no_sha_warn": "Warning: no SHA-256 checksum — file integrity is not verified during download.",

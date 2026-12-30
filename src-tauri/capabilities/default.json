@@ -23,6 +23,8 @@
     "allow-get-hotkey-config",
     "allow-get-hotkey-status",
     "allow-set-hotkey-config",
+    "allow-get-hotkey-defaults",
+    "allow-set-hotkey-capture",
     "allow-list-models",
     "allow-machine-info",
     "allow-recommend-models",

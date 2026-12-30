@@ -1695,6 +1695,8 @@ pub fn run() {
             hotkey_manager::get_hotkey_config,
             hotkey_manager::get_hotkey_status,
             hotkey_manager::set_hotkey_config,
+            hotkey_manager::get_hotkey_defaults,
+            hotkey_manager::set_hotkey_capture,
             models::list_models,
             models::recommend_models,
             models::download_model,

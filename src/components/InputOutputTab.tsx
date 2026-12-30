@@ -117,6 +117,76 @@ function conflictsWithOtherRole(hotkey: HotkeyConfig, role: string, combo: strin
   });
 }
 
+type HotkeyRole = (typeof HOTKEY_ROLE_KEYS)[number];
+type CapturableRole = Exclude<HotkeyRole, "pause">;
+
+/** One shortcut row: the capture button, a Reset-to-default button and, for
+ * optional shortcuts, a Clear button that frees the combination. */
+function HotkeyRow({
+  role,
+  label,
+  hint,
+  hidden,
+  clearable,
+  value,
+  capturing,
+  onCapture,
+  onReset,
+  onClear,
+}: {
+  role: CapturableRole;
+  label: string;
+  hint: string;
+  hidden?: boolean;
+  clearable: boolean;
+  value: string;
+  capturing: CapturableRole | null;
+  onCapture: (role: CapturableRole) => void;
+  onReset: () => void;
+  onClear: () => void;
+}) {
+  const { t } = useTranslation();
+  const active = capturing === role;
+  return (
+    <SettingRow label={label} hint={hint} hidden={hidden}>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => onCapture(role)}
+          className="vd-btn mono font-semibold min-w-[118px] justify-center"
+          style={
+            active
+              ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
+              : undefined
+          }
+        >
+          {active ? t("general.press_keys") : value}
+        </button>
+        <button
+          type="button"
+          className="vd-btn px-2"
+          title={t("general.hotkey_reset")}
+          aria-label={`${t("general.hotkey_reset")} ${label}`}
+          onClick={onReset}
+        >
+          ↺
+        </button>
+        {clearable && (
+          <button
+            type="button"
+            className="vd-btn px-2"
+            title={t("general.hotkey_clear")}
+            aria-label={`${t("general.hotkey_clear")} ${label}`}
+            onClick={onClear}
+          >
+            ×
+          </button>
+        )}
+      </div>
+    </SettingRow>
+  );
+}
+
 function clampNumber(raw: string, min: number, max: number, fallback: number): number {
   const value = Number(raw);
   if (!Number.isFinite(value)) return fallback;
@@ -176,9 +246,8 @@ export function InputOutputTab({
   simple?: boolean;
 }) {
   const { t, hotkey, saveHotkey, mics, audio, saveAudio, output, saveOutput, writing, saveWriting } = deck;
-  const [capturing, setCapturing] = useState<
-    null | "transcribe" | "cancel" | "postprocess" | "paste_last" | "translate" | "command" | "search" | "edit" | "undo" | "translate_selection" | "live_captions"
-  >(null);
+  const [capturing, setCapturing] = useState<CapturableRole | null>(null);
+  const [hotkeyDefaults, setHotkeyDefaults] = useState<HotkeyConfig | null>(null);
   const [captureNotice, setCaptureNotice] = useState("");
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
   const [detectorBusy, setDetectorBusy] = useState(false);
@@ -334,8 +403,53 @@ export function InputOutputTab({
   };
 
   useEffect(() => {
+    invoke<HotkeyConfig>("get_hotkey_defaults")
+      .then((defaults) => setHotkeyDefaults(defaults))
+      .catch(() => {});
+  }, []);
+
+  const assignHotkey = (role: string, combo: string) => {
+    if (!hotkey) return;
+    if (conflictsWithOtherRole(hotkey, role, combo)) {
+      setCaptureNotice(t("general.hotkey_duplicate"));
+      return;
+    }
+    setCaptureNotice("");
+    saveHotkey({ ...hotkey, [role]: combo } as HotkeyConfig);
+  };
+
+  const resetHotkeyRole = (role: CapturableRole) => {
+    if (!hotkey || !hotkeyDefaults) return;
+    const value = (hotkeyDefaults[role] as string | undefined) ?? "";
+    assignHotkey(role, value);
+  };
+
+  const clearHotkeyRole = (role: CapturableRole) => {
+    if (!hotkey) return;
+    assignHotkey(role, "");
+  };
+
+  const resetAllHotkeys = () => {
+    if (!hotkey || !hotkeyDefaults) return;
+    setCaptureNotice("");
+    saveHotkey(hotkeyDefaults);
+  };
+
+  // While a hotkey is being captured, global shortcuts and hooks are
+  // suspended so pressing the current dictation, picker or other combination
+  // reaches the capture handler instead of starting a recording or opening a
+  // window. Resumed on capture end, window blur or unmount.
+  const captureActive = capturing !== null;
+  useEffect(() => {
+    if (!captureActive) return;
+    invoke("set_hotkey_capture", { active: true }).catch(() => {});
+    return () => {
+      invoke("set_hotkey_capture", { active: false }).catch(() => {});
+    };
+  }, [captureActive]);
+
+  useEffect(() => {
     if (!capturing || !hotkey) return;
-    const currentHotkey = hotkey;
     setCaptureNotice("");
     captureMods.current.clear();
     const modifierCodes = [
@@ -348,13 +462,6 @@ export function InputOutputTab({
       "MetaLeft",
       "MetaRight",
     ];
-    const assignHotkey = (role: string, combo: string) => {
-      if (conflictsWithOtherRole(currentHotkey, role, combo)) {
-        setCaptureNotice(t("general.hotkey_duplicate"));
-        return;
-      }
-      saveHotkey({ ...currentHotkey, [role]: combo } as HotkeyConfig);
-    };
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       const target = capturing;
@@ -422,13 +529,102 @@ export function InputOutputTab({
     const onKeyUp = (e: KeyboardEvent) => {
       captureMods.current.delete(e.code);
     };
+    const onBlur = () => {
+      captureMods.current.clear();
+      setCapturing(null);
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
     };
   }, [capturing, hotkey, saveHotkey, t]);
+
+  const hotkeyRows: {
+    role: CapturableRole;
+    label: string;
+    hint: string;
+    hidden?: boolean;
+    clearable: boolean;
+  }[] = [
+    {
+      role: "transcribe",
+      label: t("general.record"),
+      hint: t("general.hint_record"),
+      clearable: false,
+    },
+    {
+      role: "cancel",
+      label: t("general.cancel_shortcut"),
+      hint: t("general.hint_cancel_shortcut"),
+      hidden: simple,
+      clearable: false,
+    },
+    {
+      role: "postprocess",
+      label: t("general.record_postprocess"),
+      hint: t("general.hint_record_postprocess"),
+      clearable: true,
+    },
+    {
+      role: "paste_last",
+      label: t("general.paste_last"),
+      hint: t("general.hint_paste_last"),
+      clearable: true,
+    },
+    {
+      role: "live_captions",
+      label: t("live_captions.hotkey"),
+      hint: t("live_captions.hint_hotkey"),
+      hidden: simple,
+      clearable: true,
+    },
+    {
+      role: "translate",
+      label: t("general.record_translate"),
+      hint: t("general.hint_record_translate"),
+      hidden: simple,
+      clearable: true,
+    },
+    {
+      role: "edit",
+      label: t("general.edit_selection"),
+      hint: t("general.hint_edit_selection"),
+      hidden: simple,
+      clearable: true,
+    },
+    {
+      role: "translate_selection",
+      label: t("general.translate_selection"),
+      hint: t("general.hint_translate_selection"),
+      hidden: simple,
+      clearable: true,
+    },
+    {
+      role: "undo",
+      label: t("general.undo_last"),
+      hint: t("general.hint_undo_last"),
+      hidden: simple,
+      clearable: true,
+    },
+    {
+      role: "command",
+      label: t("general.command_mode"),
+      hint: t("general.hint_command_mode"),
+      hidden: simple,
+      clearable: true,
+    },
+    {
+      role: "search",
+      label: t("general.search_hotkey"),
+      hint: t("general.hint_search_hotkey"),
+      hidden: simple,
+      clearable: true,
+    },
+  ];
 
   const submitValue = !output?.auto_submit
     ? "off"
@@ -458,199 +654,29 @@ export function InputOutputTab({
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
         <SettingsCard icon={Keyboard} title={t("general.hotkey")}>
-          <SettingRow label={t("general.record")} hint={t("general.hint_record")}>
-            <button
-              type="button"
-              onClick={() => setCapturing("transcribe")}
-              className="vd-btn mono font-semibold min-w-[118px] justify-center"
-              style={
-                capturing === "transcribe"
-                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
-                  : undefined
-              }
-            >
-              {capturing === "transcribe" ? t("general.press_keys") : hotkey?.transcribe ?? "ctrl+space"}
-            </button>
-          </SettingRow>
-
-          <SettingRow
-            label={t("general.cancel_shortcut")}
-            hint={t("general.hint_cancel_shortcut")}
-            hidden={simple}
-          >
-            <button
-              type="button"
-              onClick={() => setCapturing("cancel")}
-              className="vd-btn mono font-semibold min-w-[118px] justify-center"
-              style={
-                capturing === "cancel"
-                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
-                  : undefined
-              }
-            >
-              {capturing === "cancel" ? t("general.press_keys") : hotkey?.cancel || "escape"}
-            </button>
-          </SettingRow>
-
-          <SettingRow
-            label={t("general.record_postprocess")}
-            hint={t("general.hint_record_postprocess")}
-          >
-            <button
-              type="button"
-              onClick={() => setCapturing("postprocess")}
-              className="vd-btn mono font-semibold min-w-[118px] justify-center"
-              style={
-                capturing === "postprocess"
-                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
-                  : undefined
-              }
-            >
-              {capturing === "postprocess"
-                ? t("general.press_keys")
-                : hotkey?.postprocess || "—"}
-            </button>
-          </SettingRow>
-
-          <SettingRow label={t("general.paste_last")} hint={t("general.hint_paste_last")}>
-            <button
-              type="button"
-              onClick={() => setCapturing("paste_last")}
-              className="vd-btn mono font-semibold min-w-[118px] justify-center"
-              style={
-                capturing === "paste_last"
-                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
-                  : undefined
-              }
-            >
-              {capturing === "paste_last"
-                ? t("general.press_keys")
-                : hotkey?.paste_last || "—"}
-            </button>
-          </SettingRow>
-
-          <SettingRow
-            label={t("live_captions.hotkey")}
-            hint={t("live_captions.hint_hotkey")}
-            hidden={simple}
-          >
-            <button
-              type="button"
-              onClick={() => setCapturing("live_captions")}
-              className="vd-btn mono font-semibold min-w-[118px] justify-center"
-              style={
-                capturing === "live_captions"
-                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
-                  : undefined
-              }
-            >
-              {capturing === "live_captions"
-                ? t("general.press_keys")
-                : hotkey?.live_captions || "—"}
-            </button>
-          </SettingRow>
-
-          <SettingRow label={t("general.record_translate")} hidden={simple} hint={t("general.hint_record_translate")}>
-            <button
-              type="button"
-              onClick={() => setCapturing("translate")}
-              className="vd-btn mono font-semibold min-w-[118px] justify-center"
-              style={
-                capturing === "translate"
-                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
-                  : undefined
-              }
-            >
-              {capturing === "translate"
-                ? t("general.press_keys")
-                : hotkey?.translate || "—"}
-            </button>
-          </SettingRow>
-
-          <SettingRow label={t("general.edit_selection")} hidden={simple} hint={t("general.hint_edit_selection")}>
-            <button
-              type="button"
-              onClick={() => setCapturing("edit")}
-              className="vd-btn mono font-semibold min-w-[118px] justify-center"
-              style={
-                capturing === "edit"
-                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
-                  : undefined
-              }
-            >
-              {capturing === "edit" ? t("general.press_keys") : hotkey?.edit || "—"}
-            </button>
-          </SettingRow>
-
-          <SettingRow
-            label={t("general.translate_selection")}
-            hidden={simple}
-            hint={t("general.hint_translate_selection")}
-          >
-            <button
-              type="button"
-              onClick={() => setCapturing("translate_selection")}
-              className="vd-btn mono font-semibold min-w-[118px] justify-center"
-              style={
-                capturing === "translate_selection"
-                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
-                  : undefined
-              }
-            >
-              {capturing === "translate_selection"
-                ? t("general.press_keys")
-                : hotkey?.translate_selection || "—"}
-            </button>
-          </SettingRow>
-
-          <SettingRow label={t("general.undo_last")} hidden={simple} hint={t("general.hint_undo_last")}>
-            <button
-              type="button"
-              onClick={() => setCapturing("undo")}
-              className="vd-btn mono font-semibold min-w-[118px] justify-center"
-              style={
-                capturing === "undo"
-                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
-                  : undefined
-              }
-            >
-              {capturing === "undo" ? t("general.press_keys") : hotkey?.undo || "—"}
-            </button>
-          </SettingRow>
-
-          <SettingRow label={t("general.command_mode")} hidden={simple} hint={t("general.hint_command_mode")}>
-            <button
-              type="button"
-              onClick={() => setCapturing("command")}
-              className="vd-btn mono font-semibold min-w-[118px] justify-center"
-              style={
-                capturing === "command"
-                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
-                  : undefined
-              }
-            >
-              {capturing === "command"
-                ? t("general.press_keys")
-                : hotkey?.command || "—"}
-            </button>
-          </SettingRow>
-
-          <SettingRow label={t("general.search_hotkey")} hidden={simple} hint={t("general.hint_search_hotkey")}>
-            <button
-              type="button"
-              onClick={() => setCapturing("search")}
-              className="vd-btn mono font-semibold min-w-[118px] justify-center"
-              style={
-                capturing === "search"
-                  ? { borderColor: "var(--vd-accent)", color: "var(--vd-accent-text)" }
-                  : undefined
-              }
-            >
-              {capturing === "search"
-                ? t("general.press_keys")
-                : hotkey?.search || "—"}
-            </button>
-          </SettingRow>
+          {hotkeyRows.map((row) => {
+            const value =
+              row.role === "transcribe"
+                ? hotkey?.transcribe ?? "ctrl+space"
+                : row.role === "cancel"
+                  ? hotkey?.cancel || "escape"
+                  : (hotkey?.[row.role] as string | undefined) || "—";
+            return (
+              <HotkeyRow
+                key={row.role}
+                role={row.role}
+                label={row.label}
+                hint={row.hint}
+                hidden={row.hidden}
+                clearable={row.clearable}
+                value={value}
+                capturing={capturing}
+                onCapture={setCapturing}
+                onReset={() => resetHotkeyRole(row.role)}
+                onClear={() => clearHotkeyRole(row.role)}
+              />
+            );
+          })}
 
           <SettingRow label={t("general.mode")} hint={t("general.hint_mode")}>
             <Segmented
@@ -688,6 +714,17 @@ export function InputOutputTab({
               onChange={(mouse_button) => hotkey && saveHotkey({ ...hotkey, mouse_button })}
             />
           </SettingRow>
+
+          <div className="flex justify-end pt-1">
+            <button
+              type="button"
+              className="vd-btn text-[11px]"
+              disabled={!hotkey || !hotkeyDefaults}
+              onClick={resetAllHotkeys}
+            >
+              {t("general.hotkey_reset_all")}
+            </button>
+          </div>
 
           {captureNotice && (
             <p className="text-[11px] m-0 px-1" style={{ color: "var(--vd-danger)" }} role="alert">

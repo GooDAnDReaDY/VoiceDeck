@@ -41,7 +41,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             WM_MBUTTONUP => ("middle", false),
             _ => return CallNextHookEx(None, code, wparam, lparam),
         };
-        if configured_button() == Some(button) {
+        if !crate::hotkey_manager::capture_suspended() && configured_button() == Some(button) {
             if let Some(app) = APP.get() {
                 // handle_button only enqueues; keep the low-level hook fast.
                 crate::hotkey_manager::handle_button(app, pressed);

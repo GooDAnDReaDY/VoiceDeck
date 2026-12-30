@@ -9,12 +9,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 use tauri::Manager;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
 use vd_core::audio::CaptureConfig;
 
 use crate::audio_manager::{cancel_capture, start_capture, stop_capture, AudioManager};
@@ -22,6 +23,25 @@ use crate::audio_manager::{cancel_capture, start_capture, stop_capture, AudioMan
 /// Side-specific shortcuts collected while `register_main` walks the config
 /// (#476); published to the Windows keyboard hook when registration ends.
 static PENDING_SIDE: Mutex<Vec<(String, crate::side_hotkey::SideCombo)>> = Mutex::new(Vec::new());
+
+/// Capture mode: while Studio waits for a new combination every global
+/// shortcut and hook is suspended, so pressing the current dictation, picker
+/// or other combination reaches the capture handler instead of starting a
+/// recording, opening a window or triggering an action.
+static CAPTURE_SUSPENDED: AtomicBool = AtomicBool::new(false);
+static CAPTURE_GENERATION: AtomicU64 = AtomicU64::new(0);
+/// If the capture UI disappears without resuming (the window closes mid
+/// capture), the shortcuts come back on their own after this delay.
+const CAPTURE_RESUME_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Optional shortcuts that the last `register_main` call could not register:
+/// invalid, or occupied by another program. Reported once at startup.
+static OPTIONAL_UNAVAILABLE: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// Whether hotkey capture is running: hooks and the portal must ignore keys.
+pub(crate) fn capture_suspended() -> bool {
+    CAPTURE_SUSPENDED.load(Ordering::Acquire)
+}
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
@@ -389,6 +409,151 @@ fn record_registration(app: &tauri::AppHandle, result: &Result<(), String>) {
     };
 }
 
+fn record_optional_unavailable(role: &str, combo: &str) {
+    if let Ok(mut list) = OPTIONAL_UNAVAILABLE.lock() {
+        list.push((role.to_string(), combo.to_string()));
+    }
+}
+
+fn hotkey_role_label(app: &tauri::AppHandle, role: &str) -> String {
+    let (ru, en) = match role {
+        "transcribe" => ("Диктовка", "Dictation"),
+        "postprocess" => ("Диктовка + постобработка", "Dictate + post-process"),
+        "translate" => ("Перевести разово", "Translate once"),
+        "paste_last" => ("Вставить последнюю", "Paste last"),
+        "live_captions" => ("Живые субтитры", "Live captions"),
+        "edit" => ("Изменить выделенное", "Edit selection"),
+        "undo" => ("Отменить вставку", "Undo last insertion"),
+        "translate_selection" => ("Перевести выделенное", "Translate selection"),
+        "command" => ("Командный режим", "Command mode"),
+        "search" => ("Поиск по диктовкам", "Search dictations"),
+        "pause" => ("Пауза записи", "Pause recording"),
+        "debug" => ("Диагностика", "Diagnostics"),
+        _ => return role.to_string(),
+    };
+    crate::overlay::localized_message(app, ru, en)
+}
+
+/// One clear notice (and a desktop toast) per launch when a shortcut is
+/// occupied or invalid: the user learns about it once at startup instead of a
+/// silent dead key or a permanent warning.
+fn announce_registration_problems(
+    app: &tauri::AppHandle,
+    cfg: &HotkeyConfig,
+    result: &Result<(), String>,
+) {
+    let (code, severity, ru, en) = match result {
+        Err(error) => (
+            "hotkey.unavailable",
+            "error",
+            format!(
+                "Не удалось назначить хоткей диктовки «{}»: {error}. Назначьте другое сочетание в Studio → Ввод и вывод.",
+                cfg.transcribe.trim()
+            ),
+            format!(
+                "The dictation hotkey \"{}\" could not be registered: {error}. Pick another combination in Studio → Input & output.",
+                cfg.transcribe.trim()
+            ),
+        ),
+        Ok(()) => {
+            let failed = OPTIONAL_UNAVAILABLE
+                .lock()
+                .map(|list| list.clone())
+                .unwrap_or_default();
+            if failed.is_empty() {
+                return;
+            }
+            let list_ru: Vec<String> = failed
+                .iter()
+                .map(|(role, combo)| format!("{} ({combo})", hotkey_role_label(app, role)))
+                .collect();
+            let list = list_ru.join(", ");
+            (
+                "hotkey.optional_unavailable",
+                "warn",
+                format!(
+                    "Эти сочетания заняты другой программой и не работают: {list}. Назначьте другие в Studio → Ввод и вывод."
+                ),
+                format!(
+                    "These shortcuts are taken by another program and do not work: {list}. Assign different ones in Studio → Input & output."
+                ),
+            )
+        }
+    };
+    let message = crate::overlay::localized_message(app, &ru, &en);
+    crate::notices::publish(app, code, severity, &message, serde_json::json!({}), 20_000);
+    let _ = app
+        .notification()
+        .builder()
+        .title("VoiceDeck")
+        .body(message.as_str())
+        .show();
+}
+
+/// Default shortcuts for the reset buttons in Studio.
+#[tauri::command]
+pub fn get_hotkey_defaults() -> HotkeyConfig {
+    HotkeyConfig::default()
+}
+
+/// Enter or leave hotkey capture mode from the Studio settings.
+#[tauri::command]
+pub fn set_hotkey_capture(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    active: bool,
+) -> Result<(), String> {
+    crate::require_studio(&window)?;
+    set_capture_suspended(&app, active)
+}
+
+fn capture_watchdog_due(generation: u64, expected: u64, suspended: bool) -> bool {
+    suspended && generation == expected
+}
+
+/// Suspends every global shortcut and hook while Studio captures a new
+/// combination, and registers the (possibly changed) configuration again on
+/// resume. Idempotent: repeated `active = true` keeps the suspension.
+pub(crate) fn set_capture_suspended(app: &tauri::AppHandle, active: bool) -> Result<(), String> {
+    let generation = CAPTURE_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    if active {
+        if !CAPTURE_SUSPENDED.swap(true, Ordering::SeqCst) {
+            if let Err(e) = app.global_shortcut().unregister_all() {
+                log::warn!("hotkey capture: unregister failed: {e}");
+            }
+        }
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(CAPTURE_RESUME_TIMEOUT);
+            let still = capture_watchdog_due(
+                CAPTURE_GENERATION.load(Ordering::SeqCst),
+                generation,
+                CAPTURE_SUSPENDED.load(Ordering::SeqCst),
+            );
+            if still {
+                log::warn!(
+                    "hotkey capture: no resume after {} s; restoring hotkeys",
+                    CAPTURE_RESUME_TIMEOUT.as_secs()
+                );
+                let _ = set_capture_suspended(&handle, false);
+            }
+        });
+        Ok(())
+    } else if CAPTURE_SUSPENDED.swap(false, Ordering::SeqCst) {
+        if let Err(e) = app.global_shortcut().unregister_all() {
+            log::debug!("hotkey capture: clear before resume: {e}");
+        }
+        let cfg = current_config(app);
+        let result = register_main(app, &cfg);
+        record_registration(app, &result);
+        restore_session_cancel(app);
+        let _ = app.emit("hotkey-status", ());
+        result
+    } else {
+        Ok(())
+    }
+}
+
 /// Registration result reported asynchronously by the Wayland portal thread.
 pub(crate) fn record_portal_registration(app: &tauri::AppHandle, result: &Result<(), String>) {
     record_registration(app, result);
@@ -722,6 +887,7 @@ pub fn init(app: &tauri::AppHandle) -> Result<(), String> {
     crate::mouse_hook::set_button(mouse_button_code(&cfg.mouse_button));
     let result = register_main(app, &cfg);
     record_registration(app, &result);
+    announce_registration_problems(app, &cfg, &result);
     // The UI may have queried config/setup before setup reached init.
     let _ = app.emit("hotkey-status", ());
     let _ = app.emit("settings-changed", ());
@@ -752,11 +918,13 @@ fn register_optional(
                 log::warn!(
                     "optional hotkey '{role}' ({combo}) uses a side-specific modifier; supported on Windows only"
                 );
+                record_optional_unavailable(role, combo);
             }
             return;
         }
         Err(e) => {
             log::warn!("invalid optional hotkey '{role}' ({combo}): {e}");
+            record_optional_unavailable(role, combo);
             return;
         }
         Ok(None) => {}
@@ -765,6 +933,7 @@ fn register_optional(
         Ok(shortcut) => shortcut,
         Err(e) => {
             log::warn!("invalid optional hotkey '{role}' ({combo}): {e}");
+            record_optional_unavailable(role, combo);
             return;
         }
     };
@@ -773,11 +942,15 @@ fn register_optional(
         .on_shortcut(shortcut, move |app, _shortcut, event| handler(app, event))
     {
         log::warn!("optional hotkey '{role}' ({combo}) unavailable: {e}");
+        record_optional_unavailable(role, combo);
     }
 }
 
 fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), String> {
     if let Ok(mut list) = PENDING_SIDE.lock() {
+        list.clear();
+    }
+    if let Ok(mut list) = OPTIONAL_UNAVAILABLE.lock() {
         list.clear();
     }
     #[cfg(windows)]
@@ -1028,6 +1201,9 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
 /// (#476) through the same handlers as the global shortcut callbacks.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn dispatch_side_hotkey(app: &tauri::AppHandle, role: &str, pressed: bool) {
+    if capture_suspended() {
+        return;
+    }
     let main = |force: bool, translate: bool, command: bool, edit: bool| HotkeyEvent::Key {
         pressed,
         force,
@@ -1262,6 +1438,9 @@ pub(crate) fn portal_action(
     pressed: bool,
     has_release: bool,
 ) {
+    if capture_suspended() {
+        return;
+    }
     let key = |pressed: bool, force: bool, translate: bool, command: bool, edit: bool| {
         enqueue(
             app,
@@ -2363,7 +2542,9 @@ pub fn set_hotkey_config(
     // registering unconditionally made a transient "already registered" error
     // (or a second instance) reject a simple mode switch.
     let changed = changed_shortcut_roles(&old, &config);
-    if !changed.is_empty() {
+    // While a hotkey is being captured the shortcuts are suspended; the new
+    // configuration is saved and the resume registers it.
+    if !changed.is_empty() && !capture_suspended() {
         // One atomic swap: everything is released, then the new set is
         // registered, so no combination survives from a half-applied set.
         if let Err(e) = app.global_shortcut().unregister_all() {
@@ -2411,7 +2592,7 @@ pub fn set_hotkey_config(
         }
     }
     #[cfg(target_os = "linux")]
-    if cancel_changed && crate::wayland::is_wayland() {
+    if cancel_changed && crate::wayland::is_wayland() && !capture_suspended() {
         crate::hotkey_portal::bind(&app, &portal_cfg);
     }
     app.state::<HotkeyManager>()
@@ -2443,6 +2624,28 @@ mod rebind_tests {
             }
         }
         cfg
+    }
+
+    #[test]
+    fn capture_watchdog_only_resumes_the_same_capture() {
+        assert!(super::capture_watchdog_due(5, 5, true));
+        // A newer capture took over: the old watchdog must not resume it.
+        assert!(!super::capture_watchdog_due(6, 5, true));
+        // Already resumed.
+        assert!(!super::capture_watchdog_due(5, 5, false));
+    }
+
+    #[test]
+    fn default_hotkeys_are_unique_and_valid() {
+        let defaults = HotkeyConfig::default();
+        assert!(super::validate_unique_hotkeys(&defaults).is_ok());
+        for role in super::HOTKEY_FIELDS {
+            let combo = super::field_ref(&defaults, role);
+            assert!(
+                super::validate_shortcut(role, combo).is_ok(),
+                "{role}: {combo}"
+            );
+        }
     }
 
     #[test]
