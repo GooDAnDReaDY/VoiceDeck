@@ -26,8 +26,12 @@ integrations/powertoys/**/obj/
 Thumbs.db
 .DS_Store
 
-# Internal wiki (owner decision 03.12: keep out of the repo)
+# Internal wiki and working notes (owner decision 03.12: keep out of the repo)
 openwiki/
+docs/
+AGENTS.md
+.zcode/
+.commandcode/
 
 # Built installers
 src-tauri/installer/*.exe

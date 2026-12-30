@@ -251,7 +251,16 @@ export function OverviewTab({
                 <button
                   type="button"
                   className="vd-btn text-[11px]"
-                  onClick={() => onNavigate(check.id === "model" ? "models" : "io")}
+                  onClick={() => {
+                    if (
+                      check.id === "platform" &&
+                      (check.detail === "accessibility" || check.detail === "microphone")
+                    ) {
+                      invoke("open_permission_settings", { kind: check.detail }).catch(() => {});
+                      return;
+                    }
+                    onNavigate(check.id === "model" ? "models" : "io");
+                  }}
                 >
                   {t("setup.fix")}
                 </button>

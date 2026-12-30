@@ -223,8 +223,8 @@ const MT_WORKER_FILES: &[FileSpec] = &[FileSpec {
 const MT_WORKER_FILES: &[FileSpec] = &[FileSpec {
     name: "translate-worker",
     // Built on Ubuntu 22.04 (glibc 2.34 baseline) with the pinned toolchain.
-    size: 4_624_864,
-    sha256: "42d502afdce657fc31450403558509fd165d6716a668bb8d4638bfe876d6446a",
+    size: 4_624_976,
+    sha256: "27daf530ce3fe026a50d5708d45ace72c9c4ec4602ac841d61d3fb4038148c57",
     in_exe: false,
 }];
 

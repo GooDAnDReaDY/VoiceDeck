@@ -740,8 +740,8 @@
     "hotkey": "डिक्टेशन हॉटकी",
     "platform": "सत्र",
     "wayland": "Wayland सिस्टम डायलॉग में शॉर्टकट की पुष्टि करें या अपने कंपोज़िटर में `voicedeck --toggle` बाइंड करें",
-    "macos_accessibility": "allow VoiceDeck in System Settings → Privacy & Security → Accessibility so it can paste at the cursor",
-    "macos_microphone": "allow VoiceDeck in System Settings → Privacy & Security → Microphone",
+    "macos_accessibility": "VoiceDeck को System Settings → Privacy & Security → Accessibility में अनुमति दें ताकि यह कर्सर पर पेस्ट कर सके",
+    "macos_microphone": "VoiceDeck को System Settings → Privacy & Security → Microphone में अनुमति दें",
     "fix": "सेट करें",
     "dismiss": "खारिज करें"
   },

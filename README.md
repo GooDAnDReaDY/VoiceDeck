@@ -150,7 +150,7 @@ When a release includes the experimental `arm64` DMG, download `VoiceDeck_<versi
 xattr -dr com.apple.quarantine /Applications/VoiceDeck.app
 ```
 
-Grant Microphone and Accessibility permissions when prompted so VoiceDeck can capture audio and paste at the cursor.
+VoiceDeck needs Microphone and Accessibility permissions to capture audio and paste at the cursor. The setup card requests them and opens the matching **System Settings → Privacy & Security** pane when a permission is missing. Screen Recording is requested on the first system-audio capture. Basic dictation works on macOS 11+; system-audio capture and Meetings need macOS 13+ (Apple Silicon).
 
 ## Privacy
 
@@ -166,19 +166,21 @@ See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
 
 | | Windows 10/11 (x64) | Linux (x64) | macOS (arm64, experimental) |
 |---|---|---|---|
-| Dictation → paste at the cursor | ✓ | ✓ (X11; Wayland via portal/CLI) | — (in progress) |
-| Local text polishing (RU & EN ONNX) | ✓ | ✓ | Rule-based (ONNX in progress) |
-| System-audio capture & Meetings | ✓ WASAPI loopback | ✓ PipeWire monitor | — (in progress) |
+| Dictation → paste at the cursor | ✓ | ✓ (X11; Wayland via portal/CLI) | ✓ (Accessibility permission) |
+| Local text polishing (RU & EN ONNX) | ✓ | ✓ | ✓ (ONNX, arm64) |
+| System-audio capture & Meetings | ✓ WASAPI loopback | ✓ PipeWire monitor | ✓ ScreenCaptureKit (macOS 13+) |
 | Native live-streaming models | ✓ | ✓ | ✓ (microphone) |
-| Local translation (OPUS-MT / M2M100 / NLLB) | ✓ | ✓ | — (in progress) |
-| Local llama.cpp assistant | ✓ | ✓ | — (in progress) |
-| GPU backends | ✓ Vulkan / CUDA | ✓ Vulkan (CUDA optional) | CPU / Metal |
-| Media pause during dictation | ✓ GSMTC | ✓ MPRIS | — |
-| Signed background auto-updates | ✓ | ✓ | Manual DMG (ad-hoc signed) |
-| Global hotkey | ✓ | X11 ✓ · Wayland: portal dialog + `voicedeck --toggle` fallback | Plugin shortcut (Accessibility permission) |
+| Local translation (OPUS-MT / M2M100 / NLLB) | ✓ | ✓ | ✓ (arm64) |
+| Local llama.cpp assistant | ✓ | ✓ | ✓ Metal (arm64) |
+| GPU backends | ✓ Vulkan / CUDA | ✓ Vulkan (CUDA optional) | Metal / CPU |
+| Media pause during dictation | ✓ GSMTC | ✓ MPRIS | ✓ MediaRemote (when available) |
+| Signed background auto-updates | ✓ | ✓ | Manual DMG with SHA-256 check (ad-hoc signed) |
+| Global hotkey | ✓ | X11 ✓ · Wayland: portal dialog + `voicedeck --toggle` fallback | ✓ (Accessibility permission) |
 
-The macOS arm64 DMG is experimental; items marked "in progress" are being
-implemented for full Windows/Linux/macOS parity.
+The macOS arm64 DMG is experimental: it is ad-hoc signed and not notarized,
+and TCC permissions can reset after replacing the app. macOS 11–12 support
+basic dictation; system audio, Meetings and the cleanup/translation runtime
+need macOS 13+ (arm64).
 
 ## Benchmarks
 

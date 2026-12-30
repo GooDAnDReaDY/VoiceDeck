@@ -740,8 +740,8 @@
     "hotkey": "音声入力ホットキー",
     "platform": "セッション",
     "wayland": "Wayland のシステムダイアログでショートカットを確認するか、コンポジターに `voicedeck --toggle` を割り当ててください",
-    "macos_accessibility": "allow VoiceDeck in System Settings → Privacy & Security → Accessibility so it can paste at the cursor",
-    "macos_microphone": "allow VoiceDeck in System Settings → Privacy & Security → Microphone",
+    "macos_accessibility": "VoiceDeck がカーソル位置に貼り付けられるよう、システム設定 → プライバシーとセキュリティ → アクセシビリティ で許可してください",
+    "macos_microphone": "システム設定 → プライバシーとセキュリティ → マイク で VoiceDeck を許可してください",
     "fix": "設定する",
     "dismiss": "閉じる"
   },

@@ -41,6 +41,21 @@ test("capturing a shortcut suspends hotkeys and resumes when it ends", async ({ 
       ),
     )
     .toBe(true);
+  // Pressing the current dictation combination while capturing must not
+  // start a recording or change the shortcut.
+  await page.keyboard.press("Alt+d");
+  const duringCapture = await recordedCalls(page);
+  expect(
+    duringCapture.some((c) => c.cmd === "capture_start" || c.cmd === "toggle_capture_pause"),
+  ).toBe(false);
+  expect(
+    duringCapture.some((c) => {
+      if (c.cmd !== "set_hotkey_config") return false;
+      const transcribe = (c.args?.["config"] as { transcribe?: string } | undefined)
+        ?.transcribe;
+      return transcribe !== undefined && transcribe !== "alt+d" && transcribe !== "lalt+d";
+    }),
+  ).toBe(false);
   // Escape cancels the capture and hotkeys come back.
   await page.keyboard.press("Escape");
   await expect
@@ -77,7 +92,14 @@ test("capturing the current dictation combo assigns instead of recording", async
 });
 
 test("reset, clear and reset-all buttons change the hotkey config", async ({ page }) => {
-  await openHotkeys(page, { ...defaults, transcribe: "alt+d" });
+  await openHotkeys(page, {
+    ...defaults,
+    transcribe: "alt+d",
+    mode: "toggle",
+    hold_threshold_ms: 750,
+    cancel_mode: "double",
+    mouse_button: "middle",
+  });
   // Reset one row back to its default.
   await page.getByRole("button", { name: "Reset Shortcut" }).click();
   await expect
@@ -112,7 +134,11 @@ test("reset, clear and reset-all buttons change the hotkey config", async ({ pag
         return (
           config?.["transcribe"] === "ctrl+space" &&
           config?.["postprocess"] === "ctrl+alt+space" &&
-          config?.["live_captions"] === "ctrl+alt+l"
+          config?.["live_captions"] === "ctrl+alt+l" &&
+          config?.["mode"] === "toggle" &&
+          config?.["hold_threshold_ms"] === 750 &&
+          config?.["cancel_mode"] === "double" &&
+          config?.["mouse_button"] === "middle"
         );
       }),
     )

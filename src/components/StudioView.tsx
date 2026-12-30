@@ -27,10 +27,12 @@ export function StudioView({
   checkTick: number;
 }) {
   const { t, theme, setTheme, phase, recording, transcribing, fileBusy, version, error } = deck;
-  const [meetingSupported, setMeetingSupported] = useState(true);
+  // Hidden until the backend confirms support; an IPC failure keeps the safe
+  // default instead of showing a tab that cannot work.
+  const [meetingSupported, setMeetingSupported] = useState(false);
   useEffect(() => {
     invoke<{ meetings?: boolean }>("platform_caps")
-      .then((caps) => setMeetingSupported(caps.meetings !== false))
+      .then((caps) => setMeetingSupported(caps.meetings === true))
       .catch(() => {});
   }, []);
 

@@ -1,4 +1,4 @@
-name: Linux components
+name: Desktop components
 
 on:
   workflow_dispatch:

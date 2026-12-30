@@ -441,7 +441,15 @@ export function InputOutputTab({
   const resetAllHotkeys = () => {
     if (!hotkey || !hotkeyDefaults) return;
     setCaptureNotice("");
-    saveHotkey(hotkeyDefaults);
+    // Reset only the shortcut strings: mode, hold_threshold_ms, cancel_mode
+    // and mouse_button are behaviour settings the user chose separately.
+    const current = hotkey as unknown as Record<string, unknown>;
+    const defaults = hotkeyDefaults as unknown as Record<string, unknown>;
+    const next: Record<string, unknown> = { ...current };
+    for (const role of HOTKEY_ROLE_KEYS) {
+      next[role] = typeof defaults[role] === "string" ? defaults[role] : "";
+    }
+    saveHotkey(next as unknown as HotkeyConfig);
   };
 
   // While a hotkey is being captured, global shortcuts and hooks are
@@ -713,7 +721,7 @@ export function InputOutputTab({
 
           <SettingRow
             label={t("general.mouse_button")}
-            hidden={simple || caps?.mouse_button === false}
+            hidden={simple || caps?.mouse_button !== true}
             hint={t("general.hint_mouse")}
           >
             <Segmented
@@ -1241,7 +1249,7 @@ export function InputOutputTab({
 
           <SettingRow
             label={t("general.hold_space_mute")}
-            hidden={caps?.hold_space_mute === false}
+            hidden={caps?.hold_space_mute !== true}
             hint={t("general.hint_hold_space")}
           >
             <Switch

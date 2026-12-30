@@ -2,7 +2,7 @@
   "name": "voicedeck",
   "private": true,
   "version": "0.2.12",
-  "description": "Local-first voice-to-text for Windows and Linux",
+  "description": "Local-first voice-to-text for Windows, Linux and macOS",
   "license": "GPL-3.0-or-later",
   "author": "goodandready",
   "repository": {
@@ -25,7 +25,6 @@
     "@tauri-apps/api": "^2.1.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-process": "^2.4.0",
-    "@tauri-apps/plugin-updater": "^2.14.1",
     "i18next": "^26.7.2",
     "lucide-react": "^1.92.0",
     "react": "^18.3.1",

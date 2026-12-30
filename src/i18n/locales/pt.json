@@ -740,8 +740,8 @@
     "hotkey": "Atalho de ditado",
     "platform": "Sessão",
     "wayland": "confirme os atalhos no diálogo do sistema Wayland ou vincule `voicedeck --toggle` no seu compositor",
-    "macos_accessibility": "allow VoiceDeck in System Settings → Privacy & Security → Accessibility so it can paste at the cursor",
-    "macos_microphone": "allow VoiceDeck in System Settings → Privacy & Security → Microphone",
+    "macos_accessibility": "permita o VoiceDeck em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade para que possa colar no cursor",
+    "macos_microphone": "permita o VoiceDeck em Ajustes do Sistema → Privacidade e Segurança → Microfone",
     "fix": "Configurar",
     "dismiss": "Dispensar"
   },
