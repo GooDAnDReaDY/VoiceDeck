@@ -1194,7 +1194,18 @@ mod linux_imp {
     use std::io::Write;
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
+    use std::sync::{Mutex, MutexGuard};
     use std::time::Duration;
+
+    /// Serializes our own clipboard read/write sequences. Linux clipboard
+    /// tools expose no cross-process lock; this closes the window between
+    /// VoiceDeck writers and is paired with a fresh check right before the
+    /// restore write so a copy that landed during the first read is seen.
+    static CLIPBOARD_LOCK: Mutex<()> = Mutex::new(());
+
+    fn clipboard_guard() -> MutexGuard<'static, ()> {
+        CLIPBOARD_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     fn in_path(name: &str) -> Option<PathBuf> {
         let path = std::env::var_os("PATH")?;
@@ -1551,6 +1562,7 @@ mod linux_imp {
         expected_window: isize,
         _verify_field: bool,
     ) -> Result<super::PasteReport, String> {
+        let _clipboard_guard = clipboard_guard();
         if expected_window != 0 && super::foreground_window() != expected_window {
             return Err(super::WINDOW_CHANGED.into());
         }
@@ -1616,6 +1628,7 @@ mod linux_imp {
 
     /// Copy the selection and restore the previous clipboard text.
     pub fn copy_selection() -> Result<String, String> {
+        let _clipboard_guard = clipboard_guard();
         let previous = get_clipboard();
         send_keys("ctrl+c")?;
         let mut found = None;
@@ -1650,18 +1663,23 @@ mod linux_imp {
     }
 
     pub fn current_clipboard_text() -> Option<String> {
+        let _clipboard_guard = clipboard_guard();
         get_clipboard()
     }
 
     pub fn copy_text(text: &str) -> Result<(), String> {
+        let _clipboard_guard = clipboard_guard();
         set_clipboard(text)
     }
 
     pub fn restore_if_matches(expected: &str, previous: Option<&str>) -> bool {
-        if get_clipboard().as_deref() != Some(expected) {
-            return false;
-        }
-        set_clipboard(previous.unwrap_or("")).is_ok()
+        let _clipboard_guard = clipboard_guard();
+        super::restore_matching_clipboard(
+            expected,
+            previous,
+            || get_clipboard(),
+            |text| set_clipboard(text).is_ok(),
+        )
     }
 
     pub fn foreground_window() -> isize {
@@ -1866,6 +1884,28 @@ pub fn restore_clipboard_if_matches(_expected: &str, _previous: Option<&str>) ->
     false
 }
 
+/// Shared compare-and-restore protocol for the Linux clipboard backend. The
+/// clipboard is read once to compare and read again right before the write,
+/// with a short settle gap, so a copy that lands while the first platform read
+/// is in flight aborts the restore instead of being overwritten (#524). The
+/// caller serializes VoiceDeck's own clipboard writers.
+#[allow(dead_code)]
+fn restore_matching_clipboard(
+    expected: &str,
+    previous: Option<&str>,
+    mut read: impl FnMut() -> Option<String>,
+    mut write: impl FnMut(&str) -> bool,
+) -> bool {
+    if read().as_deref() != Some(expected) {
+        return false;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    if read().as_deref() != Some(expected) {
+        return false;
+    }
+    write(previous.unwrap_or(""))
+}
+
 #[cfg(windows)]
 fn send_undo() -> Result<(), String> {
     imp::send_undo()
@@ -1967,16 +2007,43 @@ fn field_contains_settled(expected_window: isize, text: &str) -> Option<bool> {
         return None;
     }
     let mut last = None;
-    for attempt in 0..8 {
+    for attempt in 0..16 {
         last = crate::corrections::focused_field_text(expected_window);
         if last.as_deref().is_some_and(|value| value.contains(text)) {
             return Some(true);
         }
-        if attempt < 7 {
+        if attempt < 15 {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
     last.map(|value| value.contains(text))
+}
+
+/// Decide the History insert status from the available verification signals.
+/// With auto-submit the post snapshot can be empty because Enter cleared the
+/// field, and a slow target may accept the text only after the last
+/// pre-submit poll but before Enter is processed (#525). Neither case is a
+/// confirmed failure; only a no-submit snapshot mismatch can be Failed.
+fn decide_paste_insert_outcome(
+    confirmed_before_submit: Option<bool>,
+    before: Option<&str>,
+    after: Option<&str>,
+    text: &str,
+    submitted: bool,
+) -> crate::insert_verify::InsertOutcome {
+    use crate::insert_verify::InsertOutcome;
+    match confirmed_before_submit {
+        Some(true) => InsertOutcome::Confirmed,
+        Some(false) => InsertOutcome::Unverified,
+        None => {
+            let decided = crate::insert_verify::decide_insert_outcome(before, after, text, true);
+            if decided == InsertOutcome::Failed && submitted {
+                InsertOutcome::Unverified
+            } else {
+                decided
+            }
+        }
+    }
 }
 
 /// Paste the finished transcript according to the persisted output prefs.
@@ -2125,29 +2192,13 @@ fn paste_transcript_with_selection(
                 "insert_unverified".to_string()
             } else {
                 let after = crate::corrections::focused_field_text(expected_window);
-                let decided = if let Some(confirmed) = report.confirmed_before_submit {
-                    if confirmed {
-                        crate::insert_verify::InsertOutcome::Confirmed
-                    } else {
-                        crate::insert_verify::InsertOutcome::Failed
-                    }
-                } else {
-                    let decided = crate::insert_verify::decide_insert_outcome(
-                        before.as_deref(),
-                        after.as_deref(),
-                        verify_text,
-                        true,
-                    );
-                    // #525: with auto-submit the post snapshot may be taken
-                    // after Enter cleared the field. We cannot call that a
-                    // failure; only a verification captured before submit
-                    // (or a no-submit insertion) can report insert_failed.
-                    if decided == crate::insert_verify::InsertOutcome::Failed && submit.is_some() {
-                        crate::insert_verify::InsertOutcome::Unverified
-                    } else {
-                        decided
-                    }
-                };
+                let decided = decide_paste_insert_outcome(
+                    report.confirmed_before_submit,
+                    before.as_deref(),
+                    after.as_deref(),
+                    verify_text,
+                    submit.is_some(),
+                );
                 log::info!("paste: verification outcome={}", decided.as_str());
                 if decided == crate::insert_verify::InsertOutcome::Failed {
                     outcome.inserted = false;
@@ -2269,5 +2320,75 @@ mod tests {
     #[test]
     fn sanitize_keeps_lines_but_strips_controls() {
         assert_eq!(sanitize_clipboard_text("a\nb\tc\u{0}d\u{1b}e"), "a\nb\tcde");
+    }
+
+    #[test]
+    fn clipboard_restore_rechecks_before_writing() {
+        use super::restore_matching_clipboard;
+        use std::cell::RefCell;
+        let board = RefCell::new(Some("answer".to_string()));
+        assert!(restore_matching_clipboard(
+            "answer",
+            Some("original"),
+            || board.borrow().clone(),
+            |text| {
+                *board.borrow_mut() = Some(text.to_string());
+                true
+            },
+        ));
+        assert_eq!(board.borrow().as_deref(), Some("original"));
+
+        // A copy that lands while the first read is in flight is seen by the
+        // fresh pre-write check and is not overwritten.
+        let board = RefCell::new(Some("answer".to_string()));
+        let reads = std::cell::Cell::new(0);
+        assert!(!restore_matching_clipboard(
+            "answer",
+            Some("original"),
+            || {
+                let n = reads.get();
+                reads.set(n + 1);
+                if n == 0 {
+                    board.borrow().clone()
+                } else {
+                    *board.borrow_mut() = Some("external copy".to_string());
+                    board.borrow().clone()
+                }
+            },
+            |text| {
+                *board.borrow_mut() = Some(text.to_string());
+                true
+            },
+        ));
+        assert_eq!(board.borrow().as_deref(), Some("external copy"));
+    }
+
+    #[test]
+    fn submit_miss_is_unverified_not_failed() {
+        use super::decide_paste_insert_outcome;
+        use crate::insert_verify::InsertOutcome;
+        assert_eq!(
+            decide_paste_insert_outcome(Some(true), Some(""), Some(""), "sent", true),
+            InsertOutcome::Confirmed
+        );
+        // Poll missed, but the target may have accepted text just before Enter.
+        assert_eq!(
+            decide_paste_insert_outcome(Some(false), Some(""), Some(""), "sent", true),
+            InsertOutcome::Unverified
+        );
+        // Post-submit snapshot after Enter cleared the field.
+        assert_eq!(
+            decide_paste_insert_outcome(None, Some(""), Some(""), "sent", true),
+            InsertOutcome::Unverified
+        );
+        // No submit: a missing text is a real failed insertion.
+        assert_eq!(
+            decide_paste_insert_outcome(None, Some(""), Some(""), "sent", false),
+            InsertOutcome::Failed
+        );
+        assert_eq!(
+            decide_paste_insert_outcome(None, Some(""), Some("prefix sent"), "sent", false),
+            InsertOutcome::Confirmed
+        );
     }
 }

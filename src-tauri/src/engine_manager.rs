@@ -2326,12 +2326,8 @@ pub(crate) fn transcribe_samples(
                 crate::app_modes::apply_selection(&mut delivery_settings, &profile_selection);
                 let persist_delivery =
                     crate::history::dictation_history_allowed(&delivery_settings, &delivery_exe);
-                let auto_submit_for_queue = delivery_settings.auto_submit.unwrap_or(false)
-                    && delivery_settings
-                        .paste_method
-                        .as_deref()
-                        .unwrap_or("clipboard")
-                        != "none";
+                let auto_submit_for_queue =
+                    crate::delivery_queue::settings_submits_after_paste(&delivery_settings);
                 let ttl = std::time::Duration::from_secs(
                     delivery_settings
                         .delivery_queue_ttl_secs

@@ -1610,30 +1610,9 @@ pub fn import_existing_keys(app: &tauri::AppHandle) -> (ImportKeySet, ImportKeyS
 /// Snapshot of the history state that affects import storage eviction and
 /// deduplication. Bound into the import confirmation fingerprint so apply
 /// cannot delete rows/WAVs that the preview did not show (#504).
+#[allow(dead_code)]
 pub fn import_storage_state(app: &tauri::AppHandle) -> String {
-    let settings = crate::settings::load(app);
-    let mut state = format!(
-        "limit={:?};retention={:?};save={};",
-        settings.history_limit,
-        settings.retention_days,
-        settings.save_history_enabled()
-    );
-    let Ok(path) = index_path(app) else {
-        return state;
-    };
-    for entry in read_entries(&path) {
-        state.push_str(&format!(
-            "{}|{}|{}|{}|{}|{}|{};",
-            entry.id,
-            entry.created_at,
-            entry.audio_file,
-            entry.favorite,
-            entry.source,
-            entry.import_source.as_deref().unwrap_or(""),
-            entry.external_id.as_deref().unwrap_or("")
-        ));
-    }
-    state
+    prepare_import_storage(app, &[]).1
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1642,10 +1621,15 @@ pub struct ImportStoragePlan {
     pub keep: Vec<bool>,
     /// Existing entries that the limit will remove.
     pub evicted_entries: usize,
-    /// Existing WAV files that will be deleted (limit or retention).
+    /// Existing WAV files that will be deleted (limit, retention or audio budget).
     pub evicted_audio: usize,
+    /// Exact existing entry ids removed by the limit (for import confirmation).
+    pub evicted_entry_ids: Vec<String>,
+    /// Exact existing WAV files removed/cleared by retention, limit or budget.
+    pub evicted_audio_files: Vec<String>,
 }
 
+#[allow(dead_code)]
 pub(crate) fn plan_import_storage_entries(
     entries: &[HistoryEntry],
     created_ats: &[String],
@@ -1653,13 +1637,36 @@ pub(crate) fn plan_import_storage_entries(
     retention_days: Option<u32>,
     now: u64,
 ) -> ImportStoragePlan {
+    plan_import_storage_entries_with_audio(
+        entries,
+        created_ats,
+        limit,
+        retention_days,
+        now,
+        &HashMap::new(),
+        None,
+    )
+}
+
+/// Predict every deletion/eviction `record_imported` will perform, including
+/// retention cutoff, chronological history limit and the audio byte budget
+/// (#504). This runs on cloned in-memory rows and never touches disk.
+pub(crate) fn plan_import_storage_entries_with_audio(
+    entries: &[HistoryEntry],
+    created_ats: &[String],
+    limit: Option<u32>,
+    retention_days: Option<u32>,
+    now: u64,
+    audio_sizes: &HashMap<String, u64>,
+    audio_limit: Option<u64>,
+) -> ImportStoragePlan {
     struct Row {
         created: u64,
         id: String,
         existing: bool,
         new_idx: Option<usize>,
         favorite: bool,
-        has_audio: bool,
+        audio_file: String,
     }
     let mut rows: Vec<Row> = entries
         .iter()
@@ -1669,7 +1676,7 @@ pub(crate) fn plan_import_storage_entries(
             existing: true,
             new_idx: None,
             favorite: entry.favorite,
-            has_audio: !entry.audio_file.is_empty(),
+            audio_file: entry.audio_file.clone(),
         })
         .collect();
     for (index, created) in created_ats.iter().enumerate() {
@@ -1679,27 +1686,30 @@ pub(crate) fn plan_import_storage_entries(
             existing: false,
             new_idx: Some(index),
             favorite: false,
-            has_audio: false,
+            audio_file: String::new(),
         });
     }
     let mut plan = ImportStoragePlan {
         keep: vec![true; created_ats.len()],
         ..Default::default()
     };
+    // Retention first: old WAVs are detached from their rows (rows stay).
     if let Some(days) = retention_days.filter(|days| *days > 0) {
         let cutoff = now.saturating_sub(days as u64 * 86_400);
         for row in rows.iter_mut() {
             if row.existing
-                && row.has_audio
+                && !row.audio_file.is_empty()
                 && !row.favorite
                 && row.created > 0
                 && row.created < cutoff
             {
-                row.has_audio = false;
+                let file = std::mem::take(&mut row.audio_file);
+                plan.evicted_audio_files.push(file);
                 plan.evicted_audio += 1;
             }
         }
     }
+    // Then the chronological entry limit (ties by id, like plan_prune).
     let limit = limit.unwrap_or(DEFAULT_HISTORY_LIMIT);
     if limit > 0 {
         let excess = rows.len().saturating_sub(limit as usize);
@@ -1716,36 +1726,161 @@ pub(crate) fn plan_import_storage_entries(
                     .cmp(&rows[b].created)
                     .then_with(|| rows[a].id.cmp(&rows[b].id))
             });
+            let mut remove = vec![false; rows.len()];
             for index in candidates.into_iter().take(excess) {
+                remove[index] = true;
                 if rows[index].existing {
                     plan.evicted_entries += 1;
-                    if rows[index].has_audio {
+                    plan.evicted_entry_ids.push(rows[index].id.clone());
+                    if !rows[index].audio_file.is_empty() {
+                        plan.evicted_audio_files
+                            .push(std::mem::take(&mut rows[index].audio_file));
                         plan.evicted_audio += 1;
                     }
                 } else if let Some(new_index) = rows[index].new_idx {
                     plan.keep[new_index] = false;
                 }
             }
+            rows = rows
+                .into_iter()
+                .enumerate()
+                .filter(|(index, _)| !remove[*index])
+                .map(|(_, row)| row)
+                .collect();
         }
     }
+    // Finally the audio byte budget clears the oldest non-favorite WAVs.
+    if let Some(limit_bytes) = audio_limit {
+        let mut total: u64 = rows
+            .iter()
+            .filter(|row| !row.audio_file.is_empty())
+            .map(|row| audio_sizes.get(&row.audio_file).copied().unwrap_or(0))
+            .sum();
+        if total > limit_bytes {
+            let mut candidates: Vec<usize> = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| !row.audio_file.is_empty() && !row.favorite)
+                .map(|(index, _)| index)
+                .collect();
+            candidates.sort_by(|&a, &b| {
+                rows[a]
+                    .created
+                    .cmp(&rows[b].created)
+                    .then_with(|| rows[a].id.cmp(&rows[b].id))
+            });
+            for index in candidates {
+                if total <= limit_bytes {
+                    break;
+                }
+                let file = std::mem::take(&mut rows[index].audio_file);
+                let size = audio_sizes.get(&file).copied().unwrap_or(0);
+                total = total.saturating_sub(size);
+                if rows[index].existing {
+                    plan.evicted_audio_files.push(file);
+                    plan.evicted_audio += 1;
+                }
+            }
+        }
+    }
+    plan.evicted_entry_ids.sort();
+    plan.evicted_audio_files.sort();
     plan
 }
 
-pub fn plan_import_storage(app: &tauri::AppHandle, created_ats: &[String]) -> ImportStoragePlan {
-    let Some(limit_entries) = index_path(app).ok().map(|path| read_entries(&path)) else {
-        return ImportStoragePlan {
+fn import_storage_state_text(
+    entries: &[HistoryEntry],
+    settings: &crate::settings::Settings,
+    audio_sizes: &HashMap<String, u64>,
+    plan: &ImportStoragePlan,
+) -> String {
+    let mut state = format!(
+        "limit={:?};retention={:?};save={};audio_limit={:?};",
+        settings.history_limit,
+        settings.retention_days,
+        settings.save_history_enabled(),
+        settings.audio_storage_limit_bytes()
+    );
+    for entry in entries {
+        let size = if entry.audio_file.is_empty() {
+            0
+        } else {
+            audio_sizes.get(&entry.audio_file).copied().unwrap_or(0)
+        };
+        state.push_str(&format!(
+            "{}|{}|{}|{}|{}|{}|{}|size={};",
+            entry.id,
+            entry.created_at,
+            entry.audio_file,
+            entry.favorite,
+            entry.source,
+            entry.import_source.as_deref().unwrap_or(""),
+            entry.external_id.as_deref().unwrap_or(""),
+            size
+        ));
+    }
+    state.push_str("plan_keep=");
+    for keep in &plan.keep {
+        state.push(if *keep { '1' } else { '0' });
+    }
+    state.push_str(";evicted_ids=");
+    for id in &plan.evicted_entry_ids {
+        state.push_str(id);
+        state.push('|');
+    }
+    state.push_str(";evicted_audio=");
+    for file in &plan.evicted_audio_files {
+        state.push_str(file);
+        state.push('|');
+    }
+    state.push(';');
+    state
+}
+
+/// Compute both the exact import storage plan and a fingerprint state string
+/// from one consistent snapshot. Preview and apply both include this state in
+/// the confirmation hash, so a retention boundary or audio-budget change
+/// between them invalidates the confirmation and requires a new preview (#504).
+pub fn prepare_import_storage(
+    app: &tauri::AppHandle,
+    created_ats: &[String],
+) -> (ImportStoragePlan, String) {
+    let settings = crate::settings::load(app);
+    let Some(path) = index_path(app).ok() else {
+        let plan = ImportStoragePlan {
             keep: vec![true; created_ats.len()],
             ..Default::default()
         };
+        let state = import_storage_state_text(&[], &settings, &HashMap::new(), &plan);
+        return (plan, state);
     };
-    let settings = crate::settings::load(app);
-    plan_import_storage_entries(
-        &limit_entries,
-        created_ats,
-        settings.history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
-        settings.retention_days,
-        now_secs(),
-    )
+    let entries = read_entries(&path);
+    let sizes = data_dir(app)
+        .map(|dir| recording_bytes_by_file(&dir))
+        .unwrap_or_default();
+    // Import Hub only prunes history when it actually inserts history rows;
+    // a dictionary-only or fully duplicate import must not announce WAV
+    // evictions that apply will never perform.
+    let plan = if created_ats.is_empty() {
+        ImportStoragePlan::default()
+    } else {
+        plan_import_storage_entries_with_audio(
+            &entries,
+            created_ats,
+            settings.history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
+            settings.retention_days,
+            now_secs(),
+            &sizes,
+            settings.audio_storage_limit_bytes(),
+        )
+    };
+    let state = import_storage_state_text(&entries, &settings, &sizes, &plan);
+    (plan, state)
+}
+
+#[allow(dead_code)]
+pub fn plan_import_storage(app: &tauri::AppHandle, created_ats: &[String]) -> ImportStoragePlan {
+    prepare_import_storage(app, created_ats).0
 }
 
 /// Append imported History entries with `source=import`, preserving the
@@ -4112,6 +4247,58 @@ mod transcript_variant_tests {
             "newer native dictation must survive"
         );
         assert_eq!(plan.delete_files, vec!["old.wav"]);
+    }
+
+    #[test]
+    fn import_storage_plan_includes_audio_budget_and_retention_boundary() {
+        let mut existing = base();
+        existing.id = "existing".into();
+        existing.created_at = "1000".into();
+        existing.audio_file = "existing.wav".into();
+        let mut sizes = HashMap::new();
+        sizes.insert("existing.wav".to_string(), 20 * 1024 * 1024u64);
+        // Audio budget: a single WAV larger than 16 MiB is evicted and
+        // reported in preview instead of staying hidden until apply (#504).
+        let plan = plan_import_storage_entries_with_audio(
+            std::slice::from_ref(&existing),
+            &["2000".to_string()],
+            Some(10),
+            None,
+            2000,
+            &sizes,
+            Some(16 * 1024 * 1024),
+        );
+        assert_eq!(plan.evicted_audio, 1);
+        assert_eq!(plan.evicted_audio_files, vec!["existing.wav".to_string()]);
+
+        // Retention boundary crossing changes the planned deletion set, so
+        // the state string bound into the preview fingerprint changes too.
+        let settings = crate::settings::Settings::default();
+        let before = plan_import_storage_entries_with_audio(
+            std::slice::from_ref(&existing),
+            &[],
+            Some(10),
+            Some(10),
+            10 * 86_400 + 1000,
+            &sizes,
+            None,
+        );
+        let after = plan_import_storage_entries_with_audio(
+            std::slice::from_ref(&existing),
+            &[],
+            Some(10),
+            Some(10),
+            10 * 86_400 + 1001,
+            &sizes,
+            None,
+        );
+        assert_eq!(before.evicted_audio, 0);
+        assert_eq!(after.evicted_audio, 1);
+        let state_before =
+            import_storage_state_text(std::slice::from_ref(&existing), &settings, &sizes, &before);
+        let state_after =
+            import_storage_state_text(std::slice::from_ref(&existing), &settings, &sizes, &after);
+        assert_ne!(state_before, state_after);
     }
 
     #[test]

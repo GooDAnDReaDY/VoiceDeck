@@ -337,6 +337,11 @@ pub fn get_live_captions_prefs(app: tauri::AppHandle) -> LiveCaptionsPrefs {
 
 fn refresh_state_prefs(app: &AppHandle, prefs: LiveCaptionsPrefs) {
     let mgr = app.state::<LiveCaptionsManager>();
+    // #515: serialize the prefs snapshot/emit with session terminal events.
+    // Without the events guard a settings save could clone listening(true)
+    // before Stop emits stopped(false) and then publish that stale active
+    // snapshot after the session already ended.
+    let _events = mgr.events.lock().unwrap_or_else(|e| e.into_inner());
     let updated = mgr.last.lock().ok().and_then(|mut last| {
         let state = last.as_mut()?;
         state.prefs = prefs;

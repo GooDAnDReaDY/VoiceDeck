@@ -219,26 +219,59 @@ fn iso_to_epoch(raw: &str) -> Option<u64> {
         return None;
     }
     let mut secs = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second;
-    // Optional numeric offset: +03:00 or -0530. Fractional seconds / Z are ignored.
+    // Optional fractional seconds, then optional timezone: Z or ±HH:MM/±HHMM.
+    // Anything else is malformed and must not silently become UTC (#512).
     let rest = &bytes[19..];
-    if let Some(pos) = rest.iter().position(|&b| b == b'+' || b == b'-') {
-        let offset = &rest[pos..];
-        if offset.len() < 5 || !offset[1..3].iter().all(|b| b.is_ascii_digit()) {
+    let mut index = 0usize;
+    if index < rest.len() && matches!(rest[index], b'.' | b',') {
+        index += 1;
+        let start = index;
+        while index < rest.len() && rest[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index == start {
             return None;
         }
-        let hh: i64 = std::str::from_utf8(&offset[1..3]).ok()?.parse().ok()?;
-        let mm_range = if offset.len() >= 6 && offset[3] == b':' {
-            4..6
-        } else {
-            3..5
-        };
-        let mm_part = offset.get(mm_range)?;
-        if !mm_part.iter().all(|b| b.is_ascii_digit()) {
-            return None;
+    }
+    if index < rest.len() {
+        match rest[index] {
+            b'Z' | b'z' => {
+                index += 1;
+                if index != rest.len() {
+                    return None;
+                }
+            }
+            b'+' | b'-' => {
+                let sign = if rest[index] == b'-' { -1 } else { 1 };
+                index += 1;
+                let hh_part = rest.get(index..index + 2)?;
+                if !hh_part.iter().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                let hh: i64 = std::str::from_utf8(hh_part).ok()?.parse().ok()?;
+                if hh > 23 {
+                    return None;
+                }
+                index += 2;
+                if index < rest.len() && rest[index] == b':' {
+                    index += 1;
+                }
+                let mm_part = rest.get(index..index + 2)?;
+                if !mm_part.iter().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                let mm: i64 = std::str::from_utf8(mm_part).ok()?.parse().ok()?;
+                if mm > 59 {
+                    return None;
+                }
+                index += 2;
+                if index != rest.len() {
+                    return None;
+                }
+                secs -= sign * (hh * 3600 + mm * 60);
+            }
+            _ => return None,
         }
-        let mm: i64 = std::str::from_utf8(mm_part).ok()?.parse().ok()?;
-        let sign = if offset[0] == b'-' { -1 } else { 1 };
-        secs -= sign * (hh * 3600 + mm * 60);
     }
     (secs >= 0).then_some(secs as u64)
 }
@@ -933,12 +966,28 @@ pub(crate) fn parse_import(
                 return Err(malformed_jsonl_error(&parsed.malformed_lines));
             }
         }
-    } else if lower_name.ends_with(".csv") || looks_like_csv(trimmed) {
+    } else if jsonl_ext {
+        // #514: the .jsonl extension wins over content sniffing. A broken
+        // first line that happens to look like a CSV header must stay a
+        // malformed JSONL line, not switch the whole file to CSV.
+        parse_jsonl_lines(raw, &mut parsed, &mut content_source);
+        if parsed.history.is_empty()
+            && parsed.dictionary.is_empty()
+            && parsed.snippets.is_empty()
+            && !parsed.malformed_lines.is_empty()
+        {
+            return Err(malformed_jsonl_error(&parsed.malformed_lines));
+        }
+    } else if lower_name.ends_with(".csv")
+        || (!lower_name.ends_with(".txt") && looks_like_csv(trimmed))
+    {
+        // #511: an explicitly chosen TXT is plain text; "Text, date" at the
+        // start is punctuation, not a CSV header.
         parse_csv(raw, &mut parsed)?;
         parsed.format = "csv".into();
-    } else if jsonl_ext || has_json_lines {
-        // #514: a JSONL file with a broken first line must not leak that
-        // line into the dictionary; parse every line as JSONL and report it.
+    } else if has_json_lines {
+        // A .txt/mixed file with JSON lines inside but a broken leading line
+        // still parses as JSONL and reports the malformed physical line.
         parse_jsonl_lines(raw, &mut parsed, &mut content_source);
         if parsed.history.is_empty()
             && parsed.dictionary.is_empty()
@@ -1076,13 +1125,10 @@ pub(crate) fn plan_import(
     plan
 }
 
-fn apply_history_storage_plan(app: &tauri::AppHandle, plan: &mut ImportPlan) -> (usize, usize) {
-    let created: Vec<String> = plan
-        .history
-        .iter()
-        .map(|entry| entry.created_at.clone().unwrap_or_default())
-        .collect();
-    let storage = crate::history::plan_import_storage(app, &created);
+fn apply_history_storage_plan(
+    plan: &mut ImportPlan,
+    storage: &crate::history::ImportStoragePlan,
+) -> (usize, usize) {
     let mut kept = Vec::new();
     let mut kept_external = Vec::new();
     let mut dropped = 0usize;
@@ -1214,9 +1260,14 @@ pub fn import_hub_preview(
     let settings = crate::settings::load(&app);
     let (ids, content_keys) = existing_history_sets(&app, &parsed);
     let mut plan = plan_import(&parsed, &settings, &ids, &content_keys);
+    let created: Vec<String> = plan
+        .history
+        .iter()
+        .map(|entry| entry.created_at.clone().unwrap_or_default())
+        .collect();
+    let (storage, storage_state) = crate::history::prepare_import_storage(&app, &created);
     let (history_evicted_entries, history_evicted_audio) =
-        apply_history_storage_plan(&app, &mut plan);
-    let storage_state = crate::history::import_storage_state(&app);
+        apply_history_storage_plan(&mut plan, &storage);
     let history_blocked_reason = (!settings.save_history_enabled() && !parsed.history.is_empty())
         .then(|| "save_history_disabled".to_string());
     Ok(ImportPreview {
@@ -1260,7 +1311,12 @@ pub fn import_hub_apply(
     let settings = crate::settings::load(&app);
     let (ids, content_keys) = existing_history_sets(&app, &parsed);
     let mut plan = plan_import(&parsed, &settings, &ids, &content_keys);
-    let storage_state = crate::history::import_storage_state(&app);
+    let created: Vec<String> = plan
+        .history
+        .iter()
+        .map(|entry| entry.created_at.clone().unwrap_or_default())
+        .collect();
+    let (storage, storage_state) = crate::history::prepare_import_storage(&app, &created);
     verify_import_preview(
         &expected_sha256,
         &bytes,
@@ -1270,7 +1326,7 @@ pub fn import_hub_apply(
         &parsed.format,
         &storage_state,
     )?;
-    let _ = apply_history_storage_plan(&app, &mut plan);
+    let _ = apply_history_storage_plan(&mut plan, &storage);
     let history_blocked_reason = (!settings.save_history_enabled() && !parsed.history.is_empty())
         .then(|| "save_history_disabled".to_string());
     let mut result = ImportResult {
@@ -1812,6 +1868,50 @@ mod tests {
         assert_eq!(plan.history_counts.new, 1);
         assert_eq!(plan.history_counts.duplicates, 1);
         assert_eq!(plan.history_repeated_rows, 1);
+    }
+
+    #[test]
+    fn txt_with_two_header_words_is_not_csv() {
+        let parsed = parse_import(
+            "notes.txt",
+            "Text, date\nSecond, sentence\n",
+            Some("generic"),
+        )
+        .unwrap();
+        assert_eq!(parsed.format, "txt");
+        assert!(parsed.history.is_empty());
+        assert_eq!(
+            parsed.dictionary,
+            vec!["Text, date".to_string(), "Second, sentence".to_string()]
+        );
+    }
+
+    #[test]
+    fn jsonl_extension_wins_even_if_first_line_looks_like_csv_header() {
+        let raw = "text,date\n{\"text\":\"valid\",\"id\":\"h1\"}\n";
+        let parsed = parse_import("data.jsonl", raw, Some("generic")).unwrap();
+        assert_eq!(parsed.format, "jsonl");
+        assert_eq!(parsed.history.len(), 1);
+        assert_eq!(parsed.history[0].text, "valid");
+        assert_eq!(parsed.malformed_lines, vec![1]);
+        assert!(parsed.dictionary.is_empty());
+    }
+
+    #[test]
+    fn iso_timestamps_reject_invalid_offsets_and_trailing_garbage() {
+        assert!(iso_to_epoch("2026-12-28T10:00:00+99:99").is_none());
+        assert!(iso_to_epoch("2026-12-28T10:00:00+2460").is_none());
+        assert!(iso_to_epoch("2026-12-28T10:00:00Zfoo").is_none());
+        assert!(iso_to_epoch("2026-12-28T10:00:00garbage").is_none());
+        assert!(iso_to_epoch("2026-12-28T10:00:00.123extra").is_none());
+        assert_eq!(
+            iso_to_epoch("2026-12-28T10:00:00.500+03:00"),
+            iso_to_epoch("2026-12-28T10:00:00+03:00")
+        );
+        assert_eq!(
+            iso_to_epoch("2026-12-28T10:00:00z"),
+            Some(iso_to_epoch("2026-12-28T10:00:00Z").unwrap())
+        );
     }
 
     #[test]

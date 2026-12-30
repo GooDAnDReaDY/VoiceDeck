@@ -44,9 +44,10 @@ pub struct QueueItem {
     pub created_at_ms: u64,
     pub expires_at_ms: u64,
     pub status: String,
-    /// Whether the paste path also pressed Enter (auto-submit). Recovery must
-    /// not blindly re-paste such an item when the field is now empty (#507).
-    /// Legacy journals without the field are treated conservatively as true.
+    /// Whether the paste path also pressed Enter (auto-submit or a profile
+    /// post-insert Return). Recovery must not blindly re-paste such an item
+    /// when the field is now empty (#507). Legacy journals without the field
+    /// are treated conservatively as true.
     #[serde(default = "legacy_auto_submit_default")]
     pub auto_submit: bool,
 }
@@ -93,14 +94,19 @@ struct Inner {
     next_seq: u64,
     items: Vec<QueueItem>,
     unresolved: BTreeSet<u64>,
+    /// Recovered rows currently being verified/pasted. Their expiry must not
+    /// drop them or let a newer ticket overtake the in-flight delivery (#520).
+    recovering: BTreeSet<u64>,
 }
 
 fn expire_locked(inner: &mut Inner, now: u64, except: Option<u64>) -> Vec<QueueItem> {
     let mut expired = Vec::new();
     let mut retained = Vec::new();
     for item in inner.items.drain(..) {
-        let is_expired =
-            item.status == "pending" && item.expires_at_ms <= now && Some(item.seq) != except;
+        let is_expired = item.status == "pending"
+            && item.expires_at_ms <= now
+            && Some(item.seq) != except
+            && !inner.recovering.contains(&item.seq);
         if is_expired {
             inner.unresolved.remove(&item.seq);
             expired.push(item);
@@ -138,6 +144,7 @@ impl DeliveryQueue {
                 next_seq,
                 items: file.items,
                 unresolved,
+                recovering: BTreeSet::new(),
             }),
             changed: Condvar::new(),
         }
@@ -175,6 +182,7 @@ impl DeliveryQueue {
     pub fn cancel(&self, seq: u64) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.unresolved.remove(&seq);
+        inner.recovering.remove(&seq);
         inner.items.retain(|item| item.seq != seq);
         let _ = self.persist_locked(&inner);
         self.changed.notify_all();
@@ -259,6 +267,7 @@ impl DeliveryQueue {
                     item.status == "pending"
                         && item.seq < seq
                         && inner.unresolved.contains(&item.seq)
+                        && !inner.recovering.contains(&item.seq)
                 })
                 .map(|item| item.expires_at_ms)
                 .min();
@@ -284,9 +293,35 @@ impl DeliveryQueue {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.items.retain(|item| item.seq != seq);
         inner.unresolved.remove(&seq);
+        inner.recovering.remove(&seq);
         let _ = self.persist_locked(&inner);
         self.changed.notify_all();
         log::info!("delivery queue: seq {seq} finished ({status})");
+    }
+
+    /// Atomically claim a recovered row for verification/paste. Expired rows
+    /// are removed here so recovery can never paste them after a newer ticket
+    /// was unblocked; a claimed row keeps blocking newer tickets even if its
+    /// TTL elapses while the external paste call is still in flight (#520).
+    fn claim_recovery(&self, seq: u64, now: u64) -> bool {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(position) = inner
+            .items
+            .iter()
+            .position(|item| item.seq == seq && item.status == "pending")
+        else {
+            return false;
+        };
+        if inner.items[position].expires_at_ms <= now {
+            inner.items.remove(position);
+            inner.unresolved.remove(&seq);
+            inner.recovering.remove(&seq);
+            let _ = self.persist_locked(&inner);
+            self.changed.notify_all();
+            return false;
+        }
+        inner.recovering.insert(seq);
+        true
     }
 
     /// Pending items left by a previous process, oldest first.
@@ -420,6 +455,20 @@ pub(crate) fn recovery_allowed(settings: &crate::settings::Settings, item: &Queu
     crate::history::dictation_history_allowed(settings, &item.target_exe)
 }
 
+/// Whether the paste path will press a submit key after inserting: normal
+/// auto-submit or a profile's post-insert Return (#507). Recovery must treat
+/// both as "the field may have been cleared by sending" and never auto-repeat.
+pub(crate) fn settings_submits_after_paste(settings: &crate::settings::Settings) -> bool {
+    let method = settings.paste_method.as_deref().unwrap_or("clipboard");
+    let auto_submit = settings.auto_submit.unwrap_or(false) && method != "none";
+    let post_insert_return = settings
+        .post_insert
+        .as_ref()
+        .and_then(|post| post.normalized())
+        .is_some_and(|(key, _)| key == "return");
+    auto_submit || post_insert_return
+}
+
 pub(crate) fn decide_recovery(
     item: &QueueItem,
     read_supported: bool,
@@ -489,11 +538,11 @@ pub fn recover(app: &AppHandle) {
         return;
     }
     std::thread::sleep(Duration::from_millis(800));
-    let settings = crate::settings::load(app);
     for item in remaining {
-        // #503: current privacy/history policy wins over whatever was true
-        // when the item was persisted. Old private items are discarded
-        // without pasting or exposing text via the clipboard.
+        // #503: reload the policy for every row. A privacy/history toggle
+        // while an earlier row was being recovered must apply to the next one
+        // instead of reusing the snapshot taken before the loop.
+        let settings = crate::settings::load(app);
         if !recovery_allowed(&settings, &item) {
             log::warn!(
                 "delivery queue: recovered seq {} discarded by current privacy/history policy",
@@ -502,9 +551,20 @@ pub fn recover(app: &AppHandle) {
             let _ = queue_with(app, |queue| queue.finish_recovered(item.seq, "discarded"));
             continue;
         }
-        let outcome = if item.expires_at_ms <= now_ms() {
-            "expired"
-        } else {
+        // #520: claim the row before any field read/paste. Until
+        // finish_recovered it stays in unresolved and is exempt from expiry,
+        // so a new dictation cannot overtake a paste that is already running
+        // even if the old ticket's TTL elapses mid-call.
+        let claimed =
+            queue_with(app, |queue| queue.claim_recovery(item.seq, now_ms())).unwrap_or(false);
+        if !claimed {
+            log::warn!(
+                "delivery queue: recovered seq {} expired before recovery could start; not pasted",
+                item.seq
+            );
+            continue;
+        }
+        let outcome = {
             let read_supported = item.target_window != 0
                 && crate::insert_verify::read_allowed(&settings, &item.target_exe);
             let field_text = if read_supported {
@@ -1046,6 +1106,57 @@ mod tests {
     }
 
     #[test]
+    fn in_flight_recovery_keeps_blocking_new_ticket_after_expiry() {
+        let path = temp_path("recovery-in-flight");
+        let _ = std::fs::remove_file(&path);
+        let queue = Arc::new(DeliveryQueue::new(Some(path.clone())));
+        let old_seq = queue.reserve();
+        assert_eq!(
+            queue.begin(
+                old_seq,
+                "older recovery",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_millis(120)
+            ),
+            Turn::Ready
+        );
+        assert!(queue.claim_recovery(old_seq, now_ms()));
+        // The old ticket's TTL elapses while recovery's external paste runs.
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(
+            queue.expire_pending(now_ms()).is_empty(),
+            "in-flight recovery row must not be expired away"
+        );
+        let new_seq = queue.reserve();
+        let q2 = Arc::clone(&queue);
+        let waiter = std::thread::spawn(move || {
+            q2.begin(
+                new_seq,
+                "new transcript",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_secs(2),
+            )
+        });
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(
+            !waiter.is_finished(),
+            "new transcript overtook an in-flight recovery after expiry"
+        );
+        queue.finish_recovered(old_seq, "delivered");
+        assert_eq!(waiter.join().unwrap(), Turn::Ready);
+        queue.finish(new_seq, "delivered");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn recovery_does_not_repaste_an_auto_submitted_item() {
         let item = QueueItem {
             seq: 1,
@@ -1072,6 +1183,28 @@ mod tests {
             RecoveryAction::Paste
         );
     }
+    #[test]
+    fn profile_post_insert_return_marks_queue_item_as_submitted() {
+        let mut settings = crate::settings::Settings::default();
+        assert!(!settings_submits_after_paste(&settings));
+        settings.auto_submit = Some(true);
+        assert!(settings_submits_after_paste(&settings));
+        settings.paste_method = Some("none".into());
+        assert!(!settings_submits_after_paste(&settings));
+        settings.paste_method = None;
+        settings.auto_submit = Some(false);
+        settings.post_insert = Some(crate::app_modes::PostInsert {
+            enabled: true,
+            key: "return".into(),
+            delay_ms: 120,
+        });
+        assert!(settings_submits_after_paste(&settings));
+        settings.post_insert.as_mut().unwrap().key = "tab".into();
+        assert!(!settings_submits_after_paste(&settings));
+        settings.post_insert.as_mut().unwrap().enabled = false;
+        assert!(!settings_submits_after_paste(&settings));
+    }
+
     #[test]
     fn recovery_policy_uses_current_private_and_history_settings() {
         let mut item = QueueItem {
