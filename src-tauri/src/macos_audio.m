@@ -48,19 +48,21 @@ typedef void (*vd_audio_status_cb)(int ok, const char *message, void *ctx);
 
 - (void)emitSamples:(const float *)samples frames:(size_t)frames channels:(int)channels {
     @synchronized(self) {
-        if (self.closed || self.onSamples == NULL) {
+        vd_audio_samples_cb callback = self.onSamples;
+        if (self.closed || callback == NULL) {
             return;
         }
-        self.onSamples(samples, frames, channels, self.samplesCtx);
+        callback(samples, frames, channels, self.samplesCtx);
     }
 }
 
 - (void)emitStatus:(int)ok message:(const char *)message {
     @synchronized(self) {
-        if (self.closed || self.onStatus == NULL) {
+        vd_audio_status_cb callback = self.onStatus;
+        if (self.closed || callback == NULL) {
             return;
         }
-        self.onStatus(ok, message != NULL ? message : "", self.statusCtx);
+        callback(ok, message != NULL ? message : "", self.statusCtx);
     }
 }
 
