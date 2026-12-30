@@ -6,6 +6,38 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## 0.2.13 — 2026-12-31
+
+**English**
+
+### Added
+
+- **macOS (Apple Silicon) parity.** Native dictation with paste/clipboard and Accessibility-aware input, foreground app detection, permission setup card with System Settings shortcuts, local ONNX cleanup (ru-v38/en-v3), local translation worker and model packages, local llama.cpp Metal assistant, ScreenCaptureKit system-audio capture and Meetings on macOS 13+, MediaRemote media pause, and manual DMG updates with SHA-256 verification from the release `SHA256SUMS`.
+- **Linux parity and distribution.** Vulkan ASR backend module, local translation worker and model packages, llama.cpp Vulkan runtime, Wayland GlobalShortcuts portal hotkeys, verified component hashes (`scripts/check-component-pins.py`) and declared `.deb` dependencies.
+- **Cleanup model `ru-v38`.** Cased model input (case, punctuation and protected terms reach the model), meaning-preservation guards for negations and repair constructions, per-channel int8 export, bundled-version upgrade over older caches, signed over-the-air manifest verification, cache self-healing and safer update pruning.
+- **Hotkeys and updates.** Per-shortcut Reset/Clear buttons, “Reset all hotkeys” that preserves behaviour settings, capturing a shortcut suspends global hotkeys/hooks, one startup notice for occupied shortcuts, and desktop toast actions for available/staged updates.
+
+### Fixed
+
+- **Audit fixes across the board.** Delivery queue recovery and import storage plans, caption tail/stop handling, picker stale searches and focus, assistant result-panel copy snapshots and clipboard restore (ownership-aware on Linux, native single-call compare-and-restore on macOS, valid clipboard owner on Windows), auto-submit field verification before Enter (including multiline clipboard paste on macOS), cleanup manifest trust and TOCTOU hardening, Wayland portal sender validation, hotkey reset semantics, macOS ScreenCaptureKit callback lifetime and audio timing, DMG update integrity, and macOS 11/12 runtime capability gating.
+- **Security and platform hardening.** macOS focused-field reads are scoped to the target PID, system tool paths are absolute, outgoing update/cleanup HTTP requests are HTTPS-only, and the unused updater JavaScript capability/dependency was removed.
+- **Documentation and CI.** README platform matrices in English/Russian now match the shipped capabilities; Linux CI pins components, macOS check runs core/cleanup/main tests and builds the DMG, and GitHub Actions uses the supported `macos-15` runner.
+
+**Русский**
+
+### Добавлено
+
+- **Паритет macOS (Apple Silicon).** Нативная диктовка со вставкой через буфер и Accessibility, определение активного приложения, карточка разрешений с переходами в Системные настройки, локальная ONNX-очистка (ru-v38/en-v3), локальный перевод (воркер и пакеты моделей), локальный ассистент llama.cpp на Metal, захват системного звука через ScreenCaptureKit и режим «Совещания» на macOS 13+, пауза медиа через MediaRemote и ручные DMG-обновления с проверкой SHA-256 по `SHA256SUMS` релиза.
+- **Паритет и поставка Linux.** Vulkan-модуль ASR, локальный перевод (воркер и модели), Vulkan-runtime llama.cpp, горячие клавиши Wayland через GlobalShortcuts portal, проверка хешей компонентов (`scripts/check-component-pins.py`) и объявленные зависимости `.deb`.
+- **Модель очистки `ru-v38`.** Вход модели с регистром и пунктуацией (защищённые термины доходят до модели), guard-проверки сохранения смысла для отрицаний и ремонтных конструкций, per-channel int8 экспорт, обновление встроенной версии поверх старых кэшей, проверка подписанного OTA-манифеста, самовосстановление кэша и более безопасная очистка старых версий.
+- **Горячие клавиши и обновления.** Кнопки «Сброс»/«Очистить» у каждой клавиши, «Сбросить все горячие клавиши» без сброса поведения, приостановка глобальных хоткеев и хуков во время захвата комбинации, одно уведомление о занятых сочетаниях при старте и кнопки действий в desktop-тостах обновлений.
+
+### Исправлено
+
+- **Исправления аудита.** Восстановление очереди доставки и планы импорта истории, хвост и остановка субтитров, устаревшие поиски и фокус Picker, снимки буфера и восстановление при Copy ответа ассистента (владение selection на Linux, нативный compare-and-restore на macOS, валидный владелец буфера на Windows), проверка поля перед автоотправкой (включая многострочную вставку через буфер на macOS), доверие к манифестам очистки и защита от TOCTOU, проверка отправителя сигналов Wayland portal, семантика сброса хоткеев, время жизни колбэков и тайминг тишины ScreenCaptureKit, целостность DMG-обновлений и корректный `platform_caps` на macOS 11/12.
+- **Безопасность и платформы.** Чтение поля через Accessibility на macOS ограничено целевым PID, системные утилиты вызываются по абсолютным путям, исходящие запросы обновлений/очистки — только HTTPS, удалены неиспользуемые updater-capability и JS-зависимость.
+- **Документация и CI.** Матрицы платформ в README (EN/RU) приведены к фактическим возможностям; Linux CI проверяет пины компонентов, macOS check запускает тесты ядра/очистки/основного крейта и собирает DMG, GitHub Actions использует поддерживаемый раннер `macos-15`.
+
 ## 0.2.12 — 2026-12-30
 
 **English**
