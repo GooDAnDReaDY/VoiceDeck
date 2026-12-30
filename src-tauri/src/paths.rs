@@ -155,23 +155,16 @@ pub(crate) fn open_handler() -> std::path::PathBuf {
     }
 }
 
-/// Absolute path of the Windows file manager, or `/usr/bin/open`/xdg-open on
-/// Unix-like systems.
+/// Absolute path of the Windows file manager (`explorer.exe`).
+#[cfg(windows)]
 pub(crate) fn file_manager() -> std::path::PathBuf {
-    #[cfg(windows)]
-    {
-        if let Some(root) = std::env::var_os("SystemRoot") {
-            let candidate = std::path::PathBuf::from(root).join("explorer.exe");
-            if candidate.is_file() {
-                return candidate;
-            }
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let candidate = std::path::PathBuf::from(root).join("explorer.exe");
+        if candidate.is_file() {
+            return candidate;
         }
-        std::path::PathBuf::from("explorer.exe")
     }
-    #[cfg(not(windows))]
-    {
-        open_handler()
-    }
+    std::path::PathBuf::from("explorer.exe")
 }
 
 /// Open a folder or file with the platform's default handler.
