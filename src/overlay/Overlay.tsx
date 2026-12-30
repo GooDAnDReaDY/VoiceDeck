@@ -109,8 +109,14 @@ export default function Overlay() {
     });
     const unPreview = listen<string>("stream-preview", (e) => setPreview(e.payload));
     const unLevel = listen<MicLevel>("mic-level", (e) => {
-      // With reduced motion the waveform freezes at rest (#401).
-      if (reducedMotion) return;
+      // With reduced motion the waveform freezes at rest (#401). Read the
+      // media query directly so a setting change takes effect immediately.
+      if (
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ) {
+        return;
+      }
       const level = Math.min(1, Math.max(0, e.payload.rms * 14));
       setLevels((previous) => [level, ...previous.slice(0, -1)]);
     });
@@ -120,7 +126,7 @@ export default function Overlay() {
       unPreview.then((f) => f());
       unLevel.then((f) => f());
     };
-  }, [reducedMotion]);
+  }, []);
 
   if (state === "hidden") {
     return null;
