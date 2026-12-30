@@ -1397,7 +1397,7 @@ fn normalize_unit(text: &str) -> String {
     text.to_lowercase().replace('ё', "е")
 }
 
-fn canonical_surface(word: &str) -> Option<&'static str> {
+pub(crate) fn canonical_surface(word: &str) -> Option<&'static str> {
     CANONICAL_SURFACE
         .iter()
         .find_map(|&(key, value)| (key == word).then_some(value))

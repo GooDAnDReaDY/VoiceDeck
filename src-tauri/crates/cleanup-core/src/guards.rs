@@ -862,7 +862,9 @@ fn has_inner_capital(word: &str) -> bool {
 /// Restore a capital the ASR had on a mid-sentence word, usually a name or a
 /// place, that the cleanup model lowercased. Sentence-initial words stay with
 /// the model so its boundary decisions remain authoritative. Latin names and
-/// acronyms keep the exact spelling the ASR produced («ПК», «GitHub»).
+/// acronyms keep the exact spelling the ASR produced («ПК», «1С», «GitHub»,
+/// «iPhone»), but a canonical brand spelling written by the model («iPhone»,
+/// «macOS», «GitHub») is never re-cased from an ASR variant like «Iphone».
 pub fn restore_mid_sentence_caps(raw: &str, cleaned: &str) -> String {
     let raw_spans = word_spans(raw);
     let out_spans = word_spans(cleaned);
@@ -879,8 +881,9 @@ pub fn restore_mid_sentence_caps(raw: &str, cleaned: &str) -> String {
         .collect();
     let sentences = sentence_ids(raw, &raw_spans);
     let align = align_words(&raw_words, &out_words);
-    let mut edits: Vec<Edit> = Vec::new();
-    let mut replacements: Vec<(usize, usize, String)> = Vec::new();
+    // Every edit is a byte range of the original `cleaned`, applied from the
+    // end so earlier offsets stay valid whatever the replacement length is.
+    let mut actions: Vec<(usize, usize, String)> = Vec::new();
     for index in 1..raw_spans.len() {
         let Some(out_index) = align[index] else {
             continue;
@@ -890,40 +893,44 @@ pub fn restore_mid_sentence_caps(raw: &str, cleaned: &str) -> String {
         }
         let raw_word = &raw[raw_spans[index].0..raw_spans[index].1];
         let out_word = &cleaned[out_spans[out_index].0..out_spans[out_index].1];
-        if first_letter(raw_word).is_none() {
+        let Some(raw_first) = first_letter(raw_word) else {
+            continue;
+        };
+        let Some(out_first) = first_letter(out_word) else {
+            continue;
+        };
+        let core = word_core(out_word);
+        // The model wrote a canonical brand or city spelling already.
+        if crate::decoder::canonical_surface(&core) == Some(out_word) {
             continue;
         }
-        // An acronym or a mixed-case name has no single-letter rule: when the
-        // model only changed its case, the ASR spelling comes back whole.
-        let exact_shape = is_all_caps_word(raw_word)
-            || (has_inner_capital(raw_word)
-                && first_letter(raw_word).is_some_and(char::is_uppercase));
-        if exact_shape && out_word != raw_word && word_core(out_word) == word_core(raw_word) {
-            replacements.push((
+        let same_word = core == word_core(raw_word);
+        // An acronym or a mixed-case name (including lower-camel «iPhone»)
+        // has no single-letter rule: when the model only changed its case,
+        // the ASR spelling comes back whole.
+        let exact_shape = is_all_caps_word(raw_word) || has_inner_capital(raw_word);
+        if same_word && exact_shape && out_word != raw_word {
+            actions.push((
                 out_spans[out_index].0,
                 out_spans[out_index].1,
                 raw_word.to_string(),
             ));
             continue;
         }
-        if first_letter(raw_word).is_some_and(char::is_uppercase)
-            && first_letter(out_word).is_some_and(char::is_lowercase)
-        {
-            edits.push(Edit::Upper(out_spans[out_index].0));
+        if raw_first.is_uppercase() && out_first.is_lowercase() {
+            // Capitalise the first letter, not a leading digit («1с» → «1С»).
+            let Some((offset, ch)) = out_word.char_indices().find(|(_, ch)| ch.is_alphabetic())
+            else {
+                continue;
+            };
+            let start = out_spans[out_index].0 + offset;
+            actions.push((start, start + ch.len_utf8(), ch.to_uppercase().collect()));
         }
     }
+    actions.sort_by_key(|(start, _, _)| std::cmp::Reverse(*start));
     let mut out = cleaned.to_string();
-    replacements.sort_by_key(|(start, _, _)| std::cmp::Reverse(*start));
-    for (start, end, replacement) in replacements {
+    for (start, end, replacement) in actions {
         out.replace_range(start..end, &replacement);
-    }
-    edits.sort_by_key(|edit| std::cmp::Reverse(edit_position(edit)));
-    for edit in edits {
-        if let Edit::Upper(pos) = edit {
-            let ch = out[pos..].chars().next().unwrap_or_default();
-            let upper: String = ch.to_uppercase().collect();
-            out.replace_range(pos..pos + ch.len_utf8(), &upper);
-        }
     }
     out
 }
@@ -994,6 +1001,40 @@ fn starts_repair(tokens: &[(String, bool)], index: usize) -> bool {
     tokens[index].1 && index > 0 && !REPAIR_OPENERS.contains(&tokens[index - 1].0.as_str())
 }
 
+/// A repair block whose false start contains a negation may itself be dropped
+/// («Он не пришёл, то есть пришёл.» → «Он пришёл.»): the correction repeats a
+/// content word from the false start, which is how the decoder recognises a
+/// repair. Marks the false-start tokens whose protected words are not required.
+fn repair_false_start(tokens: &[(String, bool)]) -> Vec<bool> {
+    let mut excluded = vec![false; tokens.len()];
+    for index in 0..tokens.len() {
+        let marker_len = if tokens[index].0 == "нет" {
+            1
+        } else if tokens[index].0 == "то"
+            && tokens.get(index + 1).is_some_and(|next| next.0 == "есть")
+        {
+            2
+        } else {
+            continue;
+        };
+        if !starts_repair(tokens, index) || index + marker_len >= tokens.len() {
+            continue;
+        }
+        let repeats_prefix = tokens[index + marker_len..].iter().any(|(word, _)| {
+            word.chars().count() >= 3
+                && tokens[..index]
+                    .iter()
+                    .any(|(prefix_word, _)| prefix_word == word)
+        });
+        if repeats_prefix {
+            for flag in excluded.iter_mut().take(index) {
+                *flag = true;
+            }
+        }
+    }
+    excluded
+}
+
 /// Whether `cleaned` keeps every meaning-critical word of `raw`: the
 /// negations «не»/«ни», a real «нет» (not the repair marker in «X, нет, Y»)
 /// and the connective «то есть» (not the repair construction «X, то есть Y»).
@@ -1005,31 +1046,43 @@ pub fn preserves_meaning(raw: &str, cleaned: &str) -> bool {
     let got = without_adjacent_repeats(words_with_comma_before(&collapse_repeated_sentences(
         cleaned,
     )));
-    let count_negations = |tokens: &[(String, bool)]| -> usize {
-        tokens
-            .iter()
-            .filter(|(word, _)| PROTECTED_NEGATIONS.contains(&word.as_str()))
-            .count()
-    };
-    let count_real_net = |tokens: &[(String, bool)]| -> usize {
+    let excluded = repair_false_start(&expected);
+    let count_negations = |tokens: &[(String, bool)], skip: &[bool]| -> usize {
         tokens
             .iter()
             .enumerate()
-            .filter(|(index, (word, _))| word == "нет" && !starts_repair(tokens, *index))
+            .filter(|(index, (word, _))| {
+                PROTECTED_NEGATIONS.contains(&word.as_str())
+                    && !skip.get(*index).copied().unwrap_or(false)
+            })
             .count()
     };
-    let count_to_est = |tokens: &[(String, bool)]| -> usize {
+    let count_real_net = |tokens: &[(String, bool)], skip: &[bool]| -> usize {
+        tokens
+            .iter()
+            .enumerate()
+            .filter(|(index, (word, _))| {
+                // «X, нет» at the very end is a question tag, not a repair:
+                // a repair needs a correction word after the marker.
+                word == "нет"
+                    && !skip.get(*index).copied().unwrap_or(false)
+                    && !(starts_repair(tokens, *index) && *index + 1 < tokens.len())
+            })
+            .count()
+    };
+    let count_to_est = |tokens: &[(String, bool)], skip: &[bool]| -> usize {
         (0..tokens.len().saturating_sub(1))
             .filter(|&index| {
                 tokens[index].0 == "то"
                     && tokens[index + 1].0 == "есть"
+                    && !skip.get(index).copied().unwrap_or(false)
                     && !starts_repair(tokens, index)
             })
             .count()
     };
-    count_negations(&got) >= count_negations(&expected)
-        && count_real_net(&got) >= count_real_net(&expected)
-        && count_to_est(&got) >= count_to_est(&expected)
+    count_negations(&got, &[]) >= count_negations(&expected, &excluded)
+        && count_real_net(&got, &[]) >= count_real_net(&expected, &excluded)
+        && count_to_est(&got, &[]) >= count_to_est(&expected, &excluded)
 }
 
 fn sentence_key(sentence: &str) -> Vec<String> {
@@ -1929,6 +1982,43 @@ mod tests {
     }
 
     #[test]
+    fn keeps_canonical_brand_spellings_from_the_model() {
+        // ASR variants must not re-case a brand the model wrote correctly.
+        assert_eq!(
+            restore_mid_sentence_caps("У меня Iphone новый.", "У меня iPhone новый."),
+            "У меня iPhone новый."
+        );
+        assert_eq!(
+            restore_mid_sentence_caps("У меня IPHONE новый.", "У меня iPhone новый."),
+            "У меня iPhone новый."
+        );
+        assert_eq!(
+            restore_mid_sentence_caps("Открой Macos и Vllm.", "Открой macOS и vLLM."),
+            "Открой macOS и vLLM."
+        );
+        assert_eq!(
+            restore_mid_sentence_caps("Обнови Github.", "Обнови GitHub."),
+            "Обнови GitHub."
+        );
+    }
+
+    #[test]
+    fn restores_lower_camel_and_digit_prefixed_names() {
+        assert_eq!(
+            restore_mid_sentence_caps("Купил iPhone новый.", "Купил iphone новый."),
+            "Купил iPhone новый."
+        );
+        assert_eq!(
+            restore_mid_sentence_caps("Зайди на eBay сегодня.", "Зайди на ebay сегодня."),
+            "Зайди на eBay сегодня."
+        );
+        assert_eq!(
+            restore_mid_sentence_caps("Проверь 1С и 3D.", "Проверь 1с и 3d."),
+            "Проверь 1С и 3D."
+        );
+    }
+
+    #[test]
     fn meaning_guard_catches_dropped_negation() {
         assert!(!preserves_meaning(
             "Не понял, у нас нет релиза.",
@@ -1955,6 +2045,9 @@ mod tests {
             "Нет, это не работает.",
             "Нет, это не работает."
         ));
+        // «X, нет?» at the end is a question tag, not a repair marker.
+        assert!(!preserves_meaning("Ты придёшь, нет?", "Ты придёшь?"));
+        assert!(preserves_meaning("Ты придёшь, нет?", "Ты придёшь, нет?"));
     }
 
     #[test]
@@ -1982,6 +2075,17 @@ mod tests {
         assert!(preserves_meaning(
             "проверь не закрыт ли парк проверь не закрыт ли парк",
             "Проверь, не закрыт ли парк."
+        ));
+        // A repair block that repeats a content word may drop a negated
+        // false start; without the repetition the negation stays protected.
+        assert!(preserves_meaning(
+            "Он не пришёл, то есть пришёл.",
+            "Он пришёл."
+        ));
+        assert!(preserves_meaning("Не надо, то есть надо.", "Надо."));
+        assert!(!preserves_meaning(
+            "Он не пришёл, то есть ушёл.",
+            "Он ушёл."
         ));
     }
 

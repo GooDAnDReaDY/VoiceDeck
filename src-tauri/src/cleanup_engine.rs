@@ -578,8 +578,10 @@ fn prune_versions(cleanup_root: &Path, active: &str) {
         let stale = if name.contains("-staging-") {
             // An interrupted download is always garbage.
             true
-        } else if let Some(number) = version_number(&name) {
-            number < active_number
+        } else if model_prefix(&name) == model_prefix(active) {
+            // Only versions of the same language are pruned: «ru-v38» must
+            // never delete a cached «en-v3» from another independent series.
+            version_number(&name).is_some_and(|number| number < active_number)
         } else {
             false
         };
@@ -613,6 +615,15 @@ fn installed_covers(dir: &Path, requested: u32) -> bool {
 /// replace an older cached model, while a higher over-the-air version still
 /// wins over the bundled one).
 fn ensure_model_dir_for(version: &str, manifest_json: &str) -> Option<PathBuf> {
+    // An explicit override in tests and debug builds is final: never replace
+    // it with a download, whatever version it happens to be named after.
+    #[cfg(any(test, debug_assertions))]
+    if let Some(path) = std::env::var_os("VOICEDECK_CLEANUP_MODEL_DIR") {
+        let path = PathBuf::from(path);
+        if !path.as_os_str().is_empty() && has_model_files(&path) {
+            return Some(path);
+        }
+    }
     let prefix = version
         .split('-')
         .next()
@@ -1028,14 +1039,16 @@ mod tests {
         let stale = root.join("ru-v19");
         let staging = root.join("ru-v19-staging-42");
         let newer = root.join("ru-v21");
+        let english = root.join("en-v3");
         let foreign = root.join("custom-models");
-        for dir in [&keep, &stale, &staging, &newer, &foreign] {
+        for dir in [&keep, &stale, &staging, &newer, &english, &foreign] {
             std::fs::create_dir_all(dir).expect("create dir");
         }
         std::fs::write(keep.join("cleanup_int8.onnx"), b"current").expect("write");
         std::fs::write(stale.join("cleanup_int8.onnx"), b"stale").expect("write");
         std::fs::write(staging.join("part"), b"staging").expect("write");
         std::fs::write(newer.join("cleanup_int8.onnx"), b"newer").expect("write");
+        std::fs::write(english.join("cleanup_int8.onnx"), b"english").expect("write");
         std::fs::write(foreign.join("notes.txt"), b"keep").expect("write");
         super::prune_versions(&root, "ru-v20");
         assert!(keep.join("cleanup_int8.onnx").is_file());
@@ -1043,6 +1056,8 @@ mod tests {
         assert!(!staging.exists());
         // A newer cache is never touched: the loader may already prefer it.
         assert!(newer.join("cleanup_int8.onnx").is_file());
+        // Another language has its own version series and must survive.
+        assert!(english.join("cleanup_int8.onnx").is_file());
         assert!(foreign.join("notes.txt").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
