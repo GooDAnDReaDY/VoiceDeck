@@ -370,7 +370,6 @@ pub fn result_panel_copy(app: tauri::AppHandle, window: tauri::Window) -> Result
             if restored {
                 log::info!("assistant result panel: previous clipboard restored");
             }
-            return;
         }
         #[cfg(not(target_os = "linux"))]
         {

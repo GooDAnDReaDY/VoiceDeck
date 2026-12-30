@@ -1755,6 +1755,7 @@ mod linux_imp {
         Ok(super::ClipboardOwner { child: Some(child) })
     }
 
+    #[allow(dead_code)]
     pub fn restore_if_matches(expected: &str, previous: Option<&str>) -> bool {
         let _clipboard_guard = clipboard_guard();
         super::restore_matching_clipboard(expected, previous, get_clipboard, |text| {
@@ -2330,6 +2331,7 @@ pub fn restore_clipboard_if_matches(expected: &str, previous: Option<&str>) -> b
 }
 
 #[cfg(target_os = "linux")]
+#[allow(dead_code)]
 pub fn restore_clipboard_if_matches(expected: &str, previous: Option<&str>) -> bool {
     linux_imp::restore_if_matches(expected, previous)
 }
