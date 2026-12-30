@@ -643,12 +643,156 @@ fn install_remote_now(app: &AppHandle) -> Result<(), String> {
 /// when present, otherwise downloads and installs immediately. Returns the
 /// terminal error so the caller can re-enable the action and show it.
 pub fn install_now(app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        return install_macos_dmg(app);
+    }
     if install_staged(app)? {
         return Ok(());
     }
     install_remote_now(app)
 }
 
+/// Latest macOS update found in GitHub Releases: (version, DMG URL).
+#[cfg(target_os = "macos")]
+static MACOS_DMG: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+#[cfg(target_os = "macos")]
+fn parse_version(value: &str) -> (u64, u64, u64) {
+    let mut parts = value.trim().trim_start_matches('v').split('.');
+    let mut next = || {
+        parts
+            .next()
+            .and_then(|part| part.split('-').next())
+            .and_then(|part| part.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    (next(), next(), next())
+}
+
+/// The macOS build ships ad-hoc signed and without updater artifacts, so the
+/// Tauri updater cannot install it. Check GitHub Releases for a newer DMG and
+/// let the user download and open the installer.
+#[cfg(target_os = "macos")]
+fn macos_release_check() -> Result<Option<(String, String)>, String> {
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_per_call(Some(Duration::from_secs(20)))
+            .http_status_as_error(false)
+            .build(),
+    );
+    let mut response = agent
+        .get(RELEASES_API)
+        .header("User-Agent", "VoiceDeck")
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("releases: {e}"))?;
+    let status = response.status().as_u16();
+    let raw = response
+        .body_mut()
+        .with_config()
+        .limit(512 * 1024)
+        .read_to_string()
+        .map_err(|e| format!("releases: {e}"))?;
+    if status != 200 {
+        return Err(format!("releases: HTTP {status}"));
+    }
+    let items: Vec<serde_json::Value> =
+        serde_json::from_str(&raw).map_err(|e| format!("releases: {e}"))?;
+    let current = parse_version(env!("CARGO_PKG_VERSION"));
+    for release in items {
+        if release["draft"].as_bool() == Some(true) || release["prerelease"].as_bool() == Some(true)
+        {
+            continue;
+        }
+        let Some(tag) = release["tag_name"].as_str() else {
+            continue;
+        };
+        if !valid_release_tag(tag) {
+            continue;
+        }
+        let version = tag.trim_start_matches('v').to_string();
+        if parse_version(&version) <= current {
+            continue;
+        }
+        let Some(assets) = release["assets"].as_array() else {
+            continue;
+        };
+        for asset in assets {
+            let Some(name) = asset["name"].as_str() else {
+                continue;
+            };
+            if !name.ends_with("_aarch64.dmg") {
+                continue;
+            }
+            if let Some(url) = asset["browser_download_url"].as_str() {
+                return Ok(Some((version, url.to_string())));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(target_os = "macos")]
+fn install_macos_dmg(app: &AppHandle) -> Result<(), String> {
+    let (version, url) = MACOS_DMG
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .ok_or_else(|| "no macOS update available".to_string())?;
+    if !url.starts_with("https://") {
+        return Err("update URL is not HTTPS".into());
+    }
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app data dir: {e}"))?
+        .join("updates");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create updates dir: {e}"))?;
+    let path = dir.join(format!("VoiceDeck_{version}_aarch64.dmg"));
+    log::info!("macOS update: downloading {url}");
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_per_read(Some(Duration::from_secs(120)))
+            .build(),
+    );
+    let response = agent
+        .get(&url)
+        .call()
+        .map_err(|e| format!("download: {e}"))?;
+    if response.status().as_u16() != 200 {
+        return Err(format!("download: HTTP {}", response.status().as_u16()));
+    }
+    if !response.get_uri().to_string().starts_with("https://") {
+        return Err("download: non-HTTPS redirect".into());
+    }
+    let mut reader = response.into_body().into_reader();
+    let mut file =
+        std::fs::File::create(&path).map_err(|e| format!("create {}: {e}", path.display()))?;
+    let copied = std::io::copy(&mut reader, &mut file).map_err(|e| format!("download: {e}"))?;
+    if copied < 1024 * 1024 {
+        let _ = std::fs::remove_file(&path);
+        return Err(format!("download: DMG too small ({copied} bytes)"));
+    }
+    file.sync_all()
+        .map_err(|e| format!("flush {}: {e}", path.display()))?;
+    drop(file);
+    log::info!(
+        "macOS update: downloaded {copied} bytes to {}",
+        path.display()
+    );
+    std::process::Command::new("open")
+        .arg(&path)
+        .spawn()
+        .map_err(|e| format!("open DMG: {e}"))?;
+    // The installer is mounted; hide the "update available" prompt until the
+    // next check after the user installs the new app.
+    clear_available(app);
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
 fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
     let Some(_guard) = CheckGuard::acquire() else {
         return;
@@ -813,6 +957,40 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
+    let Some(_guard) = CheckGuard::acquire() else {
+        return;
+    };
+    LAST_CHECK_MS.store(now_ms(), Ordering::Relaxed);
+    let settings = crate::settings::load(app);
+    if !settings.update_checks_enabled.unwrap_or(true) {
+        return;
+    }
+    match macos_release_check() {
+        Ok(Some((version, url))) => {
+            if let Ok(mut slot) = MACOS_DMG.lock() {
+                *slot = Some((version.clone(), url));
+            }
+            set_available(app, &version);
+            if last_notified.as_deref() != Some(version.as_str()) {
+                *last_notified = Some(version.clone());
+                log::info!("auto update: found {version}");
+                let body = crate::overlay::localized_message(
+                    app,
+                    &format!("Вышло обновление VoiceDeck {version}. Скачайте и установите."),
+                    &format!("VoiceDeck {version} is available. Download and install it."),
+                );
+                show_update_toast(app, &body, Some(ACTION_TYPE_AVAILABLE));
+                crate::tray::show_studio(app, Some("system".into()));
+                let _ = app.emit("check-updates", ());
+            }
+        }
+        Ok(None) => clear_available(app),
+        Err(e) => log::warn!("auto update: macOS check failed: {e}"),
+    }
+}
+
 pub fn spawn(app: AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(STARTUP_DELAY);
@@ -862,6 +1040,7 @@ pub async fn install_available_update(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(target_os = "macos"))]
 fn manual_check(app: &AppHandle) -> Result<Option<String>, String> {
     // Wait briefly if the periodic check is already running, then reuse its
     // result instead of starting a second network request.
@@ -897,6 +1076,35 @@ fn manual_check(app: &AppHandle) -> Result<Option<String>, String> {
     }
     set_available(app, &update.version);
     Ok(Some(update.version))
+}
+
+#[cfg(target_os = "macos")]
+fn manual_check(app: &AppHandle) -> Result<Option<String>, String> {
+    let mut guard = None;
+    for _ in 0..20 {
+        if let Some(acquired) = CheckGuard::acquire() {
+            guard = Some(acquired);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let Some(_guard) = guard else {
+        return Ok(available_version(app));
+    };
+    LAST_CHECK_MS.store(now_ms(), Ordering::Relaxed);
+    match macos_release_check()? {
+        Some((version, url)) => {
+            if let Ok(mut slot) = MACOS_DMG.lock() {
+                *slot = Some((version.clone(), url));
+            }
+            set_available(app, &version);
+            Ok(Some(version))
+        }
+        None => {
+            clear_available(app);
+            Ok(None)
+        }
+    }
 }
 
 /// Refresh availability when the user opens the Overview or the tray. The
