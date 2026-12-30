@@ -96,7 +96,9 @@ fn mt_root() -> Option<PathBuf> {
 fn worker_exe() -> Option<PathBuf> {
     #[cfg(windows)]
     let name = "translate-worker.exe";
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let name = "translate-worker-macos";
+    #[cfg(not(any(windows, target_os = "macos")))]
     let name = "translate-worker";
     mt_root().map(|p| p.join("worker").join(name))
 }

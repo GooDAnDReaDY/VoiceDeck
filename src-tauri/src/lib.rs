@@ -150,7 +150,7 @@ fn platform_caps() -> serde_json::Value {
         "media_pause": windows || linux || macos,
         "local_cleanup": windows || linux || macos_arm,
         "local_translation": windows || linux,
-        "local_assistant": windows || linux,
+        "local_assistant": windows || linux || macos_arm,
     })
 }
 
