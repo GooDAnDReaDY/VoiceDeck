@@ -1911,6 +1911,7 @@ mod macos_imp {
                         submit_skipped: true,
                     });
                 }
+                ensure_target(expected_window)?;
                 send_submit(key)?;
                 return Ok(super::PasteReport {
                     confirmed_before_submit: confirmed,
@@ -1979,6 +1980,7 @@ mod macos_imp {
                     submit_skipped: true,
                 });
             }
+            ensure_target(expected_window)?;
             send_submit(key)?;
             return Ok(super::PasteReport {
                 confirmed_before_submit: confirmed,
