@@ -221,6 +221,23 @@ fn main() {
     // -nodefaultlibs, so clang's builtins archive is not picked up
     // automatically and macOS arm64 fails on ___isPlatformVersionAtLeast.
     if target_os == "macos" {
+        // Native paste/clipboard/permission helpers (paste.rs, app_modes.rs,
+        // setup.rs, audio_mute.rs). Frameworks are system-provided on macOS.
+        cc::Build::new()
+            .file("src/macos_platform.m")
+            .flag("-fobjc-arc")
+            .compile("vd_macos_platform");
+        for framework in [
+            "Foundation",
+            "AppKit",
+            "CoreGraphics",
+            "ApplicationServices",
+            "AVFoundation",
+            "Carbon",
+            "CoreAudio",
+        ] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
         if let Ok(output) = std::process::Command::new("clang")
             .arg("-print-resource-dir")
             .output()

@@ -740,6 +740,8 @@
     "hotkey": "Diktat-Tastenkürzel",
     "platform": "Sitzung",
     "wayland": "Kürzel im Wayland-Systemdialog bestätigen oder `voicedeck --toggle` in Ihrem Compositor einbinden",
+    "macos_accessibility": "allow VoiceDeck in System Settings → Privacy & Security → Accessibility so it can paste at the cursor",
+    "macos_microphone": "allow VoiceDeck in System Settings → Privacy & Security → Microphone",
     "fix": "Einrichten",
     "dismiss": "Ausblenden"
   },

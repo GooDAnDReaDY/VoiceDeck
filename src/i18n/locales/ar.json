@@ -740,6 +740,8 @@
     "hotkey": "مفتاح الإملاء",
     "platform": "الجلسة",
     "wayland": "أكّد الاختصارات في حوار نظام Wayland أو اربط `voicedeck --toggle` في مدير التركيب (compositor).",
+    "macos_accessibility": "allow VoiceDeck in System Settings → Privacy & Security → Accessibility so it can paste at the cursor",
+    "macos_microphone": "allow VoiceDeck in System Settings → Privacy & Security → Microphone",
     "fix": "إعداد",
     "dismiss": "تجاهل"
   },

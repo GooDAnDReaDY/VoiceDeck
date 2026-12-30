@@ -241,7 +241,11 @@ export function OverviewTab({
                 {check.ok ? "✓" : "•"} {t(`setup.${check.id}`)}
                 {check.id === "platform" && check.detail === "wayland"
                   ? ` — ${t("setup.wayland")}`
-                  : ""}
+                  : check.id === "platform" && check.detail === "accessibility"
+                    ? ` — ${t("setup.macos_accessibility")}`
+                    : check.id === "platform" && check.detail === "microphone"
+                      ? ` — ${t("setup.macos_microphone")}`
+                      : ""}
               </span>
               {!check.ok && (
                 <button

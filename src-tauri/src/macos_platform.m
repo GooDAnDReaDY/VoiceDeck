@@ -1,0 +1,365 @@
+// Native macOS helpers for paste/clipboard, permissions and app tracking.
+// Compiled only for macOS (build.rs) and called from src/paste.rs,
+// src/app_modes.rs and src/setup.rs through plain C functions.
+
+#import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
+#import <AVFoundation/AVFoundation.h>
+#import <Carbon/Carbon.h>
+#import <CoreAudio/CoreAudio.h>
+#import <dispatch/dispatch.h>
+#include <stdlib.h>
+#include <string.h>
+
+static char *vd_copy_utf8(NSString *text) {
+    if (text == nil) {
+        return NULL;
+    }
+    const char *utf8 = [text UTF8String];
+    if (utf8 == NULL) {
+        return NULL;
+    }
+    return strdup(utf8);
+}
+
+void vd_free(void *ptr) {
+    free(ptr);
+}
+
+// ---- Clipboard -----------------------------------------------------------
+
+long vd_pasteboard_change_count(void) {
+    return (long)[[NSPasteboard generalPasteboard] changeCount];
+}
+
+bool vd_pasteboard_has_non_text(void) {
+    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    NSArray *types = [pasteboard types];
+    if (types == nil || [types count] == 0) {
+        return false;
+    }
+    return [pasteboard stringForType:NSPasteboardTypeString] == nil;
+}
+
+char *vd_pasteboard_read_text(void) {
+    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    return vd_copy_utf8([pasteboard stringForType:NSPasteboardTypeString]);
+}
+
+bool vd_pasteboard_write_text(const char *text) {
+    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    [pasteboard clearContents];
+    if (text == NULL || text[0] == '\0') {
+        return true;
+    }
+    NSString *value = [NSString stringWithUTF8String:text];
+    if (value == nil) {
+        return false;
+    }
+    return [pasteboard setString:value forType:NSPasteboardTypeString];
+}
+
+bool vd_pasteboard_clear(void) {
+    [[NSPasteboard generalPasteboard] clearContents];
+    return true;
+}
+
+// ---- Keyboard events -----------------------------------------------------
+
+static CGEventSourceRef vd_event_source(void) {
+    return CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+}
+
+void vd_send_key(uint16_t keycode, uint32_t flags) {
+    CGEventSourceRef source = vd_event_source();
+    CGEventRef down = CGEventCreateKeyboardEvent(source, (CGKeyCode)keycode, true);
+    if (down != NULL) {
+        CGEventSetFlags(down, (CGEventFlags)flags);
+        CGEventPost(kCGHIDEventTap, down);
+        CFRelease(down);
+    }
+    usleep(12000);
+    CGEventRef up = CGEventCreateKeyboardEvent(source, (CGKeyCode)keycode, false);
+    if (up != NULL) {
+        CGEventSetFlags(up, (CGEventFlags)flags);
+        CGEventPost(kCGHIDEventTap, up);
+        CFRelease(up);
+    }
+    if (source != NULL) {
+        CFRelease(source);
+    }
+}
+
+// Type UTF-16 code units without changing the clipboard. Apple recommends at
+// most 20 units per event; chunk so surrogate pairs are never split.
+bool vd_type_unicode(const uint16_t *units, size_t length) {
+    if (units == NULL || length == 0) {
+        return true;
+    }
+    CGEventSourceRef source = vd_event_source();
+    size_t offset = 0;
+    while (offset < length) {
+        size_t chunk = length - offset;
+        if (chunk > 16) {
+            chunk = 16;
+        }
+        // Do not cut a surrogate pair in half.
+        if (offset + chunk < length) {
+            uint16_t last = units[offset + chunk - 1];
+            if (last >= 0xD800 && last <= 0xDBFF && chunk > 1) {
+                chunk -= 1;
+            }
+        }
+        UniChar buffer[16];
+        for (size_t i = 0; i < chunk; i++) {
+            buffer[i] = (UniChar)units[offset + i];
+        }
+        CGEventRef down = CGEventCreateKeyboardEvent(source, 0, true);
+        if (down != NULL) {
+            CGEventSetFlags(down, 0);
+            CGEventKeyboardSetUnicodeString(down, chunk, buffer);
+            CGEventPost(kCGHIDEventTap, down);
+            CFRelease(down);
+        }
+        CGEventRef up = CGEventCreateKeyboardEvent(source, 0, false);
+        if (up != NULL) {
+            CGEventSetFlags(up, 0);
+            CGEventKeyboardSetUnicodeString(up, chunk, buffer);
+            CGEventPost(kCGHIDEventTap, up);
+            CFRelease(up);
+        }
+        offset += chunk;
+        usleep(4000);
+    }
+    if (source != NULL) {
+        CFRelease(source);
+    }
+    return true;
+}
+
+// ---- Permissions ---------------------------------------------------------
+
+bool vd_accessibility_trusted(bool prompt) {
+    if (!prompt) {
+        return AXIsProcessTrusted();
+    }
+    NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
+    return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+}
+
+bool vd_secure_event_input(void) {
+    return IsSecureEventInputEnabled();
+}
+
+int vd_microphone_status(void) {
+    AVAuthorizationStatus status =
+        [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+    switch (status) {
+        case AVAuthorizationStatusAuthorized:
+            return 3;
+        case AVAuthorizationStatusDenied:
+            return 2;
+        case AVAuthorizationStatusRestricted:
+            return 1;
+        case AVAuthorizationStatusNotDetermined:
+        default:
+            return 0;
+    }
+}
+
+bool vd_request_microphone(void) {
+    if (vd_microphone_status() == 3) {
+        return true;
+    }
+    dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+    __block bool granted = false;
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
+                             completionHandler:^(BOOL allowed) {
+                                 granted = allowed;
+                                 dispatch_semaphore_signal(semaphore);
+                             }];
+    dispatch_semaphore_wait(
+        semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)));
+    return granted;
+}
+
+void vd_open_accessibility_settings(void) {
+    NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:"
+                                       @"com.apple.preference.security?Privacy_Accessibility"];
+    if (url != nil) {
+        [[NSWorkspace sharedWorkspace] openURL:url];
+    }
+}
+
+void vd_open_microphone_settings(void) {
+    NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:"
+                                       @"com.apple.preference.security?Privacy_Microphone"];
+    if (url != nil) {
+        [[NSWorkspace sharedWorkspace] openURL:url];
+    }
+}
+
+// ---- Foreground application and window -----------------------------------
+
+int vd_frontmost_pid(void) {
+    NSRunningApplication *app = [[NSWorkspace sharedWorkspace] frontmostApplication];
+    return app == nil ? 0 : (int)app.processIdentifier;
+}
+
+char *vd_frontmost_exe_path(void) {
+    NSRunningApplication *app = [[NSWorkspace sharedWorkspace] frontmostApplication];
+    if (app == nil) {
+        return NULL;
+    }
+    return vd_copy_utf8([[app executableURL] path]);
+}
+
+char *vd_frontmost_bundle_id(void) {
+    NSRunningApplication *app = [[NSWorkspace sharedWorkspace] frontmostApplication];
+    if (app == nil) {
+        return NULL;
+    }
+    return vd_copy_utf8([app bundleIdentifier]);
+}
+
+char *vd_frontmost_name(void) {
+    NSRunningApplication *app = [[NSWorkspace sharedWorkspace] frontmostApplication];
+    if (app == nil) {
+        return NULL;
+    }
+    return vd_copy_utf8([app localizedName]);
+}
+
+char *vd_exe_path_for_pid(int pid) {
+    if (pid <= 0) {
+        return NULL;
+    }
+    NSRunningApplication *app =
+        [NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)pid];
+    if (app == nil) {
+        return NULL;
+    }
+    return vd_copy_utf8([[app executableURL] path]);
+}
+
+char *vd_window_title(int pid) {
+    if (pid <= 0) {
+        return NULL;
+    }
+    CFArrayRef windows = CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+    if (windows == NULL) {
+        return NULL;
+    }
+    char *result = NULL;
+    CFIndex count = CFArrayGetCount(windows);
+    for (CFIndex i = 0; i < count; i++) {
+        CFDictionaryRef info = (CFDictionaryRef)CFArrayGetValueAtIndex(windows, i);
+        if (info == NULL) {
+            continue;
+        }
+        CFNumberRef owner = (CFNumberRef)CFDictionaryGetValue(info, kCGWindowOwnerPID);
+        int owner_pid = 0;
+        if (owner == NULL || !CFNumberGetValue(owner, kCFNumberIntType, &owner_pid)) {
+            continue;
+        }
+        if (owner_pid != pid) {
+            continue;
+        }
+        CFNumberRef layer_ref = (CFNumberRef)CFDictionaryGetValue(info, kCGWindowLayer);
+        int layer = 0;
+        if (layer_ref != NULL && CFNumberGetValue(layer_ref, kCFNumberIntType, &layer) &&
+            layer != 0) {
+            continue;
+        }
+        CFStringRef name = (CFStringRef)CFDictionaryGetValue(info, kCGWindowName);
+        if (name == NULL) {
+            continue;
+        }
+        result = vd_copy_utf8((__bridge NSString *)name);
+        if (result != NULL && result[0] != '\0') {
+            break;
+        }
+        free(result);
+        result = NULL;
+    }
+    CFRelease(windows);
+    return result;
+}
+
+// ---- Sound and output volume --------------------------------------------
+
+void vd_beep(void) {
+    NSBeep();
+}
+
+static AudioDeviceID vd_default_output_device(void) {
+    AudioDeviceID device = kAudioObjectUnknown;
+    UInt32 size = sizeof(device);
+    AudioObjectPropertyAddress address = {kAudioHardwarePropertyDefaultOutputDevice,
+                                          kAudioObjectPropertyScopeGlobal,
+                                          kAudioObjectPropertyElementMain};
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, NULL, &size, &device) !=
+        noErr) {
+        return kAudioObjectUnknown;
+    }
+    return device;
+}
+
+bool vd_output_get_mute(bool *muted) {
+    AudioDeviceID device = vd_default_output_device();
+    if (device == kAudioObjectUnknown || muted == NULL) {
+        return false;
+    }
+    UInt32 value = 0;
+    UInt32 size = sizeof(value);
+    AudioObjectPropertyAddress address = {kAudioDevicePropertyMute,
+                                          kAudioDevicePropertyScopeOutput,
+                                          kAudioObjectPropertyElementMain};
+    if (AudioObjectGetPropertyData(device, &address, 0, NULL, &size, &value) != noErr) {
+        return false;
+    }
+    *muted = value != 0;
+    return true;
+}
+
+bool vd_output_set_mute(bool muted) {
+    AudioDeviceID device = vd_default_output_device();
+    if (device == kAudioObjectUnknown) {
+        return false;
+    }
+    UInt32 value = muted ? 1 : 0;
+    AudioObjectPropertyAddress address = {kAudioDevicePropertyMute,
+                                          kAudioDevicePropertyScopeOutput,
+                                          kAudioObjectPropertyElementMain};
+    return AudioObjectSetPropertyData(device, &address, 0, NULL, sizeof(value), &value) == noErr;
+}
+
+bool vd_output_get_volume(float *volume) {
+    AudioDeviceID device = vd_default_output_device();
+    if (device == kAudioObjectUnknown || volume == NULL) {
+        return false;
+    }
+    Float32 value = 0.0f;
+    UInt32 size = sizeof(value);
+    AudioObjectPropertyAddress address = {kAudioDevicePropertyVolumeScalar,
+                                          kAudioDevicePropertyScopeOutput,
+                                          kAudioObjectPropertyElementMain};
+    if (AudioObjectGetPropertyData(device, &address, 0, NULL, &size, &value) != noErr) {
+        return false;
+    }
+    *volume = value;
+    return true;
+}
+
+bool vd_output_set_volume(float volume) {
+    AudioDeviceID device = vd_default_output_device();
+    if (device == kAudioObjectUnknown) {
+        return false;
+    }
+    Float32 value = volume < 0.0f ? 0.0f : (volume > 1.0f ? 1.0f : volume);
+    AudioObjectPropertyAddress address = {kAudioDevicePropertyVolumeScalar,
+                                          kAudioDevicePropertyScopeOutput,
+                                          kAudioObjectPropertyElementMain};
+    return AudioObjectSetPropertyData(device, &address, 0, NULL, sizeof(value), &value) == noErr;
+}

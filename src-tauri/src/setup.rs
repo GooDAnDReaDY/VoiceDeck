@@ -143,7 +143,16 @@ fn platform_check() -> (bool, String) {
     }
     #[cfg(target_os = "macos")]
     {
-        return (false, "macos".to_string());
+        let accessibility = crate::macos::accessibility_trusted(false);
+        let microphone = crate::macos::microphone_status();
+        if !accessibility {
+            return (false, "accessibility".to_string());
+        }
+        // 1 restricted, 2 denied; 0 (not determined) still prompts on capture.
+        if microphone == 1 || microphone == 2 {
+            return (false, "microphone".to_string());
+        }
+        return (true, "macos".to_string());
     }
     #[allow(unreachable_code)]
     (false, "unknown".to_string())
@@ -249,7 +258,7 @@ mod tests {
     fn the_platform_check_reports_a_session() {
         let (ok, detail) = platform_check();
         assert!(!detail.is_empty());
-        if detail == "wayland" {
+        if matches!(detail.as_str(), "wayland" | "accessibility" | "microphone") {
             assert!(!ok);
         } else {
             assert!(ok);

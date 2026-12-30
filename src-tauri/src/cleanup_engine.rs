@@ -52,6 +52,8 @@ fn runtime_lib_name() -> Result<&'static str, String> {
         Ok("onnxruntime.dll")
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         Ok("libonnxruntime.so")
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Ok("libonnxruntime.dylib")
     } else {
         Err("cleanup model runtime is not available for this platform".to_string())
     }

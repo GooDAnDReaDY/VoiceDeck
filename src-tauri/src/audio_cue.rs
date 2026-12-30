@@ -140,7 +140,13 @@ fn system_beep(start: bool) -> bool {
     unsafe { MessageBeep(if start { MB_OK } else { MB_ICONASTERISK }).is_ok() }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn system_beep(_start: bool) -> bool {
+    crate::macos::beep();
+    true
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn system_beep(_start: bool) -> bool {
     false
 }

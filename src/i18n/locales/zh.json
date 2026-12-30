@@ -740,6 +740,8 @@
     "hotkey": "听写快捷键",
     "platform": "会话",
     "wayland": "在 Wayland 系统对话框中确认快捷键，或在合成器中绑定 `voicedeck --toggle`",
+    "macos_accessibility": "allow VoiceDeck in System Settings → Privacy & Security → Accessibility so it can paste at the cursor",
+    "macos_microphone": "allow VoiceDeck in System Settings → Privacy & Security → Microphone",
     "fix": "去设置",
     "dismiss": "忽略"
   },

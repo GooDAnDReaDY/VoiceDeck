@@ -107,11 +107,26 @@ pub fn set_volume(level: f32) -> Option<f32> {
     Some(prev)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub fn get_volume() -> Option<f32> {
+    crate::macos::output_volume()
+}
+
+#[cfg(target_os = "macos")]
+pub fn set_volume(level: f32) -> Option<f32> {
+    let previous = crate::macos::output_volume()?;
+    if crate::macos::set_output_volume(level) {
+        Some(previous)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn get_volume() -> Option<f32> {
     None
 }
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn set_volume(_level: f32) -> Option<f32> {
     None
 }
@@ -139,7 +154,17 @@ pub fn set_mute(mute: bool) -> Option<bool> {
     ok.then_some(previous)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub fn set_mute(mute: bool) -> Option<bool> {
+    let previous = crate::macos::output_mute()?;
+    if crate::macos::set_output_mute(mute) {
+        Some(previous)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn set_mute(_mute: bool) -> Option<bool> {
     None
 }

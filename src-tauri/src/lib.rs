@@ -56,6 +56,8 @@ mod live_captions;
 mod llm;
 mod local_llm;
 mod loopback_api;
+#[cfg(target_os = "macos")]
+mod macos;
 mod mcp;
 mod media_pause;
 mod meeting;
@@ -128,6 +130,7 @@ fn platform_caps() -> serde_json::Value {
     let windows = cfg!(windows);
     let linux = cfg!(target_os = "linux");
     let macos = cfg!(target_os = "macos");
+    let macos_arm = cfg!(all(target_os = "macos", target_arch = "aarch64"));
     let platform = if windows {
         "windows"
     } else if macos {
@@ -145,7 +148,7 @@ fn platform_caps() -> serde_json::Value {
         "meetings": windows || linux,
         "system_audio": windows || linux,
         "media_pause": windows || linux,
-        "local_cleanup": windows || linux,
+        "local_cleanup": windows || linux || macos_arm,
         "local_translation": windows || linux,
         "local_assistant": windows || linux,
     })

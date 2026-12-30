@@ -820,12 +820,28 @@ pub fn foreground_app() -> (String, String) {
     (exe, title)
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub fn foreground_app() -> (String, String) {
+    let exe = crate::macos::frontmost_exe_path().unwrap_or_default();
+    let pid = crate::macos::frontmost_pid();
+    let title = crate::macos::window_title(pid).unwrap_or_default();
+    (exe, title)
+}
+
+#[cfg(all(not(windows), not(target_os = "linux"), not(target_os = "macos")))]
 pub fn foreground_app() -> (String, String) {
     (String::new(), String::new())
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub fn window_title(window: isize) -> String {
+    if window == 0 {
+        return String::new();
+    }
+    crate::macos::window_title(window as i32).unwrap_or_default()
+}
+
+#[cfg(all(not(windows), not(target_os = "linux"), not(target_os = "macos")))]
 pub fn window_title(_window: isize) -> String {
     String::new()
 }
@@ -837,8 +853,17 @@ pub fn page_url_for_window(_window: isize) -> Option<String> {
     None
 }
 
+/// macOS identifies the target by the frontmost application's process id.
+#[cfg(target_os = "macos")]
+pub fn exe_of_window(window: isize) -> String {
+    if window == 0 {
+        return String::new();
+    }
+    crate::macos::exe_path_for_pid(window as i32).unwrap_or_default()
+}
+
 /// Platforms without a window-to-process lookup: the target stays unknown.
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(all(not(windows), not(target_os = "linux"), not(target_os = "macos")))]
 pub fn exe_of_window(_hwnd: isize) -> String {
     String::new()
 }

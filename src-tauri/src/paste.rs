@@ -1738,6 +1738,225 @@ mod linux_imp {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod macos_imp {
+    use super::TypeOutcome;
+    use std::sync::{Mutex, MutexGuard};
+    use std::time::Duration;
+
+    /// Serializes VoiceDeck's own clipboard read/write sequences, like the
+    /// Linux backend: NSPasteboard has no cross-process lock.
+    static CLIPBOARD_LOCK: Mutex<()> = Mutex::new(());
+
+    fn clipboard_guard() -> MutexGuard<'static, ()> {
+        CLIPBOARD_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set_clipboard(text: &str) -> Result<(), String> {
+        let sanitized = super::sanitize_clipboard_text(text);
+        if crate::macos::pasteboard_write_text(&sanitized) {
+            Ok(())
+        } else {
+            Err("could not write the clipboard".into())
+        }
+    }
+
+    fn get_clipboard() -> Option<String> {
+        crate::macos::pasteboard_read_text()
+    }
+
+    fn send_cmd(code: u16, extra_flags: u32) {
+        crate::macos::send_key(code, crate::macos::FLAG_COMMAND | extra_flags);
+    }
+
+    /// Submit chords: «enter» or «ctrl_enter» (the same values as Windows).
+    fn send_submit(key: &str) -> Result<(), String> {
+        match key {
+            "enter" | "return" => {
+                crate::macos::send_key(crate::macos::KEY_RETURN, 0);
+                Ok(())
+            }
+            "ctrl_enter" => {
+                crate::macos::send_key(crate::macos::KEY_RETURN, crate::macos::FLAG_CONTROL);
+                Ok(())
+            }
+            other => Err(format!("unsupported submit key '{other}'")),
+        }
+    }
+
+    fn type_text(text: &str) -> Result<(), String> {
+        if crate::macos::type_unicode(text) {
+            Ok(())
+        } else {
+            Err("could not type text".into())
+        }
+    }
+
+    /// Post-insert allowlisted keys (#349): Return, Tab or Esc only.
+    pub fn send_post_insert_key(key: &str) -> Result<(), String> {
+        let code = match key {
+            "return" => crate::macos::KEY_RETURN,
+            "tab" => crate::macos::KEY_TAB,
+            "esc" => crate::macos::KEY_ESCAPE,
+            _ => return Err("unsupported post-insert key".into()),
+        };
+        crate::macos::send_key(code, 0);
+        Ok(())
+    }
+
+    pub fn type_stream_text(text: &str) -> (TypeOutcome, usize) {
+        match type_text(text) {
+            Ok(()) => (TypeOutcome::Full, text.chars().count()),
+            Err(e) => {
+                log::warn!("streaming: macOS typing failed: {e}");
+                (TypeOutcome::Failed, 0)
+            }
+        }
+    }
+
+    pub fn paste_text(
+        text: &str,
+        method: &str,
+        submit: Option<&str>,
+        paste_delay_ms: u64,
+        paste_delay_after_ms: u64,
+        restore_clipboard: bool,
+        _terminal_direct: bool,
+        expected_window: isize,
+        _verify_field: bool,
+    ) -> Result<super::PasteReport, String> {
+        let _guard = clipboard_guard();
+        if expected_window != 0 && super::foreground_window() != expected_window {
+            return Err(super::WINDOW_CHANGED.into());
+        }
+        if method == "none" {
+            return Ok(super::PasteReport::default());
+        }
+        let delay = Duration::from_millis(paste_delay_ms);
+        let typed = super::flatten_control_chars(text);
+        let clip = super::sanitize_clipboard_text(text);
+        if method == "direct" || method == "type" {
+            std::thread::sleep(delay);
+            type_text(&typed)?;
+            if let Some(key) = submit {
+                std::thread::sleep(Duration::from_millis(50));
+                send_submit(key)?;
+            }
+            return Ok(super::PasteReport::default());
+        }
+        if method != "clipboard" {
+            return Err(format!("unknown paste method '{method}'"));
+        }
+        if restore_clipboard && crate::macos::pasteboard_has_non_text() {
+            log::info!("paste: non-text clipboard; typing to preserve it");
+            type_text(&typed)?;
+        } else {
+            let saved = if restore_clipboard {
+                get_clipboard()
+            } else {
+                None
+            };
+            if let Err(e) = set_clipboard(&clip) {
+                log::warn!("paste: clipboard unavailable ({e}); typing instead");
+                type_text(&typed)?;
+            } else {
+                std::thread::sleep(delay.max(Duration::from_millis(40)));
+                send_cmd(crate::macos::KEY_V, 0);
+                std::thread::sleep(Duration::from_millis(paste_delay_after_ms.max(50)));
+                if restore_clipboard {
+                    if get_clipboard().as_deref() == Some(clip.as_str()) {
+                        match saved {
+                            Some(prev) => {
+                                let _ = set_clipboard(&prev);
+                            }
+                            None => {
+                                let _ = crate::macos::pasteboard_clear();
+                            }
+                        }
+                    } else {
+                        log::info!("paste: clipboard changed by target app; skipping restore");
+                    }
+                }
+            }
+        }
+        if let Some(key) = submit {
+            std::thread::sleep(Duration::from_millis(50));
+            send_submit(key)?;
+        }
+        Ok(super::PasteReport::default())
+    }
+
+    /// Copy the selection and restore the previous clipboard text.
+    pub fn copy_selection() -> Result<String, String> {
+        let _guard = clipboard_guard();
+        let previous = get_clipboard();
+        let before_count = crate::macos::pasteboard_change_count();
+        send_cmd(crate::macos::KEY_C, 0);
+        let mut found = None;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(25));
+            if crate::macos::pasteboard_change_count() != before_count {
+                if let Some(text) = get_clipboard() {
+                    if Some(&text) != previous.as_ref() {
+                        found = Some(text);
+                        break;
+                    }
+                }
+            }
+        }
+        if get_clipboard() == found {
+            match previous.as_deref() {
+                Some(prev) => {
+                    let _ = set_clipboard(prev);
+                }
+                None => {
+                    let _ = crate::macos::pasteboard_clear();
+                }
+            }
+        }
+        found
+            .filter(|t| !t.trim().is_empty())
+            .ok_or_else(|| "no text selected".into())
+    }
+
+    pub fn send_undo() -> Result<(), String> {
+        send_cmd(crate::macos::KEY_Z, 0);
+        Ok(())
+    }
+
+    pub fn current_clipboard_text() -> Option<String> {
+        let _guard = clipboard_guard();
+        get_clipboard()
+    }
+
+    pub fn copy_text(text: &str) -> Result<(), String> {
+        let _guard = clipboard_guard();
+        set_clipboard(text)
+    }
+
+    pub fn restore_if_matches(expected: &str, previous: Option<&str>) -> bool {
+        let _guard = clipboard_guard();
+        super::restore_matching_clipboard(expected, previous, get_clipboard, |text| {
+            set_clipboard(text).is_ok()
+        })
+    }
+
+    /// Window identity on macOS is the frontmost application's process id:
+    /// there is no stable public window handle without Screen Recording
+    /// access, and app-level focus is what the user changes between record
+    /// and paste.
+    pub fn foreground_window() -> isize {
+        crate::macos::frontmost_pid() as isize
+    }
+
+    pub fn focus_window(handle: isize) -> bool {
+        // Activating a specific window needs Accessibility and is not needed
+        // for the pid-level check; let callers use their normal focus path.
+        let _ = handle;
+        false
+    }
+}
+
 /// Windows handle of the current foreground window, captured so streaming
 /// never types into an application the user switched to mid-dictation.
 #[cfg(windows)]
@@ -1766,7 +1985,12 @@ pub(crate) fn focus_window(handle: isize) -> bool {
     linux_imp::focus_window(handle)
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub(crate) fn focus_window(handle: isize) -> bool {
+    macos_imp::focus_window(handle)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) fn focus_window(_handle: isize) -> bool {
     false
 }
@@ -1776,7 +2000,12 @@ pub(crate) fn foreground_window() -> isize {
     linux_imp::foreground_window()
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub(crate) fn foreground_window() -> isize {
+    macos_imp::foreground_window()
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) fn foreground_window() -> isize {
     0
 }
@@ -1793,7 +2022,12 @@ pub(crate) fn type_stream_text(text: &str) -> (TypeOutcome, usize) {
     linux_imp::type_stream_text(text)
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub(crate) fn type_stream_text(text: &str) -> (TypeOutcome, usize) {
+    macos_imp::type_stream_text(text)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) fn type_stream_text(_text: &str) -> (TypeOutcome, usize) {
     (TypeOutcome::Failed, 0)
 }
@@ -1850,7 +2084,33 @@ pub fn paste_text(
     )
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
+pub fn paste_text(
+    text: &str,
+    method: &str,
+    submit: Option<&str>,
+    paste_delay_ms: u64,
+    paste_delay_after_ms: u64,
+    restore_clipboard: bool,
+    terminal_direct: bool,
+    expected_window: isize,
+    verify_field: bool,
+) -> Result<PasteReport, String> {
+    macos_imp::paste_text(
+        text,
+        method,
+        submit,
+        paste_delay_ms,
+        paste_delay_after_ms,
+        restore_clipboard,
+        terminal_direct,
+        expected_window,
+        verify_field,
+    )
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn paste_text(
     _text: &str,
     _method: &str,
@@ -1876,7 +2136,12 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
     linux_imp::copy_text(text)
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    macos_imp::copy_text(text)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn copy_to_clipboard(_text: &str) -> Result<(), String> {
     Err("clipboard is not implemented on this platform".into())
 }
@@ -1893,7 +2158,12 @@ pub fn restore_clipboard_if_matches(expected: &str, previous: Option<&str>) -> b
     linux_imp::restore_if_matches(expected, previous)
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub fn restore_clipboard_if_matches(expected: &str, previous: Option<&str>) -> bool {
+    macos_imp::restore_if_matches(expected, previous)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn restore_clipboard_if_matches(_expected: &str, _previous: Option<&str>) -> bool {
     false
 }
@@ -1930,7 +2200,12 @@ fn send_undo() -> Result<(), String> {
     linux_imp::send_undo()
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn send_undo() -> Result<(), String> {
+    macos_imp::send_undo()
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn send_undo() -> Result<(), String> {
     Err("undo is not implemented on this platform".into())
 }
@@ -1946,7 +2221,12 @@ pub fn current_clipboard_text() -> Option<String> {
     linux_imp::current_clipboard_text()
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub fn current_clipboard_text() -> Option<String> {
+    macos_imp::current_clipboard_text()
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn current_clipboard_text() -> Option<String> {
     None
 }
@@ -1962,7 +2242,12 @@ pub fn copy_selection() -> Result<String, String> {
     linux_imp::copy_selection()
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub fn copy_selection() -> Result<String, String> {
+    macos_imp::copy_selection()
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn copy_selection() -> Result<String, String> {
     Err("selection copy is not implemented on this platform".into())
 }
@@ -1996,7 +2281,12 @@ pub(crate) fn secure_input_active() -> bool {
     imp::foreground_elevated()
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub(crate) fn secure_input_active() -> bool {
+    crate::macos::secure_event_input()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn secure_input_active() -> bool {
     false
 }
@@ -2011,7 +2301,12 @@ fn send_post_insert_key(key: &str) -> Result<(), String> {
     linux_imp::send_post_insert_key(key)
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn send_post_insert_key(key: &str) -> Result<(), String> {
+    macos_imp::send_post_insert_key(key)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn send_post_insert_key(_key: &str) -> Result<(), String> {
     Err("post-insert key is not implemented on this platform".into())
 }

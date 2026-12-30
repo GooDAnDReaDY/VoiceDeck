@@ -740,6 +740,8 @@
     "hotkey": "Dictation hotkey",
     "platform": "Session",
     "wayland": "confirm shortcuts in the Wayland system dialog or bind `voicedeck --toggle` in your compositor",
+    "macos_accessibility": "allow VoiceDeck in System Settings → Privacy & Security → Accessibility so it can paste at the cursor",
+    "macos_microphone": "allow VoiceDeck in System Settings → Privacy & Security → Microphone",
     "fix": "Set up",
     "dismiss": "Dismiss"
   },
