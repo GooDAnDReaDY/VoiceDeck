@@ -246,7 +246,6 @@ fn main() {
         // systems; macos_audio.m guards every use at runtime.
         let weak_screen_capture = "-Wl,-weak_framework,ScreenCaptureKit";
         println!("cargo:rustc-link-arg-bin=voicedeck={weak_screen_capture}");
-        println!("cargo:rustc-link-arg-tests={weak_screen_capture}");
         println!("cargo:rustc-link-arg={weak_screen_capture}");
         if let Ok(output) = std::process::Command::new("clang")
             .arg("-print-resource-dir")
@@ -278,9 +277,10 @@ fn main() {
                 match chosen {
                     Some(lib) => {
                         println!("cargo:rustc-link-arg-bin=voicedeck={}", lib.display());
-                        // The library test harness also links Metal and the
-                        // @available-based Objective-C helpers.
-                        println!("cargo:rustc-link-arg-tests={}", lib.display());
+                        // `rustc-link-arg` also reaches the library test
+                        // harness, which links Metal and the Objective-C
+                        // @available helpers.
+                        println!("cargo:rustc-link-arg={}", lib.display());
                     }
                     None => println!(
                         "cargo:warning=libclang_rt.osx.a not found under {}",
