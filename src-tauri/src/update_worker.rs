@@ -1364,3 +1364,16 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_update_tests {
+    use super::parse_version;
+
+    #[test]
+    fn versions_compare_numerically() {
+        assert!(parse_version("0.2.14") > parse_version("0.2.13"));
+        assert!(parse_version("v0.3.0") > parse_version("0.2.99"));
+        assert_eq!(parse_version("0.2.13"), parse_version("v0.2.13"));
+        assert_eq!(parse_version("0.2.13-beta.1"), (0, 2, 13));
+    }
+}
