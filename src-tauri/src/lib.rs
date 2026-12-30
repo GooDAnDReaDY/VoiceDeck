@@ -2477,6 +2477,9 @@ mod backend_sanitize_tests {
             dir.join(".quarantined-backends").is_dir(),
             "quarantine directory missing"
         );
+        // macOS has no bundled dynamic CPU module list (Metal is built in),
+        // so only Windows/Linux expect the allowed CPU module to survive.
+        #[cfg(not(target_os = "macos"))]
         assert!(dir.join(allowed).exists(), "allowed CPU module removed");
         assert!(dir.join(benign).exists(), "unrelated core library removed");
         let _ = std::fs::remove_dir_all(&dir);
