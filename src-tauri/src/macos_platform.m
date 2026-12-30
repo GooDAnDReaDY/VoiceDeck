@@ -214,17 +214,21 @@ void vd_open_microphone_settings(void) {
 // ---- Focused text field (Accessibility) ----------------------------------
 // Used for insert verification and passive correction learning. Returns NULL
 // when Accessibility is not granted or the focused element has no text value.
-char *vd_focused_text(void) {
-    if (!AXIsProcessTrusted()) {
+char *vd_focused_text_for_pid(int pid) {
+    if (!AXIsProcessTrusted() || pid <= 0) {
         return NULL;
     }
-    AXUIElementRef system = AXUIElementCreateSystemWide();
-    if (system == NULL) {
+    // Query the target application itself instead of the system-wide focused
+    // element: if focus moves between the PID check and the AX call, a
+    // system-wide query could read another app's field. An application-scoped
+    // AX tree can only return this process's own focused element.
+    AXUIElementRef app = AXUIElementCreateApplication((pid_t)pid);
+    if (app == NULL) {
         return NULL;
     }
     CFTypeRef focused = NULL;
     char *result = NULL;
-    if (AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute, &focused) ==
+    if (AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute, &focused) ==
             kAXErrorSuccess &&
         focused != NULL) {
         CFTypeRef value = NULL;
@@ -238,7 +242,7 @@ char *vd_focused_text(void) {
         }
         CFRelease(focused);
     }
-    CFRelease(system);
+    CFRelease(app);
     return result;
 }
 

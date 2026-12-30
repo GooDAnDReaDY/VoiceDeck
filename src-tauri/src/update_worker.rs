@@ -708,6 +708,7 @@ fn tag_is_prerelease(tag: &str) -> bool {
 fn macos_release_check(allow_prerelease: bool) -> Result<Option<MacUpdate>, String> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            .https_only(true)
             .timeout_per_call(Some(Duration::from_secs(20)))
             .http_status_as_error(false)
             .build(),
@@ -783,6 +784,7 @@ fn macos_expected_sha256(tag: &str, filename: &str) -> Result<String, String> {
         format!("https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/{tag}/SHA256SUMS");
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            .https_only(true)
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_per_read(Some(Duration::from_secs(30)))
             .http_status_as_error(false)
@@ -847,6 +849,7 @@ fn download_and_open_dmg(
     log::info!("macOS update: downloading {url}");
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            .https_only(true)
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_per_read(Some(Duration::from_secs(120)))
             .build(),
@@ -898,7 +901,7 @@ fn download_and_open_dmg(
         "macOS update: verified {copied} bytes ({actual_sha}) at {}",
         path.display()
     );
-    std::process::Command::new("open")
+    std::process::Command::new(crate::paths::open_handler())
         .arg(&path)
         .spawn()
         .map_err(|e| format!("open DMG: {e}"))?;
@@ -1263,6 +1266,7 @@ fn macos_release_by_tag(tag: &str) -> Result<Option<MacUpdate>, String> {
     let url = format!("https://api.github.com/repos/GooDAnDReaDY/VoiceDeck/releases/tags/{tag}");
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            .https_only(true)
             .timeout_per_call(Some(Duration::from_secs(20)))
             .http_status_as_error(false)
             .build(),
@@ -1374,6 +1378,7 @@ pub async fn list_update_releases() -> Result<Vec<UpdateRelease>, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let agent = ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
+                .https_only(true)
                 .timeout_per_call(Some(Duration::from_secs(20)))
                 .http_status_as_error(false)
                 .build(),

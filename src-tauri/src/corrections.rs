@@ -139,7 +139,7 @@ pub(crate) fn focused_field_text(expected_window: isize) -> Option<String> {
     if expected_window == 0 || crate::macos::frontmost_pid() as isize != expected_window {
         return None;
     }
-    let text = crate::macos::focused_text()?;
+    let text = crate::macos::focused_text(expected_window as i32)?;
     let limit = MAX_FIELD_CHARS as usize;
     if text.chars().count() > limit {
         Some(text.chars().take(limit).collect())

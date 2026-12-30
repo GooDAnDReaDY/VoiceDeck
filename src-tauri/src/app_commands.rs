@@ -1469,7 +1469,7 @@ pub(crate) fn total_ram_bytes() -> Option<u64> {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn total_ram_bytes() -> Option<u64> {
-    let out = std::process::Command::new("sysctl")
+    let out = std::process::Command::new("/usr/sbin/sysctl")
         .args(["-n", "hw.memsize"])
         .output()
         .ok()?;

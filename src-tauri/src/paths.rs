@@ -133,25 +133,66 @@ pub fn disk_free_bytes(path: &std::path::Path) -> Option<u64> {
     }
 }
 
+/// Absolute path of the system open handler; avoids resolving a same-named
+/// binary from a user-writable directory in PATH.
+#[cfg(not(windows))]
+pub(crate) fn open_handler() -> std::path::PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        let absolute = std::path::PathBuf::from("/usr/bin/xdg-open");
+        if absolute.is_file() {
+            return absolute;
+        }
+        std::path::PathBuf::from("xdg-open")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::path::PathBuf::from("/usr/bin/open")
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        std::path::PathBuf::from("xdg-open")
+    }
+}
+
+/// Absolute path of the Windows file manager, or `/usr/bin/open`/xdg-open on
+/// Unix-like systems.
+pub(crate) fn file_manager() -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            let candidate = std::path::PathBuf::from(root).join("explorer.exe");
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+        std::path::PathBuf::from("explorer.exe")
+    }
+    #[cfg(not(windows))]
+    {
+        open_handler()
+    }
+}
+
 /// Open a folder or file with the platform's default handler.
 pub fn open_path(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer")
+        std::process::Command::new(file_manager())
             .arg(path)
             .spawn()
             .map(|_| ())
     }
     #[cfg(target_os = "linux")]
     {
-        std::process::Command::new("xdg-open")
+        std::process::Command::new(open_handler())
             .arg(path)
             .spawn()
             .map(|_| ())
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
+        std::process::Command::new(open_handler())
             .arg(path)
             .spawn()
             .map(|_| ())
@@ -179,7 +220,7 @@ pub fn reveal_path(path: &std::path::Path) -> std::io::Result<()> {
             .strip_prefix(r"\\?\")
             .map(str::to_string)
             .unwrap_or_else(|| path.display().to_string());
-        std::process::Command::new("explorer.exe")
+        std::process::Command::new(file_manager())
             .arg(format!("/select,{display}"))
             .spawn()
             .map(|_| ())
@@ -190,14 +231,14 @@ pub fn reveal_path(path: &std::path::Path) -> std::io::Result<()> {
             .parent()
             .map(|dir| dir.to_path_buf())
             .unwrap_or_else(|| path.to_path_buf());
-        std::process::Command::new("xdg-open")
+        std::process::Command::new(open_handler())
             .arg(dir)
             .spawn()
             .map(|_| ())
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
+        std::process::Command::new(open_handler())
             .arg("-R")
             .arg(path)
             .spawn()

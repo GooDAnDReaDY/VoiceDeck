@@ -25,7 +25,7 @@ extern "C" {
     fn vd_frontmost_name() -> *mut c_char;
     fn vd_exe_path_for_pid(pid: c_int) -> *mut c_char;
     fn vd_window_title(pid: c_int) -> *mut c_char;
-    fn vd_focused_text() -> *mut c_char;
+    fn vd_focused_text_for_pid(pid: c_int) -> *mut c_char;
     fn vd_beep();
     fn vd_output_get_mute(muted: *mut bool) -> bool;
     fn vd_output_set_mute(muted: bool) -> bool;
@@ -151,8 +151,8 @@ pub(crate) fn window_title(pid: i32) -> Option<String> {
     take_string(unsafe { vd_window_title(pid as c_int) })
 }
 
-pub(crate) fn focused_text() -> Option<String> {
-    take_string(unsafe { vd_focused_text() })
+pub(crate) fn focused_text(pid: i32) -> Option<String> {
+    take_string(unsafe { vd_focused_text_for_pid(pid as c_int) })
 }
 
 pub(crate) fn beep() {

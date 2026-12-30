@@ -2153,21 +2153,21 @@ pub fn open_history_audio(
     }
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer")
+        std::process::Command::new(crate::paths::file_manager())
             .arg(&path)
             .spawn()
             .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "linux")]
     {
-        std::process::Command::new("xdg-open")
+        std::process::Command::new(crate::paths::open_handler())
             .arg(&path)
             .spawn()
             .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
+        std::process::Command::new(crate::paths::open_handler())
             .arg(&path)
             .spawn()
             .map_err(|e| e.to_string())?;

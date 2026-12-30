@@ -314,21 +314,21 @@ fn encode(value: &str) -> String {
 fn open_url(url: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
+        std::process::Command::new(crate::paths::file_manager())
+            .arg(url)
             .spawn()
             .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "linux")]
     {
-        std::process::Command::new("xdg-open")
+        std::process::Command::new(crate::paths::open_handler())
             .arg(url)
             .spawn()
             .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
+        std::process::Command::new(crate::paths::open_handler())
             .arg(url)
             .spawn()
             .map_err(|e| e.to_string())?;

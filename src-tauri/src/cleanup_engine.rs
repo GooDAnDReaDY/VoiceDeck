@@ -390,6 +390,7 @@ fn normalize_base(url: &str) -> String {
 fn download_file(url: &str, dest: &Path, max_size: u64) -> Result<(), String> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            .https_only(true)
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_per_read(Some(Duration::from_secs(120)))
             .build(),
@@ -1024,6 +1025,7 @@ fn app_is_new_enough(min_app: &str) -> bool {
 fn fetch_text(url: &str, limit: u64) -> Result<String, String> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            .https_only(true)
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_per_read(Some(Duration::from_secs(30)))
             .build(),
