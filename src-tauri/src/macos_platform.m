@@ -7,6 +7,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <Carbon/Carbon.h>
 #import <CoreAudio/CoreAudio.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <stdlib.h>

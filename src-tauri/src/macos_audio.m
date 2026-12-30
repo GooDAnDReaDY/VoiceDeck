@@ -5,9 +5,14 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreAudio/CoreAudio.h>
+#import <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 #include <stdlib.h>
 #include <string.h>
+
+// ScreenCaptureKit entry points are guarded with @available(macOS 13.0, *)
+// at runtime; the deployment target is 11.0.
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
 
 typedef void (*vd_audio_samples_cb)(const float *samples, size_t frames, int channels, void *ctx);
 typedef void (*vd_audio_status_cb)(int ok, const char *message, void *ctx);
