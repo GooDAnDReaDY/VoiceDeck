@@ -865,6 +865,43 @@ fn has_inner_capital(word: &str) -> bool {
 /// acronyms keep the exact spelling the ASR produced («ПК», «1С», «GitHub»,
 /// «iPhone»), but a canonical brand spelling written by the model («iPhone»,
 /// «macOS», «GitHub») is never re-cased from an ASR variant like «Iphone».
+/// Ordinary words that can arrive in uppercase from ASR (emphasis or noise)
+/// but are not acronyms or brand names; restoring their caps would misread
+/// the speaker's normal sentence.
+fn is_common_all_caps_word(word: &str) -> bool {
+    matches!(
+        word.to_lowercase().as_str(),
+        "не" | "ни"
+            | "все"
+            | "всё"
+            | "вы"
+            | "мы"
+            | "он"
+            | "она"
+            | "оно"
+            | "они"
+            | "я"
+            | "да"
+            | "нет"
+            | "на"
+            | "за"
+            | "по"
+            | "то"
+            | "это"
+            | "как"
+            | "что"
+            | "для"
+            | "или"
+            | "the"
+            | "and"
+            | "not"
+            | "for"
+            | "all"
+            | "yes"
+            | "no"
+    )
+}
+
 pub fn restore_mid_sentence_caps(raw: &str, cleaned: &str) -> String {
     let raw_spans = word_spans(raw);
     let out_spans = word_spans(cleaned);
@@ -908,7 +945,16 @@ pub fn restore_mid_sentence_caps(raw: &str, cleaned: &str) -> String {
         // An acronym or a mixed-case name (including lower-camel «iPhone»)
         // has no single-letter rule: when the model only changed its case,
         // the ASR spelling comes back whole.
-        let exact_shape = is_all_caps_word(raw_word) || has_inner_capital(raw_word);
+        let all_caps_acronym = is_all_caps_word(raw_word)
+            && !is_common_all_caps_word(raw_word)
+            && raw_word.chars().filter(|ch| ch.is_alphabetic()).count() <= 4;
+        let exact_shape = all_caps_acronym
+            || (has_inner_capital(raw_word) && !is_all_caps_word(raw_word));
+        // An ordinary word shouted in caps by ASR keeps the model's casing;
+        // only acronyms and mixed-case names may bring caps back.
+        if is_all_caps_word(raw_word) && !all_caps_acronym {
+            continue;
+        }
         if same_word && exact_shape && out_word != raw_word {
             actions.push((
                 out_spans[out_index].0,
@@ -940,13 +986,18 @@ const PROTECTED_NEGATIONS: &[&str] = &["не", "ни"];
 
 /// Words with the comma that stood before them, so a repair marker
 /// («в три, нет, в четыре») can be told from a real «нет».
-fn words_with_comma_before(text: &str) -> Vec<(String, bool)> {
+/// Tokens with punctuation before them: `(word, comma_before, new_sentence)`.
+fn words_with_comma_before(text: &str) -> Vec<(String, bool, bool)> {
     let spans = word_spans(text);
     let mut out = Vec::with_capacity(spans.len());
     let mut previous_end = 0usize;
     for &(start, end) in &spans {
         let gap = &text[previous_end..start];
-        out.push((word_core(&text[start..end]), gap.contains(',')));
+        let new_sentence = gap.contains('.')
+            || gap.contains('!')
+            || gap.contains('?')
+            || gap.contains('\n');
+        out.push((word_core(&text[start..end]), gap.contains(','), new_sentence));
         previous_end = end;
     }
     out
@@ -954,8 +1005,8 @@ fn words_with_comma_before(text: &str) -> Vec<(String, bool)> {
 
 /// Collapse a word or phrase said twice in a row: the next token run that
 /// equals the tail of the output is dropped (up to eight words).
-fn without_adjacent_repeats(tokens: Vec<(String, bool)>) -> Vec<(String, bool)> {
-    let mut out: Vec<(String, bool)> = Vec::new();
+fn without_adjacent_repeats(tokens: Vec<(String, bool, bool)>) -> Vec<(String, bool, bool)> {
+    let mut out: Vec<(String, bool, bool)> = Vec::new();
     let mut index = 0usize;
     while index < tokens.len() {
         let max_size = 8usize.min(out.len()).min(tokens.len() - index);
@@ -997,7 +1048,7 @@ const REPAIR_OPENERS: &[&str] = &[
 
 /// True when word `index` starts the repair pattern «X, нет, Y» or
 /// «X, то есть Y»: a comma before it that follows a real content word.
-fn starts_repair(tokens: &[(String, bool)], index: usize) -> bool {
+fn starts_repair(tokens: &[(String, bool, bool)], index: usize) -> bool {
     tokens[index].1 && index > 0 && !REPAIR_OPENERS.contains(&tokens[index - 1].0.as_str())
 }
 
@@ -1005,7 +1056,9 @@ fn starts_repair(tokens: &[(String, bool)], index: usize) -> bool {
 /// («Он не пришёл, то есть пришёл.» → «Он пришёл.»): the correction repeats a
 /// content word from the false start, which is how the decoder recognises a
 /// repair. Marks the false-start tokens whose protected words are not required.
-fn repair_false_start(tokens: &[(String, bool)]) -> Vec<bool> {
+/// Only the sentence containing the marker is excluded, so an earlier
+/// sentence's negation keeps its protection.
+fn repair_false_start(tokens: &[(String, bool, bool)]) -> Vec<bool> {
     let mut excluded = vec![false; tokens.len()];
     for index in 0..tokens.len() {
         let marker_len = if tokens[index].0 == "нет" {
@@ -1020,15 +1073,18 @@ fn repair_false_start(tokens: &[(String, bool)]) -> Vec<bool> {
         if !starts_repair(tokens, index) || index + marker_len >= tokens.len() {
             continue;
         }
-        let repeats_prefix = tokens[index + marker_len..].iter().any(|(word, _)| {
+        let repeats_prefix = tokens[index + marker_len..].iter().any(|(word, _, _)| {
             word.chars().count() >= 3
                 && tokens[..index]
                     .iter()
-                    .any(|(prefix_word, _)| prefix_word == word)
+                    .any(|(prefix_word, _, _)| prefix_word == word)
         });
         if repeats_prefix {
-            for flag in excluded.iter_mut().take(index) {
-                *flag = true;
+            for slot in (0..index).rev() {
+                excluded[slot] = true;
+                if tokens[slot].2 {
+                    break;
+                }
             }
         }
     }
@@ -1047,21 +1103,21 @@ pub fn preserves_meaning(raw: &str, cleaned: &str) -> bool {
         cleaned,
     )));
     let excluded = repair_false_start(&expected);
-    let count_negations = |tokens: &[(String, bool)], skip: &[bool]| -> usize {
+    let count_negations = |tokens: &[(String, bool, bool)], skip: &[bool]| -> usize {
         tokens
             .iter()
             .enumerate()
-            .filter(|(index, (word, _))| {
+            .filter(|(index, (word, _, _))| {
                 PROTECTED_NEGATIONS.contains(&word.as_str())
                     && !skip.get(*index).copied().unwrap_or(false)
             })
             .count()
     };
-    let count_real_net = |tokens: &[(String, bool)], skip: &[bool]| -> usize {
+    let count_real_net = |tokens: &[(String, bool, bool)], skip: &[bool]| -> usize {
         tokens
             .iter()
             .enumerate()
-            .filter(|(index, (word, _))| {
+            .filter(|(index, (word, _, _))| {
                 // «X, нет» at the very end is a question tag, not a repair:
                 // a repair needs a correction word after the marker.
                 word == "нет"
@@ -1070,7 +1126,7 @@ pub fn preserves_meaning(raw: &str, cleaned: &str) -> bool {
             })
             .count()
     };
-    let count_to_est = |tokens: &[(String, bool)], skip: &[bool]| -> usize {
+    let count_to_est = |tokens: &[(String, bool, bool)], skip: &[bool]| -> usize {
         (0..tokens.len().saturating_sub(1))
             .filter(|&index| {
                 tokens[index].0 == "то"
@@ -2003,6 +2059,23 @@ mod tests {
     }
 
     #[test]
+    fn does_not_restore_ordinary_all_caps_words() {
+        assert_eq!(
+            restore_mid_sentence_caps("Я НЕ знаю, что сказать.", "Я не знаю, что сказать."),
+            "Я не знаю, что сказать."
+        );
+        assert_eq!(
+            restore_mid_sentence_caps("Это ВСЕ, что было.", "Это все, что было."),
+            "Это все, что было."
+        );
+        // Short acronyms and digit-prefixed names still come back.
+        assert_eq!(
+            restore_mid_sentence_caps("Открой API и 1С.", "Открой api и 1с."),
+            "Открой API и 1С."
+        );
+    }
+
+    #[test]
     fn restores_lower_camel_and_digit_prefixed_names() {
         assert_eq!(
             restore_mid_sentence_caps("Купил iPhone новый.", "Купил iphone новый."),
@@ -2081,6 +2154,11 @@ mod tests {
         assert!(preserves_meaning(
             "Он не пришёл, то есть пришёл.",
             "Он пришёл."
+        ));
+        // A repair in the next sentence must not unprotect an earlier one.
+        assert!(!preserves_meaning(
+            "Он не пришёл. Позвони, то есть позвони маме.",
+            "Он пришёл. Позвони маме."
         ));
         assert!(preserves_meaning("Не надо, то есть надо.", "Надо."));
         assert!(!preserves_meaning(

@@ -148,15 +148,25 @@ async fn next_message(stream: &mut MessageStream) -> Option<zbus::Message> {
         .and_then(Result::ok)
 }
 
+fn is_portal_sender(sender: Option<&str>, owner: &str) -> bool {
+    sender.is_some_and(|sender| sender == owner)
+}
+
 async fn wait_response(
     responses: &mut MessageStream,
     request: &OwnedObjectPath,
+    portal_owner: &str,
 ) -> Result<HashMap<String, OwnedVariant>, String> {
     let want = request.to_string();
     loop {
         let Some(message) = next_message(responses).await else {
             return Err("the desktop portal closed before answering".into());
         };
+        let sender = message.header().sender().map(|sender| sender.to_string());
+        if !is_portal_sender(sender.as_deref(), portal_owner) {
+            log::debug!("wayland portal: ignoring response from a foreign sender");
+            continue;
+        }
         let path = message.header().path().map(|path| path.to_string());
         if path.as_deref() != Some(want.as_str()) {
             continue;
@@ -182,6 +192,23 @@ async fn bind_and_listen(
     let conn = Connection::session()
         .await
         .map_err(|e| format!("D-Bus session bus is unavailable: {e}"))?;
+    // Signals on the session bus carry the sender's unique name. Resolve the
+    // portal's current owner once and accept portal responses and shortcut
+    // signals only from that name: any other local process could otherwise
+    // forge Activated/Deactivated for our session path.
+    let portal_owner: String = conn
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "GetNameOwner",
+            &("org.freedesktop.portal.Desktop",),
+        )
+        .await
+        .map_err(|e| format!("desktop portal is not on the session bus: {e}"))?
+        .body()
+        .deserialize::<String>()
+        .map_err(|e| format!("desktop portal owner reply is invalid: {e}"))?;
     let portal = Proxy::new(
         &conn,
         "org.freedesktop.portal.Desktop",
@@ -226,7 +253,7 @@ async fn bind_and_listen(
         .call("CreateSession", &(options,))
         .await
         .map_err(|e| format!("portal CreateSession failed: {e}"))?;
-    let mut results = wait_response(&mut responses, &request).await?;
+    let mut results = wait_response(&mut responses, &request, &portal_owner).await?;
     let session_value = results
         .remove("session_handle")
         .ok_or_else(|| "portal did not return a session handle".to_string())?;
@@ -261,7 +288,7 @@ async fn bind_and_listen(
         )
         .await
         .map_err(|e| format!("portal BindShortcuts failed: {e}"))?;
-    let bind_results = wait_response(&mut responses, &bind_request).await?;
+    let bind_results = wait_response(&mut responses, &bind_request, &portal_owner).await?;
     // A successful response alone is not enough: KDE Plasma 5.27's portal
     // returns success (and opens System Settings) without registering any of
     // the requested actions. Check that the response actually lists shortcuts.
@@ -293,6 +320,11 @@ async fn bind_and_listen(
         if generation != GENERATION.load(Ordering::SeqCst) {
             return Ok(());
         }
+        let sender = message.header().sender().map(|sender| sender.to_string());
+        if !is_portal_sender(sender.as_deref(), &portal_owner) {
+            log::debug!("wayland portal: ignoring shortcut signal from a foreign sender");
+            continue;
+        }
         let member = message
             .header()
             .member()
@@ -321,7 +353,14 @@ async fn bind_and_listen(
 
 #[cfg(test)]
 mod tests {
-    use super::xdg_trigger;
+    use super::{is_portal_sender, xdg_trigger};
+
+    #[test]
+    fn only_portal_owner_signals_are_accepted() {
+        assert!(is_portal_sender(Some(":1.42"), ":1.42"));
+        assert!(!is_portal_sender(Some(":1.99"), ":1.42"));
+        assert!(!is_portal_sender(None, ":1.42"));
+    }
 
     #[test]
     fn triggers_are_converted_to_xdg_syntax() {

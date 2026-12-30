@@ -706,6 +706,7 @@ mod imp {
         sequence: Mutex<u32>,
         submit: Option<String>,
         restore: bool,
+        expected_window: isize,
     }
 
     unsafe fn render_transcript(tx: &ReliableTx) {
@@ -817,8 +818,14 @@ mod imp {
                 })
                 .unwrap_or(false);
             if should_submit {
-                send_submit(&key);
-                log::info!("reliable paste: submit key '{key}' sent after receipt");
+                if tx.expected_window != 0 && super::foreground_window() != tx.expected_window {
+                    log::warn!(
+                        "reliable paste: target window changed before submit; skipping '{key}'"
+                    );
+                } else {
+                    send_submit(&key);
+                    log::info!("reliable paste: submit key '{key}' sent after receipt");
+                }
             }
         }
 
@@ -992,6 +999,7 @@ mod imp {
             sequence: Mutex::new(0),
             submit: submit.map(str::to_string),
             restore,
+            expected_window,
         });
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let pump_tx = Arc::clone(&tx);
@@ -1021,6 +1029,10 @@ mod imp {
             log::warn!("paste: SendInput failed; clipboard restores in 500ms");
         }
         Ok(())
+    }
+
+    fn target_unchanged(expected_window: isize) -> bool {
+        expected_window == 0 || super::foreground_window() == expected_window
     }
 
     pub fn paste_text(
@@ -1069,6 +1081,13 @@ mod imp {
                         submit_skipped: true,
                     });
                 }
+                if !target_unchanged(expected_window) {
+                    log::warn!("paste: target window changed before submit; skipping '{key}'");
+                    return Ok(super::PasteReport {
+                        confirmed_before_submit,
+                        submit_skipped: true,
+                    });
+                }
                 send_submit(key);
                 return Ok(super::PasteReport {
                     confirmed_before_submit,
@@ -1110,6 +1129,13 @@ mod imp {
                     None
                 };
                 if confirmed_before_submit == Some(false) {
+                    return Ok(super::PasteReport {
+                        confirmed_before_submit,
+                        submit_skipped: true,
+                    });
+                }
+                if !target_unchanged(expected_window) {
+                    log::warn!("paste: target window changed before submit; skipping '{key}'");
                     return Ok(super::PasteReport {
                         confirmed_before_submit,
                         submit_skipped: true,
@@ -1195,8 +1221,12 @@ mod imp {
         // Handy order: paste -> restore -> 50ms -> submit key.
         if let Some(key) = submit {
             std::thread::sleep(Duration::from_millis(50));
-            send_submit(key);
-            log::info!("paste: submit key '{key}' sent");
+            if target_unchanged(expected_window) {
+                send_submit(key);
+                log::info!("paste: submit key '{key}' sent");
+            } else {
+                log::warn!("paste: target window changed before submit; skipping '{key}'");
+            }
         }
         Ok(super::PasteReport::default())
     }
@@ -1784,7 +1814,26 @@ mod macos_imp {
         }
     }
 
+    fn ensure_accessibility() -> Result<(), String> {
+        if crate::macos::accessibility_trusted(false) {
+            Ok(())
+        } else {
+            Err("Accessibility permission is required to paste text on macOS".into())
+        }
+    }
+
+    fn ensure_target(expected_window: isize) -> Result<(), String> {
+        if expected_window != 0 && super::foreground_window() != expected_window {
+            return Err(super::WINDOW_CHANGED.into());
+        }
+        if super::secure_input_active() {
+            return Err("secure input is active".into());
+        }
+        ensure_accessibility()
+    }
+
     fn type_text(text: &str) -> Result<(), String> {
+        ensure_accessibility()?;
         if crate::macos::type_unicode(text) {
             Ok(())
         } else {
@@ -1794,6 +1843,7 @@ mod macos_imp {
 
     /// Post-insert allowlisted keys (#349): Return, Tab or Esc only.
     pub fn send_post_insert_key(key: &str) -> Result<(), String> {
+        ensure_accessibility()?;
         let code = match key {
             "return" => crate::macos::KEY_RETURN,
             "tab" => crate::macos::KEY_TAB,
@@ -1826,9 +1876,7 @@ mod macos_imp {
         _verify_field: bool,
     ) -> Result<super::PasteReport, String> {
         let _guard = clipboard_guard();
-        if expected_window != 0 && super::foreground_window() != expected_window {
-            return Err(super::WINDOW_CHANGED.into());
-        }
+        ensure_target(expected_window)?;
         if method == "none" {
             return Ok(super::PasteReport::default());
         }
@@ -1837,9 +1885,11 @@ mod macos_imp {
         let clip = super::sanitize_clipboard_text(text);
         if method == "direct" || method == "type" {
             std::thread::sleep(delay);
+            ensure_target(expected_window)?;
             type_text(&typed)?;
             if let Some(key) = submit {
                 std::thread::sleep(Duration::from_millis(50));
+                ensure_target(expected_window)?;
                 send_submit(key)?;
             }
             return Ok(super::PasteReport::default());
@@ -1849,6 +1899,7 @@ mod macos_imp {
         }
         if restore_clipboard && crate::macos::pasteboard_has_non_text() {
             log::info!("paste: non-text clipboard; typing to preserve it");
+            ensure_target(expected_window)?;
             type_text(&typed)?;
         } else {
             let saved = if restore_clipboard {
@@ -1858,9 +1909,23 @@ mod macos_imp {
             };
             if let Err(e) = set_clipboard(&clip) {
                 log::warn!("paste: clipboard unavailable ({e}); typing instead");
+                ensure_target(expected_window)?;
                 type_text(&typed)?;
             } else {
                 std::thread::sleep(delay.max(Duration::from_millis(40)));
+                if let Err(e) = ensure_target(expected_window) {
+                    if restore_clipboard && get_clipboard().as_deref() == Some(clip.as_str()) {
+                        match saved.as_deref() {
+                            Some(prev) => {
+                                let _ = set_clipboard(prev);
+                            }
+                            None => {
+                                let _ = crate::macos::pasteboard_clear();
+                            }
+                        }
+                    }
+                    return Err(e);
+                }
                 send_cmd(crate::macos::KEY_V, 0);
                 std::thread::sleep(Duration::from_millis(paste_delay_after_ms.max(50)));
                 if restore_clipboard {
@@ -1881,6 +1946,7 @@ mod macos_imp {
         }
         if let Some(key) = submit {
             std::thread::sleep(Duration::from_millis(50));
+            ensure_target(expected_window)?;
             send_submit(key)?;
         }
         Ok(super::PasteReport::default())
@@ -1897,7 +1963,9 @@ mod macos_imp {
             std::thread::sleep(Duration::from_millis(25));
             if crate::macos::pasteboard_change_count() != before_count {
                 if let Some(text) = get_clipboard() {
-                    if Some(&text) != previous.as_ref() {
+                    // A selection identical to the previous clipboard still
+                    // bumps the change count; accept it instead of timing out.
+                    if !text.trim().is_empty() {
                         found = Some(text);
                         break;
                     }
@@ -2343,6 +2411,12 @@ fn field_contains_settled(expected_window: isize, text: &str) -> Option<bool> {
 /// `submitted` means the submit key was actually pressed: an unconfirmed
 /// readable field where Enter was skipped (`submit_skipped`) is a real
 /// insertion failure, not an unverified send.
+/// True when a key that can submit or clear the field was actually pressed:
+/// the auto-submit key (unless it was skipped) or a sent post-insert key.
+fn paste_was_submitted(has_submit_key: bool, submit_skipped: bool, post_insert_sent: bool) -> bool {
+    (has_submit_key && !submit_skipped) || post_insert_sent
+}
+
 fn decide_paste_insert_outcome(
     confirmed_before_submit: Option<bool>,
     before: Option<&str>,
@@ -2471,6 +2545,7 @@ fn paste_transcript_with_selection(
                 post_insert_result: None,
                 insert_status: None,
             };
+            let mut post_insert_sent = false;
             if let Some((key, delay_ms)) = post_insert {
                 let blocked_reason = |settings: &crate::settings::Settings| {
                     if crate::app_modes::is_private_app(settings, &target_exe) {
@@ -2483,7 +2558,14 @@ fn paste_transcript_with_selection(
                         None
                     }
                 };
-                let mut blocked = blocked_reason(&settings);
+                // When auto-submit was skipped the field never confirmed the
+                // transcript; sending Return here would submit an empty or
+                // foreign message (#543).
+                let mut blocked = if report.submit_skipped {
+                    Some("submit-skipped")
+                } else {
+                    blocked_reason(&settings)
+                };
                 if blocked.is_none() && delay_ms > 0 {
                     std::thread::sleep(std::time::Duration::from_millis(delay_ms as u64));
                     // Focus can move to another window (or a secure prompt)
@@ -2500,6 +2582,7 @@ fn paste_transcript_with_selection(
                         Ok(()) => {
                             log::info!("post-insert: sent {key}");
                             outcome.post_insert_result = Some("sent".into());
+                            post_insert_sent = true;
                         }
                         Err(e) => {
                             log::warn!("post-insert: failed ({e})");
@@ -2517,7 +2600,7 @@ fn paste_transcript_with_selection(
                     before.as_deref(),
                     after.as_deref(),
                     verify_text,
-                    submit.is_some() && !report.submit_skipped,
+                    paste_was_submitted(submit.is_some(), report.submit_skipped, post_insert_sent),
                 );
                 log::info!("paste: verification outcome={}", decided.as_str());
                 if decided == crate::insert_verify::InsertOutcome::Failed {
@@ -2681,6 +2764,15 @@ mod tests {
             },
         ));
         assert_eq!(board.borrow().as_deref(), Some("external copy"));
+    }
+
+    #[test]
+    fn sent_post_insert_counts_as_submitted() {
+        use super::paste_was_submitted;
+        assert!(paste_was_submitted(true, false, false));
+        assert!(!paste_was_submitted(true, true, false));
+        assert!(paste_was_submitted(false, false, true));
+        assert!(paste_was_submitted(true, true, true));
     }
 
     #[test]

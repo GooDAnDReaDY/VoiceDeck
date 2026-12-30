@@ -189,18 +189,49 @@ pub(crate) fn installed_models() -> Vec<CleanupModelInfo> {
     models
 }
 
-/// The manifest that describes one model directory: the file written next to
-/// the files when the version was installed, or the manifest compiled into
-/// the binary for a bundled version.
-fn manifest_for(dir: &Path) -> Value {
-    if let Ok(text) = fs::read_to_string(dir.join("manifest.json")) {
-        if let Ok(value) = serde_json::from_str::<Value>(&text) {
-            if value.get("files").and_then(Value::as_array).is_some() {
-                return value;
-            }
-        }
+/// Manifest compiled into this binary for a bundled model version, or `None`
+/// for an over-the-air version.
+fn embedded_manifest_for(dir: &Path) -> Option<Value> {
+    let name = dir.file_name().and_then(|name| name.to_str())?;
+    let raw = if name == CLEANUP_MODEL_VERSION {
+        MANIFEST_JSON
+    } else if name == EN_MODEL_VERSION {
+        EN_MANIFEST_JSON
+    } else {
+        return None;
+    };
+    serde_json::from_str(raw).ok()
+}
+
+/// The manifest trusted for one model directory. Bundled versions always use
+/// the manifest compiled into the binary: an edited `manifest.json` inside the
+/// writable model directory can never change the expected hashes. An
+/// over-the-air version carries its own manifest and the detached minisign
+/// signature from the update index written at install time.
+fn trusted_manifest_for(dir: &Path) -> Result<Value, String> {
+    if let Some(manifest) = embedded_manifest_for(dir) {
+        return Ok(manifest);
     }
-    serde_json::from_str(MANIFEST_JSON).unwrap_or(Value::Null)
+    let manifest_path = dir.join("manifest.json");
+    let bytes = fs::read(&manifest_path)
+        .map_err(|error| format!("read {}: {error}", manifest_path.display()))?;
+    let signature_path = dir.join("manifest.sig");
+    let signature = fs::read_to_string(&signature_path)
+        .map_err(|error| format!("read {}: {error}", signature_path.display()))?;
+    crate::model_registry::verify_signed_bytes(
+        &bytes,
+        signature.trim(),
+        &[include_str!("catalog.pub")],
+    )?;
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("parse {}: {error}", manifest_path.display()))?;
+    if value.get("files").and_then(Value::as_array).is_none() {
+        return Err(format!(
+            "{}: manifest missing files",
+            manifest_path.display()
+        ));
+    }
+    Ok(value)
 }
 
 /// A model file name must stay inside its version directory: an update index
@@ -325,7 +356,13 @@ fn newest_in_root(root: &Path, prefix: &str) -> Option<(u32, PathBuf, String)> {
         if !dir.is_dir() || !has_model_files(&dir) {
             continue;
         }
-        let schema = label_schema_of(&manifest_for(&dir));
+        let schema = match trusted_manifest_for(&dir) {
+            Ok(manifest) => label_schema_of(&manifest),
+            Err(error) => {
+                log::warn!("cleanup model {name} has no trusted manifest: {error}; skipping");
+                continue;
+            }
+        };
         if schema != LABEL_SCHEMA {
             log::warn!("cleanup model {name} needs label schema {schema}, this build has {LABEL_SCHEMA}; skipping");
             continue;
@@ -384,10 +421,15 @@ fn download_file(url: &str, dest: &Path, max_size: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Download and activate one model version described by `manifest`. The
-/// manifest is written next to the files so the version can be verified and
-/// compared later without the binary that installed it.
-fn install_version(version: &str, manifest: &Value) -> Result<PathBuf, String> {
+/// Download and activate one model version described by `manifest`. For an
+/// over-the-air version `manifest_proof` carries `(signature, raw_body)` as
+/// fetched and verified; the exact signed bytes and signature are stored next
+/// to the files so later loads can verify them again without network.
+fn install_version(
+    version: &str,
+    manifest: &Value,
+    manifest_proof: Option<(&str, &str)>,
+) -> Result<PathBuf, String> {
     let _guard = INSTALL_LOCK
         .lock()
         .map_err(|_| "cleanup install lock is poisoned".to_string())?;
@@ -404,7 +446,12 @@ fn install_version(version: &str, manifest: &Value) -> Result<PathBuf, String> {
         .ok_or_else(|| "application runtime directory is unavailable".to_string())?;
     let target = runtime_dir.join("cleanup").join(version);
     if has_model_files(&target) {
-        return Ok(target);
+        if verify_model_files(&target).is_ok() {
+            return Ok(target);
+        }
+        log::warn!("cleanup model {version} exists but failed verification; reinstalling");
+        fs::remove_dir_all(&target)
+            .map_err(|error| format!("remove corrupt {}: {error}", target.display()))?;
     }
     let runtime_name = runtime_lib_name()?;
     let mut bases: Vec<String> = Vec::new();
@@ -536,14 +583,24 @@ fn install_version(version: &str, manifest: &Value) -> Result<PathBuf, String> {
         if !has_model_files(&staging) {
             return Err("downloaded cleanup runtime is incomplete".to_string());
         }
-        // The manifest travels with the files: the loader and the update
-        // check read it from the version directory.
-        fs::write(
-            staging.join("manifest.json"),
-            serde_json::to_vec_pretty(manifest)
-                .map_err(|error| format!("serialize cleanup manifest: {error}"))?,
-        )
-        .map_err(|error| format!("write {}: {error}", staging.join("manifest.json").display()))?;
+        // Bundled manifests travel with the files for display; over-the-air
+        // installs store the exact signed bytes and signature so later loads
+        // can verify them again without the network.
+        let (manifest_bytes, signature) = match manifest_proof {
+            Some((signature, raw_body)) => (raw_body.as_bytes().to_vec(), Some(signature.trim())),
+            None => (
+                serde_json::to_vec_pretty(manifest)
+                    .map_err(|error| format!("serialize cleanup manifest: {error}"))?,
+                None,
+            ),
+        };
+        fs::write(staging.join("manifest.json"), &manifest_bytes).map_err(|error| {
+            format!("write {}: {error}", staging.join("manifest.json").display())
+        })?;
+        if let Some(signature) = signature {
+            fs::write(staging.join("manifest.sig"), signature)
+                .map_err(|error| format!("write manifest.sig: {error}"))?;
+        }
         if target.exists() {
             fs::remove_dir_all(&target)
                 .map_err(|error| format!("replace {}: {error}", target.display()))?;
@@ -556,13 +613,41 @@ fn install_version(version: &str, manifest: &Value) -> Result<PathBuf, String> {
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
     }
-    prune_versions(parent, version);
+    prune_versions_locked(parent, version);
     Ok(target)
 }
 
 /// Delete cached versions older than the active one, plus staging leftovers
 /// from an interrupted download.
-fn prune_versions(cleanup_root: &Path, active: &str) {
+/// A staging directory is considered abandoned only after this long without
+/// any new files: a concurrent install may be downloading into it right now.
+const STAGING_STALE_AFTER: Duration = Duration::from_secs(60 * 60);
+
+fn staging_is_stale(path: &Path) -> bool {
+    let now = std::time::SystemTime::now();
+    let mut newest: Option<std::time::SystemTime> = None;
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            if let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) {
+                if newest.is_none_or(|current| modified > current) {
+                    newest = Some(modified);
+                }
+            }
+        }
+    }
+    // An empty staging directory has no file mtimes; fall back to its own.
+    if newest.is_none() {
+        newest = fs::metadata(path).and_then(|meta| meta.modified()).ok();
+    }
+    let Some(newest) = newest else {
+        return false;
+    };
+    now.duration_since(newest)
+        .is_ok_and(|age| age >= STAGING_STALE_AFTER)
+}
+
+/// Caller must hold `INSTALL_LOCK`.
+fn prune_versions_locked(cleanup_root: &Path, active: &str) {
     let Some(active_number) = version_number(active) else {
         return;
     };
@@ -578,8 +663,9 @@ fn prune_versions(cleanup_root: &Path, active: &str) {
             continue;
         }
         let stale = if name.contains("-staging-") {
-            // An interrupted download is always garbage.
-            true
+            // Only an abandoned download is garbage; a fresh staging directory
+            // may belong to an install running concurrently.
+            staging_is_stale(&path)
         } else if model_prefix(&name) == model_prefix(active) {
             // Only versions of the same language are pruned: «ru-v38» must
             // never delete a cached «en-v3» from another independent series.
@@ -594,6 +680,13 @@ fn prune_versions(cleanup_root: &Path, active: &str) {
             }
         }
     }
+}
+
+fn prune_versions(cleanup_root: &Path, active: &str) {
+    let Ok(_guard) = INSTALL_LOCK.lock() else {
+        return;
+    };
+    prune_versions_locked(cleanup_root, active);
 }
 
 fn auto_install_allowed() -> bool {
@@ -662,7 +755,7 @@ fn ensure_model_dir_for(version: &str, manifest_json: &str) -> Option<PathBuf> {
             return installed;
         }
     };
-    match install_version(version, &manifest) {
+    match install_version(version, &manifest, None) {
         Ok(dir) => {
             log::info!("cleanup model {version} installed to {}", dir.display());
             Some(dir)
@@ -680,13 +773,14 @@ fn ensure_model_dir_for(version: &str, manifest_json: &str) -> Option<PathBuf> {
 /// binary. A tampered or damaged cache falls back to the rule-based cleanup
 /// instead of loading an arbitrary ONNX file or dynamic library.
 fn verify_model_files(dir: &Path) -> Result<PathBuf, String> {
-    let manifest = manifest_for(dir);
+    let manifest = trusted_manifest_for(dir)?;
     let runtime_name = runtime_lib_name()?;
     let files = manifest
         .get("files")
         .and_then(Value::as_array)
         .ok_or_else(|| "cleanup manifest missing files".to_string())?;
     let mut runtime_path = None;
+    let mut runtime_check: Option<(PathBuf, u64, String)> = None;
     for spec in files {
         let kind = spec.get("kind").and_then(Value::as_str).unwrap_or("");
         let local_name = spec
@@ -738,7 +832,29 @@ fn verify_model_files(dir: &Path) -> Result<PathBuf, String> {
             ));
         }
         if kind == "runtime" {
+            runtime_check = Some((path.clone(), size, sha.to_string()));
             runtime_path = Some(path);
+        }
+    }
+    // Re-hash the native runtime after the larger model files were checked so
+    // the unchecked window before dlopen is as small as possible. The residual
+    // path-based race stays documented in the audit issue: the ONNX loader
+    // takes a path, not an already-open descriptor.
+    if let Some((path, size, sha)) = &runtime_check {
+        let meta = fs::symlink_metadata(path)
+            .map_err(|e| format!("cleanup runtime {} unavailable: {e}", path.display()))?;
+        if !meta.file_type().is_file() || meta.len() != *size {
+            return Err(format!(
+                "cleanup runtime {} changed before loading",
+                path.display()
+            ));
+        }
+        let actual = crate::hash::sha256_file(path)?;
+        if !actual.eq_ignore_ascii_case(sha) {
+            return Err(format!(
+                "cleanup runtime {} failed the final SHA-256 check",
+                path.display()
+            ));
         }
     }
     runtime_path.ok_or_else(|| format!("cleanup manifest has no {runtime_name} runtime"))
@@ -811,6 +927,17 @@ pub(crate) fn cleanup_text(text: &str) -> Option<String> {
             }
             Err(error) => {
                 log::warn!("cleanup model not loaded from {}: {error}", dir.display());
+                // Only a cache that fails verification is removed and repaired
+                // on the next dictation; a runtime load failure (e.g. missing
+                // CPU feature) must not trigger a download loop.
+                if verify_model_files(&dir).is_err() {
+                    let _ = fs::remove_dir_all(&dir);
+                    if let Some(attempted) = DOWNLOAD_ATTEMPTED.get() {
+                        if let Ok(mut set) = attempted.lock() {
+                            set.remove(version);
+                        }
+                    }
+                }
                 return None;
             }
         }
@@ -930,7 +1057,7 @@ fn fetch_text(url: &str, limit: u64) -> Result<String, String> {
 /// library, so an unsigned index must never be trusted, whatever HTTPS says
 /// about its origin: whoever can replace the release asset would otherwise
 /// get code execution.
-fn fetch_signed_index(url: &str) -> Result<Value, String> {
+fn fetch_signed_index(url: &str) -> Result<(Value, String, String), String> {
     let signature = fetch_text(&format!("{url}.sig"), MAX_UPDATE_SIG_BYTES)?;
     let body = fetch_text(url, MAX_UPDATE_INDEX_BYTES)?;
     crate::model_registry::verify_signed_bytes(
@@ -938,7 +1065,8 @@ fn fetch_signed_index(url: &str) -> Result<Value, String> {
         &signature,
         &[include_str!("catalog.pub")],
     )?;
-    serde_json::from_str(&body).map_err(|error| format!("parse {url}: {error}"))
+    let value = serde_json::from_str(&body).map_err(|error| format!("parse {url}: {error}"))?;
+    Ok((value, body, signature))
 }
 
 /// Download a newer model when the published index offers one. Returns the
@@ -952,7 +1080,7 @@ pub(crate) fn check_update(force: bool) -> Result<Option<String>, String> {
             }
         }
     }
-    let index = fetch_signed_index(&url)?;
+    let (index, raw_index, signature) = fetch_signed_index(&url)?;
     let model = index
         .get("model")
         .and_then(Value::as_str)
@@ -990,7 +1118,7 @@ pub(crate) fn check_update(force: bool) -> Result<Option<String>, String> {
         write_last_check(now_secs());
         return Ok(None);
     }
-    install_version(model, &index)?;
+    install_version(model, &index, Some((&signature, &raw_index)))?;
     write_last_check(now_secs());
     log::info!("cleanup model updated to {model}");
     Ok(Some(model.to_string()))
@@ -1040,15 +1168,33 @@ mod tests {
         let keep = root.join("ru-v20");
         let stale = root.join("ru-v19");
         let staging = root.join("ru-v19-staging-42");
+        let fresh_staging = root.join("ru-v21-staging-7");
         let newer = root.join("ru-v21");
         let english = root.join("en-v3");
         let foreign = root.join("custom-models");
-        for dir in [&keep, &stale, &staging, &newer, &english, &foreign] {
+        for dir in [
+            &keep,
+            &stale,
+            &staging,
+            &fresh_staging,
+            &newer,
+            &english,
+            &foreign,
+        ] {
             std::fs::create_dir_all(dir).expect("create dir");
         }
         std::fs::write(keep.join("cleanup_int8.onnx"), b"current").expect("write");
         std::fs::write(stale.join("cleanup_int8.onnx"), b"stale").expect("write");
-        std::fs::write(staging.join("part"), b"staging").expect("write");
+        let old_part = staging.join("part");
+        std::fs::write(&old_part, b"staging").expect("write");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&old_part)
+            .expect("open part")
+            .set_modified(old)
+            .expect("set mtime");
+        std::fs::write(fresh_staging.join("part"), b"active").expect("write");
         std::fs::write(newer.join("cleanup_int8.onnx"), b"newer").expect("write");
         std::fs::write(english.join("cleanup_int8.onnx"), b"english").expect("write");
         std::fs::write(foreign.join("notes.txt"), b"keep").expect("write");
@@ -1056,11 +1202,33 @@ mod tests {
         assert!(keep.join("cleanup_int8.onnx").is_file());
         assert!(!stale.exists());
         assert!(!staging.exists());
+        // A fresh staging directory may belong to an install running right now.
+        assert!(fresh_staging.join("part").is_file());
         // A newer cache is never touched: the loader may already prefer it.
         assert!(newer.join("cleanup_int8.onnx").is_file());
         // Another language has its own version series and must survive.
         assert!(english.join("cleanup_int8.onnx").is_file());
         assert!(foreign.join("notes.txt").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bundled_manifest_ignores_a_tampered_directory_copy() {
+        let root = std::env::temp_dir().join(format!("vd-cleanup-manifest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bundled = root.join("ru-v38");
+        let ota = root.join("ru-v99");
+        std::fs::create_dir_all(&bundled).expect("create bundled");
+        std::fs::create_dir_all(&ota).expect("create ota");
+        let fake = r#"{"files":[{"kind":"model","local_name":"evil.onnx","size":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}"#;
+        std::fs::write(bundled.join("manifest.json"), fake).expect("write bundled");
+        std::fs::write(ota.join("manifest.json"), fake).expect("write ota");
+
+        let manifest = super::trusted_manifest_for(&bundled).expect("bundled manifest");
+        assert_eq!(manifest["files"][0]["local_name"], "cleanup_int8.onnx");
+        assert!(!manifest.to_string().contains("evil.onnx"));
+        // An over-the-air version without a detached signature is rejected.
+        assert!(super::trusted_manifest_for(&ota).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 
