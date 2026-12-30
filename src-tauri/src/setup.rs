@@ -143,13 +143,24 @@ fn platform_check() -> (bool, String) {
     }
     #[cfg(target_os = "macos")]
     {
-        let accessibility = crate::macos::accessibility_trusted(false);
+        // Prompt for Accessibility once when it is missing; macOS shows the
+        // system dialog only while the app is not yet trusted. Tests only
+        // probe without prompting so automation never blocks on TCC.
+        let accessibility = if cfg!(test) {
+            crate::macos::accessibility_trusted(false)
+        } else {
+            crate::macos::accessibility_trusted(true)
+        };
         let microphone = crate::macos::microphone_status();
         if !accessibility {
             return (false, "accessibility".to_string());
         }
-        // 1 restricted, 2 denied; 0 (not determined) still prompts on capture.
-        if microphone == 1 || microphone == 2 {
+        // 0 not determined, 1 restricted, 2 denied, 3 authorized. Ask once
+        // when undecided; a denied/restricted microphone blocks dictation.
+        if microphone != 3 {
+            if microphone == 0 && !cfg!(test) {
+                let _ = crate::macos::request_microphone();
+            }
             return (false, "microphone".to_string());
         }
         return (true, "macos".to_string());

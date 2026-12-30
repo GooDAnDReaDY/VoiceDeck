@@ -10,6 +10,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -174,14 +175,23 @@ bool vd_request_microphone(void) {
         return true;
     }
     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
-    __block bool granted = false;
+    atomic_int *box = malloc(sizeof(*box));
+    if (box == NULL) {
+        return false;
+    }
+    atomic_init(box, 0);
     [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
                              completionHandler:^(BOOL allowed) {
-                                 granted = allowed;
+                                 atomic_store(box, allowed ? 1 : 0);
                                  dispatch_semaphore_signal(semaphore);
                              }];
-    dispatch_semaphore_wait(
+    long waited = dispatch_semaphore_wait(
         semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)));
+    if (waited != 0) {
+        return false;
+    }
+    bool granted = atomic_load(box) != 0;
+    free(box);
     return granted;
 }
 
@@ -406,14 +416,18 @@ typedef void (*vd_mr_send_fn)(int command, id options);
 typedef void (*vd_mr_playing_fn)(dispatch_queue_t queue, void (^handler)(Boolean playing));
 
 static void *vd_media_remote_handle(void) {
+    static dispatch_once_t once;
     static void *handle = NULL;
-    static bool loaded = false;
-    if (!loaded) {
-        loaded = true;
+    dispatch_once(&once, ^{
         handle = dlopen(
             "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY);
-    }
+    });
     return handle;
+}
+
+bool vd_media_remote_available(void) {
+    void *handle = vd_media_remote_handle();
+    return handle != NULL && dlsym(handle, "MRMediaRemoteSendCommand") != NULL;
 }
 
 bool vd_media_remote_send(int command) {
@@ -441,12 +455,24 @@ int vd_media_remote_playing(void) {
         return -1;
     }
     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
-    __block int result = -1;
+    // The callback may outlive the 500 ms wait. Keep the result in a heap
+    // box instead of a stack __block variable; on timeout the box is leaked
+    // (a few bytes) so a late callback never writes into freed memory.
+    atomic_int *box = malloc(sizeof(*box));
+    if (box == NULL) {
+        return -1;
+    }
+    atomic_init(box, -1);
     get_playing(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(Boolean playing) {
-        result = playing ? 1 : 0;
+        atomic_store(box, playing ? 1 : 0);
         dispatch_semaphore_signal(semaphore);
     });
-    dispatch_semaphore_wait(
+    long waited = dispatch_semaphore_wait(
         semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)));
+    if (waited != 0) {
+        return -1;
+    }
+    int result = atomic_load(box);
+    free(box);
     return result;
 }

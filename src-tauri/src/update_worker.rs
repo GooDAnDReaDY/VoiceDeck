@@ -6,6 +6,8 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "macos")]
+use std::io::Read;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::{Action, ActionPerformed, ActionType, NotificationExt};
 use tauri_plugin_updater::UpdaterExt;
@@ -437,6 +439,10 @@ fn notify_update_ready(app: &AppHandle, version: &str) {
 }
 
 fn clear_available(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    if let Ok(mut slot) = MACOS_DMG.lock() {
+        *slot = None;
+    }
     let had = AVAILABLE
         .lock()
         .map(|mut guard| guard.take().is_some())
@@ -647,17 +653,34 @@ fn install_remote_now(app: &AppHandle) -> Result<(), String> {
 pub fn install_now(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        return install_macos_dmg(app);
+        install_macos_dmg(app)
     }
-    if install_staged(app)? {
-        return Ok(());
+    #[cfg(not(target_os = "macos"))]
+    {
+        if install_staged(app)? {
+            return Ok(());
+        }
+        install_remote_now(app)
     }
-    install_remote_now(app)
 }
 
-/// Latest macOS update found in GitHub Releases: (version, DMG URL).
 #[cfg(target_os = "macos")]
-static MACOS_DMG: Mutex<Option<(String, String)>> = Mutex::new(None);
+#[derive(Clone)]
+struct MacUpdate {
+    version: String,
+    tag: String,
+    url: String,
+}
+
+/// Latest macOS update found in GitHub Releases.
+#[cfg(target_os = "macos")]
+static MACOS_DMG: Mutex<Option<MacUpdate>> = Mutex::new(None);
+
+#[cfg(target_os = "macos")]
+static MACOS_INSTALL_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(target_os = "macos")]
+const MACOS_DMG_MAX_BYTES: u64 = 300 * 1024 * 1024;
 
 #[cfg(target_os = "macos")]
 fn parse_version(value: &str) -> (u64, u64, u64) {
@@ -672,11 +695,16 @@ fn parse_version(value: &str) -> (u64, u64, u64) {
     (next(), next(), next())
 }
 
+#[cfg(target_os = "macos")]
+fn tag_is_prerelease(tag: &str) -> bool {
+    tag.trim_start_matches('v').contains('-')
+}
+
 /// The macOS build ships ad-hoc signed and without updater artifacts, so the
 /// Tauri updater cannot install it. Check GitHub Releases for a newer DMG and
 /// let the user download and open the installer.
 #[cfg(target_os = "macos")]
-fn macos_release_check() -> Result<Option<(String, String)>, String> {
+fn macos_release_check(allow_prerelease: bool) -> Result<Option<MacUpdate>, String> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .timeout_per_call(Some(Duration::from_secs(20)))
@@ -703,8 +731,10 @@ fn macos_release_check() -> Result<Option<(String, String)>, String> {
         serde_json::from_str(&raw).map_err(|e| format!("releases: {e}"))?;
     let current = parse_version(env!("CARGO_PKG_VERSION"));
     for release in items {
-        if release["draft"].as_bool() == Some(true) || release["prerelease"].as_bool() == Some(true)
-        {
+        if release["draft"].as_bool() == Some(true) {
+            continue;
+        }
+        if release["prerelease"].as_bool() == Some(true) && !allow_prerelease {
             continue;
         }
         let Some(tag) = release["tag_name"].as_str() else {
@@ -714,6 +744,11 @@ fn macos_release_check() -> Result<Option<(String, String)>, String> {
             continue;
         }
         let version = tag.trim_start_matches('v').to_string();
+        // A prerelease-suffixed tag must never be offered on the stable
+        // channel even if GitHub's prerelease flag was forgotten.
+        if tag_is_prerelease(tag) && !allow_prerelease {
+            continue;
+        }
         if parse_version(&version) <= current {
             continue;
         }
@@ -728,30 +763,85 @@ fn macos_release_check() -> Result<Option<(String, String)>, String> {
                 continue;
             }
             if let Some(url) = asset["browser_download_url"].as_str() {
-                return Ok(Some((version, url.to_string())));
+                return Ok(Some(MacUpdate {
+                    version,
+                    tag: tag.to_string(),
+                    url: url.to_string(),
+                }));
             }
         }
     }
     Ok(None)
 }
 
+/// SHA-256 of a named file from the release's SHA256SUMS asset.
 #[cfg(target_os = "macos")]
-fn install_macos_dmg(app: &AppHandle) -> Result<(), String> {
-    let (version, url) = MACOS_DMG
-        .lock()
-        .ok()
-        .and_then(|slot| slot.clone())
-        .ok_or_else(|| "no macOS update available".to_string())?;
+fn macos_expected_sha256(tag: &str, filename: &str) -> Result<String, String> {
+    let url =
+        format!("https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/{tag}/SHA256SUMS");
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_per_read(Some(Duration::from_secs(30)))
+            .http_status_as_error(false)
+            .build(),
+    );
+    let response = agent
+        .get(&url)
+        .header("User-Agent", "VoiceDeck")
+        .call()
+        .map_err(|e| format!("SHA256SUMS: {e}"))?;
+    if response.status().as_u16() != 200 {
+        return Err(format!("SHA256SUMS: HTTP {}", response.status().as_u16()));
+    }
+    if !response.get_uri().to_string().starts_with("https://") {
+        return Err("SHA256SUMS: non-HTTPS redirect".into());
+    }
+    let body = response
+        .into_body()
+        .into_reader()
+        .take(64 * 1024 + 1)
+        .read_to_string()
+        .map_err(|e| format!("SHA256SUMS: {e}"))?;
+    if body.len() > 64 * 1024 {
+        return Err("SHA256SUMS is too large".into());
+    }
+    for line in body.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(sha), Some(name)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if name.trim_start_matches('*') == filename && sha.len() == 64 {
+            return Ok(sha.to_string());
+        }
+    }
+    Err(format!("SHA256SUMS has no entry for {filename}"))
+}
+
+#[cfg(target_os = "macos")]
+fn download_and_open_dmg(
+    app: &AppHandle,
+    version: &str,
+    tag: &str,
+    url: &str,
+) -> Result<(), String> {
+    let _install_guard = MACOS_INSTALL_LOCK
+        .try_lock()
+        .map_err(|_| "an update download is already running".to_string())?;
     if !url.starts_with("https://") {
         return Err("update URL is not HTTPS".into());
     }
+    let filename = format!("VoiceDeck_{version}_aarch64.dmg");
+    let expected_sha = macos_expected_sha256(tag, &filename)?;
     let dir = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("app data dir: {e}"))?
         .join("updates");
     std::fs::create_dir_all(&dir).map_err(|e| format!("create updates dir: {e}"))?;
-    let path = dir.join(format!("VoiceDeck_{version}_aarch64.dmg"));
+    let path = dir.join(&filename);
+    let temp = dir.join(format!(".{filename}.part"));
+    let _ = std::fs::remove_file(&temp);
     log::info!("macOS update: downloading {url}");
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
@@ -760,7 +850,7 @@ fn install_macos_dmg(app: &AppHandle) -> Result<(), String> {
             .build(),
     );
     let response = agent
-        .get(&url)
+        .get(url)
         .call()
         .map_err(|e| format!("download: {e}"))?;
     if response.status().as_u16() != 200 {
@@ -769,19 +859,41 @@ fn install_macos_dmg(app: &AppHandle) -> Result<(), String> {
     if !response.get_uri().to_string().starts_with("https://") {
         return Err("download: non-HTTPS redirect".into());
     }
-    let mut reader = response.into_body().into_reader();
+    let mut reader = response
+        .into_body()
+        .into_reader()
+        .take(MACOS_DMG_MAX_BYTES + 1);
     let mut file =
-        std::fs::File::create(&path).map_err(|e| format!("create {}: {e}", path.display()))?;
-    let copied = std::io::copy(&mut reader, &mut file).map_err(|e| format!("download: {e}"))?;
+        std::fs::File::create(&temp).map_err(|e| format!("create {}: {e}", temp.display()))?;
+    let copied = std::io::copy(&mut reader, &mut file).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        format!("download: {e}")
+    })?;
+    if copied > MACOS_DMG_MAX_BYTES {
+        drop(file);
+        let _ = std::fs::remove_file(&temp);
+        return Err("download: DMG exceeds the size limit".into());
+    }
     if copied < 1024 * 1024 {
-        let _ = std::fs::remove_file(&path);
+        drop(file);
+        let _ = std::fs::remove_file(&temp);
         return Err(format!("download: DMG too small ({copied} bytes)"));
     }
     file.sync_all()
-        .map_err(|e| format!("flush {}: {e}", path.display()))?;
+        .map_err(|e| format!("flush {}: {e}", temp.display()))?;
     drop(file);
+    let actual_sha =
+        crate::hash::sha256_file(&temp).map_err(|e| format!("hash {}: {e}", temp.display()))?;
+    if !actual_sha.eq_ignore_ascii_case(&expected_sha) {
+        let _ = std::fs::remove_file(&temp);
+        return Err("download: DMG failed SHA-256 verification".into());
+    }
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| format!("replace {}: {e}", path.display()))?;
+    }
+    std::fs::rename(&temp, &path).map_err(|e| format!("activate {}: {e}", path.display()))?;
     log::info!(
-        "macOS update: downloaded {copied} bytes to {}",
+        "macOS update: verified {copied} bytes ({actual_sha}) at {}",
         path.display()
     );
     std::process::Command::new("open")
@@ -792,6 +904,16 @@ fn install_macos_dmg(app: &AppHandle) -> Result<(), String> {
     // next check after the user installs the new app.
     clear_available(app);
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn install_macos_dmg(app: &AppHandle) -> Result<(), String> {
+    let update = MACOS_DMG
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
+        .ok_or_else(|| "no macOS update available".to_string())?;
+    download_and_open_dmg(app, &update.version, &update.tag, &update.url)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -969,10 +1091,21 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
     if !settings.update_checks_enabled.unwrap_or(true) {
         return;
     }
-    match macos_release_check() {
-        Ok(Some((version, url))) => {
+    let checked_channel = channel(app);
+    let checked_generation = channel_generation();
+    let result = macos_release_check(checked_channel == "beta");
+    let Ok(_publish_guard) = STAGING_LOCK.lock() else {
+        return;
+    };
+    if !check_result_current(app, &checked_channel, checked_generation) {
+        log::info!("auto update: discarding stale macOS result after channel change");
+        return;
+    }
+    match result {
+        Ok(Some(update)) => {
+            let version = update.version.clone();
             if let Ok(mut slot) = MACOS_DMG.lock() {
-                *slot = Some((version.clone(), url));
+                *slot = Some(update);
             }
             set_available(app, &version);
             if last_notified.as_deref() != Some(version.as_str()) {
@@ -1094,10 +1227,21 @@ fn manual_check(app: &AppHandle) -> Result<Option<String>, String> {
         return Ok(available_version(app));
     };
     LAST_CHECK_MS.store(now_ms(), Ordering::Relaxed);
-    match macos_release_check()? {
-        Some((version, url)) => {
+    let checked_channel = channel(app);
+    let checked_generation = channel_generation();
+    let checked = macos_release_check(checked_channel == "beta");
+    let Ok(_publish_guard) = STAGING_LOCK.lock() else {
+        return Ok(None);
+    };
+    if !check_result_current(app, &checked_channel, checked_generation) {
+        log::info!("manual check: discarding stale macOS result after channel change");
+        return Ok(None);
+    }
+    match checked? {
+        Some(update) => {
+            let version = update.version.clone();
             if let Ok(mut slot) = MACOS_DMG.lock() {
-                *slot = Some((version.clone(), url));
+                *slot = Some(update);
             }
             set_available(app, &version);
             Ok(Some(version))
@@ -1107,6 +1251,60 @@ fn manual_check(app: &AppHandle) -> Result<Option<String>, String> {
             Ok(None)
         }
     }
+}
+
+/// Resolve the DMG asset of a specific release tag for the About-window
+/// version list. macOS releases have no Tauri `latest.json` updater manifest,
+/// so the generic rollback path cannot be used here.
+#[cfg(target_os = "macos")]
+fn macos_release_by_tag(tag: &str) -> Result<Option<MacUpdate>, String> {
+    let url = format!("https://api.github.com/repos/GooDAnDReaDY/VoiceDeck/releases/tags/{tag}");
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_per_call(Some(Duration::from_secs(20)))
+            .http_status_as_error(false)
+            .build(),
+    );
+    let mut response = agent
+        .get(&url)
+        .header("User-Agent", "VoiceDeck")
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("release {tag}: {e}"))?;
+    let status = response.status().as_u16();
+    let raw = response
+        .body_mut()
+        .with_config()
+        .limit(512 * 1024)
+        .read_to_string()
+        .map_err(|e| format!("release {tag}: {e}"))?;
+    if status == 404 {
+        return Ok(None);
+    }
+    if status != 200 {
+        return Err(format!("release {tag}: HTTP {status}"));
+    }
+    let release: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("release {tag}: {e}"))?;
+    let Some(assets) = release["assets"].as_array() else {
+        return Ok(None);
+    };
+    for asset in assets {
+        let Some(name) = asset["name"].as_str() else {
+            continue;
+        };
+        if !name.ends_with("_aarch64.dmg") {
+            continue;
+        }
+        if let Some(dmg_url) = asset["browser_download_url"].as_str() {
+            return Ok(Some(MacUpdate {
+                version: tag.trim_start_matches('v').to_string(),
+                tag: tag.to_string(),
+                url: dmg_url.to_string(),
+            }));
+        }
+    }
+    Ok(None)
 }
 
 /// Refresh availability when the user opens the Overview or the tray. The
@@ -1227,34 +1425,44 @@ pub async fn install_release_version(
         return Err("invalid release tag".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let endpoint = format!(
-            "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/{tag}/latest.json"
-        );
-        let url = tauri::Url::parse(&endpoint).map_err(|e| format!("release endpoint: {e}"))?;
-        let updater = app
-            .updater_builder()
-            .endpoints(vec![url])
-            .map_err(|e| e.to_string())?
-            // A rollback explicitly targets an older, signed release.
-            .version_comparator(|_current, _release| true)
-            .build()
-            .map_err(|e| e.to_string())?;
-        let update = tauri::async_runtime::block_on(updater.check())
-            .map_err(|e| format!("check: {e}"))?
-            .ok_or_else(|| "release has no update manifest".to_string())?;
-        log::info!("update rollback: installing {}", update.version);
-        crate::shutdown_cleanup(&app);
-        tauri::async_runtime::block_on(
-            update.download_and_install(|_chunk: usize, _total: Option<u64>| {}, || {}),
-        )
-        .map_err(|e| format!("download/install: {e}"))?;
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         {
-            app.restart();
+            let update = macos_release_by_tag(&tag)?
+                .ok_or_else(|| format!("release {tag} has no macOS DMG"))?;
+            log::info!("update rollback: downloading macOS DMG {}", update.version);
+            return download_and_open_dmg(&app, &update.version, &update.tag, &update.url);
         }
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         {
-            Ok(())
+            let endpoint = format!(
+                "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/{tag}/latest.json"
+            );
+            let url = tauri::Url::parse(&endpoint).map_err(|e| format!("release endpoint: {e}"))?;
+            let updater = app
+                .updater_builder()
+                .endpoints(vec![url])
+                .map_err(|e| e.to_string())?
+                // A rollback explicitly targets an older, signed release.
+                .version_comparator(|_current, _release| true)
+                .build()
+                .map_err(|e| e.to_string())?;
+            let update = tauri::async_runtime::block_on(updater.check())
+                .map_err(|e| format!("check: {e}"))?
+                .ok_or_else(|| "release has no update manifest".to_string())?;
+            log::info!("update rollback: installing {}", update.version);
+            crate::shutdown_cleanup(&app);
+            tauri::async_runtime::block_on(
+                update.download_and_install(|_chunk: usize, _total: Option<u64>| {}, || {}),
+            )
+            .map_err(|e| format!("download/install: {e}"))?;
+            #[cfg(not(windows))]
+            {
+                app.restart();
+            }
+            #[cfg(windows)]
+            {
+                Ok(())
+            }
         }
     })
     .await
@@ -1369,7 +1577,7 @@ mod tests {
 
 #[cfg(all(test, target_os = "macos"))]
 mod macos_update_tests {
-    use super::parse_version;
+    use super::{parse_version, tag_is_prerelease};
 
     #[test]
     fn versions_compare_numerically() {
@@ -1377,5 +1585,7 @@ mod macos_update_tests {
         assert!(parse_version("v0.3.0") > parse_version("0.2.99"));
         assert_eq!(parse_version("0.2.13"), parse_version("v0.2.13"));
         assert_eq!(parse_version("0.2.13-beta.1"), (0, 2, 13));
+        assert!(tag_is_prerelease("v0.2.14-beta.1"));
+        assert!(!tag_is_prerelease("v0.2.14"));
     }
 }

@@ -78,6 +78,7 @@ pub(crate) fn set_capture_muted(app: &AppHandle, muted: bool) {
 
 pub(crate) struct Inner {
     pub sys_stop: Option<Arc<AtomicBool>>,
+    pub sys_join: Option<std::thread::JoinHandle<()>>,
     pub pipeline: Option<Arc<Mutex<AudioPipeline>>>,
     /// Which source owns `pipeline`/`sys_stop`; prevents reusing a mic
     /// pipeline as system audio after a source switch.
@@ -118,6 +119,7 @@ impl Inner {
     fn fresh(cfg: CaptureConfig) -> Self {
         Self {
             sys_stop: None,
+            sys_join: None,
             pipeline: None,
             source: None,
             cfg,
@@ -414,6 +416,16 @@ fn stop_system_stream(inner: &mut Inner) {
     if let Some(stop) = inner.sys_stop.take() {
         stop.store(true, Ordering::Relaxed);
     }
+    // On macOS the loopback loop wakes every 50 ms and checks the stop flag;
+    // joining guarantees the old generation released ScreenCaptureKit before
+    // a new capture starts. WASAPI/Linux callbacks can stay blocked in a
+    // silent system stream, so they keep detaching as before.
+    #[cfg(target_os = "macos")]
+    if let Some(join) = inner.sys_join.take() {
+        if join.thread().id() != std::thread::current().id() {
+            let _ = join.join();
+        }
+    }
 }
 
 fn validate_capture_config(mut config: CaptureConfig) -> Result<CaptureConfig, String> {
@@ -507,6 +519,7 @@ fn start_capture_with(
             std::sync::mpsc::Receiver<
                 std::result::Result<crate::wasapi_loopback::LoopbackInfo, String>,
             >,
+            std::thread::JoinHandle<()>,
         ),
     }
     enum MicSetup {
@@ -554,7 +567,7 @@ fn start_capture_with(
                 let cb_pipeline = Arc::clone(&pipeline);
                 let cb_stamp = Arc::clone(&inner.last_callback_ms);
                 let cb_app = app.clone();
-                std::thread::spawn(move || {
+                let handle = std::thread::spawn(move || {
                     crate::wasapi_loopback::run_loopback(
                         move |samples| {
                             if stop_thread.load(Ordering::Relaxed) {
@@ -580,7 +593,10 @@ fn start_capture_with(
                         info_tx,
                     );
                 });
-                (Some(SystemSetup::New(pipeline, stop, info_rx)), None)
+                (
+                    Some(SystemSetup::New(pipeline, stop, info_rx, handle)),
+                    None,
+                )
             }
         } else {
             let current = inner
@@ -656,7 +672,7 @@ fn start_capture_with(
 
     // The audio lock is released here: the device-open wait below must not
     // block capture_state, capture_stop or the watchdog.
-    if let Some(SystemSetup::New(pipeline, stop, info_rx)) = sys_setup.as_ref() {
+    if let Some(SystemSetup::New(pipeline, stop, info_rx, _)) = sys_setup.as_ref() {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let info = match info_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(info)) => info,
@@ -712,9 +728,10 @@ fn start_capture_with(
     let started = {
         let mut inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
         if system {
-            if let Some(SystemSetup::New(pipeline, stop, _)) = sys_setup.as_ref() {
-                inner.pipeline = Some(Arc::clone(pipeline));
-                inner.sys_stop = Some(Arc::clone(stop));
+            if let Some(SystemSetup::New(pipeline, stop, _, handle)) = sys_setup {
+                inner.pipeline = Some(Arc::clone(&pipeline));
+                inner.sys_stop = Some(Arc::clone(&stop));
+                inner.sys_join = Some(handle);
                 inner.source = Some(Source::System);
                 inner.level_thread_stop = Arc::new(AtomicBool::new(false));
                 spawn_level_emitter(
@@ -1505,9 +1522,7 @@ fn spawn_watchdog(app: AppHandle, inner: Arc<Mutex<Inner>>, started: Arc<AtomicB
                     if let Some(tx) = guard.cmd_tx.take() {
                         let _ = tx.send(AudioCmd::Close);
                     }
-                    if let Some(stop) = guard.sys_stop.take() {
-                        stop.store(true, Ordering::Relaxed);
-                    }
+                    stop_system_stream(&mut guard);
                     guard.pipeline = None;
                     guard.source = None;
                     Some(stale_ms)
@@ -1564,9 +1579,7 @@ fn spawn_lazy_close(inner: Arc<Mutex<Inner>>, started: Arc<AtomicBool>) {
                 if let Some(tx) = guard.cmd_tx.take() {
                     let _ = tx.send(AudioCmd::Close);
                 }
-                if let Some(stop) = guard.sys_stop.take() {
-                    stop.store(true, Ordering::Relaxed);
-                }
+                stop_system_stream(&mut guard);
                 guard.pipeline = None;
                 guard.source = None;
                 break;

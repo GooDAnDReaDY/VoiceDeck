@@ -374,8 +374,9 @@ mod macos_imp {
             samples_ctx: *mut c_void,
             on_status: StatusCb,
             status_ctx: *mut c_void,
+            out_generation: *mut c_int,
         ) -> c_int;
-        fn vd_system_audio_stop();
+        fn vd_system_audio_stop(generation: c_int);
     }
 
     struct Shared {
@@ -385,6 +386,11 @@ mod macos_imp {
         failed: bool,
         stopped: bool,
         last_delivery: Instant,
+        /// Start of the current silent stretch and how many stereo frames of
+        /// synthetic silence were already emitted for it. Keeps the silence
+        /// clock aligned with real time instead of drifting on each tick.
+        silence_since: Option<Instant>,
+        silence_frames_emitted: u64,
     }
 
     fn with_shared(ctx: *mut c_void) -> Option<Arc<Mutex<Shared>>> {
@@ -423,6 +429,8 @@ mod macos_imp {
         let len = frames.saturating_mul(channels);
         let slice = unsafe { std::slice::from_raw_parts(samples, len) };
         guard.last_delivery = Instant::now();
+        guard.silence_since = None;
+        guard.silence_frames_emitted = 0;
         let keep_going = match guard.on_samples.as_mut() {
             Some(callback) if channels == 1 => {
                 let mut stereo = Vec::with_capacity(frames.saturating_mul(2));
@@ -489,13 +497,26 @@ mod macos_imp {
             failed: false,
             stopped: false,
             last_delivery: Instant::now(),
+            silence_since: None,
+            silence_frames_emitted: 0,
         }));
         let ctx = Arc::as_ptr(&shared) as *mut c_void;
-        let started =
-            unsafe { vd_system_audio_start(samples_trampoline, ctx, status_trampoline, ctx) };
+        let mut generation: c_int = 0;
+        let started = unsafe {
+            vd_system_audio_start(
+                samples_trampoline,
+                ctx,
+                status_trampoline,
+                ctx,
+                &mut generation,
+            )
+        };
         if started != 0 {
-            // The status callback already reported the error.
-            unsafe { vd_system_audio_stop() };
+            // The status callback already reported the error; no stream was
+            // assigned when start failed before a generation was issued.
+            if generation > 0 {
+                unsafe { vd_system_audio_stop(generation) };
+            }
             return;
         }
         loop {
@@ -508,21 +529,31 @@ mod macos_imp {
                 break;
             }
             // ScreenCaptureKit sends no buffers while the system is silent:
-            // feed short silence chunks so a stop request is noticed promptly.
+            // feed silence paced by the real elapsed time so tracks stay in
+            // sync and a stop request is noticed promptly.
             if guard.last_delivery.elapsed() > Duration::from_millis(120) {
-                let silence = vec![0.0f32; 4800 * 2];
-                guard.last_delivery = Instant::now();
-                let keep_going = match guard.on_samples.as_mut() {
-                    Some(callback) => callback(&silence),
-                    None => false,
-                };
-                if !keep_going {
-                    guard.stopped = true;
-                    break;
+                let now = Instant::now();
+                let since = *guard.silence_since.get_or_insert(guard.last_delivery);
+                let target_frames =
+                    (now.duration_since(since).as_nanos() * 48_000 / 1_000_000_000) as u64;
+                if target_frames > guard.silence_frames_emitted {
+                    // Cap one chunk at 10 s so a stalled wakeup cannot
+                    // allocate an unbounded buffer.
+                    let frames = (target_frames - guard.silence_frames_emitted).min(480_000);
+                    guard.silence_frames_emitted += frames;
+                    let silence = vec![0.0f32; frames as usize * 2];
+                    let keep_going = match guard.on_samples.as_mut() {
+                        Some(callback) => callback(&silence),
+                        None => false,
+                    };
+                    if !keep_going {
+                        guard.stopped = true;
+                        break;
+                    }
                 }
             }
         }
-        unsafe { vd_system_audio_stop() };
+        unsafe { vd_system_audio_stop(generation) };
         if let Ok(mut guard) = shared.lock() {
             guard.on_samples = None;
             guard.info = None;

@@ -122,6 +122,26 @@ fn app_info() -> serde_json::Value {
     })
 }
 
+#[cfg(target_os = "macos")]
+fn macos_system_audio_available() -> bool {
+    crate::macos::system_audio_available()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn macos_system_audio_available() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn macos_media_remote_available() -> bool {
+    crate::macos::media_remote_available()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn macos_media_remote_available() -> bool {
+    false
+}
+
 /// What this build's platform can actually do. The Studio hides settings
 /// that would have no effect here instead of storing values nobody reads
 /// (mouse-button and hold-Space hotkeys need Windows low-level hooks today).
@@ -131,6 +151,8 @@ fn platform_caps() -> serde_json::Value {
     let linux = cfg!(target_os = "linux");
     let macos = cfg!(target_os = "macos");
     let macos_arm = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+    let macos_audio = macos && macos_system_audio_available();
+    let macos_media = macos && macos_media_remote_available();
     let platform = if windows {
         "windows"
     } else if macos {
@@ -145,13 +167,39 @@ fn platform_caps() -> serde_json::Value {
         "mouse_button": windows,
         "hold_space_mute": windows,
         "side_modifiers": windows,
-        "meetings": windows || linux || macos,
-        "system_audio": windows || linux || macos,
-        "media_pause": windows || linux || macos,
+        "meetings": windows || linux || macos_audio,
+        "system_audio": windows || linux || macos_audio,
+        "media_pause": windows || linux || macos_media,
         "local_cleanup": windows || linux || macos_arm,
         "local_translation": windows || linux || macos_arm,
         "local_assistant": windows || linux || macos_arm,
     })
+}
+
+/// Open the macOS Privacy & Security pane for a permission the setup check
+/// reports as missing (accessibility or microphone).
+#[tauri::command]
+fn open_permission_settings(window: tauri::Window, kind: String) -> Result<(), String> {
+    require_desktop(&window)?;
+    #[cfg(target_os = "macos")]
+    {
+        match kind.as_str() {
+            "accessibility" => {
+                crate::macos::open_accessibility_settings();
+                Ok(())
+            }
+            "microphone" => {
+                crate::macos::open_microphone_settings();
+                Ok(())
+            }
+            _ => Err("unknown permission kind".into()),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = kind;
+        Err("permission settings are only available on macOS".into())
+    }
 }
 
 /// Commands that can delete files, execute a hook, or change the native
@@ -1717,6 +1765,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             platform_caps,
+            open_permission_settings,
             audio_manager::list_mics,
             audio_manager::list_output_devices,
             audio_manager::capture_start,
@@ -2286,7 +2335,7 @@ mod worker_protocol_tests {
 
 #[cfg(test)]
 mod platform_caps_tests {
-    use super::platform_caps;
+    use super::{macos_media_remote_available, macos_system_audio_available, platform_caps};
 
     #[test]
     fn platform_caps_report_the_compiled_platform() {
@@ -2304,10 +2353,13 @@ mod platform_caps_tests {
         assert_eq!(caps["mouse_button"], cfg!(windows));
         assert_eq!(caps["hold_space_mute"], cfg!(windows));
         assert_eq!(caps["side_modifiers"], cfg!(windows));
-        let desktop = cfg!(any(windows, target_os = "linux", target_os = "macos"));
-        assert_eq!(caps["meetings"], desktop);
-        assert_eq!(caps["system_audio"], desktop);
-        assert_eq!(caps["media_pause"], desktop);
+        let desktop_audio = cfg!(any(windows, target_os = "linux"))
+            || (cfg!(target_os = "macos") && macos_system_audio_available());
+        assert_eq!(caps["meetings"], desktop_audio);
+        assert_eq!(caps["system_audio"], desktop_audio);
+        let desktop_media = cfg!(any(windows, target_os = "linux"))
+            || (cfg!(target_os = "macos") && macos_media_remote_available());
+        assert_eq!(caps["media_pause"], desktop_media);
         let arm_mac = cfg!(all(target_os = "macos", target_arch = "aarch64"));
         let cleanup_family = cfg!(any(windows, target_os = "linux")) || arm_mac;
         assert_eq!(caps["local_cleanup"], cleanup_family);

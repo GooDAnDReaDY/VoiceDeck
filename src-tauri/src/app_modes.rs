@@ -824,7 +824,14 @@ pub fn foreground_app() -> (String, String) {
 pub fn foreground_app() -> (String, String) {
     let exe = crate::macos::frontmost_exe_path().unwrap_or_default();
     let pid = crate::macos::frontmost_pid();
-    let title = crate::macos::window_title(pid).unwrap_or_default();
+    // Window titles need Screen Recording permission on modern macOS. Fall
+    // back to the application name and bundle id so rules still get a stable
+    // app identifier instead of silently matching an empty title.
+    let title = crate::macos::window_title(pid)
+        .filter(|title| !title.is_empty())
+        .or_else(|| crate::macos::frontmost_name())
+        .or_else(|| crate::macos::frontmost_bundle_id())
+        .unwrap_or_default();
     (exe, title)
 }
 

@@ -33,6 +33,8 @@ extern "C" {
     fn vd_output_set_volume(volume: f32) -> bool;
     fn vd_media_remote_send(command: c_int) -> bool;
     fn vd_media_remote_playing() -> c_int;
+    fn vd_media_remote_available() -> bool;
+    fn vd_system_audio_available() -> bool;
 }
 
 /// macOS virtual key codes used by paste/undo/submit.
@@ -191,4 +193,14 @@ pub(crate) fn media_remote_send(command: i32) -> bool {
 /// -1 unknown/unavailable, 0 paused, 1 playing.
 pub(crate) fn media_remote_playing() -> i32 {
     unsafe { vd_media_remote_playing() as i32 }
+}
+
+/// True when the MediaRemote symbols are present on this macOS version.
+pub(crate) fn media_remote_available() -> bool {
+    unsafe { vd_media_remote_available() }
+}
+
+/// True on macOS 13+ where ScreenCaptureKit audio capture exists.
+pub(crate) fn system_audio_available() -> bool {
+    unsafe { vd_system_audio_available() }
 }

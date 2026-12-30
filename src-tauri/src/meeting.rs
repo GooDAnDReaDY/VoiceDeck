@@ -153,7 +153,14 @@ impl RunningCapture {
         self.stop.store(true, Ordering::Relaxed);
         // The loopback callback returns false on its next packet, but WASAPI
         // can stay silent for a long time; detach that thread like the normal
-        // capture path instead of blocking the stop on system sound.
+        // capture path instead of blocking the stop on system sound. The
+        // macOS loop wakes every 50 ms, so joining it there is safe and
+        // releases ScreenCaptureKit before the next meeting starts.
+        #[cfg(target_os = "macos")]
+        if let Some(join) = self.sys_join.take() {
+            let _ = join.join();
+        }
+        #[cfg(not(target_os = "macos"))]
         drop(self.sys_join.take());
         if let Some(join) = self.mic_join.take() {
             let _ = join.join();

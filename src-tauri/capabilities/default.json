@@ -6,11 +6,11 @@
   ],
   "permissions": [
     "core:default",
-    "updater:default",
     "process:allow-restart",
     "dialog:default",
     "allow-app-info",
     "allow-platform-caps",
+    "allow-open-permission-settings",
     "allow-list-mics",
     "allow-list-output-devices",
     "allow-capture-start",

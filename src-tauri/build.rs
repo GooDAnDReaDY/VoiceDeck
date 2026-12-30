@@ -1,6 +1,7 @@
 const APP_COMMANDS: &[&str] = &[
     "app_info",
     "platform_caps",
+    "open_permission_settings",
     "list_mics",
     "list_output_devices",
     "capture_start",
@@ -236,11 +237,17 @@ fn main() {
             "AVFoundation",
             "Carbon",
             "CoreAudio",
-            "ScreenCaptureKit",
             "CoreMedia",
         ] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
+        // ScreenCaptureKit exists only on macOS 12.3+ (audio API 13+), while
+        // the app supports macOS 11.0. Weak-link it so launch works on older
+        // systems; macos_audio.m guards every use at runtime.
+        let weak_screen_capture = "-Wl,-weak_framework,ScreenCaptureKit";
+        println!("cargo:rustc-link-arg-bin=voicedeck={weak_screen_capture}");
+        println!("cargo:rustc-link-arg-tests={weak_screen_capture}");
+        println!("cargo:rustc-link-arg={weak_screen_capture}");
         if let Ok(output) = std::process::Command::new("clang")
             .arg("-print-resource-dir")
             .output()
