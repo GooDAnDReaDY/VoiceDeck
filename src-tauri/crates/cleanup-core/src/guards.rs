@@ -948,8 +948,8 @@ pub fn restore_mid_sentence_caps(raw: &str, cleaned: &str) -> String {
         let all_caps_acronym = is_all_caps_word(raw_word)
             && !is_common_all_caps_word(raw_word)
             && raw_word.chars().filter(|ch| ch.is_alphabetic()).count() <= 4;
-        let exact_shape = all_caps_acronym
-            || (has_inner_capital(raw_word) && !is_all_caps_word(raw_word));
+        let exact_shape =
+            all_caps_acronym || (has_inner_capital(raw_word) && !is_all_caps_word(raw_word));
         // An ordinary word shouted in caps by ASR keeps the model's casing;
         // only acronyms and mixed-case names may bring caps back.
         if is_all_caps_word(raw_word) && !all_caps_acronym {
@@ -993,11 +993,13 @@ fn words_with_comma_before(text: &str) -> Vec<(String, bool, bool)> {
     let mut previous_end = 0usize;
     for &(start, end) in &spans {
         let gap = &text[previous_end..start];
-        let new_sentence = gap.contains('.')
-            || gap.contains('!')
-            || gap.contains('?')
-            || gap.contains('\n');
-        out.push((word_core(&text[start..end]), gap.contains(','), new_sentence));
+        let new_sentence =
+            gap.contains('.') || gap.contains('!') || gap.contains('?') || gap.contains('\n');
+        out.push((
+            word_core(&text[start..end]),
+            gap.contains(','),
+            new_sentence,
+        ));
         previous_end = end;
     }
     out
