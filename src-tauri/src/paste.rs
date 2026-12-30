@@ -1060,9 +1060,19 @@ mod imp {
                 } else {
                     None
                 };
+                // #525: a readable field that never showed the text during the
+                // settle window means the input did not arrive. Pressing Enter
+                // would send an empty/foreign message and hide a real failure.
+                if confirmed_before_submit == Some(false) {
+                    return Ok(super::PasteReport {
+                        confirmed_before_submit,
+                        submit_skipped: true,
+                    });
+                }
                 send_submit(key);
                 return Ok(super::PasteReport {
                     confirmed_before_submit,
+                    submit_skipped: false,
                 });
             }
             return Ok(super::PasteReport::default());
@@ -1099,9 +1109,16 @@ mod imp {
                 } else {
                     None
                 };
+                if confirmed_before_submit == Some(false) {
+                    return Ok(super::PasteReport {
+                        confirmed_before_submit,
+                        submit_skipped: true,
+                    });
+                }
                 send_submit(key);
                 return Ok(super::PasteReport {
                     confirmed_before_submit,
+                    submit_skipped: false,
                 });
             }
             return Ok(super::PasteReport::default());
@@ -1957,6 +1974,10 @@ pub struct PasteReport {
     /// before auto-submit. `Some(false)`: it did not. `None`: unavailable or
     /// submit happens later (reliable clipboard path).
     pub confirmed_before_submit: Option<bool>,
+    /// The submit key was not pressed because the readable field never showed
+    /// the inserted text (#525): a real insertion failure, not an unverified
+    /// send.
+    pub submit_skipped: bool,
 }
 
 /// Result of one insertion, including optional per-app post-insert action (#349).
@@ -1995,21 +2016,24 @@ fn send_post_insert_key(_key: &str) -> Result<(), String> {
     Err("post-insert key is not implemented on this platform".into())
 }
 
-/// Poll the focused field briefly before auto-submit (#525): slow targets
+/// Poll the focused field before auto-submit (#525): slow targets
 /// (browsers/Electron) may apply the synthetic input asynchronously, so one
 /// immediate read after typing can miss the text that is already accepted.
+/// 30 polls x 20 ms (600 ms total) give a slow but working target time to
+/// show the text before the submission decision; only when the field never
+/// shows it within this window is the insertion treated as failed.
 #[cfg(windows)]
 fn field_contains_settled(expected_window: isize, text: &str) -> Option<bool> {
     if expected_window == 0 || text.is_empty() {
         return None;
     }
     let mut last = None;
-    for attempt in 0..16 {
+    for attempt in 0..30 {
         last = crate::corrections::focused_field_text(expected_window);
         if last.as_deref().is_some_and(|value| value.contains(text)) {
             return Some(true);
         }
-        if attempt < 15 {
+        if attempt < 29 {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
@@ -2021,6 +2045,9 @@ fn field_contains_settled(expected_window: isize, text: &str) -> Option<bool> {
 /// field, and a slow target may accept the text only after the last
 /// pre-submit poll but before Enter is processed (#525). Neither case is a
 /// confirmed failure; only a no-submit snapshot mismatch can be Failed.
+/// `submitted` means the submit key was actually pressed: an unconfirmed
+/// readable field where Enter was skipped (`submit_skipped`) is a real
+/// insertion failure, not an unverified send.
 fn decide_paste_insert_outcome(
     confirmed_before_submit: Option<bool>,
     before: Option<&str>,
@@ -2031,7 +2058,8 @@ fn decide_paste_insert_outcome(
     use crate::insert_verify::InsertOutcome;
     match confirmed_before_submit {
         Some(true) => InsertOutcome::Confirmed,
-        Some(false) => InsertOutcome::Unverified,
+        Some(false) if submitted => InsertOutcome::Unverified,
+        Some(false) => InsertOutcome::Failed,
         None => {
             let decided = crate::insert_verify::decide_insert_outcome(before, after, text, true);
             if decided == InsertOutcome::Failed && submitted {
@@ -2194,7 +2222,7 @@ fn paste_transcript_with_selection(
                     before.as_deref(),
                     after.as_deref(),
                     verify_text,
-                    submit.is_some(),
+                    submit.is_some() && !report.submit_skipped,
                 );
                 log::info!("paste: verification outcome={}", decided.as_str());
                 if decided == crate::insert_verify::InsertOutcome::Failed {
@@ -2372,6 +2400,12 @@ mod tests {
         assert_eq!(
             decide_paste_insert_outcome(Some(false), Some(""), Some(""), "sent", true),
             InsertOutcome::Unverified
+        );
+        // Readable field never showed the text and Enter was skipped: a real
+        // insertion failure, not an unverified send.
+        assert_eq!(
+            decide_paste_insert_outcome(Some(false), Some(""), Some(""), "sent", false),
+            InsertOutcome::Failed
         );
         // Post-submit snapshot after Enter cleared the field.
         assert_eq!(

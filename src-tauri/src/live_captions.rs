@@ -509,19 +509,20 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = Arc::clone(&stop);
     let app_thread = app.clone();
-    let join = std::thread::spawn(move || {
-        run_session(app_thread, stop_thread, started_source, model_path, id);
-    });
-    *guard = Some(Session { stop, join });
-    // #515: publish the initial listening state under the session event lock
-    // while the session is still registered. A concurrent Stop needs the
-    // session lock, so it cannot publish `stopped` before this state goes out.
+    // #515: publish `listening` before the worker thread exists. A worker
+    // that fails immediately (device denied, model load) then always reports
+    // its terminal error after this state, never before it; and while the
+    // session lock is held no concurrent Stop can publish `stopped` first.
     {
         let _events = mgr.events.lock().unwrap_or_else(|e| e.into_inner());
         if mgr.generation.load(Ordering::SeqCst) == id {
             emit_state(app, true, "listening", "", "", 0, None);
         }
     }
+    let join = std::thread::spawn(move || {
+        run_session(app_thread, stop_thread, started_source, model_path, id);
+    });
+    *guard = Some(Session { stop, join });
     drop(guard);
     log::info!("live captions: session started (source={started_source})");
     Ok(())

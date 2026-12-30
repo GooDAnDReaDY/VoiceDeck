@@ -2383,6 +2383,18 @@ pub(crate) fn transcribe_samples(
                     crate::overlay::set_state(app, "error", Some(0), Some(&msg));
                     return Ok(text);
                 }
+                // #507: auto-submit may have been enabled while this ticket
+                // waited for its turn. The paste reads the current setting, so
+                // persist that flag first: crash recovery must know the
+                // message was submitted.
+                let submit_now = {
+                    let mut latest = crate::settings::load(app);
+                    crate::app_modes::apply_selection(&mut latest, &profile_selection);
+                    crate::delivery_queue::settings_submits_after_paste(&latest)
+                };
+                if let Some(ticket) = delivery_ticket.as_mut() {
+                    ticket.set_auto_submit(submit_now);
+                }
                 let paste = crate::paste::paste_transcript_ex_with_profile(
                     app,
                     &out_text,

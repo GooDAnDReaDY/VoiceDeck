@@ -1404,7 +1404,7 @@ pub fn import_hub_apply(
                 duration_ms: entry.duration_ms.unwrap_or(0),
             })
             .collect();
-        match crate::history::record_imported(&app, &source, &inputs) {
+        match crate::history::record_imported(&app, &source, &inputs, &storage) {
             Ok((imported, skipped)) => {
                 result.history_imported = imported;
                 result.history_skipped += skipped;

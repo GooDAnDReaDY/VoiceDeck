@@ -289,6 +289,21 @@ impl DeliveryQueue {
 
     /// Resolve a sequence after the delivery attempt. `status` is
     /// `delivered`, `failed` or `expired`.
+    /// Update the persisted auto-submit flag of a waiting item (#507): the
+    /// setting can change while the ticket waits for its turn, and recovery
+    /// must see the flag the delivery actually used.
+    pub fn set_auto_submit(&self, seq: u64, auto_submit: bool) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(item) = inner.items.iter_mut().find(|item| item.seq == seq) else {
+            return;
+        };
+        if item.auto_submit == auto_submit {
+            return;
+        }
+        item.auto_submit = auto_submit;
+        let _ = self.persist_locked(&inner);
+    }
+
     pub fn finish(&self, seq: u64, status: &str) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.items.retain(|item| item.seq != seq);
@@ -424,6 +439,11 @@ impl Ticket {
         )
     }
 
+    /// Refresh the persisted auto-submit flag before the delivery runs (#507).
+    pub fn set_auto_submit(&mut self, auto_submit: bool) {
+        self.queue.set_auto_submit(self.seq, auto_submit);
+    }
+
     pub fn finish(&mut self, status: &str) {
         if self.resolved {
             return;
@@ -475,6 +495,7 @@ pub(crate) fn settings_submits_after_paste(settings: &crate::settings::Settings)
 
 pub(crate) fn decide_recovery(
     item: &QueueItem,
+    submitting: bool,
     read_supported: bool,
     field_text: Option<&str>,
     foreground: isize,
@@ -489,8 +510,10 @@ pub(crate) fn decide_recovery(
         return RecoveryAction::Duplicate;
     }
     // #507: auto-submit may have cleared the field after a successful send;
-    // an empty field no longer proves the message was not delivered.
-    if item.auto_submit {
+    // an empty field no longer proves the message was not delivered. The
+    // journal flag and the current setting both count: enabling auto-submit
+    // while the ticket waited changes what the delivery did.
+    if submitting || item.auto_submit {
         return RecoveryAction::Manual;
     }
     if foreground == item.target_window {
@@ -615,27 +638,40 @@ pub fn recover(app: &AppHandle) {
             } else {
                 None
             };
-            match decide_recovery(
-                &item,
-                read_supported,
-                field_text.as_deref(),
-                crate::paste::foreground_window(),
-            ) {
-                RecoveryAction::Duplicate => {
-                    log::info!(
-                        "delivery queue: seq {} already present in the target field; suppressing duplicate",
-                        item.seq
-                    );
-                    "duplicate_suppressed"
-                }
-                RecoveryAction::Paste => {
-                    if crate::paste::paste_transcript(app, &item.text, item.target_window) {
-                        "delivered"
-                    } else {
-                        manual_recovery(app, &item)
+            // #503: the policy can change while the field is being read; check
+            // it again right before any clipboard copy or paste.
+            let settings = crate::settings::load(app);
+            if !recovery_allowed(&settings, &item) {
+                log::warn!(
+                    "delivery queue: recovered seq {} discarded by current privacy/history policy",
+                    item.seq
+                );
+                "discarded"
+            } else {
+                let submitting = item.auto_submit || settings_submits_after_paste(&settings);
+                match decide_recovery(
+                    &item,
+                    submitting,
+                    read_supported,
+                    field_text.as_deref(),
+                    crate::paste::foreground_window(),
+                ) {
+                    RecoveryAction::Duplicate => {
+                        log::info!(
+                            "delivery queue: seq {} already present in the target field; suppressing duplicate",
+                            item.seq
+                        );
+                        "duplicate_suppressed"
                     }
+                    RecoveryAction::Paste => {
+                        if crate::paste::paste_transcript(app, &item.text, item.target_window) {
+                            "delivered"
+                        } else {
+                            manual_recovery(app, &item)
+                        }
+                    }
+                    RecoveryAction::Manual => manual_recovery(app, &item),
                 }
-                RecoveryAction::Manual => manual_recovery(app, &item),
             }
         };
         claim.release(outcome);
@@ -1054,26 +1090,26 @@ mod tests {
         // Crash after effect before finish: unreadable field cannot confirm
         // delivery, so recovery must not inject a second copy.
         assert_eq!(
-            decide_recovery(&item, false, None, 42),
+            decide_recovery(&item, false, false, None, 42),
             RecoveryAction::Manual
         );
         assert_eq!(
-            decide_recovery(&item, true, None, 42),
+            decide_recovery(&item, false, true, None, 42),
             RecoveryAction::Manual
         );
         // Readable field already containing the transcript: duplicate.
         assert_eq!(
-            decide_recovery(&item, true, Some("prefix hello suffix"), 42),
+            decide_recovery(&item, false, true, Some("prefix hello suffix"), 42),
             RecoveryAction::Duplicate
         );
         // Readable field without text and still focused: safe retry.
         assert_eq!(
-            decide_recovery(&item, true, Some("prefix "), 42),
+            decide_recovery(&item, false, true, Some("prefix "), 42),
             RecoveryAction::Paste
         );
         // Focus moved elsewhere: manual clipboard, no blind retry.
         assert_eq!(
-            decide_recovery(&item, true, Some("prefix "), 7),
+            decide_recovery(&item, false, true, Some("prefix "), 7),
             RecoveryAction::Manual
         );
     }
@@ -1265,7 +1301,7 @@ mod tests {
         };
         // The field is empty again because Enter cleared it after sending.
         assert_eq!(
-            decide_recovery(&item, true, Some(""), 42),
+            decide_recovery(&item, true, true, Some(""), 42),
             RecoveryAction::Manual,
             "auto-submitted item must not be pasted again into a cleared field"
         );
@@ -1273,7 +1309,7 @@ mod tests {
         let mut plain = item.clone();
         plain.auto_submit = false;
         assert_eq!(
-            decide_recovery(&plain, true, Some(""), 42),
+            decide_recovery(&plain, false, true, Some(""), 42),
             RecoveryAction::Paste
         );
     }

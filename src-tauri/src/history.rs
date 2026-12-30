@@ -1890,6 +1890,7 @@ pub fn record_imported(
     app: &tauri::AppHandle,
     import_source: &str,
     inputs: &[ImportedHistoryInput],
+    storage: &ImportStoragePlan,
 ) -> Result<(usize, usize), String> {
     let dir = data_dir(app)?;
     let path = index_path(app)?;
@@ -1984,21 +1985,33 @@ pub fn record_imported(
         by_content.insert(content_key);
         imported += 1;
     }
-    let mut plan = plan_prune(
-        &mut entries,
-        settings.history_limit.or(Some(DEFAULT_HISTORY_LIMIT)),
-        settings.retention_days,
-    );
-    if let Some(limit_bytes) = settings.audio_storage_limit_bytes() {
-        let sizes = recording_bytes_by_file(&dir);
-        let evicted = plan_audio_budget(&mut entries, &sizes, limit_bytes, None);
-        if !evicted.is_empty() {
-            plan.changed = true;
-            plan.delete_files.extend(evicted);
+    // #504: apply exactly the storage plan the preview confirmed. Re-running
+    // the prune here with a fresh clock could cross the retention cutoff or
+    // the audio budget between the confirmation check and this write and
+    // delete a WAV the preview never announced.
+    let evicted_ids: std::collections::HashSet<&str> = storage
+        .evicted_entry_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let evicted_audio: std::collections::HashSet<&str> = storage
+        .evicted_audio_files
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let before = entries.len();
+    entries.retain(|entry| !evicted_ids.contains(entry.id.as_str()));
+    let removed_rows = before - entries.len();
+    let mut detached_audio = false;
+    for entry in entries.iter_mut() {
+        if !entry.audio_file.is_empty() && evicted_audio.contains(entry.audio_file.as_str()) {
+            entry.audio_file.clear();
+            detached_audio = true;
         }
     }
     // #504: imported old rows can themselves be the oldest records and be
-    // pruned by the chronological limit. Count only rows that survived.
+    // dropped by the limit in the plan; the caller only passes the rows the
+    // plan keeps, so every accepted input survives.
     let survived = imported_ids
         .iter()
         .filter(|id| entries.iter().any(|entry| &entry.id == *id))
@@ -2006,11 +2019,13 @@ pub fn record_imported(
     let pruned_imported = imported.saturating_sub(survived);
     imported = survived;
     skipped += pruned_imported;
-    if imported > 0 || plan.changed {
+    if imported > 0 || removed_rows > 0 || detached_audio {
         write_entries(&path, &entries)?;
     }
     drop(_guard);
-    remove_files(&dir, plan.delete_files);
+    if !storage.evicted_audio_files.is_empty() {
+        remove_files(&dir, storage.evicted_audio_files.clone());
+    }
     Ok((imported, skipped))
 }
 
