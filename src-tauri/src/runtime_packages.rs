@@ -1028,12 +1028,12 @@ mod tests {
     #[test]
     fn the_translation_worker_hash_is_pinned() {
         let sha = translate_worker_sha256();
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
             assert_eq!(sha.len(), 64);
             assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         assert!(sha.is_empty());
     }
 

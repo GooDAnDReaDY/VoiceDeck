@@ -271,6 +271,9 @@ fn main() {
                 match chosen {
                     Some(lib) => {
                         println!("cargo:rustc-link-arg-bin=voicedeck={}", lib.display());
+                        // The library test harness also links Metal and the
+                        // @available-based Objective-C helpers.
+                        println!("cargo:rustc-link-arg-tests={}", lib.display());
                     }
                     None => println!(
                         "cargo:warning=libclang_rt.osx.a not found under {}",

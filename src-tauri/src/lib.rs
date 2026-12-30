@@ -2303,7 +2303,16 @@ mod platform_caps_tests {
         assert_eq!(caps["platform"], expected);
         assert_eq!(caps["mouse_button"], cfg!(windows));
         assert_eq!(caps["hold_space_mute"], cfg!(windows));
-        assert_eq!(caps["meetings"], cfg!(windows) || cfg!(target_os = "linux"));
+        assert_eq!(caps["side_modifiers"], cfg!(windows));
+        let desktop = cfg!(any(windows, target_os = "linux", target_os = "macos"));
+        assert_eq!(caps["meetings"], desktop);
+        assert_eq!(caps["system_audio"], desktop);
+        assert_eq!(caps["media_pause"], desktop);
+        let arm_mac = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+        let cleanup_family = cfg!(any(windows, target_os = "linux")) || arm_mac;
+        assert_eq!(caps["local_cleanup"], cleanup_family);
+        assert_eq!(caps["local_translation"], cleanup_family);
+        assert_eq!(caps["local_assistant"], cleanup_family);
     }
 }
 

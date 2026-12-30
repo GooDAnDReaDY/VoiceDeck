@@ -479,7 +479,7 @@ mod macos_imp {
     }
 
     pub fn run_loopback(
-        on_samples: impl FnMut(&[f32]) -> bool + Send,
+        on_samples: impl FnMut(&[f32]) -> bool + Send + 'static,
         info: Sender<Result<LoopbackInfo, String>>,
     ) {
         let shared = Arc::new(Mutex::new(Shared {
