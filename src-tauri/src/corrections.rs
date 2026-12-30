@@ -25,7 +25,7 @@ const MAX_AGE_SECS: u64 = 30 * 60;
 
 /// How much of the field is read. The comparison itself is capped at a few
 /// hundred words, so more would only waste memory.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 const MAX_FIELD_CHARS: i32 = 8_000;
 
 /// Remember the text that was just inserted so the next dictation can learn
@@ -132,7 +132,23 @@ pub(crate) fn focused_field_text(expected_window: isize) -> Option<String> {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS reads the focused element's AXValue through Accessibility; the
+/// window identity is the frontmost application's process id.
+#[cfg(target_os = "macos")]
+pub(crate) fn focused_field_text(expected_window: isize) -> Option<String> {
+    if expected_window == 0 || crate::macos::frontmost_pid() as isize != expected_window {
+        return None;
+    }
+    let text = crate::macos::focused_text()?;
+    let limit = MAX_FIELD_CHARS as usize;
+    if text.chars().count() > limit {
+        Some(text.chars().take(limit).collect())
+    } else {
+        Some(text)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn focused_field_text(_expected_window: isize) -> Option<String> {
     None
 }

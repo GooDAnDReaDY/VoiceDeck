@@ -201,6 +201,37 @@ void vd_open_microphone_settings(void) {
     }
 }
 
+// ---- Focused text field (Accessibility) ----------------------------------
+// Used for insert verification and passive correction learning. Returns NULL
+// when Accessibility is not granted or the focused element has no text value.
+char *vd_focused_text(void) {
+    if (!AXIsProcessTrusted()) {
+        return NULL;
+    }
+    AXUIElementRef system = AXUIElementCreateSystemWide();
+    if (system == NULL) {
+        return NULL;
+    }
+    CFTypeRef focused = NULL;
+    char *result = NULL;
+    if (AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute, &focused) ==
+            kAXErrorSuccess &&
+        focused != NULL) {
+        CFTypeRef value = NULL;
+        if (AXUIElementCopyAttributeValue((AXUIElementRef)focused, kAXValueAttribute, &value) ==
+                kAXErrorSuccess &&
+            value != NULL) {
+            if (CFGetTypeID(value) == CFStringGetTypeID()) {
+                result = vd_copy_utf8((__bridge NSString *)value);
+            }
+            CFRelease(value);
+        }
+        CFRelease(focused);
+    }
+    CFRelease(system);
+    return result;
+}
+
 // ---- Foreground application and window -----------------------------------
 
 int vd_frontmost_pid(void) {
