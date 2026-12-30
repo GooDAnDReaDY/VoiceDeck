@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_notification::{Action, ActionPerformed, ActionType, NotificationExt};
 use tauri_plugin_updater::UpdaterExt;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(3 * 60 * 60);
@@ -301,6 +301,101 @@ fn desktop_toast_needed(studio_visible: bool, studio_focused: bool) -> bool {
     !(studio_visible && studio_focused)
 }
 
+/// Action ids and action types of the update toasts. A notification shows
+/// every button of the action type it names, so the "available" and "ready"
+/// toasts carry separate types with one button each.
+const ACTION_INSTALL: &str = "update.install";
+const ACTION_RESTART: &str = "update.restart";
+const ACTION_TYPE_AVAILABLE: &str = "update.available";
+const ACTION_TYPE_READY: &str = "update.ready";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UpdateIntent {
+    /// Download and install now (available) or restart into the staged
+    /// package (ready).
+    Install,
+    /// Click on the toast body: show Studio on the About tab.
+    OpenStudio,
+}
+
+fn update_intent(action_id: &str) -> Option<UpdateIntent> {
+    match action_id {
+        ACTION_INSTALL | ACTION_RESTART => Some(UpdateIntent::Install),
+        "tap" => Some(UpdateIntent::OpenStudio),
+        _ => None,
+    }
+}
+
+/// Registers the update toast buttons and the handler for clicks on them.
+/// Called once from setup: the plugin only shows actions when a handler is
+/// listening for them.
+pub fn register_notifications(app: &AppHandle) {
+    let notification = app.notification();
+    let install = Action::builder(
+        ACTION_INSTALL,
+        crate::overlay::localized_message(app, "Скачать и установить", "Download and install"),
+    )
+    .build();
+    let restart = Action::builder(
+        ACTION_RESTART,
+        crate::overlay::localized_message(app, "Обновить сейчас", "Update now"),
+    )
+    .build();
+    let types = vec![
+        ActionType::builder(ACTION_TYPE_AVAILABLE)
+            .actions(vec![install])
+            .build(),
+        ActionType::builder(ACTION_TYPE_READY)
+            .actions(vec![restart])
+            .build(),
+    ];
+    if let Err(e) = notification.register_action_types(types) {
+        log::warn!("update notifications: cannot register actions: {e}");
+    }
+    let handle = app.clone();
+    if let Err(e) = notification.on_action(move |performed: &ActionPerformed| {
+        handle_update_action(&handle, performed.action_id());
+    }) {
+        log::warn!("update notifications: cannot listen for actions: {e}");
+    }
+}
+
+fn handle_update_action(app: &AppHandle, action_id: &str) {
+    match update_intent(action_id) {
+        Some(UpdateIntent::Install) => {
+            log::info!("update notification: action {action_id}: downloading/installing");
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = install_now(&handle) {
+                    log::warn!("update notification: install failed: {e}");
+                    let message = crate::overlay::localized_message(
+                        &handle,
+                        &format!("Не удалось обновить: {e}"),
+                        &format!("Update failed: {e}"),
+                    );
+                    show_update_toast(&handle, &message, None);
+                }
+            });
+        }
+        Some(UpdateIntent::OpenStudio) => {
+            crate::tray::show_studio(app, Some("system".into()));
+        }
+        None => {}
+    }
+}
+
+/// Shows an update toast. `action_type` is `None` for a plain toast without
+/// buttons (the error report).
+fn show_update_toast(app: &AppHandle, body: &str, action_type: Option<&str>) {
+    let mut builder = app.notification().builder().title("VoiceDeck").body(body);
+    if let Some(action_type) = action_type {
+        builder = builder.action_type_id(action_type);
+    }
+    if let Err(e) = builder.show() {
+        log::warn!("update notification: toast failed: {e}");
+    }
+}
+
 /// Announces a downloaded update that will be installed at the next launch:
 /// an in-app notice (bottom-right stack, stays until dismissed or the staged
 /// package is cleared) and, when Studio is not in front, a desktop toast so
@@ -330,12 +425,12 @@ fn notify_update_ready(app: &AppHandle, version: &str) {
         .as_ref()
         .is_some_and(|window| window.is_focused().unwrap_or(false));
     if desktop_toast_needed(visible, focused) {
-        let _ = app
-            .notification()
-            .builder()
-            .title("VoiceDeck")
-            .body(message.as_str())
-            .show();
+        let toast = crate::overlay::localized_message(
+            app,
+            &format!("Обновление {version} скачано — обновитесь"),
+            &format!("Update {version} was downloaded — update now"),
+        );
+        show_update_toast(app, &toast, Some(ACTION_TYPE_READY));
     }
 }
 
@@ -701,6 +796,18 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
         }
         *last_notified = Some(update.version.clone());
         log::info!("auto update: found {}", update.version);
+        let body = crate::overlay::localized_message(
+            app,
+            &format!(
+                "Вышло обновление VoiceDeck {}. Скачайте и установите.",
+                update.version
+            ),
+            &format!(
+                "VoiceDeck {} is available. Download and install it.",
+                update.version
+            ),
+        );
+        show_update_toast(app, &body, Some(ACTION_TYPE_AVAILABLE));
         crate::tray::show_studio(app, Some("system".into()));
         let _ = app.emit("check-updates", ());
     }
@@ -1016,6 +1123,14 @@ mod tests {
         let beta = endpoints_for("beta");
         assert_eq!(beta.first().copied(), Some(BETA_GITHUB));
         assert_eq!(beta.last().copied(), Some(BETA_SITE));
+    }
+
+    #[test]
+    fn update_notification_actions_map_to_intents() {
+        assert_eq!(update_intent(ACTION_INSTALL), Some(UpdateIntent::Install));
+        assert_eq!(update_intent(ACTION_RESTART), Some(UpdateIntent::Install));
+        assert_eq!(update_intent("tap"), Some(UpdateIntent::OpenStudio));
+        assert_eq!(update_intent("something-else"), None);
     }
 
     #[test]

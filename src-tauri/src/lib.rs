@@ -2004,6 +2004,7 @@ pub fn run() {
             // Background checks run every three hours; automatic updates are
             // downloaded and verified now, then installed on the next launch.
             crate::crash::install(app.handle());
+            crate::update_worker::register_notifications(app.handle());
             crate::update_worker::spawn(app.handle().clone());
             crate::loopback_api::autostart(app.handle());
             // Recover pending FIFO delivery items left by a crash (#499).
