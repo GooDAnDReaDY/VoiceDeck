@@ -26,7 +26,9 @@ use crate::hash::sha256_file;
 const RUNTIME_TAG: &str = "b13047-vulkan";
 #[cfg(target_os = "linux")]
 const RUNTIME_TAG: &str = "b13047-vulkan-linux";
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+const RUNTIME_TAG: &str = "b13047-metal-macos";
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 const RUNTIME_TAG: &str = "unsupported";
 
 /// Serializes start finalization, stop and removal so a stop cannot land
@@ -60,7 +62,18 @@ fn runtime_asset() -> Option<RuntimeAsset> {
             archive: "llama-runtime.tar.gz",
         })
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        // macOS arm64 build with Metal; the archive ships relative dylib
+        // symlinks that the safe tar extraction accepts.
+        Some(RuntimeAsset {
+            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13047/llama-b13047-bin-macos-arm64.tar.gz",
+            sha256: "9a60e6c44ff8d720f115aae2d1a6fe3f285d17d00a7cb509420e9988a79cd259",
+            size: 17_197_066,
+            archive: "llama-runtime.tar.gz",
+        })
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         None
     }
@@ -1981,6 +1994,17 @@ fn server_library_path(runtime_dir: &std::path::Path) -> std::ffi::OsString {
     std::env::join_paths(paths).unwrap_or_else(|_| runtime_dir.as_os_str().to_os_string())
 }
 
+/// macOS uses DYLD_LIBRARY_PATH for the same purpose: the downloaded runtime
+/// carries libllama/libggml dylibs next to llama-server.
+#[cfg(target_os = "macos")]
+fn server_library_path(runtime_dir: &std::path::Path) -> std::ffi::OsString {
+    let mut paths = vec![runtime_dir.to_path_buf()];
+    if let Some(old) = std::env::var_os("DYLD_LIBRARY_PATH") {
+        paths.extend(std::env::split_paths(&old));
+    }
+    std::env::join_paths(paths).unwrap_or_else(|_| runtime_dir.as_os_str().to_os_string())
+}
+
 /// Whether the bundled llama.cpp server can read the bearer key from a
 /// file instead of the command line (command lines are readable by other
 /// local processes). Detected once per runtime install; without it the
@@ -1999,6 +2023,10 @@ fn server_supports_api_key_file(server: &std::path::Path) -> bool {
         #[cfg(target_os = "linux")]
         if let Some(parent) = server.parent() {
             cmd.env("LD_LIBRARY_PATH", server_library_path(parent));
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(parent) = server.parent() {
+            cmd.env("DYLD_LIBRARY_PATH", server_library_path(parent));
         }
         matches!(
             cmd.output(),
@@ -2024,9 +2052,22 @@ fn runtime_gpu_available(server: &Path) -> bool {
     let Some(dir) = server.parent() else {
         return false;
     };
-    // The installed llama.cpp runtime carries a Vulkan module only on Windows
-    // and Linux; other platforms keep CPU inference.
-    #[cfg(not(any(windows, target_os = "linux")))]
+    // The installed llama.cpp runtime carries a Vulkan module on Windows and
+    // Linux; the macOS archive ships a Metal module.
+    #[cfg(target_os = "macos")]
+    {
+        return std::fs::read_dir(dir)
+            .map(|entries| {
+                entries.flatten().any(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("libggml-metal")
+                })
+            })
+            .unwrap_or(false);
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = dir;
         return false;
@@ -2194,6 +2235,12 @@ fn start_blocking_cancellable(
     {
         if let Some(parent) = server.parent() {
             cmd.env("LD_LIBRARY_PATH", server_library_path(parent));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(parent) = server.parent() {
+            cmd.env("DYLD_LIBRARY_PATH", server_library_path(parent));
         }
     }
     let mut child = cmd
