@@ -166,16 +166,19 @@ See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
 
 | | Windows 10/11 (x64) | Linux (x64) | macOS (arm64, experimental) |
 |---|---|---|---|
-| Dictation → paste at the cursor | ✓ | ✓ (X11; Wayland via portal/CLI) | ✓ (Accessibility permission) |
-| Local text polishing (RU & EN ONNX) | ✓ | ✓ | ✓ |
-| System-audio capture & Meetings | ✓ WASAPI loopback | ✓ PipeWire monitor | Experimental |
-| Native live-streaming models | ✓ | ✓ | ✓ |
-| Local translation (OPUS-MT / M2M100 / NLLB) | ✓ | ✓ | ✓ |
-| Local llama.cpp assistant | ✓ | ✓ | ✓ |
+| Dictation → paste at the cursor | ✓ | ✓ (X11; Wayland via portal/CLI) | — (in progress) |
+| Local text polishing (RU & EN ONNX) | ✓ | ✓ | Rule-based (ONNX in progress) |
+| System-audio capture & Meetings | ✓ WASAPI loopback | ✓ PipeWire monitor | — (in progress) |
+| Native live-streaming models | ✓ | ✓ | ✓ (microphone) |
+| Local translation (OPUS-MT / M2M100 / NLLB) | ✓ | ✓ | — (in progress) |
+| Local llama.cpp assistant | ✓ | ✓ | — (in progress) |
 | GPU backends | ✓ Vulkan / CUDA | ✓ Vulkan (CUDA optional) | CPU / Metal |
 | Media pause during dictation | ✓ GSMTC | ✓ MPRIS | — |
 | Signed background auto-updates | ✓ | ✓ | Manual DMG (ad-hoc signed) |
-| Global hotkey | ✓ | X11 ✓ · Wayland: portal dialog + `voicedeck --toggle` fallback | ✓ |
+| Global hotkey | ✓ | X11 ✓ · Wayland: portal dialog + `voicedeck --toggle` fallback | Plugin shortcut (Accessibility permission) |
+
+The macOS arm64 DMG is experimental; items marked "in progress" are being
+implemented for full Windows/Linux/macOS parity.
 
 ## Benchmarks
 

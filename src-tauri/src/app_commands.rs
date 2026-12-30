@@ -1467,7 +1467,16 @@ pub(crate) fn total_ram_bytes() -> Option<u64> {
     None
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub(crate) fn total_ram_bytes() -> Option<u64> {
+    let out = std::process::Command::new("sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 pub(crate) fn total_ram_bytes() -> Option<u64> {
     let s = std::fs::read_to_string("/proc/meminfo").ok()?;
     let line = s.lines().find(|l| l.starts_with("MemTotal:"))?;
@@ -1535,15 +1544,7 @@ pub(crate) fn disk_free_bytes(path: &std::path::Path) -> Option<u64> {
     }
     #[cfg(not(windows))]
     {
-        use std::ffi::CString;
-        let c = CString::new(path.to_string_lossy().as_bytes()).ok()?;
-        let mut vfs: libc::statvfs = unsafe { std::mem::zeroed() };
-        let rc = unsafe { libc::statvfs(c.as_ptr(), &mut vfs) };
-        if rc == 0 {
-            Some(vfs.f_bavail as u64 * vfs.f_frsize as u64)
-        } else {
-            None
-        }
+        crate::paths::disk_free_bytes(path)
     }
 }
 
@@ -1636,10 +1637,7 @@ pub fn set_hf_endpoint(
 pub fn open_logs() {
     let dir = crate::logs_dir();
     let _ = std::fs::create_dir_all(&dir);
-    #[cfg(windows)]
-    {
-        let _ = std::process::Command::new("explorer").arg(dir).spawn();
-    }
+    let _ = crate::paths::open_path(&dir);
 }
 
 /// Undo the last insertion with Ctrl+Z in the window where it happened (#324).
@@ -2671,9 +2669,9 @@ pub fn reset_gpu_quarantine(window: tauri::Window) -> Result<(), String> {
     Ok(())
 }
 
-/// Open the folder holding `path` with the file selected on Windows; on Linux
-/// the folder itself opens (#399). Studio-gated: the path always comes from a
-/// finished file job, and a stray JS call must not spawn Explorer.
+/// Open the folder holding `path` with the file selected on Windows and macOS;
+/// on Linux the folder itself opens (#399). Studio-gated: the path always
+/// comes from a finished file job, and a stray JS call must not spawn Explorer.
 #[tauri::command(rename_all = "snake_case")]
 pub fn reveal_path(window: tauri::Window, path: String) -> Result<(), String> {
     crate::require_studio(&window)?;
@@ -2684,38 +2682,7 @@ pub fn reveal_path(window: tauri::Window, path: String) -> Result<(), String> {
     if !file.is_file() {
         return Err("path is not a file".into());
     }
-    #[cfg(windows)]
-    {
-        // Explorer wants the plain drive path, not the \\?\ prefix that
-        // canonicalize produces.
-        let display = file
-            .display()
-            .to_string()
-            .strip_prefix(r"\\?\")
-            .map(str::to_string)
-            .unwrap_or_else(|| file.display().to_string());
-        std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{display}"))
-            .spawn()
-            .map_err(|error| error.to_string())?;
-        Ok(())
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let dir = file
-            .parent()
-            .map(|dir| dir.to_path_buf())
-            .unwrap_or_else(|| file.clone());
-        std::process::Command::new("xdg-open")
-            .arg(dir)
-            .spawn()
-            .map_err(|error| error.to_string())?;
-        Ok(())
-    }
-    #[cfg(not(any(windows, target_os = "linux")))]
-    {
-        Err("revealing files is not supported on this platform".into())
-    }
+    crate::paths::reveal_path(&file).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

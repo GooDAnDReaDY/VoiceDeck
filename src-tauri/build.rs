@@ -1,5 +1,6 @@
 const APP_COMMANDS: &[&str] = &[
     "app_info",
+    "platform_caps",
     "list_mics",
     "list_output_devices",
     "capture_start",

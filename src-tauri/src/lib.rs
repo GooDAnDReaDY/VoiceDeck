@@ -120,6 +120,37 @@ fn app_info() -> serde_json::Value {
     })
 }
 
+/// What this build's platform can actually do. The Studio hides settings
+/// that would have no effect here instead of storing values nobody reads
+/// (mouse-button and hold-Space hotkeys need Windows low-level hooks today).
+#[tauri::command]
+fn platform_caps() -> serde_json::Value {
+    let windows = cfg!(windows);
+    let linux = cfg!(target_os = "linux");
+    let macos = cfg!(target_os = "macos");
+    let platform = if windows {
+        "windows"
+    } else if macos {
+        "macos"
+    } else if linux {
+        "linux"
+    } else {
+        "unknown"
+    };
+    serde_json::json!({
+        "platform": platform,
+        "mouse_button": windows,
+        "hold_space_mute": windows,
+        "side_modifiers": windows,
+        "meetings": windows || linux,
+        "system_audio": windows || linux,
+        "media_pause": windows || linux,
+        "local_cleanup": windows || linux,
+        "local_translation": windows || linux,
+        "local_assistant": windows || linux,
+    })
+}
+
 /// Commands that can delete files, execute a hook, or change the native
 /// engine are only valid from the full Studio window, never the flyout.
 pub(crate) fn require_studio(window: &tauri::Window) -> Result<(), String> {
@@ -1682,6 +1713,7 @@ pub fn run() {
         .manage(meeting::MeetingManager::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
+            platform_caps,
             audio_manager::list_mics,
             audio_manager::list_output_devices,
             audio_manager::capture_start,
@@ -2246,6 +2278,29 @@ mod worker_protocol_tests {
         let mut next = String::new();
         reader.read_line(&mut next).unwrap();
         assert_eq!(next, "{\"id\":7}\n");
+    }
+}
+
+#[cfg(test)]
+mod platform_caps_tests {
+    use super::platform_caps;
+
+    #[test]
+    fn platform_caps_report_the_compiled_platform() {
+        let caps = platform_caps();
+        let expected = if cfg!(windows) {
+            "windows"
+        } else if cfg!(target_os = "macos") {
+            "macos"
+        } else if cfg!(target_os = "linux") {
+            "linux"
+        } else {
+            "unknown"
+        };
+        assert_eq!(caps["platform"], expected);
+        assert_eq!(caps["mouse_button"], cfg!(windows));
+        assert_eq!(caps["hold_space_mute"], cfg!(windows));
+        assert_eq!(caps["meetings"], cfg!(windows) || cfg!(target_os = "linux"));
     }
 }
 

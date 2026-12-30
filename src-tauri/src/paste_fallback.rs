@@ -21,13 +21,20 @@ pub(crate) fn fallback_command(choice: &str, file: &Path) -> FallbackCommand {
     let value = choice.trim();
     let arg = file.to_string_lossy().to_string();
     if value.eq_ignore_ascii_case("notepad") {
-        let program = if cfg!(windows) {
-            "notepad.exe"
-        } else {
-            "xdg-open"
-        };
+        if cfg!(windows) {
+            return FallbackCommand {
+                program: "notepad.exe".to_string(),
+                args: vec![arg],
+            };
+        }
+        if cfg!(target_os = "macos") {
+            return FallbackCommand {
+                program: "open".to_string(),
+                args: vec!["-a".to_string(), "TextEdit".to_string(), arg],
+            };
+        }
         return FallbackCommand {
-            program: program.to_string(),
+            program: "xdg-open".to_string(),
             args: vec![arg],
         };
     }
@@ -94,10 +101,14 @@ mod tests {
         let cmd = fallback_command(" notepad ", &file);
         if cfg!(windows) {
             assert_eq!(cmd.program, "notepad.exe");
+            assert_eq!(cmd.args, vec!["/tmp/dictation-1.txt"]);
+        } else if cfg!(target_os = "macos") {
+            assert_eq!(cmd.program, "open");
+            assert_eq!(cmd.args, vec!["-a", "TextEdit", "/tmp/dictation-1.txt"]);
         } else {
             assert_eq!(cmd.program, "xdg-open");
+            assert_eq!(cmd.args, vec!["/tmp/dictation-1.txt"]);
         }
-        assert_eq!(cmd.args, vec!["/tmp/dictation-1.txt"]);
     }
 
     #[test]

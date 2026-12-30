@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-platform-caps"
+description = "Enables the platform_caps command without any pre-configured scope."
+commands.allow = ["platform_caps"]
+
+[[permission]]
+identifier = "deny-platform-caps"
+description = "Denies the platform_caps command without any pre-configured scope."
+commands.deny = ["platform_caps"]

@@ -242,18 +242,7 @@ pub fn open_punctuation_folder(app: tauri::AppHandle) {
         return;
     };
     ensure_defaults(&app);
-    #[cfg(windows)]
-    {
-        let _ = std::process::Command::new("explorer").arg(dir).spawn();
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
-    }
-    #[cfg(all(not(windows), not(target_os = "linux")))]
-    {
-        let _ = dir;
-    }
+    let _ = crate::paths::open_path(&dir);
 }
 
 #[cfg(test)]

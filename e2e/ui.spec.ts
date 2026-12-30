@@ -51,6 +51,27 @@ test("input and output toggles reach the backend", async ({ page }) => {
   ).toBeTruthy();
 });
 
+test("settings a platform cannot use stay hidden", async ({ page }) => {
+  await installTauriMock(page, "studio", {
+    platform_caps: {
+      platform: "macos",
+      mouse_button: false,
+      hold_space_mute: false,
+      side_modifiers: false,
+      meetings: false,
+      system_audio: false,
+      media_pause: false,
+      local_cleanup: false,
+      local_translation: false,
+      local_assistant: false,
+    },
+  });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Input & Output" }).click();
+  await expect(page.getByText(/Hold Space/i)).toHaveCount(0);
+  await expect(page.getByText("Mouse button")).toHaveCount(0);
+});
+
 test("keep model loaded switch disables the idle unload timeout", async ({ page }) => {
   await installTauriMock(page, "studio");
   await page.goto(root);

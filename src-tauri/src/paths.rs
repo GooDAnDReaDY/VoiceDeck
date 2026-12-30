@@ -113,10 +113,104 @@ pub fn disk_free_bytes(path: &std::path::Path) -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-pub fn disk_free_bytes(_path: &std::path::Path) -> Option<u64> {
-    // libc::statvfs requires the directory to exist; return None on
-    // platforms where we cannot query it and rely on the write error.
-    None
+pub fn disk_free_bytes(path: &std::path::Path) -> Option<u64> {
+    use std::ffi::CString;
+    // statvfs needs an existing directory: walk up to the nearest ancestor
+    // that exists so a not-yet-created download folder still reports its disk.
+    let mut probe = path.to_path_buf();
+    while !probe.exists() {
+        if !probe.pop() {
+            return None;
+        }
+    }
+    let c = CString::new(probe.to_string_lossy().as_bytes()).ok()?;
+    let mut vfs: libc::statvfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statvfs(c.as_ptr(), &mut vfs) };
+    if rc == 0 {
+        Some(vfs.f_bavail as u64 * vfs.f_frsize as u64)
+    } else {
+        None
+    }
+}
+
+/// Open a folder or file with the platform's default handler.
+pub fn open_path(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = path;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "opening folders is not supported on this platform",
+        ))
+    }
+}
+
+/// Reveal a file in the platform file manager: selected in Explorer, selected
+/// in Finder, or its folder opened on Linux.
+pub fn reveal_path(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        // Explorer wants the plain drive path, not the \\?\ prefix that
+        // canonicalize produces.
+        let display = path
+            .display()
+            .to_string()
+            .strip_prefix(r"\\?\")
+            .map(str::to_string)
+            .unwrap_or_else(|| path.display().to_string());
+        std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{display}"))
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let dir = path
+            .parent()
+            .map(|dir| dir.to_path_buf())
+            .unwrap_or_else(|| path.to_path_buf());
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = path;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "revealing files is not supported on this platform",
+        ))
+    }
 }
 
 pub fn logs_dir() -> PathBuf {

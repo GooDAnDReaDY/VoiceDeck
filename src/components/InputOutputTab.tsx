@@ -248,6 +248,9 @@ export function InputOutputTab({
   const { t, hotkey, saveHotkey, mics, audio, saveAudio, output, saveOutput, writing, saveWriting } = deck;
   const [capturing, setCapturing] = useState<CapturableRole | null>(null);
   const [hotkeyDefaults, setHotkeyDefaults] = useState<HotkeyConfig | null>(null);
+  const [caps, setCaps] = useState<{ mouse_button?: boolean; hold_space_mute?: boolean } | null>(
+    null,
+  );
   const [captureNotice, setCaptureNotice] = useState("");
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
   const [detectorBusy, setDetectorBusy] = useState(false);
@@ -263,6 +266,12 @@ export function InputOutputTab({
     Object.entries(map ?? {})
       .map(([lang, words]) => `${lang}: ${words.join(", ")}`)
       .join("\n");
+
+  useEffect(() => {
+    invoke<{ mouse_button?: boolean; hold_space_mute?: boolean }>("platform_caps")
+      .then(setCaps)
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -702,7 +711,11 @@ export function InputOutputTab({
             />
           </SettingRow>
 
-          <SettingRow label={t("general.mouse_button")} hidden={simple} hint={t("general.hint_mouse")}>
+          <SettingRow
+            label={t("general.mouse_button")}
+            hidden={simple || caps?.mouse_button === false}
+            hint={t("general.hint_mouse")}
+          >
             <Segmented
               value={(hotkey?.mouse_button ?? "none") as "none" | "x1" | "x2" | "middle"}
               options={[
@@ -1226,7 +1239,11 @@ export function InputOutputTab({
             />
           </SettingRow>
 
-          <SettingRow label={t("general.hold_space_mute")} hint={t("general.hint_hold_space")}>
+          <SettingRow
+            label={t("general.hold_space_mute")}
+            hidden={caps?.hold_space_mute === false}
+            hint={t("general.hint_hold_space")}
+          >
             <Switch
               label={t("general.hold_space_mute")}
               checked={audio?.hold_space_mute ?? true}

@@ -144,6 +144,12 @@ pub fn is_terminal_exe(exe: &str) -> bool {
             | "xterm"
             | "terminator"
             | "tilix"
+            | "terminal"
+            | "iterm"
+            | "iterm2"
+            | "warp"
+            | "ghostty"
+            | "hyper"
     )
 }
 

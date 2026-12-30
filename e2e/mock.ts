@@ -9,6 +9,18 @@ const today = new Date().toISOString().slice(0, 10);
  */
 export const fixtures: Record<string, unknown> = {
   app_info: { version: "0.2.3" },
+  platform_caps: {
+    platform: "linux",
+    mouse_button: true,
+    hold_space_mute: true,
+    side_modifiers: true,
+    meetings: true,
+    system_audio: true,
+    media_pause: true,
+    local_cleanup: true,
+    local_translation: true,
+    local_assistant: true,
+  },
   engine_state: { model_path: null, worker_alive: false },
   list_mics: [],
   list_output_devices: [],

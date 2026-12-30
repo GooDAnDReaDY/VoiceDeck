@@ -10,6 +10,7 @@
     "process:allow-restart",
     "dialog:default",
     "allow-app-info",
+    "allow-platform-caps",
     "allow-list-mics",
     "allow-list-output-devices",
     "allow-capture-start",

@@ -458,22 +458,15 @@ pub fn apply_visibility(app: &AppHandle) {
     }
 }
 
-/// Open the recordings folder (created on demand) in Explorer.
+/// Open the recordings folder (created on demand) in the system file manager.
 fn open_recordings(app: &AppHandle) {
     let Ok(dir) = app.path().app_data_dir() else {
         return;
     };
     let dir = dir.join("recordings");
     let _ = std::fs::create_dir_all(&dir);
-    #[cfg(windows)]
-    {
-        if let Err(e) = std::process::Command::new("explorer").arg(&dir).spawn() {
-            log::warn!("tray: open recordings failed: {e}");
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = dir;
+    if let Err(e) = crate::paths::open_path(&dir) {
+        log::warn!("tray: open recordings failed: {e}");
     }
 }
 

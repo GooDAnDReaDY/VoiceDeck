@@ -126,6 +126,7 @@
     "picker_choose",
     "picker_entries",
     "picker_hide",
+    "platform_caps",
     "postprocess_providers",
     "preview_choose",
     "preview_dict_import",
