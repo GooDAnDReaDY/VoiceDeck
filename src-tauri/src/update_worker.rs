@@ -799,11 +799,12 @@ fn macos_expected_sha256(tag: &str, filename: &str) -> Result<String, String> {
     if !response.get_uri().to_string().starts_with("https://") {
         return Err("SHA256SUMS: non-HTTPS redirect".into());
     }
-    let body = response
+    let mut body = String::new();
+    response
         .into_body()
         .into_reader()
         .take(64 * 1024 + 1)
-        .read_to_string()
+        .read_to_string(&mut body)
         .map_err(|e| format!("SHA256SUMS: {e}"))?;
     if body.len() > 64 * 1024 {
         return Err("SHA256SUMS is too large".into());

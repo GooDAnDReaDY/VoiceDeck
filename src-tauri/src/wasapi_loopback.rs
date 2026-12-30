@@ -533,7 +533,8 @@ mod macos_imp {
             // sync and a stop request is noticed promptly.
             if guard.last_delivery.elapsed() > Duration::from_millis(120) {
                 let now = Instant::now();
-                let since = *guard.silence_since.get_or_insert(guard.last_delivery);
+                let last_delivery = guard.last_delivery;
+                let since = *guard.silence_since.get_or_insert(last_delivery);
                 let target_frames =
                     (now.duration_since(since).as_nanos() * 48_000 / 1_000_000_000) as u64;
                 if target_frames > guard.silence_frames_emitted {
@@ -557,7 +558,7 @@ mod macos_imp {
         if let Ok(mut guard) = shared.lock() {
             guard.on_samples = None;
             guard.info = None;
-        }
+        };
     }
 }
 

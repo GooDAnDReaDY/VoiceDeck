@@ -219,11 +219,13 @@ void vd_system_audio_stop(int generation) {
     if (generation <= 0) {
         return;
     }
-    @synchronized([VDAudioOutput class]) {
-        if (generation != g_generation) {
-            return;
+    if (@available(macOS 13.0, *)) {
+        @synchronized([VDAudioOutput class]) {
+            if (generation != g_generation) {
+                return;
+            }
+            vd_mark_generation_stopped_locked();
         }
-        vd_mark_generation_stopped_locked();
     }
 }
 
