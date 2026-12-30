@@ -67,6 +67,32 @@ bool vd_pasteboard_clear(void) {
     return true;
 }
 
+// Check and restore in one native call so no Rust-side gap separates the
+// comparison from the write (#524).
+bool vd_pasteboard_restore_if_matches(const char *expected, const char *previous) {
+    if (expected == NULL) {
+        return false;
+    }
+    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    NSString *want = [NSString stringWithUTF8String:expected];
+    if (want == nil) {
+        return false;
+    }
+    NSString *current = [pasteboard stringForType:NSPasteboardTypeString];
+    if (current == nil || ![current isEqualToString:want]) {
+        return false;
+    }
+    [pasteboard clearContents];
+    if (previous == NULL || previous[0] == '\0') {
+        return true;
+    }
+    NSString *restored = [NSString stringWithUTF8String:previous];
+    if (restored == nil) {
+        return false;
+    }
+    return [pasteboard setString:restored forType:NSPasteboardTypeString];
+}
+
 // ---- Keyboard events -----------------------------------------------------
 
 static CGEventSourceRef vd_event_source(void) {

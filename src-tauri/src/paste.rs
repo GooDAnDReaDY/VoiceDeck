@@ -113,11 +113,11 @@ mod imp {
         VIRTUAL_KEY, VK_C, VK_CONTROL, VK_V, VK_Z,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-        GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, KillTimer, PostQuitMessage,
-        RegisterClassW, SetTimer, SetWindowLongPtrW, GWLP_USERDATA, HWND_MESSAGE, MSG,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_DESTROYCLIPBOARD, WM_RENDERALLFORMATS, WM_RENDERFORMAT,
-        WM_TIMER, WNDCLASSW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetDesktopWindow,
+        GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, KillTimer,
+        PostQuitMessage, RegisterClassW, SetTimer, SetWindowLongPtrW, GWLP_USERDATA, HWND_MESSAGE,
+        MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DESTROYCLIPBOARD, WM_RENDERALLFORMATS,
+        WM_RENDERFORMAT, WM_TIMER, WNDCLASSW,
     };
 
     const CF_UNICODETEXT: u32 = 13;
@@ -434,7 +434,9 @@ mod imp {
     /// waits until we release it.
     pub fn restore_if_matches(expected: &str, previous: Option<&str>) -> bool {
         unsafe {
-            if OpenClipboard(None).is_err() {
+            // EmptyClipboard assigns ownership to the window that opened the
+            // clipboard; NULL owner makes SetClipboardData fail by contract.
+            if OpenClipboard(Some(GetDesktopWindow())).is_err() {
                 return false;
             }
             let current = clipboard_get_text_open();
@@ -1719,6 +1721,40 @@ mod linux_imp {
         set_clipboard(text)
     }
 
+    /// Keep a foreground clipboard owner alive for a temporary assistant copy.
+    /// The owner process exits when another client takes the selection, which
+    /// lets the restore step detect a foreign copy reliably.
+    pub fn copy_text_owned(text: &str) -> Result<super::ClipboardOwner, String> {
+        let (program, args): (&str, Vec<&str>) = match clipboard_backend() {
+            Some(Clipboard::Wl) => (
+                "wl-copy",
+                vec!["--foreground", "--type", "text/plain;charset=utf-8"],
+            ),
+            Some(Clipboard::Xclip) => ("xclip", vec!["-selection", "clipboard", "-in", "-quiet"]),
+            Some(Clipboard::Xsel) => ("xsel", vec!["--clipboard", "--input", "--nodetach"]),
+            None => {
+                return Err(
+                    "no clipboard tool found: install wl-clipboard (Wayland) or xclip/xsel (X11)"
+                        .into(),
+                )
+            }
+        };
+        let mut child = Command::new(program)
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("{program}: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            if let Err(e) = stdin.write_all(text.as_bytes()) {
+                let _ = child.kill();
+                return Err(format!("{program} stdin: {e}"));
+            }
+        }
+        Ok(super::ClipboardOwner { child: Some(child) })
+    }
+
     pub fn restore_if_matches(expected: &str, previous: Option<&str>) -> bool {
         let _clipboard_guard = clipboard_guard();
         super::restore_matching_clipboard(expected, previous, get_clipboard, |text| {
@@ -1866,12 +1902,11 @@ mod macos_imp {
 
     fn confirmed_before_submit(
         verify_field: bool,
-        typed: &str,
-        text: &str,
+        expected: &str,
         expected_window: isize,
     ) -> Option<bool> {
-        if verify_field && typed == text {
-            super::field_contains_settled(expected_window, text)
+        if verify_field && !expected.is_empty() {
+            super::field_contains_settled(expected_window, expected)
         } else {
             None
         }
@@ -1903,8 +1938,7 @@ mod macos_imp {
             if let Some(key) = submit {
                 std::thread::sleep(Duration::from_millis(50));
                 ensure_target(expected_window)?;
-                let confirmed =
-                    confirmed_before_submit(verify_field, &typed, text, expected_window);
+                let confirmed = confirmed_before_submit(verify_field, &typed, expected_window);
                 if confirmed == Some(false) {
                     return Ok(super::PasteReport {
                         confirmed_before_submit: confirmed,
@@ -1923,10 +1957,14 @@ mod macos_imp {
         if method != "clipboard" {
             return Err(format!("unknown paste method '{method}'"));
         }
+        // What actually landed in the target: typed text for the typing
+        // fallbacks, the clipboard payload (with its line breaks) after Cmd+V.
+        let mut verify_expected: Option<&str> = None;
         if restore_clipboard && crate::macos::pasteboard_has_non_text() {
             log::info!("paste: non-text clipboard; typing to preserve it");
             ensure_target(expected_window)?;
             type_text(&typed)?;
+            verify_expected = Some(&typed);
         } else {
             let saved = if restore_clipboard {
                 get_clipboard()
@@ -1937,6 +1975,7 @@ mod macos_imp {
                 log::warn!("paste: clipboard unavailable ({e}); typing instead");
                 ensure_target(expected_window)?;
                 type_text(&typed)?;
+                verify_expected = Some(&typed);
             } else {
                 std::thread::sleep(delay.max(Duration::from_millis(40)));
                 if let Err(e) = ensure_target(expected_window) {
@@ -1953,6 +1992,7 @@ mod macos_imp {
                     return Err(e);
                 }
                 send_cmd(crate::macos::KEY_V, 0);
+                verify_expected = Some(&clip);
                 std::thread::sleep(Duration::from_millis(paste_delay_after_ms.max(50)));
                 if restore_clipboard {
                     if get_clipboard().as_deref() == Some(clip.as_str()) {
@@ -1973,7 +2013,10 @@ mod macos_imp {
         if let Some(key) = submit {
             std::thread::sleep(Duration::from_millis(50));
             ensure_target(expected_window)?;
-            let confirmed = confirmed_before_submit(verify_field, &typed, text, expected_window);
+            let confirmed = match verify_expected {
+                Some(expected) => confirmed_before_submit(verify_field, expected, expected_window),
+                None => None,
+            };
             if confirmed == Some(false) {
                 return Ok(super::PasteReport {
                     confirmed_before_submit: confirmed,
@@ -2042,9 +2085,8 @@ mod macos_imp {
 
     pub fn restore_if_matches(expected: &str, previous: Option<&str>) -> bool {
         let _guard = clipboard_guard();
-        super::restore_matching_clipboard(expected, previous, get_clipboard, |text| {
-            set_clipboard(text).is_ok()
-        })
+        // Compare and write in one native pasteboard call.
+        crate::macos::pasteboard_restore_if_matches(expected, previous)
     }
 
     /// Window identity on macOS is the frontmost application's process id:
@@ -2250,6 +2292,34 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn copy_to_clipboard(_text: &str) -> Result<(), String> {
     Err("clipboard is not implemented on this platform".into())
+}
+
+/// Handle to a Linux foreground clipboard owner process. On other platforms
+/// the normal clipboard writer is used and there is no owner process.
+pub(crate) struct ClipboardOwner {
+    child: Option<std::process::Child>,
+}
+
+impl ClipboardOwner {
+    /// True while this process still owns the clipboard (Linux) or always on
+    /// platforms without a foreground owner process.
+    pub(crate) fn still_owns(&mut self) -> bool {
+        match self.child.as_mut() {
+            Some(child) => matches!(child.try_wait(), Ok(None)),
+            None => true,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn copy_to_clipboard_owned(text: &str) -> Result<ClipboardOwner, String> {
+    linux_imp::copy_text_owned(text)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn copy_to_clipboard_owned(text: &str) -> Result<ClipboardOwner, String> {
+    copy_to_clipboard(text)?;
+    Ok(ClipboardOwner { child: None })
 }
 
 /// Restore the clipboard only if it still holds `expected` (#524).

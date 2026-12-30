@@ -309,14 +309,6 @@ pub fn result_panel_hide(app: tauri::AppHandle, window: tauri::Window) -> Result
     Ok(())
 }
 
-/// Linux clipboard tools (xclip, wl-copy) cannot compare-and-set the
-/// clipboard atomically, so a delayed restore could overwrite a copy the user
-/// made while the restore was starting. Keep the assistant answer on the
-/// clipboard there instead of risking the user's own copy.
-fn restore_after_assistant_copy_enabled() -> bool {
-    !cfg!(target_os = "linux")
-}
-
 #[tauri::command]
 pub fn result_panel_copy(app: tauri::AppHandle, window: tauri::Window) -> Result<(), String> {
     if window.label() != "result" {
@@ -340,16 +332,9 @@ pub fn result_panel_copy(app: tauri::AppHandle, window: tauri::Window) -> Result
     let generation = COPY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let save = next_clipboard_save(slot.as_ref(), current, &text, generation);
     // Keep the previous pending save untouched if this copy fails.
-    crate::paste::copy_to_clipboard(&text)?;
+    let mut owner = crate::paste::copy_to_clipboard_owned(&text)?;
     *slot = Some(save);
     drop(slot);
-    if !restore_after_assistant_copy_enabled() {
-        log::info!(
-            "assistant result panel: copied {} chars; keeping them on the clipboard (Linux restore skipped)",
-            text.chars().count()
-        );
-        return Ok(());
-    }
     let app2 = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(CLIPBOARD_RESTORE_DELAY);
@@ -366,6 +351,12 @@ pub fn result_panel_copy(app: tauri::AppHandle, window: tauri::Window) -> Result
         let Some(save) = save else {
             return;
         };
+        // Linux keeps a foreground owner process: if another application took
+        // the clipboard, the owner exited and the user's copy must survive.
+        if !owner.still_owns() {
+            log::info!("assistant result panel: clipboard was changed externally; leaving it");
+            return;
+        }
         // #524: compare and restore atomically so a copy made by the user
         // between the check and the restore can never be overwritten.
         if crate::paste::restore_clipboard_if_matches(&save.copied, save.previous.as_deref()) {
@@ -537,14 +528,6 @@ mod tests {
         assert_eq!(
             restore_plan(second.previous.as_deref(), Some("answer"), "answer"),
             Some(Some("original clipboard".into()))
-        );
-    }
-
-    #[test]
-    fn linux_skips_assistant_clipboard_restore() {
-        assert_eq!(
-            restore_after_assistant_copy_enabled(),
-            !cfg!(target_os = "linux")
         );
     }
 }

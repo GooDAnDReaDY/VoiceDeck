@@ -11,6 +11,7 @@ extern "C" {
     fn vd_pasteboard_read_text() -> *mut c_char;
     fn vd_pasteboard_write_text(text: *const c_char) -> bool;
     fn vd_pasteboard_clear() -> bool;
+    fn vd_pasteboard_restore_if_matches(expected: *const c_char, previous: *const c_char) -> bool;
     fn vd_send_key(keycode: u16, flags: u32);
     fn vd_type_unicode(units: *const u16, length: usize) -> bool;
     fn vd_accessibility_trusted(prompt: bool) -> bool;
@@ -87,6 +88,28 @@ pub(crate) fn pasteboard_write_text(text: &str) -> bool {
 
 pub(crate) fn pasteboard_clear() -> bool {
     unsafe { vd_pasteboard_clear() }
+}
+
+/// Compare the pasteboard text and write `previous` in one native call.
+pub(crate) fn pasteboard_restore_if_matches(expected: &str, previous: Option<&str>) -> bool {
+    let Ok(expected) = CString::new(expected) else {
+        return false;
+    };
+    let previous = match previous {
+        Some(text) => match CString::new(text) {
+            Ok(value) => Some(value),
+            Err(_) => return false,
+        },
+        None => None,
+    };
+    unsafe {
+        vd_pasteboard_restore_if_matches(
+            expected.as_ptr(),
+            previous
+                .as_ref()
+                .map_or(std::ptr::null(), |value| value.as_ptr()),
+        )
+    }
 }
 
 pub(crate) fn send_key(keycode: u16, flags: u32) {
