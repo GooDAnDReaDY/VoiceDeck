@@ -165,6 +165,7 @@ API_AVAILABLE(macos(13.0))
 
 static SCStream *g_stream = nil;
 static VDAudioOutput *g_output = nil;
+static VDAudioSink *g_sink = nil;
 static dispatch_queue_t g_queue = nil;
 static int g_generation = 0;
 
@@ -180,13 +181,14 @@ static void vd_mark_generation_stopped_locked(void) {
     if (@available(macOS 13.0, *)) {
         g_generation++;
         SCStream *stream = g_stream;
-        VDAudioOutput *output = g_output;
+        VDAudioSink *sink = g_sink;
         dispatch_queue_t queue = g_queue;
         g_stream = nil;
         g_output = nil;
+        g_sink = nil;
         g_queue = nil;
-        if (output != nil) {
-            [output.sink close];
+        if (sink != nil) {
+            [sink close];
         }
         if (stream != nil) {
             dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
@@ -249,6 +251,7 @@ int vd_system_audio_start(vd_audio_samples_cb on_samples, void *samples_ctx,
         int generation = 0;
         @synchronized([VDAudioOutput class]) {
             generation = ++g_generation;
+            g_sink = sink;
         }
         sink.generation = generation;
         VDAudioOutput *output = [[VDAudioOutput alloc] init];
