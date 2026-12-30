@@ -793,13 +793,14 @@ mod tests {
                 None,
                 true,
                 false,
-                Duration::from_millis(80)
+                Duration::from_secs(60)
             ),
             Turn::Ready
         );
-        std::thread::sleep(Duration::from_millis(90));
+        // Expire with a future clock instead of sleeping: a slow CI runner
+        // could otherwise let the first begin() expire before it returns.
         let restored = DeliveryQueue::new(Some(path.clone()));
-        let expired = restored.expire_pending(now_ms());
+        let expired = restored.expire_pending(now_ms() + 61_000);
         assert_eq!(expired.len(), 1);
         assert_eq!(expired[0].seq, seq);
         assert!(restored.pending().is_empty());
