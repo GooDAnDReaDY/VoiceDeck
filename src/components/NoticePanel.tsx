@@ -15,11 +15,25 @@ function mergeNotices(snapshot: Notice[], current: Notice[]): Notice[] {
   return [...byId.values()].sort((a, b) => a.id - b.id).slice(-5);
 }
 
+/** Version of a staged-update notice ("update.ready"), or null for other
+ * notices. The empty string keeps the update layout when the payload has no
+ * version. */
+function updateVersionOf(notice: Notice): string | null {
+  if (notice.code !== "update.ready") return null;
+  const version = (notice.context as Record<string, unknown> | null)?.version;
+  return typeof version === "string" ? version : "";
+}
+
 /** Unified notices (#268): a small stack in the corner, deduplicated by the
- * backend and auto-hidden after each notice's TTL. */
+ * backend and auto-hidden after each notice's TTL. The staged-update notice
+ * stays until dismissed or cleared and offers a Restart action. */
 export function NoticePanel() {
   const { t } = useTranslation();
   const [items, setItems] = useState<Notice[]>([]);
+  const [restarting, setRestarting] = useState<number | null>(null);
+  const [actionError, setActionError] = useState<{ id: number; message: string } | null>(
+    null,
+  );
   const generation = useRef(0);
 
   useEffect(() => {
@@ -85,6 +99,14 @@ export function NoticePanel() {
     setItems([]);
   };
 
+  const restartForUpdate = (id: number) => {
+    setRestarting(id);
+    setActionError(null);
+    invoke("install_available_update")
+      .catch((e) => setActionError({ id, message: String(e) }))
+      .finally(() => setRestarting(null));
+  };
+
   return (
     <div
       className="fixed bottom-3 right-3 z-50 space-y-2"
@@ -92,43 +114,67 @@ export function NoticePanel() {
       role="status"
       aria-live="polite"
     >
-      {items.map((item) => (
-        <div
-          key={item.id}
-          className="vd-card p-2.5 text-xs space-y-1"
-          style={{
-            borderColor:
-              item.severity === "error" ? "var(--vd-danger)" : "var(--vd-border-strong)",
-          }}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold">
-              {item.code}
-              {item.count > 1 ? ` ×${item.count}` : ""}
-            </span>
-            <button
-              type="button"
-              className="vd-btn text-[10px]"
-              onClick={() => dismiss(item.id)}
-            >
-              {t("general.notice_dismiss")}
-            </button>
+      {items.map((item) => {
+        const updateVersion = updateVersionOf(item);
+        return (
+          <div
+            key={item.id}
+            className="vd-card p-2.5 text-xs space-y-1"
+            style={{
+              borderColor:
+                item.severity === "error" ? "var(--vd-danger)" : "var(--vd-border-strong)",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold">
+                {updateVersion !== null ? t("about.updates") : item.code}
+                {item.count > 1 ? ` ×${item.count}` : ""}
+              </span>
+              <button
+                type="button"
+                className="vd-btn text-[10px]"
+                onClick={() => dismiss(item.id)}
+              >
+                {t("general.notice_dismiss")}
+              </button>
+            </div>
+            <div style={{ color: "var(--vd-muted)" }}>
+              {updateVersion
+                ? t("about.update_ready", { version: updateVersion })
+                : item.message}
+            </div>
+            {updateVersion !== null && (
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  className="vd-btn text-[10px]"
+                  disabled={restarting === item.id}
+                  onClick={() => restartForUpdate(item.id)}
+                >
+                  {t("about.restart_update")}
+                </button>
+                {actionError?.id === item.id && (
+                  <div className="text-[10px]" style={{ color: "var(--vd-danger)" }}>
+                    {t("overview.update_error", { error: actionError.message })}
+                  </div>
+                )}
+              </div>
+            )}
+            {(item.context as Record<string, unknown> | null)?.action ===
+              "cancel_meeting_confirm" && (
+              <button
+                type="button"
+                className="vd-btn-danger text-[10px]"
+                onClick={() => {
+                  invoke("meeting_confirm_cancel").catch(() => {});
+                }}
+              >
+                {t("meeting.cancel")}
+              </button>
+            )}
           </div>
-          <div style={{ color: "var(--vd-muted)" }}>{item.message}</div>
-          {(item.context as Record<string, unknown> | null)?.action ===
-            "cancel_meeting_confirm" && (
-            <button
-              type="button"
-              className="vd-btn-danger text-[10px]"
-              onClick={() => {
-                invoke("meeting_confirm_cancel").catch(() => {});
-              }}
-            >
-              {t("meeting.cancel")}
-            </button>
-          )}
-        </div>
-      ))}
+        );
+      })}
       <div className="flex justify-end">
         <button type="button" className="vd-btn text-[10px]" onClick={clear}>
           {t("general.notice_clear")}

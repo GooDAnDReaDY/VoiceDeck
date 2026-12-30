@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(3 * 60 * 60);
@@ -293,6 +294,51 @@ fn set_available(app: &AppHandle, version: &str) {
     }
 }
 
+/// Whether the desktop toast is needed to announce a staged update: when the
+/// Studio window is visible and focused the in-app notice is already on
+/// screen; while VoiceDeck lives in the tray only the OS toast pops up.
+fn desktop_toast_needed(studio_visible: bool, studio_focused: bool) -> bool {
+    !(studio_visible && studio_focused)
+}
+
+/// Announces a downloaded update that will be installed at the next launch:
+/// an in-app notice (bottom-right stack, stays until dismissed or the staged
+/// package is cleared) and, when Studio is not in front, a desktop toast so
+/// the popup is seen while VoiceDeck sits in the tray.
+fn notify_update_ready(app: &AppHandle, version: &str) {
+    let message = crate::overlay::localized_message(
+        app,
+        &format!("VoiceDeck {version} скачана — установится при следующем запуске"),
+        &format!("VoiceDeck {version} was downloaded — it will be installed at the next launch"),
+    );
+    // One staged-update notice at a time: a newer staged version replaces
+    // the previous one instead of stacking.
+    crate::notices::dismiss_code(app, "update.ready");
+    crate::notices::publish(
+        app,
+        "update.ready",
+        "info",
+        &message,
+        serde_json::json!({ "version": version, "action": "restart_update" }),
+        0,
+    );
+    let studio = app.get_webview_window("studio");
+    let visible = studio
+        .as_ref()
+        .is_some_and(|window| window.is_visible().unwrap_or(false));
+    let focused = studio
+        .as_ref()
+        .is_some_and(|window| window.is_focused().unwrap_or(false));
+    if desktop_toast_needed(visible, focused) {
+        let _ = app
+            .notification()
+            .builder()
+            .title("VoiceDeck")
+            .body(message.as_str())
+            .show();
+    }
+}
+
 fn clear_available(app: &AppHandle) {
     let had = AVAILABLE
         .lock()
@@ -313,6 +359,8 @@ pub fn clear_pending(app: &AppHandle) {
     let _ = std::fs::remove_file(meta_path);
     let _ = std::fs::remove_file(pkg_path);
     let _ = app.emit("update-staged-cleared", ());
+    // The staged-update notice describes a package that no longer exists.
+    crate::notices::dismiss_code(app, "update.ready");
     clear_available(app);
 }
 
@@ -632,6 +680,7 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
                 }
                 log::info!("auto update: staged {}", update.version);
                 let _ = app.emit("update-staged", update.version.clone());
+                notify_update_ready(app, &update.version);
                 let final_settings = crate::settings::load(app);
                 if !check_result_current(app, &checked_channel, checked_generation)
                     || !final_settings.update_silent.unwrap_or(false)
@@ -967,6 +1016,14 @@ mod tests {
         let beta = endpoints_for("beta");
         assert_eq!(beta.first().copied(), Some(BETA_GITHUB));
         assert_eq!(beta.last().copied(), Some(BETA_SITE));
+    }
+
+    #[test]
+    fn staged_update_toast_is_shown_unless_studio_is_in_front() {
+        assert!(desktop_toast_needed(false, false));
+        assert!(desktop_toast_needed(true, false));
+        assert!(desktop_toast_needed(false, true));
+        assert!(!desktop_toast_needed(true, true));
     }
 
     #[test]

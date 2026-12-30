@@ -81,14 +81,6 @@ pub struct LiveCaptionsManager {
     generation: AtomicU64,
 }
 
-/// True while `id` is still the live-captions session that owns the window
-/// and event stream. A late worker from a stopped session must never hide or
-/// overwrite a newer session (#391 audit).
-fn is_current_session(app: &AppHandle, id: u64) -> bool {
-    app.try_state::<LiveCaptionsManager>()
-        .is_some_and(|mgr| mgr.generation.load(Ordering::SeqCst) == id)
-}
-
 fn emit_session_state(
     app: &AppHandle,
     id: u64,
@@ -521,8 +513,16 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         run_session(app_thread, stop_thread, started_source, model_path, id);
     });
     *guard = Some(Session { stop, join });
+    // #515: publish the initial listening state under the session event lock
+    // while the session is still registered. A concurrent Stop needs the
+    // session lock, so it cannot publish `stopped` before this state goes out.
+    {
+        let _events = mgr.events.lock().unwrap_or_else(|e| e.into_inner());
+        if mgr.generation.load(Ordering::SeqCst) == id {
+            emit_state(app, true, "listening", "", "", 0, None);
+        }
+    }
     drop(guard);
-    emit_state(app, true, "listening", "", "", 0, None);
     log::info!("live captions: session started (source={started_source})");
     Ok(())
 }
@@ -767,7 +767,7 @@ fn worker_loop(
         }
         // #515: even after a stop timeout invalidated this session's events,
         // drain the queued tail into the accumulator/history; only the UI
-        // emits below are gated by is_current_session.
+        // emits below are gated by the session generation check.
         let settings = crate::settings::load(&app);
         let prefs = prefs_from_settings(&settings);
         if let Err(error) = ensure_live_model(&app, &em, &model_path) {
@@ -799,17 +799,18 @@ fn worker_loop(
                     "Ошибка распознавания",
                     "Recognition failed",
                 );
-                if is_current_session(&app, id) {
-                    emit_state(
-                        &app,
-                        true,
-                        "listening",
-                        "",
-                        "",
-                        dropped.load(Ordering::Relaxed),
-                        Some(&msg),
-                    );
-                }
+                // #515: publish through the ordered session emitter so a
+                // concurrent Stop cannot be followed by this stale snapshot.
+                let _ = emit_session_state(
+                    &app,
+                    id,
+                    true,
+                    "listening",
+                    "",
+                    "",
+                    dropped.load(Ordering::Relaxed),
+                    Some(&msg),
+                );
                 continue;
             }
         };

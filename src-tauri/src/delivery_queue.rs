@@ -305,6 +305,10 @@ impl DeliveryQueue {
     /// TTL elapses while the external paste call is still in flight (#520).
     fn claim_recovery(&self, seq: u64, now: u64) -> bool {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        // A row that is already being recovered cannot be claimed twice.
+        if inner.recovering.contains(&seq) {
+            return false;
+        }
         let Some(position) = inner
             .items
             .iter()
@@ -518,6 +522,43 @@ fn manual_recovery(app: &AppHandle, item: &QueueItem) -> &'static str {
     "manual"
 }
 
+/// Holds a claimed recovery row until recovery finishes (#520). `release`
+/// records the real outcome; `Drop` releases the claim when the field read,
+/// paste or notification panics, so a single failed recovery cannot keep every
+/// later delivery waiting for its whole TTL until the app restarts.
+struct RecoveryClaim {
+    queue: Arc<DeliveryQueue>,
+    seq: u64,
+    released: bool,
+}
+
+impl RecoveryClaim {
+    fn new(queue: Arc<DeliveryQueue>, seq: u64) -> Self {
+        Self {
+            queue,
+            seq,
+            released: false,
+        }
+    }
+
+    fn release(mut self, status: &str) {
+        self.released = true;
+        self.queue.finish_recovered(self.seq, status);
+    }
+}
+
+impl Drop for RecoveryClaim {
+    fn drop(&mut self) {
+        if !self.released {
+            log::warn!(
+                "delivery queue: seq {} recovery ended abnormally; releasing its claim",
+                self.seq
+            );
+            self.queue.finish_recovered(self.seq, "failed");
+        }
+    }
+}
+
 /// Recover pending items after a crash without blind duplicate insertion
 /// (#507). Expired ones are dropped with a log entry. Live ones are only
 /// re-pasted when the target field is readable and verifiably lacks the text;
@@ -555,15 +596,17 @@ pub fn recover(app: &AppHandle) {
         // finish_recovered it stays in unresolved and is exempt from expiry,
         // so a new dictation cannot overtake a paste that is already running
         // even if the old ticket's TTL elapses mid-call.
-        let claimed =
-            queue_with(app, |queue| queue.claim_recovery(item.seq, now_ms())).unwrap_or(false);
-        if !claimed {
+        let Some(queue) = queue_arc(app) else {
+            continue;
+        };
+        if !queue.claim_recovery(item.seq, now_ms()) {
             log::warn!(
-                "delivery queue: recovered seq {} expired before recovery could start; not pasted",
+                "delivery queue: recovered seq {} expired or already claimed; not pasted",
                 item.seq
             );
             continue;
         }
+        let claim = RecoveryClaim::new(queue, item.seq);
         let outcome = {
             let read_supported = item.target_window != 0
                 && crate::insert_verify::read_allowed(&settings, &item.target_exe);
@@ -595,7 +638,7 @@ pub fn recover(app: &AppHandle) {
                 RecoveryAction::Manual => manual_recovery(app, &item),
             }
         };
-        let _ = queue_with(app, |queue| queue.finish_recovered(item.seq, outcome));
+        claim.release(outcome);
     }
 }
 
@@ -1152,6 +1195,57 @@ mod tests {
         );
         queue.finish_recovered(old_seq, "delivered");
         assert_eq!(waiter.join().unwrap(), Turn::Ready);
+        queue.finish(new_seq, "delivered");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn recovery_claim_is_released_when_the_recovery_path_panics() {
+        let path = temp_path("recovery-panic-release");
+        let _ = std::fs::remove_file(&path);
+        let queue = Arc::new(DeliveryQueue::new(Some(path.clone())));
+        let old_seq = queue.reserve();
+        assert_eq!(
+            queue.begin(
+                old_seq,
+                "older recovery",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_secs(3)
+            ),
+            Turn::Ready
+        );
+        assert!(queue.claim_recovery(old_seq, now_ms()));
+        // A row that is already being recovered cannot be claimed twice.
+        assert!(!queue.claim_recovery(old_seq, now_ms()));
+        let claimed = Arc::clone(&queue);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _claim = RecoveryClaim::new(claimed, old_seq);
+            panic!("simulated panic in the recovery path");
+        }));
+        assert!(panicked.is_err());
+        // Drop released the claim: the row is gone and a new ticket does not
+        // wait for its TTL.
+        assert!(queue.pending().is_empty());
+        let new_seq = queue.reserve();
+        let started = std::time::Instant::now();
+        assert_eq!(
+            queue.begin(
+                new_seq,
+                "new transcript",
+                1,
+                "app",
+                None,
+                true,
+                false,
+                Duration::from_secs(2)
+            ),
+            Turn::Ready
+        );
+        assert!(started.elapsed() < Duration::from_millis(200));
         queue.finish(new_seq, "delivered");
         let _ = std::fs::remove_file(path);
     }

@@ -1674,12 +1674,9 @@ mod linux_imp {
 
     pub fn restore_if_matches(expected: &str, previous: Option<&str>) -> bool {
         let _clipboard_guard = clipboard_guard();
-        super::restore_matching_clipboard(
-            expected,
-            previous,
-            || get_clipboard(),
-            |text| set_clipboard(text).is_ok(),
-        )
+        super::restore_matching_clipboard(expected, previous, get_clipboard, |text| {
+            set_clipboard(text).is_ok()
+        })
     }
 
     pub fn foreground_window() -> isize {
