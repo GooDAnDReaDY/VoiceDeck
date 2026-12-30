@@ -490,6 +490,9 @@ mod tests {
             "pwsh.exe",
             "/usr/bin/gnome-terminal",
             "alacritty",
+            "/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+            "/Applications/iTerm.app/Contents/MacOS/iTerm2",
+            "Warp",
         ] {
             assert!(is_terminal_exe(exe), "{exe}");
         }

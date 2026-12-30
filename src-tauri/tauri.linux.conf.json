@@ -10,7 +10,10 @@
     "linux": {
       "deb": {
         "depends": [
-          "libasound2"
+          "libasound2",
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0",
+          "libayatana-appindicator3-1"
         ],
         "section": "utils",
         "desktopTemplate": "linux/VoiceDeck.desktop"

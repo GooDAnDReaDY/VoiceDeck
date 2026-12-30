@@ -65,6 +65,8 @@ jobs:
           test -f artifacts/vulkan-backend__libggml-vulkan.so
           sha256sum artifacts/*
           objdump -T artifacts/vulkan-backend__libggml-vulkan.so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -5
+      - name: Verify pinned component hashes
+        run: python3 scripts/check-component-pins.py artifacts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-components

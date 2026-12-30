@@ -218,3 +218,24 @@ pub fn logs_dir() -> PathBuf {
         .map(|p| p.join("logs"))
         .unwrap_or_else(|| PathBuf::from("logs"))
 }
+
+#[cfg(test)]
+mod disk_tests {
+    use super::disk_free_bytes;
+
+    #[test]
+    fn free_space_is_reported_for_an_existing_folder() {
+        let free = disk_free_bytes(&std::env::temp_dir());
+        assert!(free.is_some_and(|bytes| bytes > 0), "free={free:?}");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn free_space_walks_up_to_an_existing_ancestor() {
+        let missing = std::env::temp_dir()
+            .join("vd-not-created-yet")
+            .join("nested");
+        let free = disk_free_bytes(&missing);
+        assert!(free.is_some_and(|bytes| bytes > 0), "free={free:?}");
+    }
+}
