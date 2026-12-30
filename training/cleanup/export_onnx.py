@@ -115,10 +115,14 @@ def main() -> int:
         from onnxruntime.quantization import QuantType, quantize_dynamic
 
         int8_path = out_dir / "cleanup_int8.onnx"
+        # Per-channel scales keep the delete head from flipping near-ties
+        # (ru-v37 int8 dropped a leading «Не» and «то» in «то есть» that fp32
+        # kept); the file grows by a few hundred kilobytes only.
         quantize_dynamic(
             str(fp32_path),
             str(int8_path),
             weight_type=QuantType.QInt8,
+            per_channel=True,
         )
         final_path = int8_path
 

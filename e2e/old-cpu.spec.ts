@@ -7,7 +7,7 @@ test("the AI card shows the rule-based fallback on a CPU without SSE4.2", async 
   await installTauriMock(page, "studio", {
     cleanup_model_status: {
       installed: null,
-      bundled: "ru-v37",
+      bundled: "ru-v38",
       last_check: null,
       error: null,
       models: [],

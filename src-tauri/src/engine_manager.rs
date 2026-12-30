@@ -3679,32 +3679,6 @@ pub(crate) fn postprocess_with_edits(
     postprocess_with_model(text, opts, &mut model)
 }
 
-/// The cleanup model owns punctuation: hand it words only, lowercase, so it
-/// restores marks from scratch instead of copying whatever the ASR guessed.
-fn strip_for_cleanup(text: &str) -> String {
-    let mut tokens: Vec<String> = Vec::new();
-    for token in text.split_whitespace() {
-        if token.chars().any(|ch| ch.is_ascii_digit()) {
-            let trimmed = token
-                .trim_matches(|ch: char| matches!(ch, ',' | ';' | '!' | '?'))
-                .trim_end_matches('.');
-            if !trimmed.is_empty() {
-                tokens.push(trimmed.to_string());
-            }
-            continue;
-        }
-        let cleaned: String = token
-            .chars()
-            .filter(|ch| ch.is_alphanumeric() || *ch == '-')
-            .flat_map(char::to_lowercase)
-            .collect();
-        if !cleaned.is_empty() {
-            tokens.push(cleaned);
-        }
-    }
-    tokens.join(" ")
-}
-
 /// `model` cleans one prepared transcript with the built-in model and
 /// returns `None` when the model is unavailable; the pipeline then keeps the
 /// rule-based cleanup.
@@ -3914,24 +3888,30 @@ fn clean_segment_core(
             &cleanup_core::itn::normalize(commanded),
             &protected_spelling,
         );
-        let model_input = strip_for_cleanup(&prepared);
-        // A spoken mark is an explicit instruction: the model receives words
-        // only and would drop it. Those utterances keep the deterministic
-        // punctuation the speaker asked for.
-        let model_output = if spoken_marks {
-            None
-        } else {
-            model(&model_input)
-        };
+        // The model receives the prepared text as the ASR produced it: case
+        // tells proper names and acronyms apart, and protected spans (URLs,
+        // numbers, identifiers) stay intact. Its word units drop punctuation.
+        // A spoken mark is an explicit instruction: the model would drop it,
+        // so those utterances keep the deterministic punctuation instead.
+        let model_output = if spoken_marks { None } else { model(&prepared) };
         let base = match model_output {
             Some(model_text) => {
                 let guarded =
-                    cleanup_core::itn::preserve_terminal_question(&model_input, model_text.trim());
+                    cleanup_core::itn::preserve_terminal_question(&prepared, model_text.trim());
                 // The model may fix punctuation, but it must not downgrade
                 // what the ASR already got right: colons, question marks and
                 // sentence boundaries survive.
-                let guarded = cleanup_core::guards::enforce_invariants(&model_input, &guarded);
-                strip_fillers(&guarded, opts.custom_filler_words)
+                let guarded = cleanup_core::guards::enforce_invariants(&prepared, &guarded);
+                let guarded = strip_fillers(&guarded, opts.custom_filler_words);
+                if cleanup_core::guards::preserves_meaning(&prepared, &guarded) {
+                    guarded
+                } else {
+                    // The model dropped a negation or the «то есть» connective:
+                    // the deterministic cleanup keeps the speaker's meaning.
+                    let fallback =
+                        strip_fillers(&strip_repetitions(&prepared), opts.custom_filler_words);
+                    cleanup_core::guards::enforce_invariants(&prepared, &fallback)
+                }
             }
             None => {
                 let fallback =
@@ -5747,16 +5727,69 @@ mod cleanup_tests {
     }
 
     #[test]
-    fn cleanup_input_keeps_numeric_punctuation() {
-        assert_eq!(
-            super::strip_for_cleanup("Встреча 19–21 января в 15:30, файл 3.14!"),
-            "встреча 19–21 января в 15:30 файл 3.14"
+    fn cleanup_model_receives_prepared_text_with_case_and_numbers() {
+        let vars = crate::snippets::Variables::default();
+        let opts = CleanupOptions {
+            custom_words: &[],
+            custom_filler_words: &[],
+            word_correction_threshold: DEFAULT_WORD_CORRECTION_THRESHOLD,
+            remove_fillers: true,
+            trailing_space: false,
+            voice_commands: false,
+            snippets: &[],
+            snippet_vars: &vars,
+            punct_rules: &[],
+            keep_paragraphs: true,
+            keep_bullets: true,
+            learned_fixes: &[],
+            numbers: crate::sentence_shape::NumberStyle::AsSpoken,
+        };
+        let mut seen = String::new();
+        let mut model = |input: &str| {
+            seen = input.to_string();
+            Some(input.to_string())
+        };
+        let (out, _) = postprocess_with_model(
+            "Встреча 19–21 января в 15:30, файл 3.14! Привет, мир.",
+            &opts,
+            &mut model,
         );
-        assert_eq!(super::strip_for_cleanup("Привет, мир."), "привет мир");
-        assert_eq!(
-            super::strip_for_cleanup("Позвони +7 999 123-45-67, проверь 1С."),
-            "позвони +7 999 123-45-67 проверь 1С"
+        assert!(
+            seen.contains("Встреча"),
+            "case must reach the model: {seen:?}"
         );
+        assert!(!seen.contains("встреча"), "{seen:?}");
+        assert!(seen.contains("15:30"), "{seen:?}");
+        assert!(seen.contains("3.14"), "{seen:?}");
+        assert!(out.contains("Встреча"), "{out:?}");
+        assert!(out.contains("15:30"), "{out:?}");
+        assert!(out.contains("3.14"), "{out:?}");
+    }
+
+    #[test]
+    fn cleanup_falls_back_when_the_model_drops_a_negation() {
+        let vars = crate::snippets::Variables::default();
+        let opts = CleanupOptions {
+            custom_words: &[],
+            custom_filler_words: &[],
+            word_correction_threshold: DEFAULT_WORD_CORRECTION_THRESHOLD,
+            remove_fillers: true,
+            trailing_space: false,
+            voice_commands: false,
+            snippets: &[],
+            snippet_vars: &vars,
+            punct_rules: &[],
+            keep_paragraphs: true,
+            keep_bullets: true,
+            learned_fixes: &[],
+            numbers: crate::sentence_shape::NumberStyle::AsSpoken,
+        };
+        // A model that answers without the negation is rejected; the
+        // deterministic fallback keeps the prepared text.
+        let mut model = |_input: &str| Some("Понял, у нас нет релиза.".to_string());
+        let (out, _) =
+            postprocess_with_model("Не понял, у нас нет релиза для мака.", &opts, &mut model);
+        assert_eq!(out, "Не понял, у нас нет релиза для мака.");
     }
 
     #[test]

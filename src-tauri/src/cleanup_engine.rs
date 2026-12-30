@@ -17,12 +17,12 @@ use ureq::ResponseExt;
 /// The cleanup model version this binary ships with. A newer model can
 /// arrive through the published update index without a new binary, as long
 /// as it carries the same label schema.
-const CLEANUP_MODEL_VERSION: &str = "ru-v37";
+const CLEANUP_MODEL_VERSION: &str = "ru-v38";
 /// The label sets compiled into this binary. A model trained for another
 /// schema cannot be loaded: its heads would be interpreted as the wrong
 /// classes, so an update is refused instead of producing garbage.
 const LABEL_SCHEMA: u64 = 3;
-const MANIFEST_JSON: &str = include_str!("../resources/cleanup/ru-v37/manifest.json");
+const MANIFEST_JSON: &str = include_str!("../resources/cleanup/ru-v38/manifest.json");
 /// English polish model: no Cyrillic in the text means this one runs.
 const EN_MODEL_VERSION: &str = "en-v3";
 const EN_MANIFEST_JSON: &str = include_str!("../resources/cleanup/en-v3/manifest.json");
@@ -600,38 +600,53 @@ fn auto_install_allowed() -> bool {
     }
 }
 
+/// Whether an installed model directory already covers the requested version.
+fn installed_covers(dir: &Path, requested: u32) -> bool {
+    dir.file_name()
+        .and_then(|name| name.to_str())
+        .and_then(version_number)
+        .is_some_and(|installed| installed >= requested)
+}
+
 /// Installed directory for one model family, downloading the bundled version
-/// once if it is missing.
+/// when it is missing or newer than the installed one (a bundled upgrade must
+/// replace an older cached model, while a higher over-the-air version still
+/// wins over the bundled one).
 fn ensure_model_dir_for(version: &str, manifest_json: &str) -> Option<PathBuf> {
     let prefix = version
         .split('-')
         .next()
         .map(|part| format!("{part}-"))
         .unwrap_or_default();
-    if let Some(dir) = model_dir_with_prefix(&format!("{prefix}v")) {
-        if let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) {
-            prune_versions(parent, &name.to_string_lossy());
+    let family_prefix = format!("{prefix}v");
+    let requested = version_number(version).unwrap_or(0);
+    let installed = model_dir_with_prefix(&family_prefix);
+    if let Some(dir) = &installed {
+        if installed_covers(dir, requested) {
+            if let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) {
+                prune_versions(parent, &name.to_string_lossy());
+            }
+            return Some(dir.clone());
         }
-        return Some(dir);
     }
     if !auto_install_allowed() {
-        return None;
+        return installed;
     }
     {
         let attempted =
             DOWNLOAD_ATTEMPTED.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
         let Ok(mut attempted) = attempted.lock() else {
-            return None;
+            return installed;
         };
         if !attempted.insert(version.to_string()) {
-            return None;
+            return installed;
         }
     }
     let manifest: Value = match serde_json::from_str(manifest_json) {
         Ok(manifest) => manifest,
         Err(error) => {
             log::warn!("cleanup manifest for {version} is broken: {error}");
-            return None;
+            return installed;
         }
     };
     match install_version(version, &manifest) {
@@ -640,8 +655,10 @@ fn ensure_model_dir_for(version: &str, manifest_json: &str) -> Option<PathBuf> {
             Some(dir)
         }
         Err(error) => {
+            // Offline or a broken download: keep dictating with the model that
+            // is already on disk instead of dropping to the rule-based path.
             log::warn!("cleanup model {version} auto-install skipped: {error}");
-            None
+            installed
         }
     }
 }
@@ -1067,18 +1084,18 @@ mod tests {
         let runtime = super::runtime_lib_name().expect("runtime name for this platform");
         for (dir, files) in [
             (
-                "ru-v37",
+                "ru-v38",
                 vec![("cleanup_int8.onnx", 100u64), ("tokenizer.json", 50)],
             ),
             (
-                "ru-v36",
+                "ru-v37",
                 vec![("cleanup_int8.onnx", 10u64), ("tokenizer.json", 10)],
             ),
             (
                 "en-v3",
                 vec![("cleanup_int8.onnx", 30u64), ("tokenizer.json", 20)],
             ),
-            ("ru-v38-staging-7", vec![("cleanup_int8.onnx", 999u64)]),
+            ("ru-v39-staging-7", vec![("cleanup_int8.onnx", 999u64)]),
             ("other", vec![("cleanup_int8.onnx", 1u64)]),
         ] {
             let path = root.join(dir);
@@ -1091,16 +1108,25 @@ mod tests {
         let models = super::models_in_root(&root);
         assert_eq!(models.len(), 2, "one entry per language family");
         let ru = &models[0];
-        assert_eq!(ru.model, "ru-v37", "the newest usable version wins");
-        assert_eq!(ru.display, "VoiceDeck_RUv37");
+        assert_eq!(ru.model, "ru-v38", "the newest usable version wins");
+        assert_eq!(ru.display, "VoiceDeck_RUv38");
         assert_eq!(ru.language, "ru");
-        assert!(ru.bundled, "ru-v37 is the compiled-in version");
+        assert!(ru.bundled, "ru-v38 is the compiled-in version");
         assert!(ru.bytes >= 100 + 50, "size covers the model files");
         let en = &models[1];
         assert_eq!(en.display, "VoiceDeck_ENv3");
         assert_eq!(en.language, "en");
         assert!(en.bundled, "en-v3 is the compiled-in version");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bundled_model_replaces_an_older_installed_one() {
+        use std::path::Path;
+        assert!(super::installed_covers(Path::new("/models/ru-v38"), 38));
+        assert!(super::installed_covers(Path::new("/models/ru-v39"), 38));
+        assert!(!super::installed_covers(Path::new("/models/ru-v37"), 38));
+        assert!(!super::installed_covers(Path::new("/models/custom"), 38));
     }
 
     /// Opt-in probe: run the English model over sample sentences.

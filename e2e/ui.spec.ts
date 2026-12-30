@@ -486,14 +486,14 @@ test("polish model list names the installed models and how they are chosen", asy
   await installTauriMock(page, "studio", {
     postprocess_providers: [],
     cleanup_model_status: {
-      installed: "ru-v37",
-      bundled: "ru-v37",
+      installed: "ru-v38",
+      bundled: "ru-v38",
       last_check: null,
       error: null,
       models: [
         {
-          model: "ru-v37",
-          display: "VoiceDeck_RUv37",
+          model: "ru-v38",
+          display: "VoiceDeck_RUv38",
           language: "ru",
           bundled: true,
           bytes: 82000000,
@@ -510,7 +510,7 @@ test("polish model list names the installed models and how they are chosen", asy
   });
   await page.goto(root);
   await page.getByRole("button", { name: "Dictionary & Rules" }).click();
-  await expect(page.getByText("VoiceDeck_RUv37")).toBeVisible();
+  await expect(page.getByText("VoiceDeck_RUv38")).toBeVisible();
   await expect(page.getByText("VoiceDeck_ENv3")).toBeVisible();
   await expect(
     page.getByText("Chosen automatically by the text language"),

@@ -840,9 +840,29 @@ fn unify_segment(segment: &str) -> String {
     out
 }
 
+/// A word written in all capitals: an acronym like «ПК», «РФ» or «API».
+fn is_all_caps_word(word: &str) -> bool {
+    let mut letters = 0usize;
+    for ch in word.chars().filter(|ch| ch.is_alphabetic()) {
+        letters += 1;
+        if !ch.is_uppercase() {
+            return false;
+        }
+    }
+    letters >= 2
+}
+
+/// A word with an inner capital, like «GitHub» or «VoiceDeck».
+fn has_inner_capital(word: &str) -> bool {
+    let mut letters = word.chars().filter(|ch| ch.is_alphabetic());
+    letters.next();
+    letters.any(char::is_uppercase)
+}
+
 /// Restore a capital the ASR had on a mid-sentence word, usually a name or a
 /// place, that the cleanup model lowercased. Sentence-initial words stay with
-/// the model so its boundary decisions remain authoritative.
+/// the model so its boundary decisions remain authoritative. Latin names and
+/// acronyms keep the exact spelling the ASR produced («ПК», «GitHub»).
 pub fn restore_mid_sentence_caps(raw: &str, cleaned: &str) -> String {
     let raw_spans = word_spans(raw);
     let out_spans = word_spans(cleaned);
@@ -860,6 +880,7 @@ pub fn restore_mid_sentence_caps(raw: &str, cleaned: &str) -> String {
     let sentences = sentence_ids(raw, &raw_spans);
     let align = align_words(&raw_words, &out_words);
     let mut edits: Vec<Edit> = Vec::new();
+    let mut replacements: Vec<(usize, usize, String)> = Vec::new();
     for index in 1..raw_spans.len() {
         let Some(out_index) = align[index] else {
             continue;
@@ -869,7 +890,20 @@ pub fn restore_mid_sentence_caps(raw: &str, cleaned: &str) -> String {
         }
         let raw_word = &raw[raw_spans[index].0..raw_spans[index].1];
         let out_word = &cleaned[out_spans[out_index].0..out_spans[out_index].1];
-        if !is_cyrillic_word(raw_word) {
+        if first_letter(raw_word).is_none() {
+            continue;
+        }
+        // An acronym or a mixed-case name has no single-letter rule: when the
+        // model only changed its case, the ASR spelling comes back whole.
+        let exact_shape = is_all_caps_word(raw_word)
+            || (has_inner_capital(raw_word)
+                && first_letter(raw_word).is_some_and(char::is_uppercase));
+        if exact_shape && out_word != raw_word && word_core(out_word) == word_core(raw_word) {
+            replacements.push((
+                out_spans[out_index].0,
+                out_spans[out_index].1,
+                raw_word.to_string(),
+            ));
             continue;
         }
         if first_letter(raw_word).is_some_and(char::is_uppercase)
@@ -879,6 +913,10 @@ pub fn restore_mid_sentence_caps(raw: &str, cleaned: &str) -> String {
         }
     }
     let mut out = cleaned.to_string();
+    replacements.sort_by_key(|(start, _, _)| std::cmp::Reverse(*start));
+    for (start, end, replacement) in replacements {
+        out.replace_range(start..end, &replacement);
+    }
     edits.sort_by_key(|edit| std::cmp::Reverse(edit_position(edit)));
     for edit in edits {
         if let Edit::Upper(pos) = edit {
@@ -888,6 +926,110 @@ pub fn restore_mid_sentence_caps(raw: &str, cleaned: &str) -> String {
         }
     }
     out
+}
+
+/// Words whose removal flips the meaning of a sentence.
+const PROTECTED_NEGATIONS: &[&str] = &["не", "ни"];
+
+/// Words with the comma that stood before them, so a repair marker
+/// («в три, нет, в четыре») can be told from a real «нет».
+fn words_with_comma_before(text: &str) -> Vec<(String, bool)> {
+    let spans = word_spans(text);
+    let mut out = Vec::with_capacity(spans.len());
+    let mut previous_end = 0usize;
+    for &(start, end) in &spans {
+        let gap = &text[previous_end..start];
+        out.push((word_core(&text[start..end]), gap.contains(',')));
+        previous_end = end;
+    }
+    out
+}
+
+/// Collapse a word or phrase said twice in a row: the next token run that
+/// equals the tail of the output is dropped (up to eight words).
+fn without_adjacent_repeats(tokens: Vec<(String, bool)>) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    let mut index = 0usize;
+    while index < tokens.len() {
+        let max_size = 8usize.min(out.len()).min(tokens.len() - index);
+        let mut matched = 0usize;
+        for size in (1..=max_size).rev() {
+            if out[out.len() - size..]
+                .iter()
+                .zip(&tokens[index..index + size])
+                .all(|(kept, next)| kept.0 == next.0)
+            {
+                matched = size;
+                break;
+            }
+        }
+        if matched > 0 {
+            index += matched;
+            continue;
+        }
+        out.push(tokens[index].clone());
+        index += 1;
+    }
+    out
+}
+
+/// Openers and fillers that may stand before a comma, so "Ну, то есть…" or
+/// "Ну, нет, я не буду" is not mistaken for the repair pattern.
+const REPAIR_OPENERS: &[&str] = &[
+    "ну",
+    "вот",
+    "короче",
+    "слушай",
+    "смотри",
+    "значит",
+    "так",
+    "да",
+    "просто",
+    "типа",
+];
+
+/// True when word `index` starts the repair pattern «X, нет, Y» or
+/// «X, то есть Y»: a comma before it that follows a real content word.
+fn starts_repair(tokens: &[(String, bool)], index: usize) -> bool {
+    tokens[index].1 && index > 0 && !REPAIR_OPENERS.contains(&tokens[index - 1].0.as_str())
+}
+
+/// Whether `cleaned` keeps every meaning-critical word of `raw`: the
+/// negations «не»/«ни», a real «нет» (not the repair marker in «X, нет, Y»)
+/// and the connective «то есть» (not the repair construction «X, то есть Y»).
+/// Repeated sentences and immediate repeats are collapsed first, so a doubled
+/// phrase is not mistaken for a lost negation.
+pub fn preserves_meaning(raw: &str, cleaned: &str) -> bool {
+    let expected =
+        without_adjacent_repeats(words_with_comma_before(&collapse_repeated_sentences(raw)));
+    let got = without_adjacent_repeats(words_with_comma_before(&collapse_repeated_sentences(
+        cleaned,
+    )));
+    let count_negations = |tokens: &[(String, bool)]| -> usize {
+        tokens
+            .iter()
+            .filter(|(word, _)| PROTECTED_NEGATIONS.contains(&word.as_str()))
+            .count()
+    };
+    let count_real_net = |tokens: &[(String, bool)]| -> usize {
+        tokens
+            .iter()
+            .enumerate()
+            .filter(|(index, (word, _))| word == "нет" && !starts_repair(tokens, *index))
+            .count()
+    };
+    let count_to_est = |tokens: &[(String, bool)]| -> usize {
+        (0..tokens.len().saturating_sub(1))
+            .filter(|&index| {
+                tokens[index].0 == "то"
+                    && tokens[index + 1].0 == "есть"
+                    && !starts_repair(tokens, index)
+            })
+            .count()
+    };
+    count_negations(&got) >= count_negations(&expected)
+        && count_real_net(&got) >= count_real_net(&expected)
+        && count_to_est(&got) >= count_to_est(&expected)
 }
 
 fn sentence_key(sentence: &str) -> Vec<String> {
@@ -1744,6 +1886,119 @@ mod tests {
             restore_mid_sentence_caps("ехал грек через реку", "Ехал грек через реку"),
             "Ехал грек через реку"
         );
+    }
+
+    #[test]
+    fn restores_latin_names_and_acronyms_from_asr() {
+        assert_eq!(
+            restore_mid_sentence_caps(
+                "Я же сказал, посмотри, как это сделано в Rusty Filez.",
+                "Я же сказал, посмотри, как это сделано в rusty filez."
+            ),
+            "Я же сказал, посмотри, как это сделано в Rusty Filez."
+        );
+        assert_eq!(
+            restore_mid_sentence_caps(
+                "У меня ПК зависает после перезапуска.",
+                "У меня пк зависает после перезапуска."
+            ),
+            "У меня ПК зависает после перезапуска."
+        );
+        assert_eq!(
+            restore_mid_sentence_caps(
+                "У меня ПК зависает после перезапуска.",
+                "У меня Пк зависает после перезапуска."
+            ),
+            "У меня ПК зависает после перезапуска."
+        );
+        assert_eq!(
+            restore_mid_sentence_caps(
+                "Обнови GitHub Actions и проверь API.",
+                "Обнови github actions и проверь api."
+            ),
+            "Обнови GitHub Actions и проверь API."
+        );
+        // Sentence starts stay with the model's boundary decision.
+        assert_eq!(
+            restore_mid_sentence_caps(
+                "Привет. Rusty Filez обновляется.",
+                "Привет. rusty filez обновляется."
+            ),
+            "Привет. rusty Filez обновляется."
+        );
+    }
+
+    #[test]
+    fn meaning_guard_catches_dropped_negation() {
+        assert!(!preserves_meaning(
+            "Не понял, у нас нет релиза.",
+            "Понял у нас нет релиза."
+        ));
+        assert!(!preserves_meaning("Ну, нет, я не буду.", "Ну, я не буду."));
+        assert!(!preserves_meaning(
+            "Я не знаю, что происходит.",
+            "Я знаю, что происходит."
+        ));
+        assert!(!preserves_meaning(
+            "Ни одного письма не пришло.",
+            "Одного письма не пришло."
+        ));
+        assert!(!preserves_meaning(
+            "Нет, это не работает.",
+            "Это не работает."
+        ));
+        assert!(preserves_meaning(
+            "Не понял, у нас нет релиза.",
+            "Не понял, у нас нет релиза."
+        ));
+        assert!(preserves_meaning(
+            "Нет, это не работает.",
+            "Нет, это не работает."
+        ));
+    }
+
+    #[test]
+    fn meaning_guard_allows_repairs_and_repeats() {
+        // Self-correction: the marker «нет» after a comma is deleted on purpose.
+        assert!(preserves_meaning(
+            "Созвон в три, нет, в четыре.",
+            "Созвон в четыре."
+        ));
+        assert!(preserves_meaning(
+            "Проверь договор, то есть таблицу.",
+            "Проверь таблицу."
+        ));
+        // A doubled sentence collapses to one copy with its negation intact.
+        assert!(preserves_meaning(
+            "Проверь, не закрыт ли парк. Проверь, не закрыт ли парк.",
+            "Проверь, не закрыт ли парк."
+        ));
+        // Adjacent word repeats collapse first.
+        assert!(preserves_meaning(
+            "Проверь проверь, не закрыт ли парк.",
+            "Проверь, не закрыт ли парк."
+        ));
+        // A doubled phrase without punctuation collapses before counting.
+        assert!(preserves_meaning(
+            "проверь не закрыт ли парк проверь не закрыт ли парк",
+            "Проверь, не закрыт ли парк."
+        ));
+    }
+
+    #[test]
+    fn meaning_guard_keeps_to_est_connective() {
+        assert!(!preserves_meaning(
+            "Ну то есть на рабочем столе появляется уведомление.",
+            "Есть на рабочем столе появляется уведомление."
+        ));
+        assert!(!preserves_meaning(
+            "Ну, то есть на рабочем столе появляется уведомление.",
+            "Есть на рабочем столе появляется уведомление."
+        ));
+        assert!(preserves_meaning(
+            "Ну то есть на рабочем столе появляется уведомление.",
+            "То есть на рабочем столе появляется уведомление."
+        ));
     }
 
     #[test]
