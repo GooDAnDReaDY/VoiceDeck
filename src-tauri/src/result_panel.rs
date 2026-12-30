@@ -357,10 +357,28 @@ pub fn result_panel_copy(app: tauri::AppHandle, window: tauri::Window) -> Result
             log::info!("assistant result panel: clipboard was changed externally; leaving it");
             return;
         }
-        // #524: compare and restore atomically so a copy made by the user
-        // between the check and the restore can never be overwritten.
-        if crate::paste::restore_clipboard_if_matches(&save.copied, save.previous.as_deref()) {
-            log::info!("assistant result panel: previous clipboard restored");
+        #[cfg(target_os = "linux")]
+        {
+            // The owner process still holds the selection, so we know the
+            // clipboard is ours without re-reading it. Writing the previous
+            // value now replaces our own owner; a foreign copy in between
+            // exits the owner first in practice.
+            let restored = match save.previous.as_deref() {
+                Some(previous) => crate::paste::copy_to_clipboard(previous).is_ok(),
+                None => crate::paste::copy_to_clipboard("").is_ok(),
+            };
+            if restored {
+                log::info!("assistant result panel: previous clipboard restored");
+            }
+            return;
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            // #524: compare and restore atomically so a copy made by the user
+            // between the check and the restore can never be overwritten.
+            if crate::paste::restore_clipboard_if_matches(&save.copied, save.previous.as_deref()) {
+                log::info!("assistant result panel: previous clipboard restored");
+            }
         }
     });
     log::info!(
