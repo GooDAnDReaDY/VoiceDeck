@@ -670,748 +670,746 @@ export function InputOutputTab({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-        <SettingsCard icon={Keyboard} title={t("general.hotkey")}>
-          {hotkeyRows.map((row) => {
-            const value =
-              row.role === "transcribe"
-                ? hotkey?.transcribe ?? "ctrl+space"
-                : row.role === "cancel"
-                  ? hotkey?.cancel || "escape"
-                  : (hotkey?.[row.role] as string | undefined) || "—";
-            return (
-              <HotkeyRow
-                key={row.role}
-                role={row.role}
-                label={row.label}
-                hint={row.hint}
-                hidden={row.hidden}
-                clearable={row.clearable}
-                value={value}
-                capturing={capturing}
-                onCapture={setCapturing}
-                onReset={() => resetHotkeyRole(row.role)}
-                onClear={() => clearHotkeyRole(row.role)}
-              />
-            );
-          })}
+        <div className="flex min-w-0 flex-col gap-4">
+          <SettingsCard icon={Keyboard} title={t("general.hotkey")}>
+            {hotkeyRows.map((row) => {
+              const value =
+                row.role === "transcribe"
+                  ? hotkey?.transcribe ?? "ctrl+space"
+                  : row.role === "cancel"
+                    ? hotkey?.cancel || "escape"
+                    : (hotkey?.[row.role] as string | undefined) || "—";
+              return (
+                <HotkeyRow
+                  key={row.role}
+                  role={row.role}
+                  label={row.label}
+                  hint={row.hint}
+                  hidden={row.hidden}
+                  clearable={row.clearable}
+                  value={value}
+                  capturing={capturing}
+                  onCapture={setCapturing}
+                  onReset={() => resetHotkeyRole(row.role)}
+                  onClear={() => clearHotkeyRole(row.role)}
+                />
+              );
+            })}
 
-          <SettingRow label={t("general.mode")} hint={t("general.hint_mode")}>
-            <Segmented
-              value={hotkey?.mode ?? "hold_or_toggle"}
-              options={[
-                { value: "push_to_talk", label: t("general.mode_ptt") },
-                { value: "toggle", label: t("general.mode_toggle") },
-                { value: "hold_or_toggle", label: t("general.mode_hold") },
-              ]}
-              onChange={(mode) => hotkey && saveHotkey({ ...hotkey, mode })}
-            />
-          </SettingRow>
-
-          <SettingRow label={t("general.cancel_mode")} hint={t("general.hint_cancel_mode")}>
-            <Segmented
-              value={(hotkey?.cancel_mode ?? "instant") as "instant" | "double" | "off"}
-              options={[
-                { value: "instant", label: t("general.cancel_mode_instant") },
-                { value: "double", label: t("general.cancel_mode_double") },
-                { value: "off", label: t("general.cancel_mode_off") },
-              ]}
-              onChange={(cancel_mode) => hotkey && saveHotkey({ ...hotkey, cancel_mode })}
-            />
-          </SettingRow>
-
-          <SettingRow
-            label={t("general.mouse_button")}
-            hidden={simple || caps?.mouse_button !== true}
-            hint={t("general.hint_mouse")}
-          >
-            <Segmented
-              value={(hotkey?.mouse_button ?? "none") as "none" | "x1" | "x2" | "middle"}
-              options={[
-                { value: "none", label: t("general.mouse_none") },
-                { value: "x1", label: "X1" },
-                { value: "x2", label: "X2" },
-                { value: "middle", label: t("general.mouse_middle") },
-              ]}
-              onChange={(mouse_button) => hotkey && saveHotkey({ ...hotkey, mouse_button })}
-            />
-          </SettingRow>
-
-          <div className="flex justify-end pt-1">
-            <button
-              type="button"
-              className="vd-btn text-[11px]"
-              disabled={!hotkey || !hotkeyDefaults}
-              onClick={resetAllHotkeys}
-            >
-              {t("general.hotkey_reset_all")}
-            </button>
-          </div>
-
-          {captureNotice && (
-            <p className="text-[11px] m-0 px-1" style={{ color: "var(--vd-danger)" }} role="alert">
-              {captureNotice}
-            </p>
-          )}
-        </SettingsCard>
-
-        <SettingsCard icon={Mic} title={t("general.audio_input")}>
-          <SettingRow label={t("overview.kpi_source")} hint={t("general.hint_source")}>
-            <Segmented
-              value={(audio?.source ?? "mic") as "mic" | "system"}
-              options={[
-                { value: "mic", label: t("overview.mic") },
-                { value: "system", label: t("overview.system") },
-              ]}
-              onChange={(source) => saveAudio({ source })}
-            />
-          </SettingRow>
-
-          <SettingRow label={t("general.microphone")} hint={t("general.hint_mic")}>
-            <select
-              className="vd-input w-[190px] max-w-full"
-              value={audio?.mic_device ?? ""}
-              onChange={(e) => saveAudio({ mic_device: e.target.value || null })}
-            >
-              <option value="">{t("general.default_mic")}</option>
-              {mics.map((d) => (
-                <option key={d.name} value={d.name}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          </SettingRow>
-
-          <SettingRow
-            label={t("general.mic_priority")}
-            hint={t("general.hint_mic_priority")}
-            stacked
-          >
-            <div className="w-full space-y-1.5">
-              {micPriority.length === 0 && (
-                <p className="text-[11px] m-0" style={{ color: "var(--vd-muted)" }}>
-                  {t("general.mic_priority_empty")}
-                </p>
-              )}
-              {micPriority.map((name, i) => (
-                <div key={name} className="flex items-center gap-1.5">
-                  <span
-                    className="mono text-[11px] w-4 text-right shrink-0"
-                    style={{ color: "var(--vd-muted)" }}
-                  >
-                    {i + 1}
-                  </span>
-                  <span className="flex-1 truncate text-[12px]" title={name}>
-                    {name}
-                  </span>
-                  <button
-                    type="button"
-                    className="vd-btn px-1.5 py-0.5"
-                    disabled={i === 0}
-                    title={t("general.move_up")}
-                    aria-label={t("general.move_up")}
-                    onClick={() => movePriority(i, -1)}
-                  >
-                    <ChevronUp size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="vd-btn px-1.5 py-0.5"
-                    disabled={i === micPriority.length - 1}
-                    title={t("general.move_down")}
-                    aria-label={t("general.move_down")}
-                    onClick={() => movePriority(i, 1)}
-                  >
-                    <ChevronDown size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="vd-btn px-1.5 py-0.5"
-                    title={t("general.remove")}
-                    aria-label={t("general.remove")}
-                    onClick={() =>
-                      saveAudio({ mic_priority: micPriority.filter((_, j) => j !== i) })
-                    }
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-              ))}
-              {spareMics.length > 0 && (
-                <select
-                  className="vd-input w-full"
-                  value=""
-                  onChange={(e) =>
-                    e.target.value &&
-                    saveAudio({ mic_priority: [...micPriority, e.target.value] })
-                  }
-                >
-                  <option value="">{t("general.mic_priority_add")}</option>
-                  {spareMics.map((d) => (
-                    <option key={d.name} value={d.name}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-          </SettingRow>
-
-          <SettingRow label={t("general.input_gain")} hidden={simple} hint={t("general.hint_input_gain")}>
-            <NumberInput
-              min={0.5}
-              max={8}
-              step={0.1}
-              className="vd-input mono w-24 text-right"
-              value={audio?.input_gain ?? 1}
-              disabled={audio?.input_gain_auto ?? true}
-              aria-label={t("general.input_gain")}
-              onCommit={(input_gain) => saveAudio({ input_gain })}
-            />
-          </SettingRow>
-
-          <SettingRow
-            label={t("general.input_gain_auto")}
-            hidden={simple}
-            hint={t("general.hint_input_gain_auto")}
-          >
-            <Switch
-              checked={audio?.input_gain_auto ?? true}
-              aria-label={t("general.input_gain_auto")}
-              onToggle={() => saveAudio({ input_gain_auto: !(audio?.input_gain_auto ?? true) })}
-            />
-          </SettingRow>
-
-          <SettingRow label={t("general.vad_enabled")} hidden={simple} hint={t("general.hint_vad")}>
-            <Switch
-              checked={audio?.vad_enabled ?? true}
-              onToggle={() => saveAudio({ vad_enabled: !(audio?.vad_enabled ?? true) })}
-            />
-          </SettingRow>
-
-          <SettingRow label={t("general.vad_sensitivity")} hidden={simple} hint={t("general.hint_vad_sensitivity")} stacked>
-            <Segmented
-              value={(audio?.vad_sensitivity ?? "normal") as "low" | "normal" | "high"}
-              options={[
-                { value: "low", label: t("general.vad_low") },
-                { value: "normal", label: t("general.vad_normal") },
-                { value: "high", label: t("general.vad_high") },
-              ]}
-              onChange={(vad_sensitivity) => saveAudio({ vad_sensitivity })}
-            />
-          </SettingRow>
-
-          <SettingRow label={t("general.pause_media")} hint={t("general.hint_pause_media")}>
-            <Switch
-              checked={audio?.pause_media_while_recording ?? false}
-              onToggle={() =>
-                saveAudio({
-                  pause_media_while_recording: !(audio?.pause_media_while_recording ?? false),
-                })
-              }
-            />
-          </SettingRow>
-          <SettingRow label={t("general.end_words")} hidden={simple} hint={t("general.hint_end_words")} stacked>
-            <div className="w-full space-y-1">
-              <textarea
-                className="vd-input w-full mono text-[11px]"
-                rows={3}
-                placeholder={"en: over, done\nru: готово"}
-                value={endWordsText}
-                onChange={(event) => {
-                  endWordsTouched.current = true;
-                  setEndWordsText(event.target.value);
-                }}
-                onBlur={saveEndWords}
-              />
-              {endWordsStatus && (
-                <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
-                  {endWordsStatus}
-                </div>
-              )}
-            </div>
-          </SettingRow>
-        </SettingsCard>
-
-        <SettingsCard icon={ClipboardPaste} title={t("general.card_paste")}>
-          <SettingRow label={t("general.paste_method")} hint={t("general.hint_paste_method")}>
-            <Segmented
-              value={(output?.paste_method ?? "clipboard") as "clipboard" | "direct"}
-              options={[
-                { value: "clipboard", label: t("general.paste_clipboard") },
-                { value: "direct", label: t("general.paste_direct") },
-              ]}
-              onChange={(paste_method) => saveOutput({ paste_method })}
-            />
-          </SettingRow>
-
-          <SettingRow label={t("general.copy_only")} hint={t("general.hint_copy_only")}>
-            <Switch
-              checked={!!output?.copy_only}
-              onToggle={() => saveOutput({ copy_only: !output?.copy_only })}
-            />
-          </SettingRow>
-
-          <SettingRow
-            label={t("general.preview_before_insert")}
-            hint={t("general.hint_preview_before_insert")}
-          >
-            <Switch
-              checked={!!writing?.preview_before_insert}
-              label={t("general.preview_before_insert")}
-              onToggle={() =>
-                saveWriting({ preview_before_insert: !(writing?.preview_before_insert ?? false) })
-              }
-            />
-          </SettingRow>
-
-          <SettingRow label={t("general.streaming_dictation")} hint={t("general.hint_streaming")}>
-            <Switch
-              checked={!!output?.streaming_dictation}
-              onToggle={() =>
-                saveOutput({
-                  streaming_dictation: !(output?.streaming_dictation ?? false),
-                  auto_submit: false,
-                })
-              }
-            />
-          </SettingRow>
-
-          <SettingRow label={t("general.auto_submit")} hint={t("general.hint_auto_submit")}>
-            {output?.streaming_dictation ? (
-              <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
-                {t("general.off")} · {t("general.streaming_no_submit")}
-              </span>
-            ) : (
+            <SettingRow label={t("general.mode")} hint={t("general.hint_mode")}>
               <Segmented
-                value={submitValue as "off" | "enter" | "ctrl_enter"}
+                value={hotkey?.mode ?? "hold_or_toggle"}
                 options={[
-                  { value: "off", label: t("general.off") },
-                  { value: "enter", label: t("general.enter") },
-                  { value: "ctrl_enter", label: t("general.ctrl_enter") },
+                  { value: "push_to_talk", label: t("general.mode_ptt") },
+                  { value: "toggle", label: t("general.mode_toggle") },
+                  { value: "hold_or_toggle", label: t("general.mode_hold") },
                 ]}
-                onChange={(k) =>
+                onChange={(mode) => hotkey && saveHotkey({ ...hotkey, mode })}
+              />
+            </SettingRow>
+
+            <SettingRow label={t("general.cancel_mode")} hint={t("general.hint_cancel_mode")}>
+              <Segmented
+                value={(hotkey?.cancel_mode ?? "instant") as "instant" | "double" | "off"}
+                options={[
+                  { value: "instant", label: t("general.cancel_mode_instant") },
+                  { value: "double", label: t("general.cancel_mode_double") },
+                  { value: "off", label: t("general.cancel_mode_off") },
+                ]}
+                onChange={(cancel_mode) => hotkey && saveHotkey({ ...hotkey, cancel_mode })}
+              />
+            </SettingRow>
+
+            <SettingRow
+              label={t("general.mouse_button")}
+              hidden={simple || caps?.mouse_button !== true}
+              hint={t("general.hint_mouse")}
+            >
+              <Segmented
+                value={(hotkey?.mouse_button ?? "none") as "none" | "x1" | "x2" | "middle"}
+                options={[
+                  { value: "none", label: t("general.mouse_none") },
+                  { value: "x1", label: "X1" },
+                  { value: "x2", label: "X2" },
+                  { value: "middle", label: t("general.mouse_middle") },
+                ]}
+                onChange={(mouse_button) => hotkey && saveHotkey({ ...hotkey, mouse_button })}
+              />
+            </SettingRow>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                className="vd-btn text-[11px]"
+                disabled={!hotkey || !hotkeyDefaults}
+                onClick={resetAllHotkeys}
+              >
+                {t("general.hotkey_reset_all")}
+              </button>
+            </div>
+
+            {captureNotice && (
+              <p className="text-[11px] m-0 px-1" style={{ color: "var(--vd-danger)" }} role="alert">
+                {captureNotice}
+              </p>
+            )}
+          </SettingsCard>
+          <SettingsCard icon={ClipboardPaste} title={t("general.card_paste")}>
+            <SettingRow label={t("general.paste_method")} hint={t("general.hint_paste_method")}>
+              <Segmented
+                value={(output?.paste_method ?? "clipboard") as "clipboard" | "direct"}
+                options={[
+                  { value: "clipboard", label: t("general.paste_clipboard") },
+                  { value: "direct", label: t("general.paste_direct") },
+                ]}
+                onChange={(paste_method) => saveOutput({ paste_method })}
+              />
+            </SettingRow>
+
+            <SettingRow label={t("general.copy_only")} hint={t("general.hint_copy_only")}>
+              <Switch
+                checked={!!output?.copy_only}
+                onToggle={() => saveOutput({ copy_only: !output?.copy_only })}
+              />
+            </SettingRow>
+
+            <SettingRow
+              label={t("general.preview_before_insert")}
+              hint={t("general.hint_preview_before_insert")}
+            >
+              <Switch
+                checked={!!writing?.preview_before_insert}
+                label={t("general.preview_before_insert")}
+                onToggle={() =>
+                  saveWriting({ preview_before_insert: !(writing?.preview_before_insert ?? false) })
+                }
+              />
+            </SettingRow>
+
+            <SettingRow label={t("general.streaming_dictation")} hint={t("general.hint_streaming")}>
+              <Switch
+                checked={!!output?.streaming_dictation}
+                onToggle={() =>
                   saveOutput({
-                    auto_submit: k !== "off",
-                    auto_submit_key: k === "off" ? output?.auto_submit_key ?? "enter" : k,
+                    streaming_dictation: !(output?.streaming_dictation ?? false),
+                    auto_submit: false,
                   })
                 }
               />
-            )}
-          </SettingRow>
+            </SettingRow>
 
-          <SettingRow label={t("general.paste_delay")} hidden={simple} hint={t("general.hint_paste_delay")}>
-            <NumberInput
-              min={0}
-              max={1000}
-              step={50}
-              className="vd-input mono w-24 text-right"
-              value={output?.paste_delay_ms ?? 0}
-              onCommit={(paste_delay_ms) => saveOutput({ paste_delay_ms })}
-            />
-          </SettingRow>
+            <SettingRow label={t("general.auto_submit")} hint={t("general.hint_auto_submit")}>
+              {output?.streaming_dictation ? (
+                <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>
+                  {t("general.off")} · {t("general.streaming_no_submit")}
+                </span>
+              ) : (
+                <Segmented
+                  value={submitValue as "off" | "enter" | "ctrl_enter"}
+                  options={[
+                    { value: "off", label: t("general.off") },
+                    { value: "enter", label: t("general.enter") },
+                    { value: "ctrl_enter", label: t("general.ctrl_enter") },
+                  ]}
+                  onChange={(k) =>
+                    saveOutput({
+                      auto_submit: k !== "off",
+                      auto_submit_key: k === "off" ? output?.auto_submit_key ?? "enter" : k,
+                    })
+                  }
+                />
+              )}
+            </SettingRow>
 
-          <SettingRow label={t("general.clipboard_handling")} hidden={simple} hint={t("general.hint_clipboard")}>
-            <Segmented
-              value={(output?.clipboard_handling ?? "restore") as "restore" | "leave"}
-              options={[
-                { value: "restore", label: t("general.clipboard_restore") },
-                { value: "leave", label: t("general.clipboard_leave") },
-              ]}
-              onChange={(clipboard_handling) => saveOutput({ clipboard_handling })}
-            />
-          </SettingRow>
+            <SettingRow label={t("general.paste_delay")} hidden={simple} hint={t("general.hint_paste_delay")}>
+              <NumberInput
+                min={0}
+                max={1000}
+                step={50}
+                className="vd-input mono w-24 text-right"
+                value={output?.paste_delay_ms ?? 0}
+                onCommit={(paste_delay_ms) => saveOutput({ paste_delay_ms })}
+              />
+            </SettingRow>
 
-          <SettingRow
-            label={t("general.paste_fallback_app")}
-            hidden={simple}
-            hint={t("general.hint_paste_fallback_app")}
-          >
-            <input
-              type="text"
-              className="vd-input mono w-44"
-              aria-label={t("general.paste_fallback_app")}
-              placeholder={t("general.paste_fallback_placeholder")}
-              value={fallbackAppDraft ?? output?.paste_fallback_app ?? ""}
-              onChange={(e) => setFallbackAppDraft(e.target.value)}
-              onBlur={() => {
-                saveOutput({ paste_fallback_app: (fallbackAppDraft ?? "").trim() });
-                setFallbackAppDraft(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-            />
-          </SettingRow>
+            <SettingRow label={t("general.clipboard_handling")} hidden={simple} hint={t("general.hint_clipboard")}>
+              <Segmented
+                value={(output?.clipboard_handling ?? "restore") as "restore" | "leave"}
+                options={[
+                  { value: "restore", label: t("general.clipboard_restore") },
+                  { value: "leave", label: t("general.clipboard_leave") },
+                ]}
+                onChange={(clipboard_handling) => saveOutput({ clipboard_handling })}
+              />
+            </SettingRow>
 
-          <SettingRow label={t("general.trailing_space")} hint={t("general.hint_trailing_space")}>
-            <Switch
-              checked={!!writing?.trailing_space}
-              onToggle={() => saveWriting({ trailing_space: !(writing?.trailing_space ?? false) })}
-            />
-          </SettingRow>
-          <SettingRow label={t("general.final_period")} hint={t("general.hint_final_period")}>
-            <Switch
-              checked={!!writing?.final_period}
-              onToggle={() => saveWriting({ final_period: !(writing?.final_period ?? false) })}
-            />
-          </SettingRow>
-          <SettingRow label={t("general.sentence_newline")} hint={t("general.hint_sentence_newline")}>
-            <Switch
-              checked={!!writing?.sentence_newline}
-              onToggle={() => saveWriting({ sentence_newline: !(writing?.sentence_newline ?? false) })}
-            />
-          </SettingRow>
-          <SettingRow label={t("general.auto_capitalize")} hint={t("general.hint_auto_capitalize")}>
-            <Switch
-              checked={!!writing?.auto_capitalize}
-              onToggle={() => saveWriting({ auto_capitalize: !(writing?.auto_capitalize ?? false) })}
-            />
-          </SettingRow>
-          <SettingRow label={t("general.yo_to_e")} hint={t("general.hint_yo_to_e")} hidden={simple}>
-            <Switch
-              checked={!!writing?.yo_to_e}
-              onToggle={() => saveWriting({ yo_to_e: !(writing?.yo_to_e ?? false) })}
-              label={t("general.yo_to_e")}
-            />
-          </SettingRow>
-          <SettingRow
-            label={t("general.number_style")}
-            hint={t("general.hint_number_style")}
-            hidden={simple}
-          >
-            <Segmented
-              value={(writing?.number_style ?? "as_spoken") as "as_spoken" | "digits" | "words"}
-              options={[
-                { value: "as_spoken", label: t("general.number_as_spoken") },
-                { value: "digits", label: t("general.number_digits") },
-                { value: "words", label: t("general.number_words") },
-              ]}
-              onChange={(number_style) => saveWriting({ number_style })}
-            />
-          </SettingRow>
-          <SettingRow
-            label={t("general.profanity_filter")}
-            hint={t("general.hint_profanity_filter")}
-            hidden={simple}
-          >
-            <Switch
-              checked={!!writing?.profanity_filter}
-              label={t("general.profanity_filter")}
-              onToggle={() =>
-                saveWriting({ profanity_filter: !(writing?.profanity_filter ?? false) })
-              }
-            />
-          </SettingRow>
-        </SettingsCard>
-
-        <LiveCaptionsCard simple={simple} />
-
-        <SettingsCard icon={Languages} title={t("general.card_language")}>
-          <SettingRow
-            label={t("general.dictation_language")}
-            hint={t("general.hint_dictation_language")}
-          >
-            <select
-              className="vd-input mono w-28"
-              value={lang.dictation_language}
-              onChange={(e) => saveLanguage({ dictation_language: e.target.value })}
-            >
-              <option value="auto">{t("general.auto")}</option>
-              {DICTATION_LANGS.map((l) => (
-                <option key={l} value={l}>
-                  {l.toUpperCase()}
-                </option>
-              ))}
-            </select>
-          </SettingRow>
-
-          {lang.dictation_language === "zh" && (
             <SettingRow
-              label={t("general.chinese_script")}
-              hint={t("general.hint_chinese_script")}
-              stacked
+              label={t("general.paste_fallback_app")}
+              hidden={simple}
+              hint={t("general.hint_paste_fallback_app")}
+            >
+              <input
+                type="text"
+                className="vd-input mono w-44"
+                aria-label={t("general.paste_fallback_app")}
+                placeholder={t("general.paste_fallback_placeholder")}
+                value={fallbackAppDraft ?? output?.paste_fallback_app ?? ""}
+                onChange={(e) => setFallbackAppDraft(e.target.value)}
+                onBlur={() => {
+                  saveOutput({ paste_fallback_app: (fallbackAppDraft ?? "").trim() });
+                  setFallbackAppDraft(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                }}
+              />
+            </SettingRow>
+
+            <SettingRow label={t("general.trailing_space")} hint={t("general.hint_trailing_space")}>
+              <Switch
+                checked={!!writing?.trailing_space}
+                onToggle={() => saveWriting({ trailing_space: !(writing?.trailing_space ?? false) })}
+              />
+            </SettingRow>
+            <SettingRow label={t("general.final_period")} hint={t("general.hint_final_period")}>
+              <Switch
+                checked={!!writing?.final_period}
+                onToggle={() => saveWriting({ final_period: !(writing?.final_period ?? false) })}
+              />
+            </SettingRow>
+            <SettingRow label={t("general.sentence_newline")} hint={t("general.hint_sentence_newline")}>
+              <Switch
+                checked={!!writing?.sentence_newline}
+                onToggle={() => saveWriting({ sentence_newline: !(writing?.sentence_newline ?? false) })}
+              />
+            </SettingRow>
+            <SettingRow label={t("general.auto_capitalize")} hint={t("general.hint_auto_capitalize")}>
+              <Switch
+                checked={!!writing?.auto_capitalize}
+                onToggle={() => saveWriting({ auto_capitalize: !(writing?.auto_capitalize ?? false) })}
+              />
+            </SettingRow>
+            <SettingRow label={t("general.yo_to_e")} hint={t("general.hint_yo_to_e")} hidden={simple}>
+              <Switch
+                checked={!!writing?.yo_to_e}
+                onToggle={() => saveWriting({ yo_to_e: !(writing?.yo_to_e ?? false) })}
+                label={t("general.yo_to_e")}
+              />
+            </SettingRow>
+            <SettingRow
+              label={t("general.number_style")}
+              hint={t("general.hint_number_style")}
+              hidden={simple}
             >
               <Segmented
-                value={lang.chinese_script}
+                value={(writing?.number_style ?? "as_spoken") as "as_spoken" | "digits" | "words"}
                 options={[
-                  { value: "simplified", label: t("general.chinese_simplified") },
-                  { value: "traditional", label: t("general.chinese_traditional") },
+                  { value: "as_spoken", label: t("general.number_as_spoken") },
+                  { value: "digits", label: t("general.number_digits") },
+                  { value: "words", label: t("general.number_words") },
                 ]}
-                onChange={(chinese_script) =>
-                  saveLanguage({ chinese_script: chinese_script as "simplified" | "traditional" })
+                onChange={(number_style) => saveWriting({ number_style })}
+              />
+            </SettingRow>
+            <SettingRow
+              label={t("general.profanity_filter")}
+              hint={t("general.hint_profanity_filter")}
+              hidden={simple}
+            >
+              <Switch
+                checked={!!writing?.profanity_filter}
+                label={t("general.profanity_filter")}
+                onToggle={() =>
+                  saveWriting({ profanity_filter: !(writing?.profanity_filter ?? false) })
                 }
               />
             </SettingRow>
-          )}
+          </SettingsCard>
+          <SettingsCard icon={Languages} title={t("general.card_language")}>
+            <SettingRow
+              label={t("general.dictation_language")}
+              hint={t("general.hint_dictation_language")}
+            >
+              <select
+                className="vd-input mono w-28"
+                value={lang.dictation_language}
+                onChange={(e) => saveLanguage({ dictation_language: e.target.value })}
+              >
+                <option value="auto">{t("general.auto")}</option>
+                {DICTATION_LANGS.map((l) => (
+                  <option key={l} value={l}>
+                    {l.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+            </SettingRow>
 
-          <SettingRow label={t("general.language_detection")} hint={t("general.hint_detection")} stacked>
-            <Segmented
-              value={lang.policy}
-              options={[
-                { value: "off", label: t("general.detection_off") },
-                { value: "when_needed", label: t("general.detection_when_needed") },
-                { value: "always", label: t("general.detection_always") },
-              ]}
-              onChange={(policy) =>
-                saveLanguage({ policy: policy as "off" | "when_needed" | "always" })
-              }
-            />
-          </SettingRow>
+            {lang.dictation_language === "zh" && (
+              <SettingRow
+                label={t("general.chinese_script")}
+                hint={t("general.hint_chinese_script")}
+                stacked
+              >
+                <Segmented
+                  value={lang.chinese_script}
+                  options={[
+                    { value: "simplified", label: t("general.chinese_simplified") },
+                    { value: "traditional", label: t("general.chinese_traditional") },
+                  ]}
+                  onChange={(chinese_script) =>
+                    saveLanguage({ chinese_script: chinese_script as "simplified" | "traditional" })
+                  }
+                />
+              </SettingRow>
+            )}
 
-          {lang.policy !== "off" && !lang.detector_installed && (
-            <SettingRow label={t("general.detector_missing")} hint={t("general.hint_detector")}>
-              <div className="flex flex-col items-end gap-1">
-                <button
-                  type="button"
-                  className="vd-btn"
-                  disabled={detectorBusy}
-                  onClick={() => void installDetector()}
+            <SettingRow label={t("general.language_detection")} hint={t("general.hint_detection")} stacked>
+              <Segmented
+                value={lang.policy}
+                options={[
+                  { value: "off", label: t("general.detection_off") },
+                  { value: "when_needed", label: t("general.detection_when_needed") },
+                  { value: "always", label: t("general.detection_always") },
+                ]}
+                onChange={(policy) =>
+                  saveLanguage({ policy: policy as "off" | "when_needed" | "always" })
+                }
+              />
+            </SettingRow>
+
+            {lang.policy !== "off" && !lang.detector_installed && (
+              <SettingRow label={t("general.detector_missing")} hint={t("general.hint_detector")}>
+                <div className="flex flex-col items-end gap-1">
+                  <button
+                    type="button"
+                    className="vd-btn"
+                    disabled={detectorBusy}
+                    onClick={() => void installDetector()}
+                  >
+                    {detectorBusy ? t("general.detector_installing") : t("general.detector_download")}
+                  </button>
+                  {detectorError && (
+                    <span className="text-[10px]" style={{ color: "var(--vd-danger)" }}>
+                      {detectorError}
+                    </span>
+                  )}
+                </div>
+              </SettingRow>
+            )}
+          </SettingsCard>
+          <SettingsCard icon={ArrowLeftRight} title={t("general.card_translation")} hidden={simple}>
+            <SettingRow label={t("general.translate_en")} hint={t("general.hint_translate_en")}>
+              <Switch
+                checked={!!output?.translate_to_english}
+                onToggle={() => saveOutput({ translate_to_english: !output?.translate_to_english })}
+              />
+            </SettingRow>
+
+            <SettingRow label={t("general.translate_style")} hint={t("general.hint_translate_style")} stacked>
+              <Segmented
+                value={(output?.translate_style ?? "neutral") as "neutral" | "formal" | "informal"}
+                options={[
+                  { value: "neutral", label: t("general.style_neutral") },
+                  { value: "formal", label: t("general.style_formal") },
+                  { value: "informal", label: t("general.style_informal") },
+                ]}
+                onChange={(translate_style) => saveOutput({ translate_style })}
+              />
+            </SettingRow>
+
+            <SettingRow label={t("general.translate_pair")} hint={t("general.hint_translate_pair")}>
+              <div className="flex items-center gap-1.5">
+                <select
+                  className="vd-input mono w-24"
+                  disabled={!output?.translate_to_english}
+                  value={output?.translate_from ?? "auto"}
+                  onChange={(e) => saveOutput({ translate_from: e.target.value })}
                 >
-                  {detectorBusy ? t("general.detector_installing") : t("general.detector_download")}
+                  <option value="auto">{t("general.auto")}</option>
+                  {TARGET_LANGS.map((l) => (
+                    <option key={l} value={l}>
+                      {l.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+                <span style={{ color: "var(--vd-muted)" }}>→</span>
+                <select
+                  className="vd-input mono w-24"
+                  disabled={!output?.translate_to_english}
+                  value={output?.translate_to ?? "en"}
+                  onChange={(e) => saveOutput({ translate_to: e.target.value })}
+                >
+                  {TARGET_LANGS.map((l) => (
+                    <option key={l} value={l}>
+                      {l.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </SettingRow>
+
+            <SettingRow
+              label={t("general.translate_selection_replace")}
+              hint={t("general.hint_translate_selection_replace")}
+            >
+              <Switch
+                checked={!!output?.translate_selection_replace}
+                label={t("general.translate_selection_replace")}
+                onToggle={() =>
+                  saveOutput({
+                    translate_selection_replace: !(output?.translate_selection_replace ?? false),
+                  })
+                }
+              />
+            </SettingRow>
+
+            <SettingRow
+              label={t("general.remote_translate_fallback")}
+              hint={t("general.hint_remote_translate")}
+            >
+              <Switch
+                checked={!!output?.allow_remote_translate_fallback}
+                onToggle={() =>
+                  saveOutput({
+                    allow_remote_translate_fallback: !(
+                      output?.allow_remote_translate_fallback ?? false
+                    ),
+                  })
+                }
+              />
+            </SettingRow>
+
+            <div className="vd-card-footer">
+              <p>{t("general.local_mt_hint")}</p>
+              {onOpenComponents && (
+                <button type="button" className="vd-btn" onClick={onOpenComponents}>
+                  {t("general.open_components")}
                 </button>
-                {detectorError && (
-                  <span className="text-[10px]" style={{ color: "var(--vd-danger)" }}>
-                    {detectorError}
-                  </span>
+              )}
+            </div>
+          </SettingsCard>
+        </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          <SettingsCard icon={Mic} title={t("general.audio_input")}>
+            <SettingRow label={t("overview.kpi_source")} hint={t("general.hint_source")}>
+              <Segmented
+                value={(audio?.source ?? "mic") as "mic" | "system"}
+                options={[
+                  { value: "mic", label: t("overview.mic") },
+                  { value: "system", label: t("overview.system") },
+                ]}
+                onChange={(source) => saveAudio({ source })}
+              />
+            </SettingRow>
+
+            <SettingRow label={t("general.microphone")} hint={t("general.hint_mic")}>
+              <select
+                className="vd-input w-[190px] max-w-full"
+                value={audio?.mic_device ?? ""}
+                onChange={(e) => saveAudio({ mic_device: e.target.value || null })}
+              >
+                <option value="">{t("general.default_mic")}</option>
+                {mics.map((d) => (
+                  <option key={d.name} value={d.name}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </SettingRow>
+
+            <SettingRow
+              label={t("general.mic_priority")}
+              hint={t("general.hint_mic_priority")}
+              stacked
+            >
+              <div className="w-full space-y-1.5">
+                {micPriority.length === 0 && (
+                  <p className="text-[11px] m-0" style={{ color: "var(--vd-muted)" }}>
+                    {t("general.mic_priority_empty")}
+                  </p>
+                )}
+                {micPriority.map((name, i) => (
+                  <div key={name} className="flex items-center gap-1.5">
+                    <span
+                      className="mono text-[11px] w-4 text-right shrink-0"
+                      style={{ color: "var(--vd-muted)" }}
+                    >
+                      {i + 1}
+                    </span>
+                    <span className="flex-1 truncate text-[12px]" title={name}>
+                      {name}
+                    </span>
+                    <button
+                      type="button"
+                      className="vd-btn px-1.5 py-0.5"
+                      disabled={i === 0}
+                      title={t("general.move_up")}
+                      aria-label={t("general.move_up")}
+                      onClick={() => movePriority(i, -1)}
+                    >
+                      <ChevronUp size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="vd-btn px-1.5 py-0.5"
+                      disabled={i === micPriority.length - 1}
+                      title={t("general.move_down")}
+                      aria-label={t("general.move_down")}
+                      onClick={() => movePriority(i, 1)}
+                    >
+                      <ChevronDown size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="vd-btn px-1.5 py-0.5"
+                      title={t("general.remove")}
+                      aria-label={t("general.remove")}
+                      onClick={() =>
+                        saveAudio({ mic_priority: micPriority.filter((_, j) => j !== i) })
+                      }
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ))}
+                {spareMics.length > 0 && (
+                  <select
+                    className="vd-input w-full"
+                    value=""
+                    onChange={(e) =>
+                      e.target.value &&
+                      saveAudio({ mic_priority: [...micPriority, e.target.value] })
+                    }
+                  >
+                    <option value="">{t("general.mic_priority_add")}</option>
+                    {spareMics.map((d) => (
+                      <option key={d.name} value={d.name}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
                 )}
               </div>
             </SettingRow>
-          )}
-        </SettingsCard>
 
-        <SettingsCard icon={Volume2} title={t("general.card_feedback")} hidden={simple}>
-          <SettingRow label={t("general.audio_feedback")} hint={t("general.hint_audio_feedback")}>
-            <Switch
-              checked={!!audio?.audio_feedback}
-              onToggle={() => saveAudio({ audio_feedback: !(audio?.audio_feedback ?? false) })}
-            />
-          </SettingRow>
+            <SettingRow label={t("general.input_gain")} hidden={simple} hint={t("general.hint_input_gain")}>
+              <NumberInput
+                min={0.5}
+                max={8}
+                step={0.1}
+                className="vd-input mono w-24 text-right"
+                value={audio?.input_gain ?? 1}
+                disabled={audio?.input_gain_auto ?? true}
+                aria-label={t("general.input_gain")}
+                onCommit={(input_gain) => saveAudio({ input_gain })}
+              />
+            </SettingRow>
 
-          <SettingRow label={t("general.feedback_theme")} hint={t("general.hint_feedback_theme")}>
-            <Segmented
-              value={(audio?.audio_feedback_theme ?? "soft") as "soft" | "system"}
-              options={[
-                { value: "soft", label: t("general.theme_soft") },
-                { value: "system", label: t("general.theme_system") },
-              ]}
-              onChange={(audio_feedback_theme) => saveAudio({ audio_feedback_theme })}
-            />
-          </SettingRow>
-
-          <SettingRow label={t("general.feedback_volume")} hint={t("general.hint_feedback_volume")}>
-            <NumberInput
-              min={0}
-              max={100}
-              step={5}
-              className="vd-input mono w-24 text-right"
-              value={audio?.audio_feedback_volume ?? 60}
-              onCommit={(audio_feedback_volume) => saveAudio({ audio_feedback_volume })}
-            />
-          </SettingRow>
-
-          <SettingRow label={t("general.feedback_device")} hint={t("general.hint_feedback_device")} stacked>
-            <select
-              className="vd-input w-[190px] max-w-full"
-              value={audio?.output_device ?? ""}
-              onChange={(e) => saveAudio({ output_device: e.target.value || null })}
+            <SettingRow
+              label={t("general.input_gain_auto")}
+              hidden={simple}
+              hint={t("general.hint_input_gain_auto")}
             >
-              <option value="">{t("general.default_output")}</option>
-              {outputs.map((d) => (
-                <option key={d.name} value={d.name}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          </SettingRow>
+              <Switch
+                checked={audio?.input_gain_auto ?? true}
+                aria-label={t("general.input_gain_auto")}
+                onToggle={() => saveAudio({ input_gain_auto: !(audio?.input_gain_auto ?? true) })}
+              />
+            </SettingRow>
 
-          <SettingRow label={t("general.mute_while_recording")} hint={t("general.hint_mute")}>
-            <Switch
-              checked={!!audio?.mute_while_recording}
-              onToggle={() =>
-                saveAudio({ mute_while_recording: !(audio?.mute_while_recording ?? false) })
-              }
-            />
-          </SettingRow>
+            <SettingRow label={t("general.vad_enabled")} hidden={simple} hint={t("general.hint_vad")}>
+              <Switch
+                checked={audio?.vad_enabled ?? true}
+                onToggle={() => saveAudio({ vad_enabled: !(audio?.vad_enabled ?? true) })}
+              />
+            </SettingRow>
 
-          <SettingRow
-            label={t("general.duck_volume")}
-            hint={t("general.hint_duck_volume")}
-          >
-            <NumberInput
-              min={0}
-              max={100}
-              step={5}
-              className="vd-input mono w-24 text-right"
-              value={audio?.duck_volume ?? 100}
-              onCommit={(duck_volume) => saveAudio({ duck_volume })}
-            />
-          </SettingRow>
+            <SettingRow label={t("general.vad_sensitivity")} hidden={simple} hint={t("general.hint_vad_sensitivity")} stacked>
+              <Segmented
+                value={(audio?.vad_sensitivity ?? "normal") as "low" | "normal" | "high"}
+                options={[
+                  { value: "low", label: t("general.vad_low") },
+                  { value: "normal", label: t("general.vad_normal") },
+                  { value: "high", label: t("general.vad_high") },
+                ]}
+                onChange={(vad_sensitivity) => saveAudio({ vad_sensitivity })}
+              />
+            </SettingRow>
 
-          <SettingRow
-            label={t("general.hold_space_mute")}
-            hidden={caps?.hold_space_mute !== true}
-            hint={t("general.hint_hold_space")}
-          >
-            <Switch
+            <SettingRow label={t("general.pause_media")} hint={t("general.hint_pause_media")}>
+              <Switch
+                checked={audio?.pause_media_while_recording ?? false}
+                onToggle={() =>
+                  saveAudio({
+                    pause_media_while_recording: !(audio?.pause_media_while_recording ?? false),
+                  })
+                }
+              />
+            </SettingRow>
+            <SettingRow label={t("general.end_words")} hidden={simple} hint={t("general.hint_end_words")} stacked>
+              <div className="w-full space-y-1">
+                <textarea
+                  className="vd-input w-full mono text-[11px]"
+                  rows={3}
+                  placeholder={"en: over, done\nru: готово"}
+                  value={endWordsText}
+                  onChange={(event) => {
+                    endWordsTouched.current = true;
+                    setEndWordsText(event.target.value);
+                  }}
+                  onBlur={saveEndWords}
+                />
+                {endWordsStatus && (
+                  <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
+                    {endWordsStatus}
+                  </div>
+                )}
+              </div>
+            </SettingRow>
+          </SettingsCard>
+          <LiveCaptionsCard simple={simple} />
+          <SettingsCard icon={Volume2} title={t("general.card_feedback")} hidden={simple}>
+            <SettingRow label={t("general.audio_feedback")} hint={t("general.hint_audio_feedback")}>
+              <Switch
+                checked={!!audio?.audio_feedback}
+                onToggle={() => saveAudio({ audio_feedback: !(audio?.audio_feedback ?? false) })}
+              />
+            </SettingRow>
+
+            <SettingRow label={t("general.feedback_theme")} hint={t("general.hint_feedback_theme")}>
+              <Segmented
+                value={(audio?.audio_feedback_theme ?? "soft") as "soft" | "system"}
+                options={[
+                  { value: "soft", label: t("general.theme_soft") },
+                  { value: "system", label: t("general.theme_system") },
+                ]}
+                onChange={(audio_feedback_theme) => saveAudio({ audio_feedback_theme })}
+              />
+            </SettingRow>
+
+            <SettingRow label={t("general.feedback_volume")} hint={t("general.hint_feedback_volume")}>
+              <NumberInput
+                min={0}
+                max={100}
+                step={5}
+                className="vd-input mono w-24 text-right"
+                value={audio?.audio_feedback_volume ?? 60}
+                onCommit={(audio_feedback_volume) => saveAudio({ audio_feedback_volume })}
+              />
+            </SettingRow>
+
+            <SettingRow label={t("general.feedback_device")} hint={t("general.hint_feedback_device")} stacked>
+              <select
+                className="vd-input w-[190px] max-w-full"
+                value={audio?.output_device ?? ""}
+                onChange={(e) => saveAudio({ output_device: e.target.value || null })}
+              >
+                <option value="">{t("general.default_output")}</option>
+                {outputs.map((d) => (
+                  <option key={d.name} value={d.name}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </SettingRow>
+
+            <SettingRow label={t("general.mute_while_recording")} hint={t("general.hint_mute")}>
+              <Switch
+                checked={!!audio?.mute_while_recording}
+                onToggle={() =>
+                  saveAudio({ mute_while_recording: !(audio?.mute_while_recording ?? false) })
+                }
+              />
+            </SettingRow>
+
+            <SettingRow
+              label={t("general.duck_volume")}
+              hint={t("general.hint_duck_volume")}
+            >
+              <NumberInput
+                min={0}
+                max={100}
+                step={5}
+                className="vd-input mono w-24 text-right"
+                value={audio?.duck_volume ?? 100}
+                onCommit={(duck_volume) => saveAudio({ duck_volume })}
+              />
+            </SettingRow>
+
+            <SettingRow
               label={t("general.hold_space_mute")}
-              checked={audio?.hold_space_mute ?? true}
-              onToggle={() => saveAudio({ hold_space_mute: !(audio?.hold_space_mute ?? true) })}
-            />
-          </SettingRow>
+              hidden={caps?.hold_space_mute !== true}
+              hint={t("general.hint_hold_space")}
+            >
+              <Switch
+                label={t("general.hold_space_mute")}
+                checked={audio?.hold_space_mute ?? true}
+                onToggle={() => saveAudio({ hold_space_mute: !(audio?.hold_space_mute ?? true) })}
+              />
+            </SettingRow>
 
-          <SettingRow label={t("general.private_apps")} hidden={simple} hint={t("general.hint_private_apps")}>
-            <input
-              type="text"
-              className="vd-input w-52 text-[11px]"
-              placeholder="bank.exe, 1password, ..."
-              value={appsDraft ?? (audio?.private_apps ?? []).join(", ")}
-              onChange={(e) => setAppsDraft(e.target.value)}
-              onBlur={() => {
-                if (appsDraft === null) return;
-                saveAudio({
-                  private_apps: appsDraft
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                });
-                setAppsDraft(null);
-              }}
-            />
-          </SettingRow>
+            <SettingRow label={t("general.private_apps")} hidden={simple} hint={t("general.hint_private_apps")}>
+              <input
+                type="text"
+                className="vd-input w-52 text-[11px]"
+                placeholder="bank.exe, 1password, ..."
+                value={appsDraft ?? (audio?.private_apps ?? []).join(", ")}
+                onChange={(e) => setAppsDraft(e.target.value)}
+                onBlur={() => {
+                  if (appsDraft === null) return;
+                  saveAudio({
+                    private_apps: appsDraft
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  });
+                  setAppsDraft(null);
+                }}
+              />
+            </SettingRow>
 
-          <SettingRow label={t("general.overlay_enabled")} hint={t("general.hint_overlay")}>
-            <Switch
-              checked={audio?.overlay_enabled ?? true}
-              onToggle={() => saveAudio({ overlay_enabled: !(audio?.overlay_enabled ?? true) })}
-            />
-          </SettingRow>
+            <SettingRow label={t("general.overlay_enabled")} hint={t("general.hint_overlay")}>
+              <Switch
+                checked={audio?.overlay_enabled ?? true}
+                onToggle={() => saveAudio({ overlay_enabled: !(audio?.overlay_enabled ?? true) })}
+              />
+            </SettingRow>
 
-          <SettingRow label={t("general.island_position")} hidden={simple} hint={t("general.hint_island")}>
-            <Segmented
-              value={(writing?.island_position ?? "bottom") as "bottom" | "top"}
-              options={[
-                { value: "bottom", label: t("general.island_bottom") },
-                { value: "top", label: t("general.island_top") },
-              ]}
-              onChange={(island_position) => saveWriting({ island_position })}
-            />
-          </SettingRow>
+            <SettingRow label={t("general.island_position")} hidden={simple} hint={t("general.hint_island")}>
+              <Segmented
+                value={(writing?.island_position ?? "bottom") as "bottom" | "top"}
+                options={[
+                  { value: "bottom", label: t("general.island_bottom") },
+                  { value: "top", label: t("general.island_top") },
+                ]}
+                onChange={(island_position) => saveWriting({ island_position })}
+              />
+            </SettingRow>
 
-          <SettingRow label={t("general.island_margin")} hidden={simple} hint={t("general.hint_island_margin")}>
-            <NumberInput
-              min={0}
-              max={500}
-              step={4}
-              className="vd-input mono w-24 text-right"
-              value={writing?.island_margin_px ?? 52}
-              onCommit={(island_margin_px) => saveWriting({ island_margin_px })}
-            />
-          </SettingRow>
+            <SettingRow label={t("general.island_margin")} hidden={simple} hint={t("general.hint_island_margin")}>
+              <NumberInput
+                min={0}
+                max={500}
+                step={4}
+                className="vd-input mono w-24 text-right"
+                value={writing?.island_margin_px ?? 52}
+                onCommit={(island_margin_px) => saveWriting({ island_margin_px })}
+              />
+            </SettingRow>
 
-          <SettingRow label={t("general.island_scale")} hidden={simple} hint={t("general.hint_island_scale")}>
-            <Segmented
-              value={(writing?.island_scale ?? "normal") as "compact" | "normal" | "large"}
-              options={[
-                { value: "compact", label: t("general.island_scale_compact") },
-                { value: "normal", label: t("general.island_scale_normal") },
-                { value: "large", label: t("general.island_scale_large") },
-              ]}
-              onChange={(island_scale) => saveWriting({ island_scale })}
-            />
-          </SettingRow>
-        </SettingsCard>
-
-        <SettingsCard icon={ArrowLeftRight} title={t("general.card_translation")} hidden={simple}>
-          <SettingRow label={t("general.translate_en")} hint={t("general.hint_translate_en")}>
-            <Switch
-              checked={!!output?.translate_to_english}
-              onToggle={() => saveOutput({ translate_to_english: !output?.translate_to_english })}
-            />
-          </SettingRow>
-
-          <SettingRow label={t("general.translate_style")} hint={t("general.hint_translate_style")} stacked>
-            <Segmented
-              value={(output?.translate_style ?? "neutral") as "neutral" | "formal" | "informal"}
-              options={[
-                { value: "neutral", label: t("general.style_neutral") },
-                { value: "formal", label: t("general.style_formal") },
-                { value: "informal", label: t("general.style_informal") },
-              ]}
-              onChange={(translate_style) => saveOutput({ translate_style })}
-            />
-          </SettingRow>
-
-          <SettingRow label={t("general.translate_pair")} hint={t("general.hint_translate_pair")}>
-            <div className="flex items-center gap-1.5">
-              <select
-                className="vd-input mono w-24"
-                disabled={!output?.translate_to_english}
-                value={output?.translate_from ?? "auto"}
-                onChange={(e) => saveOutput({ translate_from: e.target.value })}
-              >
-                <option value="auto">{t("general.auto")}</option>
-                {TARGET_LANGS.map((l) => (
-                  <option key={l} value={l}>
-                    {l.toUpperCase()}
-                  </option>
-                ))}
-              </select>
-              <span style={{ color: "var(--vd-muted)" }}>→</span>
-              <select
-                className="vd-input mono w-24"
-                disabled={!output?.translate_to_english}
-                value={output?.translate_to ?? "en"}
-                onChange={(e) => saveOutput({ translate_to: e.target.value })}
-              >
-                {TARGET_LANGS.map((l) => (
-                  <option key={l} value={l}>
-                    {l.toUpperCase()}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </SettingRow>
-
-          <SettingRow
-            label={t("general.translate_selection_replace")}
-            hint={t("general.hint_translate_selection_replace")}
-          >
-            <Switch
-              checked={!!output?.translate_selection_replace}
-              label={t("general.translate_selection_replace")}
-              onToggle={() =>
-                saveOutput({
-                  translate_selection_replace: !(output?.translate_selection_replace ?? false),
-                })
-              }
-            />
-          </SettingRow>
-
-          <SettingRow
-            label={t("general.remote_translate_fallback")}
-            hint={t("general.hint_remote_translate")}
-          >
-            <Switch
-              checked={!!output?.allow_remote_translate_fallback}
-              onToggle={() =>
-                saveOutput({
-                  allow_remote_translate_fallback: !(
-                    output?.allow_remote_translate_fallback ?? false
-                  ),
-                })
-              }
-            />
-          </SettingRow>
-
-          <div className="vd-card-footer">
-            <p>{t("general.local_mt_hint")}</p>
-            {onOpenComponents && (
-              <button type="button" className="vd-btn" onClick={onOpenComponents}>
-                {t("general.open_components")}
-              </button>
-            )}
-          </div>
-        </SettingsCard>
+            <SettingRow label={t("general.island_scale")} hidden={simple} hint={t("general.hint_island_scale")}>
+              <Segmented
+                value={(writing?.island_scale ?? "normal") as "compact" | "normal" | "large"}
+                options={[
+                  { value: "compact", label: t("general.island_scale_compact") },
+                  { value: "normal", label: t("general.island_scale_normal") },
+                  { value: "large", label: t("general.island_scale_large") },
+                ]}
+                onChange={(island_scale) => saveWriting({ island_scale })}
+              />
+            </SettingRow>
+          </SettingsCard>
+        </div>
       </div>
 
       <AdvancedCard icon={SlidersHorizontal} title={t("general.advanced")} hidden={simple}>

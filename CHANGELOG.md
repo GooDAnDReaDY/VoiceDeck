@@ -6,6 +6,30 @@ maintained in English and Russian; the public history starts at 0.2.0.
 Все заметные изменения VoiceDeck фиксируются здесь. Ченджлог ведётся на
 английском и русском языках; публичная история начинается с 0.2.0.
 
+## Unreleased
+
+**English**
+
+### Added
+
+- **TinyASR engine and model pack.** A lightweight CPU-SIMD speech recognizer with native live streaming, punctuation and capitalization, word timestamps and automatic language detection via tinylid. The first pack covers English, Russian and Ukrainian (`tinyasr-en-ru-uk`); the model, Silero VAD and tinylid files are downloaded directly from Hugging Face at a pinned revision with SHA-256 verification, and user dictionary terms are passed as context phrases.
+
+### Fixed
+
+- **Repeated “Okay.Okay…” hallucination.** Decoder loops made of a single repeated word or period-joined copies (for example `Okay.Okay.Okay…`) are now detected and discarded instead of being pasted after a failed or silent recording; a normal single “Okay” is preserved.
+- **Settings layout gaps.** In “Input and output”, cards now sit in two independent columns, so a short card no longer leaves a large empty gap under a taller neighbour.
+
+**Русский**
+
+### Добавлено
+
+- **Движок и пакет TinyASR.** Лёгкий распознаватель речи на CPU SIMD с нативным live-streaming, пунктуацией и регистром, таймстемпами слов и автоопределением языка через tinylid. Первый пакет — английский, русский и украинский (`tinyasr-en-ru-uk`); модель, Silero VAD и tinylid скачиваются напрямую с Hugging Face по закреплённой ревизии с проверкой SHA-256, а пользовательский словарь передаётся как context phrases.
+
+### Исправлено
+
+- **Повторяющееся «Okay.Okay…».** Циклы декодера из одного повторяющегося слова или склеенных точками копий (например `Okay.Okay.Okay…`) теперь распознаются и отбрасываются, а не вставляются после сорванной или тихой записи; обычное одиночное «Okay» сохраняется.
+- **Пустоты в настройках.** В разделе «Ввод и вывод» карточки разложены в две независимые колонки, поэтому короткая карточка больше не оставляет большой пустой промежуток под высокой соседкой.
+
 ## 0.2.13 — 2026-12-31
 
 **English**

@@ -9,6 +9,7 @@ repository = "https://github.com/GooDAnDReaDY/VoiceDeck"
 
 [workspace]
 members = [".", "crates/vd-core", "crates/cleanup-core"]
+exclude = ["vendor/tinyasr"]
 
 [lib]
 name = "voicedeck_lib"
@@ -52,6 +53,9 @@ cpal = "0.15"
 # Pinned to the revision that adds the current model families (GigaAM v4 and
 # the 2026 Cohere/Nemotron variants) while keeping the 0.5.x binding API.
 transcribe-cpp = { git = "https://github.com/handy-computer/transcribe.cpp", rev = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866" }
+# TinyASR: lightweight CPU ASR engine (Apache-2.0), vendored source at the
+# pinned revision c2e03f26442ab2e4b9e14c3919a85eede2f86d84 (no model blobs).
+tinyasr = { path = "vendor/tinyasr" }
 libc = "0.2"
 ureq = "3"
 url = "2"

@@ -13,6 +13,7 @@ pinned in `package-lock.json`, `src-tauri/Cargo.lock` and
 |---|---|---|
 | Tauri 2 / Wry / Tao | MIT OR Apache-2.0 | desktop shell |
 | transcribe.cpp / ggml | MIT | ASR engine |
+| TinyASR | Apache-2.0 | lightweight CPU ASR engine (source vendored in `src-tauri/vendor/tinyasr` at pinned revision `c2e03f2…`; embedded in the inference worker) |
 | CTranslate2 | MIT | local translation worker |
 | ruy | Apache-2.0 | CPU GEMM backend |
 | sentencepiece | Apache-2.0 | MT tokenizers |
@@ -24,11 +25,14 @@ pinned in `package-lock.json`, `src-tauri/Cargo.lock` and
 
 VoiceDeck does not bundle speech-model weights. Models are downloaded from the
 URLs recorded in the model catalog, and the user is responsible for checking
-the upstream license before use.
+the upstream license before use. TinyASR model files (including its Silero VAD
+and tinylid support files) come directly from Hugging Face, not from the
+project CDN.
 
 | Model family | Upstream license | Notes |
 |---|---|---|
 | Whisper GGML/GGUF conversions | MIT | original OpenAI Whisper weights are MIT |
+| TinyASR models (`TelegramMessenger/TinyASR`) | Apache-2.0 | INT4 Zipformer recognizers, Silero VAD (MIT) and tinylid (Apache-2.0), downloaded directly from Hugging Face at a pinned revision with SHA-256. Training data includes YODAS v3 (ESPnet, CC-BY-3.0). |
 | GigaAM v3/v4 and Multilingual v2 GGUF conversions | MIT | VoiceDeck does not redistribute GigaAM weights; they are downloaded from Hugging Face at user request. Attribution: Sber/ai-sage and handy-computer. |
 | GigaAM-Dev / GigaAM-Dev 10K GGUF (community fine-tune) | MIT | Synthetic-speech fine-tune of GigaAM v4 for IT terminology by alesha-pro; weights are downloaded from Hugging Face at user request. |
 | GigaAM Multilingual v2 ru+en GGUF (community fine-tune) | MIT | Community modification by egorsok that conditions the Russian language slot on a Russian+English mix so English terms stay in Latin script; weights are downloaded from Hugging Face at user request. |

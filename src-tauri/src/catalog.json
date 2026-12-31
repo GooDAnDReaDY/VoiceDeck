@@ -41,6 +41,66 @@
       }
     },
     {
+      "id": "tinyasr-en-ru-uk",
+      "name": "TinyASR EN/RU/UK (lightweight, streaming)",
+      "description": "Small INT4 Zipformer recognizer for English, Russian and Ukrainian with native live streaming, punctuation, capitalization and word timestamps. Runs on CPU SIMD without a GPU; models come directly from Hugging Face.",
+      "family": "tinyasr",
+      "license": "Apache-2.0",
+      "parameters": "INT4 Zipformer",
+      "languages": [
+        "en",
+        "ru",
+        "uk"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": true,
+        "punctuation": true,
+        "capitalization": true
+      },
+      "quality_wer_pct": {
+        "en": 7.46,
+        "ru": 6.78
+      },
+      "quality_score": {
+        "en": 7,
+        "ru": 7,
+        "uk": 7
+      },
+      "recommended_for": [
+        "en",
+        "ru",
+        "uk"
+      ],
+      "file": {
+        "repository": "TelegramMessenger/TinyASR",
+        "revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+        "filename": "models/en-ru-uk.tzf.gz",
+        "stored_as": "tinyasr-en-ru-uk.tzf.gz",
+        "size": 33400935,
+        "sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53"
+      },
+      "extra_files": [
+        {
+          "repository": "TelegramMessenger/TinyASR",
+          "revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+          "filename": "models/silero_vad.onnx.gz",
+          "stored_as": "tinyasr-silero_vad.onnx.gz",
+          "size": 1936861,
+          "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"
+        },
+        {
+          "repository": "TelegramMessenger/TinyASR",
+          "revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+          "filename": "models/tinylid.bin.gz",
+          "stored_as": "tinyasr-tinylid.bin.gz",
+          "size": 3877996,
+          "sha256": "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876"
+        }
+      ]
+    },
+    {
       "id": "gigaam-dev",
       "name": "GigaAM-Dev (IT terms, RU + EN)",
       "description": "Community GigaAM v4 fine-tune for developers and AI engineers: IT terms, CLI tools and code-switching in Russian and English speech; MIT, trained on synthetic speech.",
@@ -3433,7 +3493,8 @@
         "capitalization": true
       },
       "quality_wer_pct": {
-        "en": 1.95
+        "ru": 3.73,
+        "en": 4.85
       },
       "quality_score": {
         "ru": 9,

@@ -717,43 +717,59 @@ pub(crate) fn ensure_model(
         .lock()
         .map(|g| model_in_worker(&g, &path))
         .unwrap_or(false);
-    let requested_backend = compute_backend(app);
-    let effective_backend = compute_backend_effective(app);
+    let tinyasr = crate::tinyasr_engine::is_tinyasr_path(&path);
+    let requested_backend = if tinyasr {
+        "cpu".to_string()
+    } else {
+        compute_backend(app)
+    };
+    let effective_backend = if tinyasr {
+        "cpu".to_string()
+    } else {
+        compute_backend_effective(app)
+    };
     let mut result = load_model_once(app, mgr, &path, &effective_backend, started);
     if let Err(first_error) = result {
-        let cpu_available = transcribe_cpp::backend_available(transcribe_cpp::Backend::Cpu);
-        if should_try_cpu_fallback(&effective_backend, &first_error, cpu_available) {
-            log::warn!(
-                "asr: model load failed on {effective_backend} ({first_error}); retrying on cpu"
-            );
-            match load_model_once(app, mgr, &path, "cpu", started) {
-                Ok(()) => {
-                    let device_kinds: Vec<String> = crate::enumerate_devices()
-                        .into_iter()
-                        .map(|device| device.kind.to_ascii_lowercase())
-                        .collect();
-                    if let Some(target) =
-                        fallback_quarantine_target(&requested_backend, &device_kinds)
-                    {
-                        crate::gpu_quarantine::mark(
-                            target,
-                            "GPU model load failed; switched to CPU",
-                        );
-                        crate::gpu_quarantine::publish_notice(app);
-                    } else {
-                        log::warn!(
-                            "asr: CPU fallback succeeded after {effective_backend} load failure; no GPU quarantine recorded"
-                        );
-                    }
-                    log::info!("asr: model loaded on cpu after {effective_backend} load failure");
-                    result = Ok(());
-                }
-                Err(cpu_error) => {
-                    result = Err(format!("{first_error}; cpu fallback failed: {cpu_error}"));
-                }
-            }
-        } else {
+        // TinyASR is CPU-only SIMD: it has no GPU backend to fall back from.
+        if tinyasr {
             result = Err(first_error);
+        } else {
+            let cpu_available = transcribe_cpp::backend_available(transcribe_cpp::Backend::Cpu);
+            if should_try_cpu_fallback(&effective_backend, &first_error, cpu_available) {
+                log::warn!(
+                    "asr: model load failed on {effective_backend} ({first_error}); retrying on cpu"
+                );
+                match load_model_once(app, mgr, &path, "cpu", started) {
+                    Ok(()) => {
+                        let device_kinds: Vec<String> = crate::enumerate_devices()
+                            .into_iter()
+                            .map(|device| device.kind.to_ascii_lowercase())
+                            .collect();
+                        if let Some(target) =
+                            fallback_quarantine_target(&requested_backend, &device_kinds)
+                        {
+                            crate::gpu_quarantine::mark(
+                                target,
+                                "GPU model load failed; switched to CPU",
+                            );
+                            crate::gpu_quarantine::publish_notice(app);
+                        } else {
+                            log::warn!(
+                                "asr: CPU fallback succeeded after {effective_backend} load failure; no GPU quarantine recorded"
+                            );
+                        }
+                        log::info!(
+                            "asr: model loaded on cpu after {effective_backend} load failure"
+                        );
+                        result = Ok(());
+                    }
+                    Err(cpu_error) => {
+                        result = Err(format!("{first_error}; cpu fallback failed: {cpu_error}"));
+                    }
+                }
+            } else {
+                result = Err(first_error);
+            }
         }
     }
     if let Err(e) = result {
@@ -2958,19 +2974,57 @@ where
     }
 }
 
-/// Detect a decoder repetition loop (#407): the same ≥3-word phrase
-/// repeated 3+ times consecutively in a single chunk. Returns true when the
-/// output is stuck.
-fn is_decoder_loop(text: &str) -> bool {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    if words.len() < 9 {
+/// Detect a decoder repetition loop (#407): the same phrase repeated
+/// consecutively in a single chunk. The three-word / nine-word rule is the
+/// original guard; a single short word repeated many times is also a loop
+/// (GigaAM occasionally emits `Okay.Okay.Okay...`), even when the model puts
+/// no spaces between the copies.
+pub(crate) fn is_decoder_loop(text: &str) -> bool {
+    // Tokenize into alphanumeric runs: any punctuation or whitespace is a
+    // boundary, so `Okay.Okay...`, `Okay-Okay...` and CJK stops all split the
+    // same way. Case does not hide a loop.
+    let mut words: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for ch in text.chars() {
+        if ch.is_alphanumeric() {
+            current.extend(ch.to_lowercase());
+        } else if !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    if words.is_empty() {
         return false;
     }
+    // A whole chunk made of one short word/phrase repeated at least six
+    // times is a stuck decoder (`Okay.Okay.Okay...`); ordinary speech has
+    // context around natural repetitions such as "нет, нет, нет".
+    if words.len() >= 6 {
+        for phrase_len in 1..=2.min(words.len() / 6) {
+            if !words.len().is_multiple_of(phrase_len) {
+                continue;
+            }
+            let repeats = words.len() / phrase_len;
+            if repeats < 6 {
+                continue;
+            }
+            let first = &words[..phrase_len];
+            if first.concat().chars().count() < 3 {
+                continue;
+            }
+            if words.chunks_exact(phrase_len).all(|copy| copy == first) {
+                return true;
+            }
+        }
+    }
+    // Original rule: the same >=3-word phrase repeated 3+ times anywhere.
     for phrase_len in 3..=(words.len() / 3).min(12) {
         for start in 0..=(words.len() - phrase_len * 3) {
-            let phrase = &words[start..start + phrase_len];
-            if words[start + phrase_len..start + phrase_len * 2] == *phrase
-                && words[start + phrase_len * 2..start + phrase_len * 3] == *phrase
+            let first = &words[start..start + phrase_len];
+            if words[start + phrase_len..start + phrase_len * 2] == *first
+                && words[start + phrase_len * 2..start + phrase_len * 3] == *first
             {
                 return true;
             }
@@ -5447,6 +5501,22 @@ mod cleanup_tests {
         assert!(!is_decoder_loop("один два три четыре пять шесть"));
         assert!(!is_decoder_loop("короткий текст"));
         assert!(!is_decoder_loop(""));
+        // GigaAM v4 hallucinates this exact no-space loop on failed/silent
+        // recordings; it must be treated like a decoder loop.
+        assert!(is_decoder_loop("Okay.Okay.Okay.Okay.Okay.Okay.Okay."));
+        assert!(is_decoder_loop("Okay. Okay. Okay. Okay. Okay. Okay."));
+        assert!(is_decoder_loop("Окей.Окей.Окей.Окей.Окей.Окей.Окей."));
+        assert!(is_decoder_loop("Okay-Okay-Okay-Okay-Okay-Okay-Okay"));
+        assert!(!is_decoder_loop("Okay."));
+        assert!(!is_decoder_loop("Окей, хорошо."));
+        assert!(!is_decoder_loop("да да да"));
+        // Natural repetitions and repetitions inside a longer sentence must
+        // not be treated as a stuck decoder.
+        assert!(!is_decoder_loop("I said okay okay okay okay okay"));
+        assert!(!is_decoder_loop("Хорошо, да, да, да, да, да"));
+        assert!(!is_decoder_loop("Нет, нет, нет, нет, нет!"));
+        assert!(!is_decoder_loop("Yes, yes, yes, yes, yes"));
+        assert!(!is_decoder_loop("да нет, да нет, да нет, да нет, да нет"));
     }
 
     #[test]
@@ -5484,6 +5554,18 @@ mod cleanup_tests {
         ));
         assert!(matches!(
             recover_decoder_loop(stuck, text_of, || Err("worker gone".into())),
+            LoopRecovery::Discarded
+        ));
+
+        // A no-space "Okay.Okay..." hallucination from a failed recording is
+        // a decoder loop even without the three-word phrase: a model that
+        // cannot sample must not deliver it to the user.
+        assert!(matches!(
+            recover_decoder_loop(
+                "Okay.Okay.Okay.Okay.Okay.Okay.Okay.".to_string(),
+                text_of,
+                || Ok(None)
+            ),
             LoopRecovery::Discarded
         ));
     }

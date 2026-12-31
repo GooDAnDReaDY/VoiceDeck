@@ -40,6 +40,11 @@ pub struct CatalogModel {
     pub quality_score: serde_json::Value,
     pub recommended_for: Vec<String>,
     pub file: CatalogFile,
+    /// Additional files the engine needs (for example TinyASR's Silero VAD
+    /// and tinylid models). Downloaded and verified in the same job as the
+    /// primary model file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_files: Vec<CatalogFile>,
 }
 
 #[derive(Deserialize, Clone, Serialize)]
@@ -75,6 +80,18 @@ impl CatalogFile {
     pub fn local_name(&self) -> &str {
         self.stored_as.as_deref().unwrap_or(&self.filename)
     }
+}
+
+/// A catalog file may only name one plain file inside the models directory.
+fn valid_stored_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && name != "."
+        && name != ".."
+        && !name.starts_with('.')
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.chars().any(|ch| ch.is_control())
 }
 
 /// A user-supplied GGUF model. Persisted in settings.json and merged into the
@@ -203,8 +220,19 @@ pub fn catalog() -> &'static Catalog {
     CATALOG.get_or_init(|| {
         crate::model_registry::verify_embedded()
             .expect("embedded model catalog registry signature must verify");
-        serde_json::from_str(include_str!("catalog.json"))
-            .expect("embedded catalog.json must parse")
+        let catalog: Catalog = serde_json::from_str(include_str!("catalog.json"))
+            .expect("embedded catalog.json must parse");
+        for model in &catalog.models {
+            for file in std::iter::once(&model.file).chain(model.extra_files.iter()) {
+                let name = file.local_name();
+                assert!(
+                    valid_stored_name(name),
+                    "invalid stored file name in catalog entry {}: {name:?}",
+                    model.id
+                );
+            }
+        }
+        catalog
     })
 }
 
@@ -580,6 +608,12 @@ fn stop_download_and_wait(mgr: &ModelsManager, id: &str) -> Result<(), String> {
 }
 
 fn is_local_model_file(path: &std::path::Path) -> bool {
+    let Some(name) = path.file_name().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    if name.to_ascii_lowercase().starts_with("tinyasr-") {
+        return false;
+    }
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return false;
     };
@@ -698,11 +732,17 @@ fn local_model_path(id: &str) -> Result<std::path::PathBuf, String> {
 
 fn model_extension_ok(path: &std::path::Path) -> bool {
     let allowed = |candidate: &std::path::Path| {
-        candidate
+        let ext_ok = candidate
             .extension()
             .and_then(|ext| ext.to_str())
             .map(|ext| ext.eq_ignore_ascii_case("gguf") || ext.eq_ignore_ascii_case("bin"))
-            .unwrap_or(false)
+            .unwrap_or(false);
+        let tinyasr_ok = candidate
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.to_ascii_lowercase().ends_with(".tzf.gz"))
+            .unwrap_or(false);
+        ext_ok || tinyasr_ok
     };
     allowed(path) || allowed(&canonical_path(path))
 }
@@ -710,6 +750,24 @@ fn model_extension_ok(path: &std::path::Path) -> bool {
 pub(crate) fn is_allowed_local_model(app: &tauri::AppHandle, path: &std::path::Path) -> bool {
     if !model_extension_ok(path) {
         return false;
+    }
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.to_ascii_lowercase().ends_with(".tzf.gz"))
+    {
+        let known = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                catalog()
+                    .models
+                    .iter()
+                    .any(|model| model.family == "tinyasr" && model.file.local_name() == name)
+            });
+        if !known {
+            return false;
+        }
     }
     let mut roots = Vec::new();
     if let Ok(dir) = models_dir(app) {
@@ -770,6 +828,15 @@ fn model_lock_key(app: &tauri::AppHandle, path: &std::path::Path) -> String {
         }
     }
     local_lock_key(&target)
+}
+
+/// True when the primary model file and all auxiliary files are present.
+fn model_files_installed(dir: &std::path::Path, model: &CatalogModel) -> bool {
+    dir.join(model.file.local_name()).is_file()
+        && model
+            .extra_files
+            .iter()
+            .all(|extra| dir.join(extra.local_name()).is_file())
 }
 
 fn is_active_model(active: Option<&str>, entry: &std::path::Path) -> bool {
@@ -887,11 +954,11 @@ pub async fn recommend_models(app: tauri::AppHandle) -> Result<Vec<RecommendedMo
         if out.len() >= 6 {
             break;
         }
-        let path = dir.join(m.file.local_name());
-        let installed = path.exists();
-        let size_gb = m.file.size as f64 / 1_073_741_824.0;
+        let installed = model_files_installed(&dir, m);
+        let model_size = catalog_model_size(m);
+        let size_gb = model_size as f64 / 1_073_741_824.0;
         // Hard blocker: the download itself cannot be stored.
-        if !installed && m.file.size > disk {
+        if !installed && model_size > disk {
             continue;
         }
         let ram_gb = ram as f64 / 1_073_741_824.0;
@@ -919,7 +986,7 @@ pub async fn recommend_models(app: tauri::AppHandle) -> Result<Vec<RecommendedMo
             id: m.id.clone(),
             name: m.name.clone(),
             family: m.family.clone(),
-            size_bytes: m.file.size,
+            size_bytes: model_size,
             reason,
             installed,
         });
@@ -944,7 +1011,7 @@ pub fn list_models(
     let mut out = Vec::new();
     for m in &catalog().models {
         let path = dir.join(m.file.local_name());
-        let installed = path.exists();
+        let installed = model_files_installed(&dir, m);
         let progress = mgr.progress.lock().ok().and_then(|g| g.get(&m.id).copied());
         out.push(ModelStatus {
             id: m.id.clone(),
@@ -959,7 +1026,7 @@ pub fn list_models(
             quality_score: m.quality_score.clone(),
             recommended_for: m.recommended_for.clone(),
             filename: m.file.local_name().to_string(),
-            size: m.file.size,
+            size: catalog_model_size(m),
             installed,
             active: is_active_model(active.as_deref(), &path),
             downloading: downloading.contains(&m.id),
@@ -1035,7 +1102,7 @@ fn model_path(app: &tauri::AppHandle, id: &str) -> Result<(PathBuf, String, bool
         let path = local_model_path(id)?;
         if !is_allowed_local_model(app, &path) {
             return Err(
-                "local model must be a .gguf/.bin inside the VoiceDeck or Hugging Face cache"
+                "local model must be a .gguf, .bin or catalog .tzf.gz file inside the VoiceDeck or Hugging Face cache"
                     .into(),
             );
         }
@@ -1052,16 +1119,64 @@ fn model_path(app: &tauri::AppHandle, id: &str) -> Result<(PathBuf, String, bool
     Ok((models_dir(app)?.join(&c.filename), "custom".into(), true))
 }
 
-struct DownloadJob {
-    id: String,
+#[derive(Clone)]
+struct DownloadFile {
+    /// Local file name in the models directory.
     filename: String,
     url: String,
     /// Exact size from the catalog or a HEAD probe; None for unknown custom files.
     size: Option<u64>,
     /// Expected hash; None for custom files without a user-supplied checksum.
     sha256: Option<String>,
+}
+
+struct DownloadJob {
+    id: String,
+    /// Primary model file first, then any shared auxiliary files.
+    files: Vec<DownloadFile>,
     family: String,
     custom: bool,
+}
+
+impl DownloadJob {
+    fn primary(&self) -> &DownloadFile {
+        &self.files[0]
+    }
+
+    fn total_known_size(&self) -> Option<u64> {
+        let mut total = 0u64;
+        for file in &self.files {
+            total = total.checked_add(file.size?)?;
+        }
+        Some(total)
+    }
+}
+
+fn catalog_model_size(model: &CatalogModel) -> u64 {
+    model
+        .extra_files
+        .iter()
+        .fold(model.file.size, |sum, file| sum.saturating_add(file.size))
+}
+
+fn catalog_download_job(model: &CatalogModel) -> DownloadJob {
+    let file_of = |file: &CatalogFile| DownloadFile {
+        filename: file.local_name().to_string(),
+        url: format!(
+            "https://huggingface.co/{}/resolve/{}/{}",
+            file.repository, file.revision, file.filename
+        ),
+        size: Some(file.size),
+        sha256: Some(file.sha256.clone()),
+    };
+    let mut files = vec![file_of(&model.file)];
+    files.extend(model.extra_files.iter().map(file_of));
+    DownloadJob {
+        id: model.id.clone(),
+        files,
+        family: model.family.clone(),
+        custom: false,
+    }
 }
 
 #[tauri::command]
@@ -1073,25 +1188,16 @@ pub fn download_model(
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
     let job = if let Some(m) = catalog().models.iter().find(|m| m.id == id) {
-        DownloadJob {
-            id: m.id.clone(),
-            filename: m.file.local_name().to_string(),
-            url: format!(
-                "https://huggingface.co/{}/resolve/{}/{}",
-                m.file.repository, m.file.revision, m.file.filename
-            ),
-            size: Some(m.file.size),
-            sha256: Some(m.file.sha256.clone()),
-            family: m.family.clone(),
-            custom: false,
-        }
+        catalog_download_job(m)
     } else if let Some(c) = find_custom(&app, &id) {
         DownloadJob {
-            id: c.id,
-            filename: c.filename,
-            url: c.url,
-            size: (c.size > 0).then_some(c.size),
-            sha256: c.sha256.filter(|s| !s.is_empty()),
+            id: c.id.clone(),
+            files: vec![DownloadFile {
+                filename: c.filename,
+                url: c.url,
+                size: (c.size > 0).then_some(c.size),
+                sha256: c.sha256.filter(|s| !s.is_empty()),
+            }],
             family: "custom".into(),
             custom: true,
         }
@@ -1150,7 +1256,7 @@ pub fn download_model(
                         );
                         return;
                     }
-                    if job.custom && job.sha256.as_deref().unwrap_or("").is_empty() {
+                    if job.custom && job.primary().sha256.as_deref().unwrap_or("").is_empty() {
                         // Unverified custom native model: keep it in the
                         // library but require an explicit user activation.
                         release_download_state(&sm, &job.id);
@@ -1280,17 +1386,8 @@ fn run_download(
     dir: PathBuf,
     cancel: Arc<AtomicBool>,
 ) -> Result<(PathBuf, String), String> {
-    let final_path = dir.join(&job.filename);
-    let partial = dir.join(format!("{}.partial", job.filename));
-    let mut start = if partial.exists() {
-        std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0)
-    } else {
-        0
-    };
-    if job.size.map(|s| start >= s).unwrap_or(false) {
-        std::fs::remove_file(&partial).map_err(|e| format!("reset stale partial: {e}"))?;
-        start = 0;
-    }
+    use std::io::{Read as _, Seek as _, Write as _};
+
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(30)))
@@ -1298,113 +1395,198 @@ fn run_download(
             .build(),
     );
     let download_settings = crate::settings::load(app);
-    let target_url = crate::settings::hf_url(&download_settings, &job.url);
     let mut throttle = crate::download_throttle::Throttle::from_settings(&download_settings);
-    crate::egress::check_endpoint(&target_url, crate::egress::Mode::ModelDownload)?;
-    let mut req = agent.get(&target_url);
-    if start > 0 {
-        req = req.header("Range", &format!("bytes={start}-"));
-    }
-    let resp = req.call().map_err(|e| format!("request: {e}"))?;
-    let final_url = resp.get_uri().to_string();
-    if !final_url.starts_with("https://") {
-        return Err("model download redirected to a non-HTTPS URL".into());
-    }
-    crate::egress::check_endpoint(&final_url, crate::egress::Mode::ModelDownload)?;
-    let status = resp.status().as_u16();
-    if status != 200 && status != 206 {
-        return Err(format!("HTTP {status}"));
-    }
-    if start > 0 && status == 200 {
-        start = 0; // server ignored Range: start over
-    }
-    let total = job.size.or_else(|| header_total(&resp, status));
-    use std::io::Read as _;
-    let mut reader = resp.into_body().into_reader();
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(start == 0)
-        .open(&partial)
-        .map_err(|e| format!("open partial: {e}"))?;
-    use std::io::{Seek, Write};
-    if start > 0 {
-        file.seek(std::io::SeekFrom::Start(start))
-            .map_err(|e| format!("seek: {e}"))?;
-    }
-    let mut buf = [0u8; 64 * 1024];
-    let mut written = start;
-    let mut next_emit = written.saturating_add(2_000_000);
-    loop {
+    let total = job.total_known_size();
+    let mut completed = 0u64;
+    let mut primary_path = dir.join(&job.files[0].filename);
+    let mut primary_hash = String::new();
+
+    for (index, item) in job.files.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".into()); // partial kept for resume
+            return Err("cancelled".into());
         }
-        let n = reader.read(&mut buf).map_err(|e| format!("read: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        file.write_all(&buf[..n])
-            .map_err(|e| format!("write: {e}"))?;
-        written += n as u64;
-        // A server that ignores Content-Length must not be able to fill
-        // the disk: curated downloads stop at the catalog size, custom
-        // ones at a generous ceiling.
-        let cap = job
-            .size
-            .map(|s| s.saturating_add(1024 * 1024))
-            .unwrap_or(128 * 1024 * 1024 * 1024);
-        if written > cap {
-            std::fs::remove_file(&partial).ok();
-            return Err("download exceeds the expected size".into());
-        }
-        if let Some(limit) = throttle.as_mut() {
-            limit.throttle(n as u64);
-        }
-        if written >= next_emit {
-            next_emit = written.saturating_add(2_000_000);
-            if let Ok(mut p) = app.state::<ModelsManager>().progress.lock() {
-                p.insert(job.id.clone(), written);
+        let final_path = dir.join(&item.filename);
+        // A shared auxiliary file (TinyASR's VAD/tinylid) may already be
+        // installed by another model, and a retry after a partial failure
+        // already has the primary file. Re-verify and reuse it.
+        if !job.custom && final_path.is_file() {
+            let same_size = item
+                .size
+                .map(|size| {
+                    std::fs::metadata(&final_path)
+                        .map(|m| m.len() == size)
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false);
+            if same_size {
+                if let Some(expected) = item.sha256.as_deref().filter(|s| !s.is_empty()) {
+                    let hash = sha256_file(&final_path)?;
+                    if hash == expected {
+                        completed = completed.saturating_add(item.size.unwrap_or(0));
+                        if index == 0 {
+                            primary_hash = hash;
+                        }
+                        if let Ok(mut p) = app.state::<ModelsManager>().progress.lock() {
+                            p.insert(job.id.clone(), completed);
+                        }
+                        let _ = app.emit(
+                            "model-download-progress",
+                            serde_json::json!({
+                                "id": job.id,
+                                "downloaded": completed,
+                                "total": total.unwrap_or(0)
+                            }),
+                        );
+                        log::info!(
+                            "reusing verified file {} ({} bytes)",
+                            item.filename,
+                            item.size.unwrap_or(0)
+                        );
+                        continue;
+                    }
+                }
             }
-            let _ = app.emit(
-                "model-download-progress",
-                serde_json::json!({"id": job.id, "downloaded": written, "total": total.unwrap_or(0)}),
-            );
+        }
+        let partial = dir.join(format!("{}.partial", item.filename));
+        let mut start = if partial.exists() {
+            std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0)
+        } else {
+            0
+        };
+        if item.size.map(|s| start >= s).unwrap_or(false) {
+            std::fs::remove_file(&partial).map_err(|e| format!("reset stale partial: {e}"))?;
+            start = 0;
+        }
+        let target_url = crate::settings::hf_url(&download_settings, &item.url);
+        crate::egress::check_endpoint(&target_url, crate::egress::Mode::ModelDownload)?;
+        let mut req = agent.get(&target_url);
+        if start > 0 {
+            req = req.header("Range", &format!("bytes={start}-"));
+        }
+        let resp = req.call().map_err(|e| format!("request: {e}"))?;
+        let final_url = resp.get_uri().to_string();
+        if !final_url.starts_with("https://") {
+            return Err("model download redirected to a non-HTTPS URL".into());
+        }
+        crate::egress::check_endpoint(&final_url, crate::egress::Mode::ModelDownload)?;
+        let status = resp.status().as_u16();
+        if status != 200 && status != 206 {
+            return Err(format!("HTTP {status}"));
+        }
+        if start > 0 && status == 200 {
+            start = 0; // server ignored Range: start over
+        }
+        let file_total = item.size.or_else(|| header_total(&resp, status));
+        let mut reader = resp.into_body().into_reader();
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(start == 0)
+            .open(&partial)
+            .map_err(|e| format!("open partial: {e}"))?;
+        if start > 0 {
+            file.seek(std::io::SeekFrom::Start(start))
+                .map_err(|e| format!("seek: {e}"))?;
+        }
+        let mut buf = [0u8; 64 * 1024];
+        let mut written = start;
+        let mut next_emit = completed.saturating_add(written).saturating_add(2_000_000);
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("cancelled".into()); // partial kept for resume
+            }
+            let n = reader.read(&mut buf).map_err(|e| format!("read: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n])
+                .map_err(|e| format!("write: {e}"))?;
+            written += n as u64;
+            // A server that ignores Content-Length must not be able to fill
+            // the disk: curated downloads stop at the catalog size, custom
+            // ones at a generous ceiling.
+            let cap = item
+                .size
+                .map(|s| s.saturating_add(1024 * 1024))
+                .unwrap_or(128 * 1024 * 1024 * 1024);
+            if written > cap {
+                std::fs::remove_file(&partial).ok();
+                return Err("download exceeds the expected size".into());
+            }
+            if let Some(limit) = throttle.as_mut() {
+                limit.throttle(n as u64);
+            }
+            let overall = completed.saturating_add(written);
+            if overall >= next_emit {
+                next_emit = overall.saturating_add(2_000_000);
+                if let Ok(mut p) = app.state::<ModelsManager>().progress.lock() {
+                    p.insert(job.id.clone(), overall);
+                }
+                let _ = app.emit(
+                    "model-download-progress",
+                    serde_json::json!({
+                        "id": job.id,
+                        "downloaded": overall,
+                        "total": total.or(file_total).unwrap_or(0)
+                    }),
+                );
+            }
+        }
+        drop(file);
+        let actual = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+        log::info!(
+            "download complete: {} ({} bytes), verifying sha256",
+            item.filename,
+            actual
+        );
+        if let Some(expected) = item.size {
+            // Custom endpoints may report a different length (redirects, proxies);
+            // only the curated catalog enforces an exact size.
+            if actual != expected && !job.custom {
+                return Err(format!(
+                    "size mismatch: got {actual}, expected {expected} (download incomplete)"
+                ));
+            }
+        }
+        let hash = sha256_file(&partial)?;
+        if let Some(expected) = item.sha256.as_deref().filter(|s| !s.is_empty()) {
+            if hash != expected {
+                std::fs::remove_file(&partial).ok();
+                return Err(format!("sha256 mismatch: got {hash}"));
+            }
+        }
+        // Windows rename does not replace an existing file; remove a stale
+        // copy whose size matched but whose hash did not.
+        if final_path.exists() {
+            std::fs::remove_file(&final_path)
+                .map_err(|e| format!("replace {:?}: {e}", final_path))?;
+        }
+        std::fs::rename(&partial, &final_path).map_err(|e| format!("finalize: {e}"))?;
+        completed = completed.saturating_add(actual);
+        if index == 0 {
+            primary_path = final_path;
+            primary_hash = hash;
+        }
+        if let Ok(mut p) = app.state::<ModelsManager>().progress.lock() {
+            p.insert(job.id.clone(), completed);
         }
     }
-    drop(file);
-    let actual = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
-    let final_total = total.unwrap_or(actual);
+
+    let final_total = total.unwrap_or(completed);
     if let Ok(mut p) = app.state::<ModelsManager>().progress.lock() {
         p.insert(job.id.clone(), final_total);
     }
     // 100% downloaded; hashing takes a moment - tell the UI.
     let _ = app.emit(
         "model-download-progress",
-        serde_json::json!({"id": job.id, "downloaded": final_total, "total": final_total, "verifying": true}),
+        serde_json::json!({
+            "id": job.id,
+            "downloaded": final_total,
+            "total": final_total,
+            "verifying": true
+        }),
     );
-    log::info!(
-        "download complete: {} ({} bytes), verifying sha256",
-        job.filename,
-        actual
-    );
-    if let Some(expected) = job.size {
-        // Custom endpoints may report a different length (redirects, proxies);
-        // only the curated catalog enforces an exact size.
-        if actual != expected && !job.custom {
-            return Err(format!(
-                "size mismatch: got {actual}, expected {expected} (download incomplete)"
-            ));
-        }
-    }
-    let hash = sha256_file(&partial)?;
-    if let Some(expected) = job.sha256.as_deref().filter(|s| !s.is_empty()) {
-        if hash != expected {
-            std::fs::remove_file(&partial).ok();
-            return Err(format!("sha256 mismatch: got {hash}"));
-        }
-    }
-    std::fs::rename(&partial, &final_path).map_err(|e| format!("finalize: {e}"))?;
-    Ok((final_path, hash))
+    Ok((primary_path, primary_hash))
 }
 
 #[tauri::command]
@@ -1785,8 +1967,70 @@ fn delete_model_impl(app: tauri::AppHandle, id: String) -> Result<(), String> {
     if partial.exists() {
         let _ = std::fs::remove_file(partial);
     }
+    let dir = path.parent().unwrap_or(std::path::Path::new("."));
+    // Remove unpacked caches derived from compressed model/support files.
+    if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
+        remove_derived_cache(dir, file_name);
+    }
+    let deleted_model = catalog().models.iter().find(|m| m.id == id).or_else(|| {
+        let target = canonical_path(&path);
+        catalog()
+            .models
+            .iter()
+            .find(|m| same_path(&canonical_path(&dir.join(m.file.local_name())), &target))
+    });
+    if let Some(model) = deleted_model {
+        remove_unused_extra_files(dir, model);
+    }
     let _ = app.emit("models-refresh", ());
     Ok(())
+}
+
+/// Delete the decompressed sibling of a `.gz` file (`foo.tzf.gz` -> `foo.tzf`).
+fn remove_derived_cache(dir: &std::path::Path, stored_name: &str) {
+    if let Some(derived) = stored_name
+        .strip_suffix(".gz")
+        .or_else(|| stored_name.strip_suffix(".GZ"))
+    {
+        let path = dir.join(derived);
+        if path.is_file() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    if stored_name.starts_with("tinyasr-") || stored_name.ends_with(".tzf.gz") {
+        crate::tinyasr_engine::remove_cache_for_name(stored_name);
+    }
+}
+
+/// Remove shared auxiliary files (TinyASR's VAD/tinylid) only when no other
+/// installed catalog model still needs them.
+fn remove_unused_extra_files(dir: &std::path::Path, deleted: &CatalogModel) {
+    remove_unused_extra_files_in(dir, deleted, &catalog().models);
+}
+
+fn remove_unused_extra_files_in(
+    dir: &std::path::Path,
+    deleted: &CatalogModel,
+    models: &[CatalogModel],
+) {
+    for extra in &deleted.extra_files {
+        let name = extra.local_name();
+        let used_by_other = models.iter().any(|other| {
+            other.id != deleted.id
+                && other.extra_files.iter().any(|e| e.local_name() == name)
+                && dir.join(other.file.local_name()).is_file()
+        });
+        if used_by_other {
+            continue;
+        }
+        let path = dir.join(name);
+        let _ = remove_file_entry(&path);
+        let partial = dir.join(format!("{name}.partial"));
+        if partial.exists() {
+            let _ = std::fs::remove_file(partial);
+        }
+        remove_derived_cache(dir, name);
+    }
 }
 
 /// Activate an installed model by absolute path. Shared by the UI command and
@@ -1938,7 +2182,7 @@ pub(crate) fn resolve_api_model(
                 .models
                 .iter()
                 .filter(|model| model.family == "whisper")
-                .filter(|model| dir.join(model.file.local_name()).is_file())
+                .filter(|model| model_files_installed(dir, model))
                 .filter_map(|model| rank(model, lang.as_deref(), false).map(|r| (model, r)))
                 .max_by(|(_, a), (_, b)| a.cmp(b));
             if let Some((model, _)) = choice {
@@ -1969,7 +2213,7 @@ pub(crate) fn resolve_api_model(
                 });
             }
             let path = dir.join(model.file.local_name());
-            if path.is_file() {
+            if model_files_installed(dir, model) {
                 let active = is_active_model(active_path.as_deref(), &path);
                 return Ok(ApiModel {
                     label: model.name.clone(),
@@ -2025,7 +2269,7 @@ pub(crate) fn resolve_api_model(
     let mut available = Vec::new();
     if let Some(dir) = dir.as_deref() {
         for model in &catalog().models {
-            if model.family != "voxlingua" && dir.join(model.file.local_name()).is_file() {
+            if model.family != "voxlingua" && model_files_installed(dir, model) {
                 available.push(model.id.clone());
             }
         }
@@ -2065,7 +2309,7 @@ pub(crate) fn api_model_ids(app: &tauri::AppHandle) -> Vec<String> {
         .unwrap_or(false);
     if let Some(dir) = dir.as_deref() {
         for model in &catalog().models {
-            if model.family == "voxlingua" || !dir.join(model.file.local_name()).is_file() {
+            if model.family == "voxlingua" || !model_files_installed(dir, model) {
                 continue;
             }
             if model.family == "whisper" {
@@ -2232,7 +2476,7 @@ pub(crate) fn select_installed_model(
         lang,
         require_translate,
         require_multilingual,
-        |m| dir.join(m.file.local_name()).exists(),
+        |m| model_files_installed(&dir, m),
     )?;
     let reason = model_reason(model, lang);
     let path = dir.join(model.file.local_name());
@@ -2301,6 +2545,155 @@ mod tests {
             .find(|m| m.id == "kb-whisper-medium")
             .expect("kb-whisper-medium in catalog");
         assert_eq!(kb.file.local_name(), "kb-whisper-medium-q5_0.bin");
+    }
+
+    #[test]
+    fn tinyasr_catalog_entry_has_extra_files_and_is_allowed() {
+        let model = catalog()
+            .models
+            .iter()
+            .find(|m| m.id == "tinyasr-en-ru-uk")
+            .expect("tinyasr-en-ru-uk in catalog");
+        assert_eq!(model.family, "tinyasr");
+        assert_eq!(model.file.local_name(), "tinyasr-en-ru-uk.tzf.gz");
+        assert_eq!(model.extra_files.len(), 2);
+        assert!(model.capabilities.streaming);
+        assert!(model.capabilities.punctuation);
+        assert!(model.capabilities.capitalization);
+        assert!(model.capabilities.language_detection);
+        assert!(!model.capabilities.translate);
+        for extra in &model.extra_files {
+            assert_eq!(extra.repository, "TelegramMessenger/TinyASR");
+            assert_eq!(extra.sha256.len(), 64);
+            let name = extra.local_name();
+            assert!(
+                !name.contains('/') && !name.contains('\\') && !name.contains(".."),
+                "unsafe extra local name: {name}"
+            );
+        }
+        let job = catalog_download_job(model);
+        assert_eq!(job.files.len(), 3);
+        assert_eq!(job.files[0].filename, "tinyasr-en-ru-uk.tzf.gz");
+        assert_eq!(job.files[1].filename, "tinyasr-silero_vad.onnx.gz");
+        assert_eq!(job.files[2].filename, "tinyasr-tinylid.bin.gz");
+        assert_eq!(
+            job.total_known_size(),
+            Some(model.file.size + 1_936_861 + 3_877_996)
+        );
+        assert!(job.files[0]
+            .url
+            .starts_with("https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96"));
+        assert!(model_extension_ok(std::path::Path::new(
+            "tinyasr-en-ru-uk.tzf.gz"
+        )));
+        assert!(!model_extension_ok(std::path::Path::new(
+            "tinyasr-en-ru-uk.gz"
+        )));
+        assert!(!model_extension_ok(std::path::Path::new(
+            "tinyasr-en-ru-uk.tzf"
+        )));
+        assert!(!model_extension_ok(std::path::Path::new(
+            "tinyasr-silero_vad.onnx.gz"
+        )));
+    }
+
+    #[test]
+    fn tinyasr_delete_removes_extras_and_derived_cache() {
+        let root = std::env::temp_dir().join(format!("vd-tinyasr-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let model = catalog()
+            .models
+            .iter()
+            .find(|m| m.id == "tinyasr-en-ru-uk")
+            .expect("tinyasr entry");
+        for name in [
+            "tinyasr-silero_vad.onnx.gz",
+            "tinyasr-silero_vad.onnx",
+            "tinyasr-silero_vad.onnx.gz.partial",
+        ] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        remove_derived_cache(&root, "tinyasr-en-ru-uk.tzf.gz");
+        std::fs::write(root.join("tinyasr-en-ru-uk.tzf"), b"cache").unwrap();
+        remove_derived_cache(&root, "tinyasr-en-ru-uk.tzf.gz");
+        assert!(!root.join("tinyasr-en-ru-uk.tzf").exists());
+        remove_unused_extra_files(&root, model);
+        assert!(!root.join("tinyasr-silero_vad.onnx.gz").exists());
+        assert!(!root.join("tinyasr-silero_vad.onnx").exists());
+        assert!(!root.join("tinyasr-silero_vad.onnx.gz.partial").exists());
+
+        // Another installed TinyASR pack shares the support files: they stay.
+        for name in ["tinyasr-silero_vad.onnx.gz", "tinyasr-silero_vad.onnx"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        let mut other = model.clone();
+        other.id = "tinyasr-other".into();
+        other.file.stored_as = Some("tinyasr-other.tzf.gz".into());
+        std::fs::write(root.join("tinyasr-other.tzf.gz"), b"other").unwrap();
+        remove_unused_extra_files_in(&root, model, &[model.clone(), other]);
+        assert!(root.join("tinyasr-silero_vad.onnx.gz").exists());
+        assert!(root.join("tinyasr-silero_vad.onnx").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stored_names_are_single_plain_files() {
+        assert!(valid_stored_name("tinyasr-en-ru-uk.tzf.gz"));
+        assert!(!valid_stored_name(""));
+        assert!(!valid_stored_name("."));
+        assert!(!valid_stored_name(".."));
+        assert!(!valid_stored_name(".hidden"));
+        assert!(!valid_stored_name("../evil.gguf"));
+        assert!(!valid_stored_name("sub/evil.gguf"));
+        assert!(!valid_stored_name(r"sub\evil.gguf"));
+        assert!(!valid_stored_name("bad\nname"));
+        for model in &catalog().models {
+            for file in std::iter::once(&model.file).chain(model.extra_files.iter()) {
+                assert!(
+                    valid_stored_name(file.local_name()),
+                    "{} has unsafe stored name {:?}",
+                    model.id,
+                    file.local_name()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn catalog_model_size_includes_extra_files() {
+        let model = catalog()
+            .models
+            .iter()
+            .find(|m| m.id == "tinyasr-en-ru-uk")
+            .expect("tinyasr entry");
+        assert_eq!(
+            catalog_model_size(model),
+            33_400_935 + 1_936_861 + 3_877_996
+        );
+        assert_eq!(
+            catalog_model_size(&catalog().models[0]),
+            catalog().models[0].file.size
+        );
+    }
+
+    #[test]
+    fn model_files_installed_requires_auxiliary_files() {
+        let root = std::env::temp_dir().join(format!("vd-model-installed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let model = catalog()
+            .models
+            .iter()
+            .find(|m| m.id == "tinyasr-en-ru-uk")
+            .expect("tinyasr entry");
+        std::fs::write(root.join(model.file.local_name()), b"primary").unwrap();
+        assert!(!model_files_installed(&root, model));
+        for extra in &model.extra_files {
+            std::fs::write(root.join(extra.local_name()), b"extra").unwrap();
+        }
+        assert!(model_files_installed(&root, model));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

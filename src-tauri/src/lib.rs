@@ -99,6 +99,7 @@ mod sync;
 mod term_sets;
 mod text_case;
 mod timestamps;
+mod tinyasr_engine;
 mod translation;
 mod translation_mt;
 mod tray;
@@ -894,6 +895,170 @@ fn run_stream_worker(
     }
 }
 
+/// Streaming protocol for TinyASR: `stream_begin`, `stream_feed`, `stream_end`
+/// and `stream_cancel` use the same JSON envelopes as the transcribe.cpp
+/// stream worker. If the language is automatic, buffer roughly one second of
+/// audio and let tinylid choose among the model's languages before opening
+/// the session.
+fn run_tinyasr_stream_worker(
+    engine: &crate::tinyasr_engine::Engine,
+    reader: &mut impl std::io::BufRead,
+    reply: &impl Fn(serde_json::Value),
+    start: &serde_json::Value,
+) -> Result<(), String> {
+    let start_id = start.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
+    let vocabulary: Vec<String> = start
+        .get("vocabulary")
+        .and_then(|x| x.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let requested_language = start
+        .get("language")
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+        .map(str::to_string);
+    let mut pending_pcm: Vec<f32> = Vec::new();
+    let mut accumulator = crate::tinyasr_engine::StreamAccumulator::new();
+    let mut session: Option<tinyasr::Session<'_>> = None;
+    reply(serde_json::json!({"ev":"ready","id":start_id}));
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            return Ok(());
+        }
+        let v: serde_json::Value = match serde_json::from_str(line.trim()) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let id = v.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
+        match v.get("cmd").and_then(|x| x.as_str()) {
+            Some("stream_feed") => {
+                let Some(len) = checked_pcm_len(&v) else {
+                    reply(serde_json::json!({
+                        "ev":"error","id":id,
+                        "msg": format!("invalid pcm_len; limit is {MAX_PCM_SAMPLES} samples")
+                    }));
+                    return Ok(());
+                };
+                let pcm = match read_stream_pcm(reader, len) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        reply(serde_json::json!({"ev":"error","id":id,"msg":format!("pcm: {e}")}));
+                        return Ok(());
+                    }
+                };
+                let started = std::time::Instant::now();
+                if session.is_none() {
+                    pending_pcm.extend_from_slice(&pcm);
+                    // Automatic language: keep buffering until tinylid has a
+                    // confident speech sample, so a second of silence before
+                    // speaking does not lock the session to the first
+                    // language. Without a detector fall back after one second;
+                    // with one, cap the wait at 30 seconds of audio.
+                    let language = if let Some(requested) = requested_language.as_deref() {
+                        Some(engine.resolve_language(Some(requested), &pending_pcm))
+                    } else if let Some(detected) = engine.detect_language(&pending_pcm) {
+                        Some(engine.resolve_language(Some(&detected), &pending_pcm))
+                    } else if (!engine.has_language_detector() && pending_pcm.len() >= 16_000)
+                        || pending_pcm.len() >= 30 * 16_000
+                    {
+                        Some(engine.resolve_language(None, &pending_pcm))
+                    } else {
+                        None
+                    };
+                    let Some(language) = language else {
+                        reply(serde_json::json!({
+                            "ev":"stream",
+                            "id":id,
+                            "committed":"",
+                            "tentative":"",
+                            "final":false,
+                            "infer_ms":0,
+                            "audio_ms": (pcm.len() as u64) * 1000 / 16000
+                        }));
+                        continue;
+                    };
+                    match engine.stream_session(&language, &vocabulary) {
+                        Ok(s) => session = Some(s),
+                        Err(e) => {
+                            reply(serde_json::json!({"ev":"error","id":id,"msg":e}));
+                            return Ok(());
+                        }
+                    }
+                }
+                let processed = if let Some(s) = session.as_mut() {
+                    if !pending_pcm.is_empty() {
+                        let buffered = std::mem::take(&mut pending_pcm);
+                        s.push(&buffered)
+                    } else {
+                        s.push(&pcm)
+                    }
+                } else {
+                    Vec::new()
+                };
+                let (committed, tentative) = accumulator.apply(processed);
+                reply(serde_json::json!({
+                    "ev":"stream",
+                    "id":id,
+                    "committed":committed,
+                    "tentative":tentative,
+                    "final":false,
+                    "infer_ms": started.elapsed().as_millis() as u64,
+                    "audio_ms": (pcm.len() as u64) * 1000 / 16000
+                }));
+            }
+            Some("stream_end") => {
+                if session.is_none() {
+                    let language = if let Some(requested) = requested_language.as_deref() {
+                        engine.resolve_language(Some(requested), &pending_pcm)
+                    } else if let Some(detected) = engine.detect_language(&pending_pcm) {
+                        engine.resolve_language(Some(&detected), &pending_pcm)
+                    } else {
+                        engine.resolve_language(None, &pending_pcm)
+                    };
+                    match engine.stream_session(&language, &vocabulary) {
+                        Ok(s) => session = Some(s),
+                        Err(e) => {
+                            reply(serde_json::json!({"ev":"error","id":id,"msg":e}));
+                            return Ok(());
+                        }
+                    }
+                }
+                if let Some(s) = session.as_mut() {
+                    if !pending_pcm.is_empty() {
+                        let buffered = std::mem::take(&mut pending_pcm);
+                        let _ = accumulator.apply(s.push(&buffered));
+                    }
+                    let events = s.finish();
+                    let (committed, tentative) = accumulator.apply(events);
+                    reply(serde_json::json!({
+                        "ev":"stream",
+                        "id":id,
+                        "committed":committed,
+                        "tentative":tentative,
+                        "final":true
+                    }));
+                }
+                return Ok(());
+            }
+            Some("stream_cancel") => {
+                reply(serde_json::json!({"ev":"cancelled","id":id}));
+                return Ok(());
+            }
+            _ => {
+                let _ = discard_stream_pcm(reader, &v);
+                reply(serde_json::json!({"ev":"error","id":id,"msg":"unknown stream command"}));
+                return Ok(());
+            }
+        }
+    }
+}
+
 pub fn run_worker() {
     use std::io::{BufRead, Read, Write};
 
@@ -911,6 +1076,7 @@ pub fn run_worker() {
     let mut reader = stdin.lock();
     let mut session: Option<transcribe_cpp::Session> = None;
     let mut model: Option<transcribe_cpp::Model> = None;
+    let mut tinyasr: Option<crate::tinyasr_engine::Engine> = None;
     let mut translator: Option<transcribe_cpp::Session> = None;
     let mut langid: Option<transcribe_cpp::LangIdSession> = None;
     loop {
@@ -932,6 +1098,25 @@ pub fn run_worker() {
         match v.get("cmd").and_then(|x| x.as_str()) {
             Some("load") => {
                 let path = v.get("path").and_then(|x| x.as_str()).unwrap_or_default();
+                if crate::tinyasr_engine::is_tinyasr_path(path) {
+                    match crate::tinyasr_engine::Engine::load(std::path::Path::new(path)) {
+                        Ok(engine) => {
+                            // Replace the old model only after the new one has
+                            // loaded; a broken TinyASR pack must not leave the
+                            // worker without the previously working model.
+                            session = None;
+                            model = None;
+                            tinyasr = Some(engine);
+                            reply(serde_json::json!({
+                                "ev":"ready","id":id,"backend":"cpu","device":"CPU","device_key":""
+                            }));
+                        }
+                        Err(e) => reply(
+                            serde_json::json!({"ev":"error","id":id,"msg":format!("load: {e}")}),
+                        ),
+                    }
+                    continue;
+                }
                 match load_worker_model(&v, path) {
                     Ok(m) => {
                         let backend = m.backend();
@@ -948,6 +1133,7 @@ pub fn run_worker() {
                             Ok(s) => {
                                 session = Some(s);
                                 model = Some(m);
+                                tinyasr = None;
                                 reply(
                                     serde_json::json!({"ev":"ready","id":id,"backend":backend,"device":device,"device_key":device_key}),
                                 );
@@ -962,30 +1148,53 @@ pub fn run_worker() {
                     }
                 }
             }
-            Some("stream_begin") => match model.as_ref() {
-                Some(m) => {
-                    if let Err(e) = run_stream_worker(m, &mut reader, &reply, &v) {
+            Some("stream_begin") => {
+                if let Some(engine) = tinyasr.as_ref() {
+                    if let Err(e) = run_tinyasr_stream_worker(engine, &mut reader, &reply, &v) {
                         reply(
                             serde_json::json!({"ev":"error","id":id,"msg":format!("stream: {e}")}),
                         );
                     }
+                } else {
+                    match model.as_ref() {
+                        Some(m) => {
+                            if let Err(e) = run_stream_worker(m, &mut reader, &reply, &v) {
+                                reply(serde_json::json!({
+                                    "ev":"error","id":id,"msg":format!("stream: {e}")
+                                }));
+                            }
+                        }
+                        None => {
+                            reply(serde_json::json!({"ev":"error","id":id,"msg":"no model loaded"}))
+                        }
+                    }
                 }
-                None => reply(serde_json::json!({"ev":"error","id":id,"msg":"no model loaded"})),
-            },
-            Some("model_features") => match model.as_ref() {
-                Some(m) => {
-                    let prompt = m.supports(transcribe_cpp::Feature::ContextPrompt);
-                    let temperature = m.supports(transcribe_cpp::Feature::TemperatureFallback);
+            }
+            Some("model_features") => {
+                if tinyasr.is_some() {
                     reply(serde_json::json!({
                         "ev":"result",
                         "id":id,
-                        "text":format!("{}|{}", prompt as u8, temperature as u8)
+                        "text":"0|0"
                     }));
+                } else {
+                    match model.as_ref() {
+                        Some(m) => {
+                            let prompt = m.supports(transcribe_cpp::Feature::ContextPrompt);
+                            let temperature =
+                                m.supports(transcribe_cpp::Feature::TemperatureFallback);
+                            reply(serde_json::json!({
+                                "ev":"result",
+                                "id":id,
+                                "text":format!("{}|{}", prompt as u8, temperature as u8)
+                            }));
+                        }
+                        None => reply(serde_json::json!({
+                            "ev":"error","id":id,"msg":"no model loaded"
+                        })),
+                    }
                 }
-                None => reply(serde_json::json!({
-                    "ev":"error","id":id,"msg":"no model loaded"
-                })),
-            },
+            }
             Some("transcribe") => {
                 let translate = v
                     .get("translate")
@@ -1015,6 +1224,68 @@ pub fn run_worker() {
                             .collect()
                     })
                     .unwrap_or_default();
+                if let Some(engine) = tinyasr.as_ref() {
+                    let language = v
+                        .get("language")
+                        .and_then(|x| x.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let prompt = v
+                        .get("prompt")
+                        .and_then(|x| x.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let strict_prompt = v
+                        .get("strict_prompt")
+                        .and_then(|x| x.as_bool())
+                        .unwrap_or(false);
+                    if prompt.is_some() && strict_prompt {
+                        reply(serde_json::json!({
+                            "ev":"error","id":id,
+                            "msg":"prompt is not supported by this model"
+                        }));
+                        continue;
+                    }
+                    if translate {
+                        reply(serde_json::json!({
+                            "ev":"error","id":id,
+                            "msg":"translation is not supported by this model"
+                        }));
+                        continue;
+                    }
+                    if let Some(temp) = v.get("temperature").and_then(|x| x.as_f64()) {
+                        if !temp.is_finite() || !(0.0..=1.0).contains(&temp) {
+                            reply(serde_json::json!({
+                                "ev":"error","id":id,
+                                "msg":"temperature must be between 0 and 1"
+                            }));
+                            continue;
+                        }
+                        if temp > 0.0 {
+                            reply(serde_json::json!({
+                                "ev":"error","id":id,
+                                "msg":"temperature is not supported by this model"
+                            }));
+                            continue;
+                        }
+                    }
+                    let started = std::time::Instant::now();
+                    match engine.transcribe(&pcm, language.as_deref(), &raw_vocabulary) {
+                        Ok((text, words)) => reply(serde_json::json!({
+                            "ev":"result",
+                            "id":id,
+                            "text":text,
+                            "words":words,
+                            "infer_ms": started.elapsed().as_millis() as u64,
+                            "audio_ms": (pcm.len() as u64) * 1000 / 16000
+                        })),
+                        Err(e) => {
+                            reply(serde_json::json!({"ev":"error","id":id,"msg":e.to_string()}))
+                        }
+                    }
+                    continue;
+                }
                 let supports_vocabulary = model
                     .as_ref()
                     .map(|m| m.supports(transcribe_cpp::Feature::Vocabulary))
@@ -1191,7 +1462,7 @@ pub fn run_worker() {
                             }))
                         }
                         Err(e) => {
-                            reply(serde_json::json!({"ev":"error","id":id,"msg":format!("{e}")}))
+                            reply(serde_json::json!({"ev":"error","id":id,"msg":e.to_string()}))
                         }
                     },
                     None => reply(
@@ -1229,7 +1500,7 @@ pub fn run_worker() {
                             "audio_ms": (pcm.len() as u64) * 1000 / 16000
                         })),
                         Err(e) => {
-                            reply(serde_json::json!({"ev":"error","id":id,"msg":format!("{e}")}))
+                            reply(serde_json::json!({"ev":"error","id":id,"msg":e.to_string()}))
                         }
                     },
                     None => reply(
@@ -1267,7 +1538,7 @@ pub fn run_worker() {
                     Some(s) => match s.run(&pcm, &opts) {
                         Ok(t) => reply(serde_json::json!({"ev":"result","id":id,"text":t.text})),
                         Err(e) => {
-                            reply(serde_json::json!({"ev":"error","id":id,"msg":format!("{e}")}))
+                            reply(serde_json::json!({"ev":"error","id":id,"msg":e.to_string()}))
                         }
                     },
                     None => reply(
@@ -1280,6 +1551,7 @@ pub fn run_worker() {
                 // model mapping is actually released on Windows.
                 session = None;
                 model = None;
+                tinyasr = None;
                 translator = None;
                 langid = None;
                 reply(serde_json::json!({"ev":"unloaded","id":id}));

@@ -734,6 +734,8 @@ fn append_history_audio(
 fn reload_stream_model(
     app: &AppHandle,
     em: &crate::engine_manager::EngineManager,
+    vocabulary: &[String],
+    language: Option<&str>,
 ) -> Result<(), String> {
     let path = crate::settings::load(app)
         .active_model
@@ -741,7 +743,10 @@ fn reload_stream_model(
     if !std::path::Path::new(&path).is_file() {
         return Err("model file missing".into());
     }
-    crate::engine_manager::ensure_model(app, em, path)
+    crate::engine_manager::ensure_model(app, em, path)?;
+    // Re-open the native stream: after a failed stream command the worker
+    // returned to its main loop and no longer has an active stream session.
+    crate::engine_manager::stream_begin(app, em, vocabulary, language)
 }
 
 fn extend_history_audio(
@@ -849,6 +854,10 @@ fn run_stream(
                             let (agreed, pending) = agreement.update(&text, &tentative);
                             // Live mode shows only the uncommitted suffix.
                             let _ = app.emit("stream-preview", &pending);
+                            if crate::engine_manager::is_decoder_loop(&agreed) {
+                                failure = Some("decoder loop detected".into());
+                                break;
+                            }
                             committed = agreed;
                             if cancel.load(Ordering::Relaxed) {
                                 break;
@@ -879,11 +888,17 @@ fn run_stream(
                             // A respawned worker starts without a model.
                             // One transparent reload attempt keeps the
                             // rest of the dictation from being lost.
-                            if reload_stream_model(app, &em).is_ok() {
+                            if reload_stream_model(app, &em, &vocabulary, language.as_deref())
+                                .is_ok()
+                            {
                                 match crate::engine_manager::stream_feed(&em, &samples) {
                                     Ok((text, tentative)) => {
                                         let (agreed, pending) = agreement.update(&text, &tentative);
                                         let _ = app.emit("stream-preview", &pending);
+                                        if crate::engine_manager::is_decoder_loop(&agreed) {
+                                            failure = Some("decoder loop detected".into());
+                                            break;
+                                        }
                                         committed = agreed;
                                         if cancel.load(Ordering::Relaxed) {
                                             break;
@@ -968,7 +983,7 @@ fn run_stream(
     }
     if failure.is_some() {
         // One transparent recovery shot before the final flush.
-        if reload_stream_model(app, &em).is_ok() {
+        if reload_stream_model(app, &em, &vocabulary, language.as_deref()).is_ok() {
             failure = None;
         }
     }

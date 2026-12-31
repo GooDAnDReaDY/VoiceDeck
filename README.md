@@ -12,7 +12,7 @@
   </p>
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GooDAnDReaDY/VoiceDeck/ci.yml?branch=main&style=for-the-badge&label=build&labelColor=27272a&color=52525b" alt="Build status" /></a>
-    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Models-94%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="94 ASR models" /></a>
+    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Models-95%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="95 ASR models" /></a>
     <a href="https://goodandready.app/"><img src="https://img.shields.io/badge/GooDAnDReaDY-projects-ff4500?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e" alt="GooDAnDReaDY projects" /></a>
   </p>
   <a id="readme-languages"></a>
@@ -57,10 +57,10 @@ Written in Rust, Tauri 2, React, and TypeScript (`transcribe.cpp` / `ggml` + ONN
 
 | Feature | What it gives you |
 |---|---|
-| Local recognition on transcribe.cpp (ggml) | Speech and text stay on your computer by default, with no mandatory cloud accounts |
+| Local recognition on transcribe.cpp (ggml) and TinyASR (CPU SIMD) | Speech and text stay on your computer by default, with no mandatory cloud accounts |
 | Self-trained local text-polishing models (RU & EN, ONNX) | Removes filler words, restores punctuation and casing on CPU in milliseconds without needing a heavy LLM, with optional preview before pasting (`corrected` vs `original`) |
-| Catalog of 94 ASR models + a language-ID detector + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
-| Native live streaming (7 models) + phrase segmentation | Tentative text appears during dictation where the model supports it; other models return finished phrases |
+| Catalog of 95 ASR models + a language-ID detector + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
+| Native live streaming (8 models) + phrase segmentation | Tentative text appears during dictation where the model supports it; other models return finished phrases |
 | Meetings mode & on-device speaker diarization | Two-channel microphone + system-audio recording with local Sortformer diarization and MD / SRT / VTT / TXT export |
 | Voice editing (`Ctrl+Alt+E`) & local project context | Edit selected text by voice and extract domain terms from your working folder so technical vocabulary transcribes cleanly |
 | Microphone and system audio capture + media pause and mute | Dictate notes or transcribe audio from a window without clashing with background music or video |
@@ -196,6 +196,10 @@ manifest, scored from JSONL results.
 | GigaAM v4 Q5_K_M · CPU Linux · FLEURS-en | 100 | 5.59% | 2.59% | 0.019 |
 | GigaAM v4 Q5_K_M · CPU Windows · FLEURS-en | 100 | 5.41% | 2.49% | 0.020 |
 | GigaAM v4 Q5_K_M · CUDA Windows · FLEURS-en | 100 | 5.55% | 2.60% | 0.014 |
+| GigaAM Multilingual v2 Q5_K_M · CPU Windows · FLEURS-ru | 100 | 3.73% | 1.16% | 0.061 |
+| GigaAM Multilingual v2 Q5_K_M · CPU Windows · FLEURS-en | 100 | 4.85% | 2.13% | 0.061 |
+| TinyASR EN/RU/UK INT4 · CPU Windows · FLEURS-ru | 100 | 6.78% | 1.95% | 0.007 |
+| TinyASR EN/RU/UK INT4 · CPU Windows · FLEURS-en | 100 | 7.46% | 3.69% | 0.007 |
 | Whisper Base Q5_K_M · CPU Linux · FLEURS-ru | 100 | 23.10% | 6.08% | 0.028 |
 | Whisper Base Q5_K_M · CPU Linux · FLEURS-en | 100 | 10.58% | 5.22% | 0.029 |
 | Whisper Tiny Q5_K_M · CPU Linux · FLEURS-ru | 100 | 34.65% | 8.95% | 0.018 |
@@ -221,7 +225,7 @@ VoiceDeck does not bundle speech-model weights. Models are downloaded from the U
 | [Guides on voicedeck.dev](https://voicedeck.dev/en/blog/) | Offline dictation on Windows & Linux, local text polishing, model selection, local translation, privacy & network check |
 | [Workflows on voicedeck.dev](https://voicedeck.dev/en/workflows/) | Coding agents (Claude Code, Codex, Cursor), offline meetings, voice-to-text for writers, local voice assistant |
 | [Comparisons on voicedeck.dev](https://voicedeck.dev/en/choose/) | VoiceDeck vs Wispr Flow, Superwhisper, MacWhisper, Handy, Vibe, Speech Note, and Windows Voice Access |
-| [Model catalog](src-tauri/src/catalog.json) | All 95 catalog entries (94 ASR + 1 language-ID) with language ratings and Live / translate / language-ID badges |
+| [Model catalog](src-tauri/src/catalog.json) | All 96 catalog entries (95 ASR + 1 language-ID) with language ratings and Live / translate / language-ID badges |
 | [CHANGELOG](CHANGELOG.md) | Release history in English and Russian |
 | [THIRD_PARTY](THIRD_PARTY.md) | Third-party components and licenses |
 | [CONTRIBUTING](CONTRIBUTING.md) | How to build, test and contribute |
