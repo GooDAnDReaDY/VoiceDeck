@@ -1828,6 +1828,15 @@ mod macos_imp {
         }
     }
 
+    fn set_clipboard_transient(text: &str) -> Result<(), String> {
+        let sanitized = super::sanitize_clipboard_text(text);
+        if crate::macos::pasteboard_write_text_transient(&sanitized) {
+            Ok(())
+        } else {
+            Err("could not write the clipboard".into())
+        }
+    }
+
     fn get_clipboard() -> Option<String> {
         crate::macos::pasteboard_read_text()
     }
@@ -1961,53 +1970,35 @@ mod macos_imp {
         // What actually landed in the target: typed text for the typing
         // fallbacks, the clipboard payload (with its line breaks) after Cmd+V.
         let mut verify_expected: Option<&str> = None;
-        if restore_clipboard && crate::macos::pasteboard_has_non_text() {
-            log::info!("paste: non-text clipboard; typing to preserve it");
+        let saved = if restore_clipboard {
+            crate::macos::pasteboard_snapshot()
+        } else {
+            None
+        };
+        if restore_clipboard && saved.is_none() {
+            log::warn!("paste: clipboard snapshot unavailable; typing to preserve it");
+            ensure_target(expected_window)?;
+            type_text(&typed)?;
+            verify_expected = Some(&typed);
+        } else if let Err(e) = set_clipboard_transient(&clip) {
+            log::warn!("paste: clipboard unavailable ({e}); typing instead");
             ensure_target(expected_window)?;
             type_text(&typed)?;
             verify_expected = Some(&typed);
         } else {
-            let saved = if restore_clipboard {
-                get_clipboard()
-            } else {
-                None
-            };
-            if let Err(e) = set_clipboard(&clip) {
-                log::warn!("paste: clipboard unavailable ({e}); typing instead");
-                ensure_target(expected_window)?;
-                type_text(&typed)?;
-                verify_expected = Some(&typed);
-            } else {
-                std::thread::sleep(delay.max(Duration::from_millis(40)));
-                if let Err(e) = ensure_target(expected_window) {
-                    if restore_clipboard && get_clipboard().as_deref() == Some(clip.as_str()) {
-                        match saved.as_deref() {
-                            Some(prev) => {
-                                let _ = set_clipboard(prev);
-                            }
-                            None => {
-                                let _ = crate::macos::pasteboard_clear();
-                            }
-                        }
-                    }
-                    return Err(e);
+            std::thread::sleep(delay.max(Duration::from_millis(40)));
+            if let Err(e) = ensure_target(expected_window) {
+                if let Some(snapshot) = saved.as_ref() {
+                    let _ = crate::macos::pasteboard_restore_snapshot_if_matches(&clip, snapshot);
                 }
-                send_cmd(crate::macos::KEY_V, 0);
-                verify_expected = Some(&clip);
-                std::thread::sleep(Duration::from_millis(paste_delay_after_ms.max(50)));
-                if restore_clipboard {
-                    if get_clipboard().as_deref() == Some(clip.as_str()) {
-                        match saved {
-                            Some(prev) => {
-                                let _ = set_clipboard(&prev);
-                            }
-                            None => {
-                                let _ = crate::macos::pasteboard_clear();
-                            }
-                        }
-                    } else {
-                        log::info!("paste: clipboard changed by target app; skipping restore");
-                    }
+                return Err(e);
+            }
+            send_cmd(crate::macos::KEY_V, 0);
+            verify_expected = Some(&clip);
+            std::thread::sleep(Duration::from_millis(paste_delay_after_ms.max(50)));
+            if let Some(snapshot) = saved.as_ref() {
+                if !crate::macos::pasteboard_restore_snapshot_if_matches(&clip, snapshot) {
+                    log::info!("paste: clipboard changed by target app; skipping restore");
                 }
             }
         }

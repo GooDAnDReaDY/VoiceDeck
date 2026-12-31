@@ -7,11 +7,17 @@ use std::ffi::{c_char, c_int, c_long, c_void, CStr, CString};
 extern "C" {
     fn vd_free(ptr: *mut c_void);
     fn vd_pasteboard_change_count() -> c_long;
-    fn vd_pasteboard_has_non_text() -> bool;
     fn vd_pasteboard_read_text() -> *mut c_char;
     fn vd_pasteboard_write_text(text: *const c_char) -> bool;
+    fn vd_pasteboard_write_text_transient(text: *const c_char) -> bool;
     fn vd_pasteboard_clear() -> bool;
     fn vd_pasteboard_restore_if_matches(expected: *const c_char, previous: *const c_char) -> bool;
+    fn vd_pasteboard_snapshot_save() -> *mut c_void;
+    fn vd_pasteboard_snapshot_free(snapshot: *mut c_void);
+    fn vd_pasteboard_restore_snapshot_if_matches(
+        expected: *const c_char,
+        snapshot: *mut c_void,
+    ) -> bool;
     fn vd_send_key(keycode: u16, flags: u32);
     fn vd_type_unicode(units: *const u16, length: usize) -> bool;
     fn vd_accessibility_trusted(prompt: bool) -> bool;
@@ -71,10 +77,6 @@ pub(crate) fn pasteboard_change_count() -> i64 {
     unsafe { vd_pasteboard_change_count() as i64 }
 }
 
-pub(crate) fn pasteboard_has_non_text() -> bool {
-    unsafe { vd_pasteboard_has_non_text() }
-}
-
 pub(crate) fn pasteboard_read_text() -> Option<String> {
     take_string(unsafe { vd_pasteboard_read_text() })
 }
@@ -84,6 +86,45 @@ pub(crate) fn pasteboard_write_text(text: &str) -> bool {
         return false;
     };
     unsafe { vd_pasteboard_write_text(value.as_ptr()) }
+}
+
+pub(crate) fn pasteboard_write_text_transient(text: &str) -> bool {
+    let Ok(value) = CString::new(text) else {
+        return false;
+    };
+    unsafe { vd_pasteboard_write_text_transient(value.as_ptr()) }
+}
+
+/// Opaque full NSPasteboard snapshot (all items and types).
+pub(crate) struct PasteboardSnapshot(*mut c_void);
+
+unsafe impl Send for PasteboardSnapshot {}
+
+impl Drop for PasteboardSnapshot {
+    fn drop(&mut self) {
+        unsafe { vd_pasteboard_snapshot_free(self.0) };
+    }
+}
+
+pub(crate) fn pasteboard_snapshot() -> Option<PasteboardSnapshot> {
+    let ptr = unsafe { vd_pasteboard_snapshot_save() };
+    if ptr.is_null() {
+        None
+    } else {
+        Some(PasteboardSnapshot(ptr))
+    }
+}
+
+/// Restore a full snapshot only when the current plain text still equals
+/// `expected`; comparison and restore happen in one native call.
+pub(crate) fn pasteboard_restore_snapshot_if_matches(
+    expected: &str,
+    snapshot: &PasteboardSnapshot,
+) -> bool {
+    let Ok(expected) = CString::new(expected) else {
+        return false;
+    };
+    unsafe { vd_pasteboard_restore_snapshot_if_matches(expected.as_ptr(), snapshot.0) }
 }
 
 pub(crate) fn pasteboard_clear() -> bool {

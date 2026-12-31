@@ -35,15 +35,6 @@ long vd_pasteboard_change_count(void) {
     return (long)[[NSPasteboard generalPasteboard] changeCount];
 }
 
-bool vd_pasteboard_has_non_text(void) {
-    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
-    NSArray *types = [pasteboard types];
-    if (types == nil || [types count] == 0) {
-        return false;
-    }
-    return [pasteboard stringForType:NSPasteboardTypeString] == nil;
-}
-
 char *vd_pasteboard_read_text(void) {
     NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
     return vd_copy_utf8([pasteboard stringForType:NSPasteboardTypeString]);
@@ -60,6 +51,79 @@ bool vd_pasteboard_write_text(const char *text) {
         return false;
     }
     return [pasteboard setString:value forType:NSPasteboardTypeString];
+}
+
+// Snapshot every pasteboard item and representation (plain text, RTF, images)
+// so a temporary dictation paste can restore the user's clipboard exactly.
+static NSMutableArray *vd_copy_pasteboard_items(NSArray *items) {
+    NSMutableArray *copies = [NSMutableArray arrayWithCapacity:items.count];
+    for (NSPasteboardItem *item in items) {
+        NSPasteboardItem *copy = [[NSPasteboardItem alloc] init];
+        for (NSPasteboardType type in item.types) {
+            NSData *data = [item dataForType:type];
+            if (data != nil) {
+                [copy setData:data forType:type];
+            }
+        }
+        [copies addObject:copy];
+    }
+    return copies;
+}
+
+void *vd_pasteboard_snapshot_save(void) {
+    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    NSArray *items = pasteboard.pasteboardItems;
+    if (items == nil) {
+        items = @[];
+    }
+    NSMutableArray *copies = vd_copy_pasteboard_items(items);
+    return (void *)CFBridgingRetain(copies);
+}
+
+void vd_pasteboard_snapshot_free(void *snapshot) {
+    if (snapshot != NULL) {
+        CFRelease((CFTypeRef)snapshot);
+    }
+}
+
+// Temporary paste text is marked transient so clipboard managers skip it.
+bool vd_pasteboard_write_text_transient(const char *text) {
+    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    [pasteboard clearContents];
+    if (text == NULL || text[0] == '\0') {
+        return true;
+    }
+    NSString *value = [NSString stringWithUTF8String:text];
+    if (value == nil) {
+        return false;
+    }
+    NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
+    if (![item setString:value forType:NSPasteboardTypeString]) {
+        return false;
+    }
+    [item setData:[NSData data] forType:@"org.nspasteboard.TransientType"];
+    return [pasteboard writeObjects:@[item]];
+}
+
+bool vd_pasteboard_restore_snapshot_if_matches(const char *expected, void *snapshot) {
+    if (expected == NULL || snapshot == NULL) {
+        return false;
+    }
+    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    NSString *want = [NSString stringWithUTF8String:expected];
+    if (want == nil) {
+        return false;
+    }
+    NSString *current = [pasteboard stringForType:NSPasteboardTypeString];
+    if (current == nil || ![current isEqualToString:want]) {
+        return false;
+    }
+    [pasteboard clearContents];
+    NSArray *items = (__bridge NSArray *)snapshot;
+    if (items.count == 0) {
+        return true;
+    }
+    return [pasteboard writeObjects:vd_copy_pasteboard_items(items)];
 }
 
 bool vd_pasteboard_clear(void) {
