@@ -6,7 +6,7 @@
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -23,6 +23,38 @@ use crate::audio_manager::{cancel_capture, start_capture, stop_capture, AudioMan
 /// Side-specific shortcuts collected while `register_main` walks the config
 /// (#476); published to the Windows keyboard hook when registration ends.
 static PENDING_SIDE: Mutex<Vec<(String, crate::side_hotkey::SideCombo)>> = Mutex::new(Vec::new());
+
+/// Post-capture transcription runs after CAPTURE_ACTIVE is cleared (#575).
+/// The updater checks this so an install cannot restart mid-recognition.
+static PROCESSING_DICTATIONS: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) struct DictationProcessingGuard;
+
+impl Drop for DictationProcessingGuard {
+    fn drop(&mut self) {
+        PROCESSING_DICTATIONS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Mark a post-capture dictation as busy until the guard is dropped, even when
+/// the transcription thread panics.
+pub(crate) fn begin_dictation_processing() -> DictationProcessingGuard {
+    PROCESSING_DICTATIONS.fetch_add(1, Ordering::AcqRel);
+    DictationProcessingGuard
+}
+
+/// True while recording, streaming or recognizing a dictation: the updater
+/// must postpone install/restart until it finishes (#575).
+pub(crate) fn dictation_busy(app: &tauri::AppHandle) -> bool {
+    if crate::audio_manager::capture_active() || PROCESSING_DICTATIONS.load(Ordering::Acquire) > 0 {
+        return true;
+    }
+    let hm = app.state::<HotkeyManager>();
+    hm.inner
+        .lock()
+        .map(|inner| inner.recording || inner.streaming)
+        .unwrap_or(false)
+}
 
 /// App handle used by the macOS Fn event tap callback (#574).
 #[cfg(target_os = "macos")]
@@ -2470,7 +2502,9 @@ fn end_with_reason(
             let _ = app.emit("capture-state", "transcribing");
             // Fire-and-forget: transcribe the finished clip if a model is loaded.
             let app2 = app.clone();
+            let processing = begin_dictation_processing();
             std::thread::spawn(move || {
+                let _processing = processing;
                 // The island already says "transcribing": a panic in this
                 // thread must surface as an error instead of leaving it there.
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
