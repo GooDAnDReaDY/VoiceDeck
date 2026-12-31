@@ -597,8 +597,22 @@ pub fn install_pending(app: &AppHandle) {
     if !settings.update_silent.unwrap_or(false) || !settings.update_checks_enabled.unwrap_or(true) {
         return;
     }
+    if crate::audio_manager::capture_active() {
+        log::info!("auto update: dictation is active; postponing staged install");
+        return;
+    }
     if let Err(e) = install_staged(app) {
         log::error!("auto update: staged install failed: {e}");
+    }
+}
+
+/// Installing/restarting while a dictation is recording would cut off the
+/// user's audio and cleanup. The UI can retry once the session is finished.
+fn ensure_not_dictating(capture_active: bool) -> Result<(), String> {
+    if capture_active {
+        Err("dictation is in progress; finish it before installing the update".into())
+    } else {
+        Ok(())
     }
 }
 
@@ -651,6 +665,7 @@ fn install_remote_now(app: &AppHandle) -> Result<(), String> {
 /// when present, otherwise downloads and installs immediately. Returns the
 /// terminal error so the caller can re-enable the action and show it.
 pub fn install_now(app: &AppHandle) -> Result<(), String> {
+    ensure_not_dictating(crate::audio_manager::capture_active())?;
     #[cfg(target_os = "macos")]
     {
         install_macos_dmg(app)
@@ -1495,6 +1510,12 @@ mod tests {
         assert_eq!(restored.raw_json["version"], "1.2.3");
         assert_eq!(restored.downloaded_at, 42);
         assert_eq!(restored.channel.as_deref(), Some("beta"));
+    }
+
+    #[test]
+    fn update_install_is_postponed_while_dictating() {
+        assert!(ensure_not_dictating(false).is_ok());
+        assert!(ensure_not_dictating(true).is_err());
     }
 
     #[test]
