@@ -291,6 +291,7 @@ mod tests {
             assistant_action: None,
             delivery: None,
             insert_status: None,
+            insert_reason: None,
             import_source: None,
             external_id: None,
             cleanup_skipped: false,

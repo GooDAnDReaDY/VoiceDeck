@@ -47,6 +47,7 @@ mod hotkey_manager;
 #[cfg(target_os = "linux")]
 mod hotkey_portal;
 mod import_hub;
+mod insert_protocol;
 mod insert_verify;
 #[cfg(windows)]
 mod keyboard_hook;

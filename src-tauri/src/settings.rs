@@ -165,6 +165,16 @@ pub struct Settings {
     /// App opened with the transcript when pasting fails (#473): empty = off,
     /// "notepad" = the system editor, otherwise an executable path.
     pub paste_fallback_app: Option<String>,
+    /// Window classes eligible for verified suffix insertion (#569). Default:
+    /// Edit, RichEdit20W, RichEdit50W. Other controls keep the existing paste
+    /// chain; an empty list falls back to the default.
+    pub insertion_whitelist: Option<Vec<String>>,
+    /// Re-read the field after a direct suffix append and stop on mismatch
+    /// (#569). Default true.
+    pub insertion_verify_after_write: Option<bool>,
+    /// Degradation when a direct insertion cannot be verified (#569):
+    /// "panel" | "clipboard" | "block". Default "clipboard".
+    pub insertion_on_unverifiable: Option<String>,
     /// Capture source: "mic" or "system" (WASAPI loopback).
     pub source: Option<String>,
     /// Press the submit key after pasting (Handy's auto_submit, default off).

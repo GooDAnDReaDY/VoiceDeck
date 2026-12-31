@@ -132,6 +132,11 @@ pub struct HistoryEntry {
     /// duplicate_suppressed | insert_unverified | insert_failed | expired.
     #[serde(default)]
     pub insert_status: Option<String>,
+    /// Why a direct verified insertion stopped (#569), e.g. password_field,
+    /// read_only_field, focus_changed, verify_mismatch. None when the legacy
+    /// path was used or insertion completed.
+    #[serde(default)]
+    pub insert_reason: Option<String>,
     /// Import Hub provenance (#415): importer name and original external id.
     #[serde(default)]
     pub import_source: Option<String>,
@@ -656,6 +661,7 @@ pub fn record_with_duration(
         assistant_action: None,
         delivery: None,
         insert_status: None,
+        insert_reason: None,
         import_source: None,
         external_id: None,
         cleanup_skipped: false,
@@ -804,6 +810,7 @@ pub fn record_from_wav_with(
         assistant_action: None,
         delivery: None,
         insert_status: None,
+        insert_reason: None,
         import_source: None,
         external_id: None,
         cleanup_skipped: false,
@@ -1301,6 +1308,7 @@ pub(crate) fn meeting_event_entry(
         assistant_action: None,
         delivery: None,
         insert_status: None,
+        insert_reason: None,
         import_source: None,
         external_id: None,
         cleanup_skipped: false,
@@ -1384,6 +1392,7 @@ pub(crate) fn dictation_cancelled_entry(
         assistant_action: None,
         delivery: None,
         insert_status: None,
+        insert_reason: None,
         import_source: None,
         external_id: None,
         cleanup_skipped: false,
@@ -1466,6 +1475,7 @@ pub(crate) fn file_failed_entry(
         assistant_action: None,
         delivery: None,
         insert_status: None,
+        insert_reason: None,
         import_source: None,
         external_id: None,
         cleanup_skipped: false,
@@ -1964,6 +1974,7 @@ pub fn record_imported(
             assistant_action: None,
             delivery: None,
             insert_status: None,
+            insert_reason: None,
             import_source: Some(import_source.to_string()),
             external_id: Some(input.external_id.clone()),
             cleanup_skipped: false,
@@ -2047,6 +2058,22 @@ pub fn set_insert_status(app: &tauri::AppHandle, id: &str, status: &str) -> Resu
         return Err("history entry not found".into());
     };
     entry.insert_status = Some(status.to_string());
+    write_entries(&path, &entries)
+}
+
+/// Store the refusal/failure reason for a direct verified insertion (#569).
+pub fn set_insert_reason(app: &tauri::AppHandle, id: &str, reason: &str) -> Result<(), String> {
+    let reason = reason.trim();
+    if reason.is_empty() || reason.len() > 80 {
+        return Err("invalid insert reason".into());
+    }
+    let path = index_path(app)?;
+    let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
+    let mut entries = read_entries(&path);
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Err("history entry not found".into());
+    };
+    entry.insert_reason = Some(reason.to_string());
     write_entries(&path, &entries)
 }
 
@@ -3907,6 +3934,7 @@ mod tests {
                 assistant_action: None,
                 delivery: None,
                 insert_status: None,
+                insert_reason: None,
                 import_source: None,
                 external_id: None,
                 cleanup_skipped: false,
@@ -3968,6 +3996,7 @@ mod tests {
             assistant_action: None,
             delivery: None,
             insert_status: None,
+            insert_reason: None,
             import_source: None,
             external_id: None,
             cleanup_skipped: false,
@@ -4432,6 +4461,7 @@ mod recovery_buffer_tests {
             assistant_action: None,
             delivery: None,
             insert_status: None,
+            insert_reason: None,
             import_source: None,
             external_id: None,
             cleanup_skipped: false,

@@ -681,7 +681,9 @@ fn finalize_segment(
         append_history_pair(&cleaned, translated.as_deref(), source_all, translation_all);
         return false;
     }
-    let (outcome, typed) = type_phrase_reliable(&format!("{out} "));
+    let insertion_policy = crate::insert_protocol::InsertionPolicy::from_settings(settings);
+    let (outcome, typed) =
+        type_phrase_reliable(&format!("{out} "), &insertion_policy, target_window);
     match outcome {
         crate::paste::TypeOutcome::Full => {}
         crate::paste::TypeOutcome::Partial => {
@@ -784,6 +786,7 @@ fn insert_committed(
     typed_chars: &mut usize,
     target_window: isize,
     cancel: &AtomicBool,
+    policy: &crate::insert_protocol::InsertionPolicy,
 ) -> Result<bool, String> {
     if target_window != 0 && crate::paste::foreground_window() != target_window {
         return Err("foreground changed".into());
@@ -807,7 +810,7 @@ fn insert_committed(
         let end = (offset + CHUNK_CHARS).min(suffix.len());
         let part: String = suffix[offset..end].iter().collect();
         let part_len = end - offset;
-        match crate::paste::type_stream_text(&part) {
+        match crate::paste::type_stream_text(&part, policy, target_window) {
             (crate::paste::TypeOutcome::Full, _) => {
                 *typed_chars += part_len;
             }
@@ -821,7 +824,12 @@ fn insert_committed(
                 );
                 return Ok(false);
             }
-            (crate::paste::TypeOutcome::Failed, _) => return Err("SendInput failed".into()),
+            (crate::paste::TypeOutcome::Failed, _) => {
+                return Err(match crate::paste::take_last_type_stop() {
+                    Some(reason) => format!("insert stopped: {reason}"),
+                    None => "SendInput failed".into(),
+                });
+            }
         }
         offset = end;
     }
@@ -830,12 +838,16 @@ fn insert_committed(
 
 /// Retry a phrase suffix after a partial SendInput. Returns the outcome and
 /// the number of characters actually accepted by the target.
-fn type_phrase_reliable(text: &str) -> (crate::paste::TypeOutcome, usize) {
+fn type_phrase_reliable(
+    text: &str,
+    policy: &crate::insert_protocol::InsertionPolicy,
+    target_window: isize,
+) -> (crate::paste::TypeOutcome, usize) {
     let total = text.chars().count();
     let mut typed_total = 0usize;
     let mut remaining = text.to_string();
     for attempt in 0..3 {
-        match crate::paste::type_stream_text(&remaining) {
+        match crate::paste::type_stream_text(&remaining, policy, target_window) {
             (crate::paste::TypeOutcome::Full, _) => {
                 return (crate::paste::TypeOutcome::Full, total);
             }
@@ -939,6 +951,7 @@ fn run_stream(
 ) -> Result<(), String> {
     let am = app.state::<crate::audio_manager::AudioManager>();
     let settings = crate::settings::load(app);
+    let insertion_policy = crate::insert_protocol::InsertionPolicy::from_settings(&settings);
     let em = app.state::<crate::engine_manager::EngineManager>();
     // The app the session was started in decides about History.
     // The app captured when the session started; only a session without a
@@ -1029,6 +1042,7 @@ fn run_stream(
                                 &mut typed_chars,
                                 target_window,
                                 &cancel,
+                                &insertion_policy,
                             ) {
                                 failure = Some(e);
                                 break;
@@ -1084,6 +1098,7 @@ fn run_stream(
                                             &mut typed_chars,
                                             target_window,
                                             &cancel,
+                                            &insertion_policy,
                                         ) {
                                             failure = Some(e2);
                                             break;
@@ -1207,7 +1222,13 @@ fn run_stream(
     }
     let mut insert_state = InsertState::NotAttempted;
     if failure.is_none() && !cancel.load(Ordering::Relaxed) {
-        match insert_committed(&committed, &mut typed_chars, target_window, &cancel) {
+        match insert_committed(
+            &committed,
+            &mut typed_chars,
+            target_window,
+            &cancel,
+            &insertion_policy,
+        ) {
             Ok(true) => insert_state = InsertState::Full,
             Ok(false) => {
                 insert_state = InsertState::Partial;
@@ -1262,8 +1283,13 @@ fn run_stream(
                                 batch.chars().count(),
                                 committed.chars().count()
                             );
-                            match insert_committed(batch, &mut typed_chars, target_window, &cancel)
-                            {
+                            match insert_committed(
+                                batch,
+                                &mut typed_chars,
+                                target_window,
+                                &cancel,
+                                &insertion_policy,
+                            ) {
                                 Ok(true) => {
                                     committed = batch.to_string();
                                     insert_state = InsertState::Full;
@@ -1348,6 +1374,19 @@ fn run_stream(
                             log::warn!("streaming: history raw text failed: {e}");
                         }
                     }
+                    if let Some(reason) = failure
+                        .as_deref()
+                        .and_then(|failure| failure.strip_prefix("insert stopped: "))
+                    {
+                        if let Err(e) =
+                            crate::history::set_insert_status(app, &entry.id, "insert_failed")
+                        {
+                            log::warn!("streaming: history insert status failed: {e}");
+                        }
+                        if let Err(e) = crate::history::set_insert_reason(app, &entry.id, reason) {
+                            log::warn!("streaming: history insert reason failed: {e}");
+                        }
+                    }
                     if let Some(device) = crate::audio_manager::last_input_device(app) {
                         if let Err(e) = crate::history::set_device_id(app, &entry.id, &device) {
                             log::warn!("streaming history device id failed: {e}");
@@ -1390,13 +1429,61 @@ fn run_stream(
     }
     if let Some(e) = failure {
         log::warn!("streaming: {e}");
-        if !matches!(insert_state, InsertState::Full) && !text.is_empty() {
+        let stopped_reason = e.strip_prefix("insert stopped: ").map(str::to_string);
+        let mut shown = crate::overlay::localized_error(app, &e);
+        if let Some(reason) = stopped_reason.as_deref() {
+            if !text.is_empty() {
+                match insertion_policy.on_unverifiable {
+                    crate::insert_protocol::OnUnverifiable::Panel => {
+                        let _ = crate::result_panel::show(app, &text, None);
+                    }
+                    crate::insert_protocol::OnUnverifiable::Clipboard => {
+                        match crate::paste::copy_to_clipboard(&text) {
+                            Ok(()) => log::info!("streaming: transcript placed on the clipboard"),
+                            Err(ce) => log::warn!("streaming: clipboard write failed: {ce}"),
+                        }
+                        let _ = crate::paste_fallback::open_fallback_app(&text, &settings);
+                    }
+                    crate::insert_protocol::OnUnverifiable::Block => {}
+                }
+            }
+            let msg = match insertion_policy.on_unverifiable {
+                crate::insert_protocol::OnUnverifiable::Panel => crate::overlay::localized_message(
+                    app,
+                    "Вставка остановлена — текст в панели",
+                    "Insertion stopped — transcript is in the panel",
+                ),
+                crate::insert_protocol::OnUnverifiable::Clipboard => {
+                    crate::overlay::localized_message(
+                        app,
+                        "Вставка остановлена — текст в буфере обмена",
+                        "Insertion stopped — transcript is on the clipboard",
+                    )
+                }
+                crate::insert_protocol::OnUnverifiable::Block => crate::overlay::localized_message(
+                    app,
+                    "Вставка остановлена",
+                    "Insertion stopped",
+                ),
+            };
+            crate::notices::publish(
+                app,
+                "insert.stopped",
+                "warning",
+                &msg,
+                serde_json::json!({
+                    "reason": reason,
+                    "fallback": insertion_policy.on_unverifiable.as_str(),
+                }),
+                12_000,
+            );
+            shown = msg;
+        } else if !matches!(insert_state, InsertState::Full) && !text.is_empty() {
             match crate::paste::copy_to_clipboard(&text) {
                 Ok(()) => log::info!("streaming: transcript placed on the clipboard"),
                 Err(ce) => log::warn!("streaming: clipboard write failed: {ce}"),
             }
         }
-        let shown = crate::overlay::localized_error(app, &e);
         crate::overlay::set_state(app, "error", None, Some(&shown));
     } else {
         crate::overlay::set_state(app, "done", Some(text.chars().count() as u64), None);

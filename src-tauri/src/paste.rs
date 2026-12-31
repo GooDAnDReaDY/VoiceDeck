@@ -14,6 +14,28 @@ pub(crate) enum TypeOutcome {
     Failed,
 }
 
+use std::cell::RefCell;
+
+use crate::insert_protocol::InsertionPolicy;
+
+thread_local! {
+    /// Reason from the last verified-insertion stop on this worker thread
+    /// (#569), consumed by the streaming loop before it reports a failure.
+    static LAST_TYPE_STOP: RefCell<Option<&'static str>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn take_last_type_stop() -> Option<&'static str> {
+    LAST_TYPE_STOP.with(|cell| cell.borrow_mut().take())
+}
+
+fn clear_type_stop() {
+    LAST_TYPE_STOP.with(|cell| *cell.borrow_mut() = None);
+}
+
+fn record_type_stop(reason: &'static str) {
+    LAST_TYPE_STOP.with(|cell| *cell.borrow_mut() = Some(reason));
+}
+
 /// Window and time of the last successful insertion (#324).
 static LAST_INSERT: std::sync::Mutex<Option<(isize, std::time::Instant)>> =
     std::sync::Mutex::new(None);
@@ -88,7 +110,7 @@ pub(crate) fn sanitize_clipboard_text(text: &str) -> String {
 
 #[cfg(windows)]
 mod imp {
-    use super::{flatten_control_chars, sanitize_clipboard_text};
+    use super::{flatten_control_chars, record_type_stop, sanitize_clipboard_text};
     use std::sync::{mpsc::Sender, Arc, Mutex, Once};
     use std::time::{Duration, Instant};
     use windows::core::{w, PCWSTR};
@@ -659,6 +681,7 @@ mod imp {
 
     const ES_PASSWORD: i32 = 0x0020;
     const ES_READONLY: i32 = 0x0800;
+    const EM_GETSEL: u32 = 0x00B0;
     const EM_GETPASSWORDCHAR: u32 = 0x00D2;
     const EM_SETSEL: u32 = 0x00B1;
     const EM_REPLACESEL: u32 = 0x00C2;
@@ -681,7 +704,7 @@ mod imp {
         (ok.0 != 0).then_some(result)
     }
 
-    fn focused_control() -> Option<(HWND, String)> {
+    fn focused_control() -> Option<(HWND, String, isize)> {
         unsafe {
             let foreground = GetForegroundWindow();
             if foreground.0.is_null() {
@@ -705,7 +728,7 @@ mod imp {
                 return None;
             }
             let name = String::from_utf16_lossy(&class[..len as usize]).to_ascii_lowercase();
-            Some((info.hwndFocus, name))
+            Some((info.hwndFocus, name, foreground.0 as isize))
         }
     }
 
@@ -719,51 +742,96 @@ mod imp {
         Some(String::from_utf16_lossy(&buffer[..copied.min(len)]))
     }
 
-    fn edit_is_protected(hwnd: HWND) -> bool {
+    fn edit_selection(hwnd: HWND) -> Option<(usize, usize)> {
+        let packed = send_timeout(hwnd, EM_GETSEL, 0, 0)? as u32;
+        Some((
+            (packed & 0xFFFF) as usize,
+            ((packed >> 16) & 0xFFFF) as usize,
+        ))
+    }
+
+    fn edit_has_password(hwnd: HWND) -> bool {
         let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as i32;
-        if style & ES_PASSWORD != 0 || style & ES_READONLY != 0 {
-            return true;
-        }
-        send_timeout(hwnd, EM_GETPASSWORDCHAR, 0, 0).unwrap_or(0) != 0
+        style & ES_PASSWORD != 0 || send_timeout(hwnd, EM_GETPASSWORDCHAR, 0, 0).unwrap_or(0) != 0
+    }
+
+    fn edit_is_read_only(hwnd: HWND) -> bool {
+        let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as i32;
+        style & ES_READONLY != 0
+    }
+
+    fn edit_is_protected(hwnd: HWND) -> bool {
+        edit_has_password(hwnd) || edit_is_read_only(hwnd)
     }
 
     pub(super) fn focused_control_protected() -> bool {
-        focused_control().is_some_and(|(hwnd, class)| {
+        focused_control().is_some_and(|(hwnd, class, _)| {
             matches!(class.as_str(), "edit" | "richedit20w" | "richedit50w")
                 && edit_is_protected(hwnd)
         })
     }
 
-    /// For standard Edit/RichEdit controls, append only a verified suffix via
-    /// EM_REPLACESEL (never Backspace or a whole-document replacement).
-    /// `None` means the focused control is not a supported standard edit and
-    /// the caller may keep the existing SendInput path for rich hosts.
-    pub(super) fn verified_edit_stream_text(text: &str) -> Option<(super::TypeOutcome, usize)> {
-        let (hwnd, class) = focused_control()?;
-        if !matches!(class.as_str(), "edit" | "richedit20w" | "richedit50w") {
+    /// For whitelisted standard Edit/RichEdit controls, run the #569 safety
+    /// protocol: pre-check focus/class/protection/caret, append only a suffix
+    /// via EM_REPLACESEL (never Backspace or a whole-document replacement),
+    /// then verify the field equals the previous text plus that suffix.
+    /// `None` means the focused control is outside the whitelist and the
+    /// caller may keep the existing SendInput path for rich hosts.
+    pub(super) fn verified_edit_stream_text(
+        text: &str,
+        policy: &crate::insert_protocol::InsertionPolicy,
+        expected_window: isize,
+    ) -> Option<(super::TypeOutcome, usize)> {
+        let (hwnd, class, focus_window) = focused_control()?;
+        let lower = class.to_ascii_lowercase();
+        if !policy.whitelist.iter().any(|item| item == &lower) {
             return None;
         }
-        if edit_is_protected(hwnd) {
-            log::warn!("streaming: refusing to type into protected {class} control");
-            return Some((super::TypeOutcome::Failed, 0));
-        }
-        let before = edit_text(hwnd)?;
-        let mut wide: Vec<u16> = text.encode_utf16().collect();
+        let snapshot = crate::insert_protocol::FieldSnapshot {
+            class_name: lower,
+            password: edit_has_password(hwnd),
+            read_only: edit_is_read_only(hwnd),
+            focus_window,
+            expected_window,
+            text: edit_text(hwnd),
+            selection: edit_selection(hwnd),
+        };
+        let before = match crate::insert_protocol::pre_check(policy, &snapshot, text) {
+            crate::insert_protocol::PreCheck::Applied { before } => before,
+            crate::insert_protocol::PreCheck::Stopped(reason) => {
+                record_type_stop(reason.as_str());
+                log::warn!(
+                    "streaming: insertion stopped ({}) before write",
+                    reason.as_str()
+                );
+                return Some((super::TypeOutcome::Failed, 0));
+            }
+        };
+        // Replace only control characters; keep spaces exactly so chunk
+        // boundaries do not merge words or drop a trailing separator.
+        let typed = crate::insert_protocol::typing_suffix(text);
+        let mut wide: Vec<u16> = typed.encode_utf16().collect();
         wide.push(0);
-        // Select the end, then insert only the suffix.
         if send_timeout(hwnd, EM_SETSEL, usize::MAX, -1).is_none() {
+            record_type_stop(crate::insert_protocol::StopReason::AppendFailed.as_str());
             return Some((super::TypeOutcome::Failed, 0));
         }
         if send_timeout(hwnd, EM_REPLACESEL, 1, wide.as_ptr() as isize).is_none() {
+            record_type_stop(crate::insert_protocol::StopReason::AppendFailed.as_str());
             return Some((super::TypeOutcome::Failed, 0));
         }
-        let expected = format!("{before}{}", flatten_control_chars(text));
-        if edit_text(hwnd).as_deref() == Some(expected.as_str()) {
-            Some((super::TypeOutcome::Full, text.chars().count()))
-        } else {
+        let after = edit_text(hwnd);
+        if let Err(reason) = crate::insert_protocol::verify_append(
+            &before,
+            after.as_deref(),
+            &typed,
+            policy.verify_after_write,
+        ) {
+            record_type_stop(reason.as_str());
             log::warn!("streaming: edit control content did not verify after append");
-            Some((super::TypeOutcome::Failed, 0))
+            return Some((super::TypeOutcome::Failed, 0));
         }
+        Some((super::TypeOutcome::Full, text.chars().count()))
     }
 
     // ---- Reliable paste: delayed rendering + read receipts -----------------
@@ -2268,25 +2336,45 @@ pub(crate) fn foreground_window() -> isize {
 /// Streaming dictation: type a finalized phrase directly, never press Enter.
 /// Newlines are flattened by the caller so a line break cannot submit a form.
 #[cfg(windows)]
-pub(crate) fn type_stream_text(text: &str) -> (TypeOutcome, usize) {
-    if let Some(result) = imp::verified_edit_stream_text(text) {
+pub(crate) fn type_stream_text(
+    text: &str,
+    policy: &InsertionPolicy,
+    expected_window: isize,
+) -> (TypeOutcome, usize) {
+    clear_type_stop();
+    if let Some(result) = imp::verified_edit_stream_text(text, policy, expected_window) {
         return result;
     }
     imp::type_unicode_batch(text)
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn type_stream_text(text: &str) -> (TypeOutcome, usize) {
+pub(crate) fn type_stream_text(
+    text: &str,
+    _policy: &InsertionPolicy,
+    _expected_window: isize,
+) -> (TypeOutcome, usize) {
+    clear_type_stop();
     linux_imp::type_stream_text(text)
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn type_stream_text(text: &str) -> (TypeOutcome, usize) {
+pub(crate) fn type_stream_text(
+    text: &str,
+    _policy: &InsertionPolicy,
+    _expected_window: isize,
+) -> (TypeOutcome, usize) {
+    clear_type_stop();
     macos_imp::type_stream_text(text)
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub(crate) fn type_stream_text(_text: &str) -> (TypeOutcome, usize) {
+pub(crate) fn type_stream_text(
+    _text: &str,
+    _policy: &InsertionPolicy,
+    _expected_window: isize,
+) -> (TypeOutcome, usize) {
+    clear_type_stop();
     (TypeOutcome::Failed, 0)
 }
 
