@@ -114,6 +114,8 @@ mod wayland;
 mod word_learning;
 mod word_wizard;
 mod wordbook;
+#[cfg(target_os = "linux")]
+mod x11_clipboard;
 
 #[cfg(target_os = "linux")]
 use std::path::Path;

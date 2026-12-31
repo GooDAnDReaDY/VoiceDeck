@@ -3044,10 +3044,9 @@ fn is_decoder_loop_words(words: &[String]) -> bool {
             let first = &words[start..start + phrase_len];
             if words[start + phrase_len..start + phrase_len * 2] == *first
                 && words[start + phrase_len * 2..start + phrase_len * 3] == *first
+                && span as f32 / words.len() as f32 >= 0.7
             {
-                if span as f32 / words.len() as f32 >= 0.7 {
-                    return true;
-                }
+                return true;
             }
         }
     }

@@ -5,6 +5,7 @@
 //! CUDA 13 (the runtime shipped in the catalog) requires:
 //! - compute capability >= 7.5 (Turing or newer; Maxwell/Pascal/Volta dropped);
 //! - NVIDIA driver R580 or newer.
+//!
 //! The `ggml-cuda.dll` backend package is additionally built for sm_89 (Ada
 //! Lovelace), so it can only load on compute capability 8.9.
 

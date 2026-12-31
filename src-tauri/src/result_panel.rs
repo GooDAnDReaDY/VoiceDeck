@@ -359,16 +359,13 @@ pub fn result_panel_copy(app: tauri::AppHandle, window: tauri::Window) -> Result
         }
         #[cfg(target_os = "linux")]
         {
-            // The owner process still holds the selection, so we know the
-            // clipboard is ours without re-reading it. Writing the previous
-            // value now replaces our own owner; a foreign copy in between
-            // exits the owner first in practice.
-            let restored = match save.previous.as_deref() {
-                Some(previous) => crate::paste::copy_to_clipboard(previous).is_ok(),
-                None => crate::paste::copy_to_clipboard("").is_ok(),
-            };
-            if restored {
+            // #524: X11 switches the served text inside the owning connection
+            // after re-checking selection ownership; a foreign Copy that
+            // landed after still_owns() is never overwritten.
+            if owner.restore_if_owned(save.previous.as_deref()) {
                 log::info!("assistant result panel: previous clipboard restored");
+            } else {
+                log::info!("assistant result panel: clipboard was changed externally; leaving it");
             }
         }
         #[cfg(not(target_os = "linux"))]

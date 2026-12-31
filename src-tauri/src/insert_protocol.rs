@@ -1,5 +1,9 @@
 //! Safety protocol for direct insertion into standard edit controls (#569).
 //!
+//! Most of this module is consumed by the Windows verified-edit path; keep
+//! the pure API available on every target for tests and future ports.
+#![cfg_attr(not(windows), allow(dead_code))]
+//!
 //! The protocol is deliberately split into pure decisions and OS calls:
 //! `pre_check` validates the target field before anything is written, and
 //! `verify_append` compares the field with the exact expected suffix after

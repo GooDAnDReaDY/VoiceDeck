@@ -32,6 +32,7 @@ fn clear_type_stop() {
     LAST_TYPE_STOP.with(|cell| *cell.borrow_mut() = None);
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn record_type_stop(reason: &'static str) {
     LAST_TYPE_STOP.with(|cell| *cell.borrow_mut() = Some(reason));
 }
@@ -1932,6 +1933,28 @@ mod linux_imp {
     /// The owner process exits when another client takes the selection, which
     /// lets the restore step detect a foreign copy reliably.
     pub fn copy_text_owned(text: &str) -> Result<super::ClipboardOwner, String> {
+        // X11: own CLIPBOARD in-process so a restore can switch content
+        // atomically without ever re-claiming the selection (#524). Only use
+        // it in a real X11 session; Wayland keeps wl-copy --foreground.
+        if !wayland_session()
+            && x11_session()
+            && matches!(
+                clipboard_backend(),
+                Some(Clipboard::Xclip) | Some(Clipboard::Xsel)
+            )
+        {
+            match crate::x11_clipboard::X11Owner::start(text) {
+                Ok(owner) => {
+                    return Ok(super::ClipboardOwner {
+                        child: None,
+                        x11: Some(owner),
+                    })
+                }
+                Err(e) => {
+                    log::warn!("x11 clipboard owner unavailable ({e}); falling back to xclip/xsel")
+                }
+            }
+        }
         let (program, args): (&str, Vec<&str>) = match clipboard_backend() {
             Some(Clipboard::Wl) => (
                 "wl-copy",
@@ -1959,7 +1982,10 @@ mod linux_imp {
                 return Err(format!("{program} stdin: {e}"));
             }
         }
-        Ok(super::ClipboardOwner { child: Some(child) })
+        Ok(super::ClipboardOwner {
+            child: Some(child),
+            x11: None,
+        })
     }
 
     #[allow(dead_code)]
@@ -2520,16 +2546,43 @@ pub fn copy_to_clipboard(_text: &str) -> Result<(), String> {
 /// the normal clipboard writer is used and there is no owner process.
 pub(crate) struct ClipboardOwner {
     child: Option<std::process::Child>,
+    #[cfg(target_os = "linux")]
+    x11: Option<crate::x11_clipboard::X11Owner>,
 }
 
 impl ClipboardOwner {
     /// True while this process still owns the clipboard (Linux) or always on
     /// platforms without a foreground owner process.
     pub(crate) fn still_owns(&mut self) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Some(owner) = self.x11.as_ref() {
+            return owner.still_owns();
+        }
         match self.child.as_mut() {
             Some(child) => matches!(child.try_wait(), Ok(None)),
             None => true,
         }
+    }
+
+    /// Restore the previous text only if the selection is still ours (#524).
+    /// On X11 the switch happens inside the owner thread without claiming the
+    /// selection again, so a foreign Copy between the check and the switch
+    /// cannot be overwritten.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn restore_if_owned(&mut self, previous: Option<&str>) -> bool {
+        if let Some(owner) = self.x11.as_mut() {
+            let restored = owner.replace_if_owned(previous.unwrap_or(""));
+            if restored {
+                // Keep serving the restored clipboard until another client
+                // copies over it; do not close the X11 connection on drop.
+                owner.detach();
+            }
+            return restored;
+        }
+        if !self.still_owns() {
+            return false;
+        }
+        copy_to_clipboard(previous.unwrap_or("")).is_ok()
     }
 }
 
