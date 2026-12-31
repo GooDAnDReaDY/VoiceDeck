@@ -4,5 +4,7 @@
 <dict>
     <key>NSMicrophoneUsageDescription</key>
     <string>VoiceDeck records your microphone to transcribe your speech locally on this Mac.</string>
+    <key>NSInputMonitoringUsageDescription</key>
+    <string>VoiceDeck watches the Fn (Globe) key so you can hold or tap it to start dictation.</string>
 </dict>
 </plist>

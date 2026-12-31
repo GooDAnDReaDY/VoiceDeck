@@ -20,12 +20,16 @@ extern "C" {
     ) -> bool;
     fn vd_send_key(keycode: u16, flags: u32);
     fn vd_type_unicode(units: *const u16, length: usize) -> bool;
+    fn vd_fn_tap_start(callback: extern "C" fn(c_int)) -> bool;
+    fn vd_fn_tap_stop();
     fn vd_accessibility_trusted(prompt: bool) -> bool;
+    fn vd_listen_event_access(prompt: bool) -> bool;
     fn vd_secure_event_input() -> bool;
     fn vd_microphone_status() -> c_int;
     fn vd_request_microphone() -> bool;
     fn vd_open_accessibility_settings();
     fn vd_open_microphone_settings();
+    fn vd_open_input_monitoring_settings();
     fn vd_frontmost_pid() -> c_int;
     fn vd_frontmost_exe_path() -> *mut c_char;
     fn vd_frontmost_bundle_id() -> *mut c_char;
@@ -155,6 +159,24 @@ pub(crate) fn pasteboard_restore_if_matches(expected: &str, previous: Option<&st
 
 pub(crate) fn send_key(keycode: u16, flags: u32) {
     unsafe { vd_send_key(keycode, flags) }
+}
+
+/// Start the listen-only Fn/Globe flagsChanged tap. Returns false when Input
+/// Monitoring is not granted or the tap could not be created.
+pub(crate) fn start_fn_hotkey(callback: extern "C" fn(c_int)) -> bool {
+    unsafe { vd_fn_tap_start(callback) }
+}
+
+pub(crate) fn stop_fn_hotkey() {
+    unsafe { vd_fn_tap_stop() }
+}
+
+pub(crate) fn listen_event_access(prompt: bool) -> bool {
+    unsafe { vd_listen_event_access(prompt) }
+}
+
+pub(crate) fn open_input_monitoring_settings() {
+    unsafe { vd_open_input_monitoring_settings() }
 }
 
 /// Type text as UTF-16 code units without touching the clipboard.

@@ -22,10 +22,15 @@ const defaults = {
   live_captions: "ctrl+alt+l",
 };
 
-async function openHotkeys(page: import("@playwright/test").Page, hotkey: Record<string, unknown>) {
+async function openHotkeys(
+  page: import("@playwright/test").Page,
+  hotkey: Record<string, unknown>,
+  overrides: Record<string, unknown> = {},
+) {
   await installTauriMock(page, "studio", {
     get_hotkey_config: hotkey,
     get_hotkey_defaults: defaults,
+    ...overrides,
   });
   await page.goto(root);
   await page.getByRole("button", { name: "Input & Output" }).click();
@@ -86,6 +91,31 @@ test("capturing the current dictation combo assigns instead of recording", async
     .poll(async () =>
       (await recordedCalls(page)).some(
         (c) => c.cmd === "set_hotkey_capture" && c.args?.["active"] === false,
+      ),
+    )
+    .toBe(true);
+});
+
+test("macOS capture offers the Fn key for dictation", async ({ page }) => {
+  await openHotkeys(
+    page,
+    { ...defaults, transcribe: "alt+d" },
+    {
+      platform_caps: {
+        platform: "macos",
+        mouse_button: false,
+        hold_space_mute: false,
+      },
+    },
+  );
+  await page.getByRole("button", { name: "alt+d" }).click();
+  await page.getByRole("button", { name: "Fn", exact: true }).click();
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some(
+        (c) =>
+          c.cmd === "set_hotkey_config" &&
+          (c.args?.["config"] as { transcribe?: string } | undefined)?.transcribe === "fn",
       ),
     )
     .toBe(true);

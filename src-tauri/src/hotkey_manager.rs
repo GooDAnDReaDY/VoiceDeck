@@ -24,6 +24,23 @@ use crate::audio_manager::{cancel_capture, start_capture, stop_capture, AudioMan
 /// (#476); published to the Windows keyboard hook when registration ends.
 static PENDING_SIDE: Mutex<Vec<(String, crate::side_hotkey::SideCombo)>> = Mutex::new(Vec::new());
 
+/// App handle used by the macOS Fn event tap callback (#574).
+#[cfg(target_os = "macos")]
+static FN_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+#[cfg(target_os = "macos")]
+extern "C" fn macos_fn_event(event: std::ffi::c_int) {
+    let Some(app) = FN_APP.get() else {
+        return;
+    };
+    match event {
+        1 => dispatch_side_hotkey(app, "transcribe", true),
+        0 => dispatch_side_hotkey(app, "transcribe", false),
+        2 => dispatch_side_hotkey(app, "cancel", true),
+        _ => {}
+    }
+}
+
 /// Capture mode: while Studio waits for a new combination every global
 /// shortcut and hook is suspended, so pressing the current dictation, picker
 /// or other combination reaches the capture handler instead of starting a
@@ -969,6 +986,9 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
         return Ok(());
     }
 
+    #[cfg(target_os = "macos")]
+    crate::macos::stop_fn_hotkey();
+
     // Dictation is the only required shortcut: without it nothing works, so
     // the setup checklist must follow its registration only. Every extra
     // shortcut is optional and an occupied combination (a reserved Windows
@@ -1008,7 +1028,28 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
                     })
                     .map_err(|e| e.to_string())?;
             }
-            #[cfg(not(windows))]
+            #[cfg(target_os = "macos")]
+            if transcribe.eq_ignore_ascii_case("fn") {
+                let _ = FN_APP.set(app.clone());
+                if !crate::macos::start_fn_hotkey(macos_fn_event) {
+                    crate::macos::open_input_monitoring_settings();
+                    return Err(
+                        "Fn hotkey needs Input Monitoring permission: enable VoiceDeck in \
+                         System Settings → Privacy & Security → Input Monitoring, then choose Fn again"
+                            .into(),
+                    );
+                }
+            } else {
+                let shortcut: Shortcut = transcribe
+                    .parse()
+                    .map_err(|e| format!("invalid hotkey '{transcribe}': {e}"))?;
+                app.global_shortcut()
+                    .on_shortcut(shortcut, |app, _shortcut, event| {
+                        handle_main(app, event, false, false, false, false);
+                    })
+                    .map_err(|e| e.to_string())?;
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
             {
                 let shortcut: Shortcut = transcribe
                     .parse()
@@ -1234,6 +1275,13 @@ pub(crate) fn dispatch_side_hotkey(app: &tauri::AppHandle, role: &str, pressed: 
     };
     match role {
         "transcribe" => enqueue(app, main(false, false, false, false)),
+        "cancel" if pressed => enqueue(
+            app,
+            HotkeyEvent::Cancel {
+                reason: "chord",
+                mode: current_cancel_mode().as_str(),
+            },
+        ),
         "postprocess" => enqueue(app, main(true, false, false, false)),
         "translate" => enqueue(app, main(false, true, false, false)),
         "edit" => enqueue(app, main(false, false, false, true)),
@@ -2475,6 +2523,9 @@ fn is_safe_single_key(key: &str) -> bool {
     if matches!(key.as_str(), "escape" | "space") {
         return true;
     }
+    if key == "fn" {
+        return cfg!(target_os = "macos");
+    }
     if let Some(num) = key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
         return (1..=24).contains(&num) && key == format!("f{num}");
     }
@@ -2491,6 +2542,19 @@ pub(crate) fn validate_shortcut(role: &str, combo: &str) -> Result<(), String> {
     let trimmed = combo.trim();
     if trimmed.is_empty() {
         return Err(format!("{role} hotkey is empty"));
+    }
+    // Fn sends only flagsChanged events on macOS, so it is handled by the
+    // macOS event tap rather than the global-shortcut parser (#574).
+    if trimmed.eq_ignore_ascii_case("fn") {
+        if !cfg!(target_os = "macos") {
+            return Err(format!("{role} hotkey 'fn' is only available on macOS"));
+        }
+        if role != "transcribe" {
+            return Err(format!(
+                "{role} hotkey cannot use Fn; only dictation supports Fn"
+            ));
+        }
+        return Ok(());
     }
     if let Some(_side) = crate::side_hotkey::parse_side(trimmed)
         .map_err(|e| format!("invalid {role} hotkey '{trimmed}': {e}"))?
@@ -2804,6 +2868,19 @@ mod rebind_tests {
             );
         }
         assert!(super::validate_shortcut("transcribe", "  ").is_err());
+    }
+
+    #[test]
+    fn fn_is_only_a_dictation_key_on_macos() {
+        let accepted = super::validate_shortcut("transcribe", "fn").is_ok();
+        assert_eq!(accepted, cfg!(target_os = "macos"));
+        assert_eq!(
+            super::validate_shortcut("transcribe", "FN").is_ok(),
+            cfg!(target_os = "macos")
+        );
+        // Fn is a flagsChanged-only key and cannot be bound to optional roles.
+        assert!(super::validate_shortcut("translate", "fn").is_err());
+        assert!(super::validate_shortcut("postprocess", "fn").is_err());
     }
 }
 

@@ -183,6 +183,142 @@ void vd_send_key(uint16_t keycode, uint32_t flags) {
     }
 }
 
+// ---- Fn dictation key (#574) ---------------------------------------------
+// Fn only sends flagsChanged events (no keyDown/keyUp), so it cannot be
+// registered through Carbon hotkeys or Tauri's global-shortcut plugin. A
+// listen-only event tap observes kVK_Function and reports press/release.
+
+// Callback event codes shared with macos.rs / hotkey_manager.rs.
+#define VD_FN_EVENT_UP 0
+#define VD_FN_EVENT_DOWN 1
+#define VD_FN_EVENT_CHORD 2
+
+typedef void (*vd_fn_callback_t)(int event);
+
+static CFMachPortRef vd_fn_tap = NULL;
+static CFRunLoopSourceRef vd_fn_source = NULL;
+static vd_fn_callback_t vd_fn_callback = NULL;
+static bool vd_fn_down = false;
+static const CGKeyCode VD_KEY_FN = 0x3F; // kVK_Function
+
+static void vd_fn_emit(int event) {
+    if (vd_fn_callback != NULL) {
+        vd_fn_callback(event);
+    }
+}
+
+static CGEventRef vd_fn_tap_callback(CGEventTapProxy proxy, CGEventType type,
+                                     CGEventRef event, void *context) {
+    (void)proxy;
+    (void)context;
+    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        if (vd_fn_tap != NULL) {
+            CGEventTapEnable(vd_fn_tap, true);
+        }
+        if (vd_fn_down) {
+            vd_fn_down = false;
+            vd_fn_emit(VD_FN_EVENT_UP);
+        }
+        return event;
+    }
+    if (type == kCGEventFlagsChanged) {
+        CGKeyCode code =
+            (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+        if (code == VD_KEY_FN) {
+            CGEventFlags flags = CGEventGetFlags(event);
+            CGEventFlags other_modifiers = kCGEventFlagMaskShift | kCGEventFlagMaskControl |
+                                           kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand;
+            bool down = (flags & kCGEventFlagMaskSecondaryFn) != 0 &&
+                        (flags & other_modifiers) == 0;
+            if (down != vd_fn_down) {
+                vd_fn_down = down;
+                vd_fn_emit(down ? VD_FN_EVENT_DOWN : VD_FN_EVENT_UP);
+            }
+        }
+    } else if ((type == kCGEventKeyDown || type == kCGEventSystemDefined) && vd_fn_down) {
+        // Fn+key is a media/function chord, not a dictation press. Cancel the
+        // started gesture so toggle mode cannot be left recording.
+        vd_fn_down = false;
+        vd_fn_emit(VD_FN_EVENT_CHORD);
+    }
+    return event;
+}
+
+static void vd_fn_teardown(void) {
+    if (vd_fn_down && vd_fn_callback != NULL) {
+        vd_fn_down = false;
+        vd_fn_emit(VD_FN_EVENT_UP);
+    }
+    if (vd_fn_source != NULL) {
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), vd_fn_source, kCFRunLoopCommonModes);
+        CFRelease(vd_fn_source);
+        vd_fn_source = NULL;
+    }
+    if (vd_fn_tap != NULL) {
+        CGEventTapEnable(vd_fn_tap, false);
+        CFRelease(vd_fn_tap);
+        vd_fn_tap = NULL;
+    }
+    vd_fn_callback = NULL;
+}
+
+bool vd_fn_tap_start(vd_fn_callback_t callback) {
+    if (callback == NULL) {
+        return false;
+    }
+    __block bool ok = false;
+    void (^start)(void) = ^{
+        if (vd_fn_tap != NULL) {
+            vd_fn_callback = callback;
+            CGEventTapEnable(vd_fn_tap, true);
+            ok = true;
+            return;
+        }
+        if (!CGPreflightListenEventAccess()) {
+            if (!CGRequestListenEventAccess() || !CGPreflightListenEventAccess()) {
+                return;
+            }
+        }
+        vd_fn_callback = callback;
+        vd_fn_down = false;
+        CFMachPortRef tap = CGEventTapCreate(
+            kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly,
+            ((CGEventMask)1 << kCGEventFlagsChanged) | ((CGEventMask)1 << kCGEventKeyDown) |
+                ((CGEventMask)1 << kCGEventSystemDefined),
+            vd_fn_tap_callback, NULL);
+        if (tap == NULL) {
+            return;
+        }
+        CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0);
+        if (source == NULL) {
+            CFRelease(tap);
+            return;
+        }
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+        CGEventTapEnable(tap, true);
+        vd_fn_tap = tap;
+        vd_fn_source = source;
+        ok = true;
+    };
+    if ([NSThread isMainThread]) {
+        start();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), start);
+    }
+    return ok;
+}
+
+void vd_fn_tap_stop(void) {
+    void (^stop)(void) = ^{
+        vd_fn_teardown();
+    };
+    if ([NSThread isMainThread]) {
+        stop();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), stop);
+    }
+}
+
 // Type UTF-16 code units without changing the clipboard. Apple recommends at
 // most 20 units per event; chunk so surrogate pairs are never split.
 bool vd_type_unicode(const uint16_t *units, size_t length) {
@@ -296,6 +432,24 @@ void vd_open_accessibility_settings(void) {
 void vd_open_microphone_settings(void) {
     NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:"
                                        @"com.apple.preference.security?Privacy_Microphone"];
+    if (url != nil) {
+        [[NSWorkspace sharedWorkspace] openURL:url];
+    }
+}
+
+bool vd_listen_event_access(bool prompt) {
+    if (CGPreflightListenEventAccess()) {
+        return true;
+    }
+    if (prompt) {
+        return CGRequestListenEventAccess();
+    }
+    return false;
+}
+
+void vd_open_input_monitoring_settings(void) {
+    NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:"
+                                       @"com.apple.preference.security?Privacy_ListenEvent"];
     if (url != nil) {
         [[NSWorkspace sharedWorkspace] openURL:url];
     }

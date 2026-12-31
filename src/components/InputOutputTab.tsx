@@ -28,7 +28,7 @@ const DICTATION_LANGS = ["ru", "en", "uk", "de", "fr", "es", "it", "pt", "pl", "
 // Single keys without modifiers are limited to non-typing keys (#401), so a
 // USB pedal (F9, F12, Scroll Lock, Caps Lock) can drive dictation without a
 // chord while a stray letter never becomes a global shortcut.
-const SINGLE_KEY_RE = /^(f([1-9]|1[0-9]|2[0-4])|capslock|scrolllock|numlock|pause|printscreen|space)$/;
+const SINGLE_KEY_RE = /^(f([1-9]|1[0-9]|2[0-4])|capslock|scrolllock|numlock|pause|printscreen|space|fn)$/;
 
 
 const HOTKEY_ROLE_KEYS = [
@@ -133,6 +133,7 @@ function HotkeyRow({
   onCapture,
   onReset,
   onClear,
+  onFn,
 }: {
   role: CapturableRole;
   label: string;
@@ -144,6 +145,7 @@ function HotkeyRow({
   onCapture: (role: CapturableRole) => void;
   onReset: () => void;
   onClear: () => void;
+  onFn?: () => void;
 }) {
   const { t } = useTranslation();
   const active = capturing === role;
@@ -162,6 +164,16 @@ function HotkeyRow({
         >
           {active ? t("general.press_keys") : value}
         </button>
+        {active && onFn && (
+          <button
+            type="button"
+            className="vd-btn px-2"
+            title="Fn (macOS)"
+            onClick={onFn}
+          >
+            Fn
+          </button>
+        )}
         <button
           type="button"
           className="vd-btn px-2"
@@ -248,9 +260,11 @@ export function InputOutputTab({
   const { t, hotkey, saveHotkey, mics, audio, saveAudio, output, saveOutput, writing, saveWriting } = deck;
   const [capturing, setCapturing] = useState<CapturableRole | null>(null);
   const [hotkeyDefaults, setHotkeyDefaults] = useState<HotkeyConfig | null>(null);
-  const [caps, setCaps] = useState<{ mouse_button?: boolean; hold_space_mute?: boolean } | null>(
-    null,
-  );
+  const [caps, setCaps] = useState<{
+    platform?: string;
+    mouse_button?: boolean;
+    hold_space_mute?: boolean;
+  } | null>(null);
   const [captureNotice, setCaptureNotice] = useState("");
   const [language, setLanguage] = useState<LanguagePrefs | null>(null);
   const [detectorBusy, setDetectorBusy] = useState(false);
@@ -268,7 +282,7 @@ export function InputOutputTab({
       .join("\n");
 
   useEffect(() => {
-    invoke<{ mouse_button?: boolean; hold_space_mute?: boolean }>("platform_caps")
+    invoke<{ platform?: string; mouse_button?: boolean; hold_space_mute?: boolean }>("platform_caps")
       .then(setCaps)
       .catch(() => {});
   }, []);
@@ -509,6 +523,10 @@ export function InputOutputTab({
         return;
       }
       const key = e.key === " " ? "space" : e.key.toLowerCase();
+      if (key === "fn" && target !== "transcribe") {
+        setCaptureNotice(t("general.hotkey_single_key_hint"));
+        return;
+      }
       const held = captureMods.current;
       const sideToken = (
         pressed: boolean,
@@ -692,6 +710,14 @@ export function InputOutputTab({
                   onCapture={setCapturing}
                   onReset={() => resetHotkeyRole(row.role)}
                   onClear={() => clearHotkeyRole(row.role)}
+                  onFn={
+                    caps?.platform === "macos" && row.role === "transcribe"
+                      ? () => {
+                          setCapturing(null);
+                          assignHotkey("transcribe", "fn");
+                        }
+                      : undefined
+                  }
                 />
               );
             })}
