@@ -524,6 +524,12 @@ pub struct RuntimePackageStatus {
     pub system: bool,
     pub downloading: bool,
     pub downloaded_bytes: u64,
+    /// GPU/driver incompatibility reason shown before download (#reported on
+    /// GTX 980 Ti / driver 566.36); None when the package is allowed.
+    pub blocked_reason: Option<String>,
+    /// Any managed file or `.partial` exists, so Remove stays reachable even
+    /// when a download failed or was blocked mid-way.
+    pub has_files: bool,
 }
 
 fn package_dir(def: &PackageDef) -> Option<PathBuf> {
@@ -666,6 +672,30 @@ fn total_size(def: &PackageDef) -> u64 {
     def.files.iter().map(|f| f.size).sum()
 }
 
+fn package_has_any_files(def: &PackageDef) -> bool {
+    def.files.iter().any(|spec| {
+        let Some(path) = file_dest(def, spec) else {
+            return false;
+        };
+        if path.exists() {
+            return true;
+        }
+        path.parent()
+            .map(|dir| dir.join(format!("{}.partial", spec.name)).exists())
+            .unwrap_or(false)
+    })
+}
+
+/// Preflight GPU/driver check for packages that only run on CUDA 13 capable
+/// hardware. Runs before any directory is created or byte downloaded.
+fn compatibility_block_reason(def: &PackageDef) -> Option<String> {
+    match def.id {
+        "cuda-runtime" => crate::cuda_compat::runtime_block_reason(),
+        "cuda-backend" => crate::cuda_compat::backend_block_reason(),
+        _ => None,
+    }
+}
+
 fn status(def: &PackageDef, mgr: &RuntimePackagesManager) -> RuntimePackageStatus {
     let downloading = mgr
         .cancels
@@ -678,6 +708,12 @@ fn status(def: &PackageDef, mgr: &RuntimePackagesManager) -> RuntimePackageStatu
         .ok()
         .and_then(|p| p.get(def.id).copied())
         .unwrap_or(0);
+    let system = (def.system)();
+    let blocked_reason = if system {
+        None
+    } else {
+        compatibility_block_reason(def)
+    };
     RuntimePackageStatus {
         id: def.id.into(),
         name: def.name.into(),
@@ -685,9 +721,11 @@ fn status(def: &PackageDef, mgr: &RuntimePackagesManager) -> RuntimePackageStatu
         version: def.version.into(),
         size: total_size(def),
         installed: (def.installed)(),
-        system: (def.system)(),
+        system,
         downloading,
         downloaded_bytes,
+        blocked_reason,
+        has_files: package_has_any_files(def),
     }
 }
 
@@ -867,6 +905,9 @@ fn install_package(
     def: &PackageDef,
     cancel: Arc<AtomicBool>,
 ) -> Result<(), String> {
+    if let Some(reason) = compatibility_block_reason(def) {
+        return Err(reason);
+    }
     let runtime_dir =
         package_dir(def).ok_or_else(|| "platform data directory is not available".to_string())?;
     std::fs::create_dir_all(&runtime_dir).map_err(|e| format!("create runtime dir: {e}"))?;
@@ -919,6 +960,9 @@ pub fn install_runtime_package(
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
     let def = find_package(&id).ok_or_else(|| format!("unknown runtime package: {id}"))?;
+    if let Some(reason) = compatibility_block_reason(def) {
+        return Err(reason);
+    }
     let cancel = {
         let mut cancels = mgr.cancels.lock().map_err(|_| "cancels poisoned")?;
         if cancels.contains_key(def.id) {

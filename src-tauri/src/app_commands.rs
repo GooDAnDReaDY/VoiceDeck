@@ -2650,11 +2650,13 @@ pub async fn get_compute_info(app: tauri::AppHandle) -> serde_json::Value {
             })
         })
         .collect();
+    let cuda_blocked_reason = crate::cuda_compat::backend_block_reason();
     serde_json::json!({
         "backend": s.compute_backend.unwrap_or_else(|| "auto".into()),
         "device": selected,
         "device_available": device_available,
         "devices": devices,
+        "cuda_blocked_reason": cuda_blocked_reason,
         "available": {
             "cpu": transcribe_cpp::backend_available(Backend::Cpu),
             "vulkan": transcribe_cpp::backend_available(Backend::Vulkan),
@@ -2675,6 +2677,11 @@ pub fn set_compute_backend(app: tauri::AppHandle, backend: String) -> Result<(),
         "rocm" => "rocm",
         _ => "auto",
     };
+    if normalized == "cuda" {
+        if let Some(reason) = crate::cuda_compat::backend_block_reason() {
+            return Err(reason);
+        }
+    }
     crate::settings::update(&app, |s| {
         s.compute_backend = Some(normalized.to_string());
         // An exact device is only meaningful for its own backend; "auto" and
@@ -2706,6 +2713,11 @@ pub fn set_compute_device(app: tauri::AppHandle, device: Option<String>) -> Resu
         let found = crate::compute::resolve_device(key).ok_or("compute device not found")?;
         let backend = crate::compute::backend_name_for_kind(&found.kind)
             .ok_or("compute device is not selectable")?;
+        if backend == "cuda" {
+            if let Some(reason) = crate::cuda_compat::backend_block_reason() {
+                return Err(reason);
+            }
+        }
         crate::settings::update(&app, |s| {
             s.compute_device = Some(crate::compute::device_key(&found));
             s.compute_backend = Some(backend.to_string());

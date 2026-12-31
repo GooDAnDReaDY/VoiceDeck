@@ -545,6 +545,7 @@ export interface ComputeInfo {
   device_available: boolean;
   devices: ComputeDevice[];
   available: Record<string, boolean>;
+  cuda_blocked_reason?: string | null;
 }
 
 export interface RuntimePackageStatus {
@@ -557,6 +558,8 @@ export interface RuntimePackageStatus {
   system: boolean;
   downloading: boolean;
   downloaded_bytes: number;
+  blocked_reason?: string | null;
+  has_files?: boolean;
 }
 
 export interface AiStatus {

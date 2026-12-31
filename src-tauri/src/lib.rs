@@ -27,6 +27,7 @@ mod compute;
 mod corrections;
 mod cpu_guard;
 mod crash;
+mod cuda_compat;
 mod delivery_queue;
 mod dictionary;
 mod doctor;
@@ -651,7 +652,11 @@ pub(crate) fn init_backends_safe() {
                 use transcribe_cpp::BackendMask;
                 let mut allowed =
                     BackendMask::from_bits(BackendMask::ALL.bits() & !BackendMask::OTHER.bits());
-                if cfg!(feature = "cuda") && !cuda_runtime_present() {
+                if cfg!(feature = "cuda")
+                    && (!cuda_runtime_present()
+                        || (cuda_module_present()
+                            && crate::cuda_compat::backend_block_reason().is_some()))
+                {
                     allowed = BackendMask::from_bits(allowed.bits() & !BackendMask::CUDA.bits());
                 }
                 if cfg!(feature = "vulkan") && !vulkan_runtime_present() {
@@ -732,10 +737,15 @@ fn load_worker_model(req: &serde_json::Value, path: &str) -> Result<transcribe_c
             key.unwrap_or_default()
         );
     }
-    if matches!(backend, Backend::Cuda) && !cuda_runtime_present() {
-        return Err(
-            "CUDA runtime not found (install the NVIDIA CUDA Toolkit or use Vulkan)".into(),
-        );
+    if matches!(backend, Backend::Cuda) {
+        if let Some(reason) = crate::cuda_compat::backend_block_reason() {
+            return Err(format!("CUDA backend unavailable: {reason}"));
+        }
+        if !cuda_runtime_present() {
+            return Err(
+                "CUDA runtime not found (install the NVIDIA CUDA Toolkit or use Vulkan)".into(),
+            );
+        }
     }
     if matches!(backend, Backend::Vulkan) && !vulkan_runtime_present() {
         return Err("Vulkan loader not found (install the GPU driver or Vulkan runtime)".into());

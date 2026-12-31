@@ -873,3 +873,39 @@ test("file picker queues every selected file in one batch", async ({ page }) => 
     )
     .toBe(3);
 });
+
+test("incompatible CUDA package shows the reason and can remove partial files", async ({
+  page,
+}) => {
+  const blocked =
+    "CUDA 13 is not supported on this PC: NVIDIA GeForce GTX 980 Ti has compute capability 5.2";
+  await installTauriMock(page, "studio", {
+    list_runtime_packages: [
+      {
+        id: "cuda-runtime",
+        name: "NVIDIA CUDA runtime",
+        description: "CUDA runtime libraries",
+        version: "13.5",
+        size: 554_363_512,
+        installed: false,
+        system: false,
+        downloading: false,
+        downloaded_bytes: 0,
+        blocked_reason: blocked,
+        has_files: true,
+      },
+    ],
+  });
+  await page.goto(root);
+  await page.getByRole("navigation").getByRole("button", { name: "Components" }).click();
+  await expect(page.getByText(blocked)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Install" })).toBeDisabled();
+  await page.getByRole("button", { name: "Remove" }).click();
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some(
+        (call) => call.cmd === "remove_runtime_package" && call.args?.["id"] === "cuda-runtime",
+      ),
+    )
+    .toBe(true);
+});

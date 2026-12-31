@@ -2023,6 +2023,11 @@ export function ComponentsTab() {
               <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
                 {pkg.description} · {Math.round(pkg.size / 1048576)} MB
               </div>
+              {pkg.blocked_reason && (
+                <div className="text-[10px]" style={{ color: "var(--vd-danger)" }}>
+                  {pkg.blocked_reason}
+                </div>
+              )}
               {pkg.downloading && (
                 <div className="space-y-1">
                   <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--vd-border-strong)" }}>
@@ -2048,6 +2053,8 @@ export function ComponentsTab() {
                   <button
                     type="button"
                     className="vd-btn-cta"
+                    disabled={!!pkg.blocked_reason}
+                    title={pkg.blocked_reason ?? undefined}
                     onClick={() => {
                       setPackageStatus(t("runtime.starting"));
                       invoke("install_runtime_package", { id: pkg.id }).catch((e) =>
@@ -2058,7 +2065,7 @@ export function ComponentsTab() {
                     {t("runtime.install")}
                   </button>
                 )}
-                {pkg.installed && !pkg.downloading && (
+                {(pkg.installed || pkg.has_files) && !pkg.downloading && (
                   <>
                     <button
                       type="button"
@@ -2071,15 +2078,17 @@ export function ComponentsTab() {
                     >
                       {t("runtime.remove")}
                     </button>
-                    <button
-                      type="button"
-                      className="vd-btn"
-                      onClick={() =>
-                        import("@tauri-apps/plugin-process").then(({ relaunch }) => relaunch())
-                      }
-                    >
-                      {t("runtime.restart")}
-                    </button>
+                    {pkg.installed && (
+                      <button
+                        type="button"
+                        className="vd-btn"
+                        onClick={() =>
+                          import("@tauri-apps/plugin-process").then(({ relaunch }) => relaunch())
+                        }
+                      >
+                        {t("runtime.restart")}
+                      </button>
+                    )}
                   </>
                 )}
               </div>
@@ -2489,7 +2498,12 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             <option value="auto">Auto</option>
             <option value="cpu">CPU</option>
             <option value="vulkan" disabled={!compute?.available.vulkan}>Vulkan</option>
-            <option value="cuda" disabled={!compute?.available.cuda}>CUDA</option>
+            <option
+              value="cuda"
+              disabled={!compute?.available.cuda || !!compute?.cuda_blocked_reason}
+            >
+              CUDA
+            </option>
             {compute?.available.metal && <option value="metal">Metal</option>}
             {compute?.available.rocm && <option value="rocm">ROCm</option>}
           </select>
@@ -2534,6 +2548,11 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
         {compute && !compute.available.vulkan && !compute.available.cuda && (
           <div className="text-[10px]" style={{ color: "var(--vd-muted)" }}>
             {t("compute.no_gpu_build")}
+          </div>
+        )}
+        {compute?.cuda_blocked_reason && (
+          <div className="text-[10px]" style={{ color: "var(--vd-danger)" }}>
+            {compute.cuda_blocked_reason}
           </div>
         )}
         {compute && !compute.available.cuda && (
