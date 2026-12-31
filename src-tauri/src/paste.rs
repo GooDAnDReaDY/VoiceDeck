@@ -113,10 +113,11 @@ mod imp {
         VIRTUAL_KEY, VK_C, VK_CONTROL, VK_V, VK_Z,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetDesktopWindow,
-        GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, KillTimer,
-        PostQuitMessage, RegisterClassW, SetTimer, SetWindowLongPtrW, GWLP_USERDATA, HWND_MESSAGE,
-        MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DESTROYCLIPBOARD, WM_RENDERALLFORMATS,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClassNameW,
+        GetDesktopWindow, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindowLongPtrW,
+        GetWindowThreadProcessId, KillTimer, PostQuitMessage, RegisterClassW, SendMessageTimeoutW,
+        SetTimer, SetWindowLongPtrW, GUITHREADINFO, GWLP_USERDATA, GWL_STYLE, HWND_MESSAGE, MSG,
+        SMTO_ABORTIFHUNG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DESTROYCLIPBOARD, WM_RENDERALLFORMATS,
         WM_RENDERFORMAT, WM_TIMER, WNDCLASSW,
     };
 
@@ -654,6 +655,117 @@ mod imp {
         (super::TypeOutcome::Full, typed)
     }
 
+    // ---- Verified suffix insertion into standard edit controls (#569) ------
+
+    const ES_PASSWORD: i32 = 0x0020;
+    const ES_READONLY: i32 = 0x0800;
+    const EM_GETPASSWORDCHAR: u32 = 0x00D2;
+    const EM_SETSEL: u32 = 0x00B1;
+    const EM_REPLACESEL: u32 = 0x00C2;
+    const WM_GETTEXT: u32 = 0x000D;
+    const WM_GETTEXTLENGTH: u32 = 0x000E;
+
+    fn send_timeout(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> Option<usize> {
+        let mut result = 0usize;
+        let ok = unsafe {
+            SendMessageTimeoutW(
+                hwnd,
+                msg,
+                WPARAM(wparam),
+                LPARAM(lparam),
+                SMTO_ABORTIFHUNG,
+                150,
+                Some(&mut result),
+            )
+        };
+        (ok.0 != 0).then_some(result)
+    }
+
+    fn focused_control() -> Option<(HWND, String)> {
+        unsafe {
+            let foreground = GetForegroundWindow();
+            if foreground.0.is_null() {
+                return None;
+            }
+            let thread = GetWindowThreadProcessId(foreground, None);
+            if thread == 0 {
+                return None;
+            }
+            let mut info = GUITHREADINFO {
+                cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            GetGUIThreadInfo(thread, &mut info).ok()?;
+            if info.hwndFocus.0.is_null() {
+                return None;
+            }
+            let mut class = [0u16; 64];
+            let len = GetClassNameW(info.hwndFocus, &mut class);
+            if len <= 0 {
+                return None;
+            }
+            let name = String::from_utf16_lossy(&class[..len as usize]).to_ascii_lowercase();
+            Some((info.hwndFocus, name))
+        }
+    }
+
+    fn edit_text(hwnd: HWND) -> Option<String> {
+        let len = send_timeout(hwnd, WM_GETTEXTLENGTH, 0, 0)?;
+        if len > 65534 {
+            return None;
+        }
+        let mut buffer = vec![0u16; len + 1];
+        let copied = send_timeout(hwnd, WM_GETTEXT, buffer.len(), buffer.as_mut_ptr() as isize)?;
+        Some(String::from_utf16_lossy(&buffer[..copied.min(len)]))
+    }
+
+    fn edit_is_protected(hwnd: HWND) -> bool {
+        let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as i32;
+        if style & ES_PASSWORD != 0 || style & ES_READONLY != 0 {
+            return true;
+        }
+        send_timeout(hwnd, EM_GETPASSWORDCHAR, 0, 0).unwrap_or(0) != 0
+    }
+
+    pub(super) fn focused_control_protected() -> bool {
+        focused_control().is_some_and(|(hwnd, class)| {
+            matches!(class.as_str(), "edit" | "richedit20w" | "richedit50w")
+                && edit_is_protected(hwnd)
+        })
+    }
+
+    /// For standard Edit/RichEdit controls, append only a verified suffix via
+    /// EM_REPLACESEL (never Backspace or a whole-document replacement).
+    /// `None` means the focused control is not a supported standard edit and
+    /// the caller may keep the existing SendInput path for rich hosts.
+    pub(super) fn verified_edit_stream_text(text: &str) -> Option<(super::TypeOutcome, usize)> {
+        let (hwnd, class) = focused_control()?;
+        if !matches!(class.as_str(), "edit" | "richedit20w" | "richedit50w") {
+            return None;
+        }
+        if edit_is_protected(hwnd) {
+            log::warn!("streaming: refusing to type into protected {class} control");
+            return Some((super::TypeOutcome::Failed, 0));
+        }
+        let before = edit_text(hwnd)?;
+        let mut wide: Vec<u16> = text.encode_utf16().collect();
+        wide.push(0);
+        // Select the end, then insert only the suffix.
+        if send_timeout(hwnd, EM_SETSEL, usize::MAX, -1).is_none() {
+            return Some((super::TypeOutcome::Failed, 0));
+        }
+        if send_timeout(hwnd, EM_REPLACESEL, 1, wide.as_ptr() as isize).is_none() {
+            return Some((super::TypeOutcome::Failed, 0));
+        }
+        let expected = format!("{before}{}", flatten_control_chars(text));
+        if edit_text(hwnd).as_deref() == Some(expected.as_str()) {
+            Some((super::TypeOutcome::Full, text.chars().count()))
+        } else {
+            log::warn!("streaming: edit control content did not verify after append");
+            Some((super::TypeOutcome::Failed, 0))
+        }
+    }
+
     // ---- Reliable paste: delayed rendering + read receipts -----------------
     //
     // The transcript is published as a delayed-render promise: Windows sends
@@ -1056,6 +1168,9 @@ mod imp {
         }
         if foreground_elevated() {
             return Err("Целевое окно запущено от администратора: вставка недоступна".into());
+        }
+        if focused_control_protected() {
+            return Err("поле защищено от ввода (пароль или только чтение)".into());
         }
         // The hotkey captured the insertion target when recording started;
         // re-verify before any injection so a window switch during
@@ -2154,6 +2269,9 @@ pub(crate) fn foreground_window() -> isize {
 /// Newlines are flattened by the caller so a line break cannot submit a form.
 #[cfg(windows)]
 pub(crate) fn type_stream_text(text: &str) -> (TypeOutcome, usize) {
+    if let Some(result) = imp::verified_edit_stream_text(text) {
+        return result;
+    }
     imp::type_unicode_batch(text)
 }
 
