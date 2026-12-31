@@ -167,6 +167,34 @@ pub(crate) fn pre_check(policy: &InsertionPolicy, field: &FieldSnapshot, text: &
     }
 }
 
+/// Pre-check for the general (non-suffix) paste/direct path. Only whitelisted
+/// standard edit controls are inspected; every other host keeps the existing
+/// chain. Unlike the suffix protocol, the caret may be anywhere in the field,
+/// because ordinary dictation may replace a selection or insert mid-text.
+pub(crate) fn typing_block(
+    policy: &InsertionPolicy,
+    field: &FieldSnapshot,
+    text: &str,
+) -> Option<StopReason> {
+    let class = field.class_name.trim().to_ascii_lowercase();
+    if !policy.whitelist.iter().any(|item| item == &class) {
+        return None;
+    }
+    if field.expected_window != 0 && field.focus_window != field.expected_window {
+        return Some(StopReason::FocusChanged);
+    }
+    if field.password {
+        return Some(StopReason::Password);
+    }
+    if field.read_only {
+        return Some(StopReason::ReadOnly);
+    }
+    if is_rich_edit(&class) && text.contains('\r') {
+        return Some(StopReason::RichEditWithCr);
+    }
+    None
+}
+
 /// Normalize text for a verified append: control characters become spaces,
 /// while ordinary spaces (including a trailing separator) are preserved so
 /// chunk boundaries cannot merge words or drop punctuation gaps.
@@ -345,6 +373,34 @@ mod tests {
             verify_append("hello", Some("hello world"), " world", false),
             Ok(())
         );
+    }
+
+    #[test]
+    fn typing_block_only_guards_whitelisted_standard_controls() {
+        assert_eq!(typing_block(&policy(), &field("Edit"), "hello"), None);
+        let mut password = field("Edit");
+        password.password = true;
+        assert_eq!(
+            typing_block(&policy(), &password, "x"),
+            Some(StopReason::Password)
+        );
+        let mut readonly = field("Edit");
+        readonly.read_only = true;
+        assert_eq!(
+            typing_block(&policy(), &readonly, "x"),
+            Some(StopReason::ReadOnly)
+        );
+        let mut moved = field("Edit");
+        moved.focus_window = 200;
+        assert_eq!(
+            typing_block(&policy(), &moved, "x"),
+            Some(StopReason::FocusChanged)
+        );
+        // Non-whitelisted browser/Electron hosts keep the legacy path even
+        // when the snapshot has no readable edit state.
+        let mut browser = field("Chrome_RenderWidgetHostHWND");
+        browser.password = true;
+        assert_eq!(typing_block(&policy(), &browser, "x"), None);
     }
 
     #[test]

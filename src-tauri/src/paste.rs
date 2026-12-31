@@ -771,6 +771,30 @@ mod imp {
         })
     }
 
+    /// Pre-check for the general paste/direct path; only whitelisted standard
+    /// controls are inspected, other hosts keep their existing chain.
+    pub(super) fn paste_insertion_block(
+        policy: &crate::insert_protocol::InsertionPolicy,
+        expected_window: isize,
+        text: &str,
+    ) -> Option<crate::insert_protocol::StopReason> {
+        let (hwnd, class, focus_window) = focused_control()?;
+        let lower = class.to_ascii_lowercase();
+        if !policy.whitelist.iter().any(|item| item == &lower) {
+            return None;
+        }
+        let snapshot = crate::insert_protocol::FieldSnapshot {
+            class_name: lower,
+            password: edit_has_password(hwnd),
+            read_only: edit_is_read_only(hwnd),
+            focus_window,
+            expected_window,
+            text: Some(String::new()),
+            selection: Some((0, 0)),
+        };
+        crate::insert_protocol::typing_block(policy, &snapshot, text)
+    }
+
     /// For whitelisted standard Edit/RichEdit controls, run the #569 safety
     /// protocol: pre-check focus/class/protection/caret, append only a suffix
     /// via EM_REPLACESEL (never Backspace or a whole-document replacement),
@@ -2649,6 +2673,87 @@ pub struct PasteOutcome {
     /// Idempotent insertion outcome (#496): insert_confirmed |
     /// duplicate_suppressed | insert_unverified | insert_failed.
     pub insert_status: Option<String>,
+    /// Why the verified insertion protocol stopped (#569), persisted to
+    /// history as `insert_reason` when present.
+    pub insert_reason: Option<String>,
+}
+
+#[cfg(windows)]
+fn paste_insertion_precheck(
+    policy: &InsertionPolicy,
+    expected_window: isize,
+    text: &str,
+) -> Option<crate::insert_protocol::StopReason> {
+    imp::paste_insertion_block(policy, expected_window, text)
+}
+
+#[cfg(not(windows))]
+fn paste_insertion_precheck(
+    _policy: &InsertionPolicy,
+    _expected_window: isize,
+    _text: &str,
+) -> Option<crate::insert_protocol::StopReason> {
+    None
+}
+
+fn stopped_paste_outcome(
+    app: &tauri::AppHandle,
+    text: &str,
+    settings: &crate::settings::Settings,
+    policy: &InsertionPolicy,
+    reason: crate::insert_protocol::StopReason,
+) -> PasteOutcome {
+    use tauri::Emitter;
+    log::warn!(
+        "paste: insertion stopped before write ({})",
+        reason.as_str()
+    );
+    let msg = match policy.on_unverifiable {
+        crate::insert_protocol::OnUnverifiable::Panel => {
+            if !text.is_empty() {
+                let _ = crate::result_panel::show(app, text, None);
+            }
+            crate::overlay::localized_message(
+                app,
+                "Вставка остановлена — текст в панели",
+                "Insertion stopped — transcript is in the panel",
+            )
+        }
+        crate::insert_protocol::OnUnverifiable::Clipboard => {
+            if !text.is_empty() {
+                let _ = copy_to_clipboard(text);
+                let _ = crate::paste_fallback::open_fallback_app(text, settings);
+            }
+            crate::overlay::localized_message(
+                app,
+                "Вставка остановлена — текст в буфере обмена",
+                "Insertion stopped — transcript is on the clipboard",
+            )
+        }
+        crate::insert_protocol::OnUnverifiable::Block => {
+            crate::overlay::localized_message(app, "Вставка остановлена", "Insertion stopped")
+        }
+    };
+    crate::overlay::set_state(app, "error", None, Some(&msg));
+    crate::notices::publish(
+        app,
+        "insert.stopped",
+        "warning",
+        &msg,
+        serde_json::json!({
+            "reason": reason.as_str(),
+            "fallback": policy.on_unverifiable.as_str(),
+        }),
+        12_000,
+    );
+    let _ = app.emit("paste-error", msg);
+    PasteOutcome {
+        inserted: false,
+        post_insert_action: None,
+        post_insert_result: None,
+        insert_status: Some("insert_failed".into()),
+        insert_reason: Some(reason.as_str().to_string()),
+    }
 }
 
 #[cfg(windows)]
@@ -2829,7 +2934,14 @@ fn paste_transcript_with_selection(
             post_insert_action: None,
             post_insert_result: None,
             insert_status: Some("duplicate_suppressed".into()),
+            insert_reason: None,
         };
+    }
+    let insertion_policy = crate::insert_protocol::InsertionPolicy::from_settings(&settings);
+    if method != "none" && !text.trim().is_empty() {
+        if let Some(reason) = paste_insertion_precheck(&insertion_policy, expected_window, text) {
+            return stopped_paste_outcome(app, text, &settings, &insertion_policy, reason);
+        }
     }
     match paste_text(
         text,
@@ -2851,6 +2963,7 @@ fn paste_transcript_with_selection(
                 post_insert_action: None,
                 post_insert_result: None,
                 insert_status: None,
+                insert_reason: None,
             };
             let mut post_insert_sent = false;
             if let Some((key, delay_ms)) = post_insert {
@@ -2956,6 +3069,7 @@ fn paste_transcript_with_selection(
                 post_insert_action: None,
                 post_insert_result: None,
                 insert_status: Some("insert_failed".into()),
+                insert_reason: None,
             }
         }
         Err(e) if e == CLIPBOARD_FALLBACK => {
@@ -2983,6 +3097,7 @@ fn paste_transcript_with_selection(
                 post_insert_action: None,
                 post_insert_result: None,
                 insert_status: Some("insert_failed".into()),
+                insert_reason: None,
             }
         }
         Err(e) => {
@@ -3004,6 +3119,7 @@ fn paste_transcript_with_selection(
                 post_insert_action: None,
                 post_insert_result: None,
                 insert_status: Some("insert_failed".into()),
+                insert_reason: None,
             }
         }
     }

@@ -2434,6 +2434,13 @@ pub(crate) fn transcribe_samples(
                     } else {
                         let _ = app.emit("history-updated", ());
                     }
+                    if let Some(reason) = paste.insert_reason.as_deref() {
+                        if let Err(e) = crate::history::set_insert_reason(app, id, reason) {
+                            log::warn!("history insert reason failed: {e}");
+                        } else {
+                            let _ = app.emit("history-updated", ());
+                        }
+                    }
                 }
                 if let Some(ticket) = delivery_ticket.as_mut() {
                     ticket.finish(
