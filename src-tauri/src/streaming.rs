@@ -549,6 +549,8 @@ fn finalize_segment(
     short_warning: &mut Option<String>,
     settings: &crate::settings::Settings,
     target: &str,
+    editor: Option<&mut crate::live_editor::EditorSession>,
+    live_raw: &mut String,
 ) -> bool {
     let policy = settings.utterance_policy();
     let analysis = vd_core::audio::utterance::analyze_utterance(pending, policy);
@@ -673,6 +675,17 @@ fn finalize_segment(
     // consecutive finalized phrases separated in the focused field.
     if cancelled.load(Ordering::Relaxed) {
         log::info!("streaming: phrase dropped after cancel");
+        return true;
+    }
+    if let Some(editor) = editor {
+        // Live editor owns the draft; the phrase is appended to the raw
+        // stream and reconciled with any manual edits before being shown.
+        if !live_raw.is_empty() {
+            live_raw.push(' ');
+        }
+        live_raw.push_str(&out);
+        editor.update(app, live_raw);
+        append_history_pair(&cleaned, translated.as_deref(), source_all, translation_all);
         return true;
     }
     if target_window != 0 && crate::paste::foreground_window() != target_window {
@@ -1670,6 +1683,24 @@ fn run_phrases(
     let mut speech_seen = false;
     let mut silence = 0usize;
     let mut insertion_failed = false;
+    let live_editor_mode = settings.live_editor.unwrap_or(false);
+    let tail_words = settings.reconcile_tail_words.unwrap_or(6).clamp(1, 12) as usize;
+    let mut editor = if live_editor_mode {
+        match crate::live_editor::EditorSession::start(&app, tail_words) {
+            Ok(session) => Some(session),
+            Err(e) => {
+                log::warn!("streaming: live editor unavailable ({e}); typing directly");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut live_raw = String::new();
+    let mut live_final_text: Option<String> = None;
+    let mut live_delivery_failed = false;
+    let mut live_insert_status: Option<String> = None;
+    let mut live_insert_reason: Option<String> = None;
 
     while !stop.load(Ordering::Relaxed) {
         match crate::audio_manager::drain_stream(&am) {
@@ -1701,6 +1732,8 @@ fn run_phrases(
                 &mut short_warning,
                 &settings,
                 &target,
+                editor.as_mut(),
+                &mut live_raw,
             );
             speech_seen = false;
             silence = 0;
@@ -1715,6 +1748,9 @@ fn run_phrases(
     }
     let cancelled = cancel.load(Ordering::Relaxed);
     if cancelled {
+        if let Some(editor) = editor.as_mut() {
+            editor.abort(&app);
+        }
         let _ = crate::audio_manager::cancel_capture(&app, &am);
         crate::overlay::set_state(&app, "hidden", None, None);
         log::info!("streaming: session cancelled");
@@ -1738,15 +1774,46 @@ fn run_phrases(
         &mut short_warning,
         &settings,
         &target,
+        editor.as_mut(),
+        &mut live_raw,
     );
+
+    if let Some(editor) = editor.as_mut() {
+        let raw_final = live_raw.trim().to_string();
+        if let Some(edited) = editor.finish(&app, &raw_final) {
+            if target_window != 0 {
+                let _ = crate::paste::focus_window(target_window);
+            }
+            std::thread::sleep(Duration::from_millis(150));
+            let delivered = crate::paste::paste_transcript_ex(&app, &edited, target_window);
+            live_insert_status = delivered.insert_status.clone();
+            live_insert_reason = delivered.insert_reason.clone();
+            if !delivered.inserted {
+                live_delivery_failed = true;
+            }
+            live_final_text = Some(edited);
+        } else {
+            crate::overlay::set_state(&app, "hidden", None, None);
+            log::info!("streaming: live editor cancelled (phrases)");
+            return;
+        }
+    }
 
     if !source_all.trim().is_empty() && !all_samples.is_empty() {
         let source = settings.source.clone().unwrap_or_else(|| "mic".into());
-        let translation = if translation_all.trim().is_empty() {
+        let translation_owned: Option<String> = if translation_all.trim().is_empty() {
             None
+        } else if live_final_text.is_some() {
+            live_final_text.clone()
         } else {
-            Some(translation_all.as_str())
+            Some(translation_all.clone())
         };
+        let history_source: String = if live_final_text.is_some() && translation_owned.is_none() {
+            live_final_text.clone().unwrap_or_default()
+        } else {
+            source_all.clone()
+        };
+        let translation = translation_owned.as_deref();
         let duration_ms = total_samples * 1000 / 16_000;
         let tags: Vec<String> = if truncated {
             vec!["audio-truncated".to_string()]
@@ -1764,7 +1831,7 @@ fn run_phrases(
                 &app,
                 &all_samples,
                 duration_ms,
-                &source_all,
+                &history_source,
                 translation,
                 &source,
                 "streaming",
@@ -1776,6 +1843,27 @@ fn run_phrases(
                         .ok()
                         .and_then(|current| *current)
                         .unwrap_or("hotkey");
+                    if live_final_text.is_some()
+                        && translation_owned.is_none()
+                        && history_source != source_all
+                    {
+                        if let Err(e) = crate::history::set_raw_text(&app, &entry.id, &source_all) {
+                            log::warn!("streaming: history raw text failed: {e}");
+                        }
+                    }
+                    if let Some(status) = live_insert_status.as_deref() {
+                        if let Err(e) = crate::history::set_insert_status(&app, &entry.id, status) {
+                            log::warn!("streaming: history insert status failed: {e}");
+                        }
+                    }
+                    if let Some(reason) = live_insert_reason.as_deref() {
+                        if let Err(e) = crate::history::set_insert_reason(&app, &entry.id, reason) {
+                            log::warn!("streaming: history insert reason failed: {e}");
+                        }
+                    }
+                    if live_delivery_failed {
+                        crate::history::tag_failed(&app, &entry.id);
+                    }
                     if let Some(device) = crate::audio_manager::last_input_device(&app) {
                         if let Err(e) = crate::history::set_device_id(&app, &entry.id, &device) {
                             log::warn!("streaming history device id failed: {e}");
@@ -1798,7 +1886,14 @@ fn run_phrases(
             crate::translation::show(&app, &source_all, translation);
         }
     }
-    if insertion_failed {
+    let final_chars = live_final_text
+        .as_deref()
+        .unwrap_or(source_all.as_str())
+        .chars()
+        .count();
+    if live_delivery_failed {
+        // paste_transcript_ex already published the error/fallback notice.
+    } else if insertion_failed {
         crate::overlay::set_state(
             &app,
             "error",
@@ -1806,11 +1901,11 @@ fn run_phrases(
             Some("only part of the text was inserted"),
         );
     } else {
-        crate::overlay::set_state(&app, "done", Some(source_all.chars().count() as u64), None);
+        crate::overlay::set_state(&app, "done", Some(final_chars as u64), None);
     }
     log::info!(
         "streaming: session stopped, {} chars, {} samples",
-        source_all.chars().count(),
+        final_chars,
         all_samples.len()
     );
 }
