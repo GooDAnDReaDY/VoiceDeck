@@ -97,6 +97,14 @@
           "stored_as": "tinyasr-tinylid.bin.gz",
           "size": 3877996,
           "sha256": "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876"
+        },
+        {
+          "repository": "TelegramMessenger/TinyASR",
+          "revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+          "filename": "models/tinypar.tpar.gz",
+          "stored_as": "tinyasr-tinypar.tpar.gz",
+          "size": 714826,
+          "sha256": "cc84c450dd4e4fd84932e09f1e4154cced22ce2026a2e949d26ceeca072a4d50"
         }
       ]
     },

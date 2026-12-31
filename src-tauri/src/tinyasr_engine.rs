@@ -16,8 +16,10 @@ use tinyasr::{Event, Models, Options, Session, Transcription, Word};
 /// Local names of the shared support files stored next to the model file.
 pub(crate) const VAD_STORED: &str = "tinyasr-silero_vad.onnx.gz";
 pub(crate) const TINYLID_STORED: &str = "tinyasr-tinylid.bin.gz";
+pub(crate) const TINYPAR_STORED: &str = "tinyasr-tinypar.tpar.gz";
 const VAD_CACHE: &str = "tinyasr-silero_vad.onnx";
 const TINYLID_CACHE: &str = "tinyasr-tinylid.bin";
+const TINYPAR_CACHE: &str = "tinyasr-tinypar.tpar";
 const MAX_UNPACKED_BYTES: u64 = 512 * 1024 * 1024;
 /// tinylid's VAD keeps speech windows of at least 250 ms; clips shorter than
 /// that cannot produce a language decision.
@@ -194,6 +196,10 @@ pub(crate) struct Engine {
     models: Models,
     lid: Option<tinyasr::lid::Model>,
     langs: Vec<String>,
+    /// Optional tinypar paragraph/line-break model bytes. Batch transcription
+    /// enables it; native streaming disables it because its end-of-session
+    /// Replace would rewrite text already typed into the field.
+    para: Option<Vec<u8>>,
 }
 
 impl Engine {
@@ -252,17 +258,49 @@ impl Engine {
         } else {
             None
         };
+        let para_gz = dir.join(TINYPAR_STORED);
+        let para = if para_gz.is_file() {
+            let para_cache = cache_dir.join(TINYPAR_CACHE);
+            match decompress_to_cache(&para_gz, &para_cache)
+                .and_then(|()| std::fs::read(&para_cache).map_err(|e| e.to_string()))
+            {
+                Ok(bytes) if !bytes.is_empty() => Some(bytes),
+                Ok(_) => None,
+                Err(e) => {
+                    log::warn!("TinyASR tinypar unavailable: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let langs: Vec<String> = models.langs().into_iter().map(str::to_string).collect();
         if langs.is_empty() {
             return Err("TinyASR model reports no languages".into());
         }
         log::info!(
-            "TinyASR loaded: {} language(s), {} thread(s), tinylid={}",
+            "TinyASR loaded: {} language(s), {} thread(s), tinylid={}, tinypar={}",
             langs.len(),
             threads,
-            lid.is_some()
+            lid.is_some(),
+            para.is_some()
         );
-        Ok(Self { models, lid, langs })
+        Ok(Self {
+            models,
+            lid,
+            langs,
+            para,
+        })
+    }
+
+    /// Enable or disable tinypar for the next batch/streaming operation.
+    /// Streaming must keep it off so `Event::Replace` at finish cannot rewrite
+    /// already typed text; batch transcription enables it.
+    pub(crate) fn set_para_enabled(&mut self, enabled: bool) -> Result<(), String> {
+        let para = self.para.clone();
+        self.models
+            .set_para(if enabled { para.as_deref() } else { None })
+            .map_err(|e| format!("TinyASR tinypar: {e}"))
     }
 
     pub(crate) fn has_language_detector(&self) -> bool {
@@ -332,11 +370,12 @@ impl Engine {
     }
 
     pub(crate) fn transcribe(
-        &self,
+        &mut self,
         pcm: &[f32],
         language: Option<&str>,
         vocabulary: &[String],
     ) -> Result<(String, Vec<crate::timestamps::WordStamp>), String> {
+        self.set_para_enabled(true)?;
         let lang = self.resolve_language(language, pcm);
         let mut transcription = Transcription::new(&self.models, &lang, tinyasr::DEFAULT_BEAM)
             .map_err(|e| format!("TinyASR: {e}"))?;
@@ -551,7 +590,10 @@ mod tests {
             std::env::var("TINYASR_TEST_MODEL_DIR").expect("set TINYASR_TEST_MODEL_DIR"),
         );
         let model = dir.join("tinyasr-en-ru-uk.tzf.gz");
-        let engine = Engine::load(&model).expect("load TinyASR");
+        let mut engine = Engine::load(&model).expect("load TinyASR");
+        if dir.join(TINYPAR_STORED).is_file() {
+            assert!(engine.para.is_some(), "tinypar file should load");
+        }
         let langs = engine.langs.clone();
         assert!(langs.iter().any(|l| l == "ru"), "languages: {langs:?}");
         assert!(langs.iter().any(|l| l == "en"), "languages: {langs:?}");
@@ -560,6 +602,9 @@ mod tests {
             .transcribe(&vec![0.0f32; 16_000], Some("ru"), &[])
             .expect("silent transcription");
         assert!(text.is_empty(), "silence produced {text:?}");
+        engine
+            .set_para_enabled(false)
+            .expect("disable tinypar for streaming");
         let mut session = engine.stream_session("ru", &[]).expect("stream session");
         let events = session.push(&vec![0.0f32; 8_000]);
         let mut acc = StreamAccumulator::new();

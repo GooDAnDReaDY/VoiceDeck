@@ -2618,7 +2618,7 @@ mod tests {
             .expect("tinyasr-en-ru-uk in catalog");
         assert_eq!(model.family, "tinyasr");
         assert_eq!(model.file.local_name(), "tinyasr-en-ru-uk.tzf.gz");
-        assert_eq!(model.extra_files.len(), 2);
+        assert_eq!(model.extra_files.len(), 3);
         assert!(model.capabilities.streaming);
         assert!(model.capabilities.punctuation);
         assert!(model.capabilities.capitalization);
@@ -2634,13 +2634,14 @@ mod tests {
             );
         }
         let job = catalog_download_job(model);
-        assert_eq!(job.files.len(), 3);
+        assert_eq!(job.files.len(), 4);
         assert_eq!(job.files[0].filename, "tinyasr-en-ru-uk.tzf.gz");
         assert_eq!(job.files[1].filename, "tinyasr-silero_vad.onnx.gz");
         assert_eq!(job.files[2].filename, "tinyasr-tinylid.bin.gz");
+        assert_eq!(job.files[3].filename, "tinyasr-tinypar.tpar.gz");
         assert_eq!(
             job.total_known_size(),
-            Some(model.file.size + 1_936_861 + 3_877_996)
+            Some(model.file.size + 1_936_861 + 3_877_996 + 714_826)
         );
         assert!(job.files[0]
             .url
@@ -2755,7 +2756,7 @@ mod tests {
             .expect("tinyasr entry");
         assert_eq!(
             catalog_model_size(model),
-            33_400_935 + 1_936_861 + 3_877_996
+            33_400_935 + 1_936_861 + 3_877_996 + 714_826
         );
         assert_eq!(
             catalog_model_size(&catalog().models[0]),

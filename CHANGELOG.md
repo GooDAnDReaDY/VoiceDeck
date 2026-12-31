@@ -12,7 +12,7 @@ maintained in English and Russian; the public history starts at 0.2.0.
 
 ### Added
 
-- **TinyASR engine and model pack.** A lightweight CPU-SIMD speech recognizer with native live streaming, punctuation and capitalization, word timestamps and automatic language detection via tinylid. The first pack covers English, Russian and Ukrainian (`tinyasr-en-ru-uk`); the model, Silero VAD and tinylid files are downloaded directly from Hugging Face at a pinned revision with SHA-256 verification, and user dictionary terms are passed as context phrases.
+- **TinyASR engine and model pack.** A lightweight CPU-SIMD speech recognizer with native live streaming, punctuation and capitalization, word timestamps and automatic language detection via tinylid. The first pack covers English, Russian and Ukrainian (`tinyasr-en-ru-uk`); the model, Silero VAD, tinylid and paragraph-model files are downloaded directly from Hugging Face at a pinned revision with SHA-256 verification, and user dictionary terms are passed as context phrases. The optional tinypar model adds paragraph/line breaks to batch transcriptions on long texts; live streaming keeps it off so it cannot rewrite already typed text.
 
 ### Fixed
 
@@ -24,7 +24,7 @@ maintained in English and Russian; the public history starts at 0.2.0.
 
 ### Добавлено
 
-- **Движок и пакет TinyASR.** Лёгкий распознаватель речи на CPU SIMD с нативным live-streaming, пунктуацией и регистром, таймстемпами слов и автоопределением языка через tinylid. Первый пакет — английский, русский и украинский (`tinyasr-en-ru-uk`); модель, Silero VAD и tinylid скачиваются напрямую с Hugging Face по закреплённой ревизии с проверкой SHA-256, а пользовательский словарь передаётся как context phrases.
+- **Движок и пакет TinyASR.** Лёгкий распознаватель речи на CPU SIMD с нативным live-streaming, пунктуацией и регистром, таймстемпами слов и автоопределением языка через tinylid. Первый пакет — английский, русский и украинский (`tinyasr-en-ru-uk`); модель, Silero VAD, tinylid и модель абзацев скачиваются напрямую с Hugging Face по закреплённой ревизии с проверкой SHA-256, а пользовательский словарь передаётся как context phrases. Опциональная модель tinypar добавляет абзацы и переносы в пакетную расшифровку длинных текстов; в live-streaming она отключена, чтобы не переписывать уже введённый текст.
 
 ### Исправлено
 

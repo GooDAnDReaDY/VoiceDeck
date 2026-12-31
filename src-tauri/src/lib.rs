@@ -1177,8 +1177,14 @@ pub fn run_worker() {
                 }
             }
             Some("stream_begin") => {
-                if let Some(engine) = tinyasr.as_ref() {
-                    if let Err(e) = run_tinyasr_stream_worker(engine, &mut reader, &reply, &v) {
+                if let Some(engine) = tinyasr.as_mut() {
+                    if let Err(e) = engine.set_para_enabled(false) {
+                        reply(
+                            serde_json::json!({"ev":"error","id":id,"msg":format!("stream: {e}")}),
+                        );
+                    } else if let Err(e) =
+                        run_tinyasr_stream_worker(engine, &mut reader, &reply, &v)
+                    {
                         reply(
                             serde_json::json!({"ev":"error","id":id,"msg":format!("stream: {e}")}),
                         );
@@ -1252,7 +1258,7 @@ pub fn run_worker() {
                             .collect()
                     })
                     .unwrap_or_default();
-                if let Some(engine) = tinyasr.as_ref() {
+                if let Some(engine) = tinyasr.as_mut() {
                     let language = v
                         .get("language")
                         .and_then(|x| x.as_str())

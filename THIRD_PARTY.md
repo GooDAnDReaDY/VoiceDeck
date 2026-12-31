@@ -32,7 +32,7 @@ project CDN.
 | Model family | Upstream license | Notes |
 |---|---|---|
 | Whisper GGML/GGUF conversions | MIT | original OpenAI Whisper weights are MIT |
-| TinyASR models (`TelegramMessenger/TinyASR`) | Apache-2.0 | INT4 Zipformer recognizers, Silero VAD (MIT) and tinylid (Apache-2.0), downloaded directly from Hugging Face at a pinned revision with SHA-256. Training data includes YODAS v3 (ESPnet, CC-BY-3.0). |
+| TinyASR models (`TelegramMessenger/TinyASR`) | Apache-2.0 | INT4 Zipformer recognizers, Silero VAD (MIT), tinylid (Apache-2.0) and tinypar paragraph/line-break model (Apache-2.0), downloaded directly from Hugging Face at a pinned revision with SHA-256. Training data includes YODAS v3 (ESPnet, CC-BY-3.0). |
 | GigaAM v3/v4 and Multilingual v2 GGUF conversions | MIT | VoiceDeck does not redistribute GigaAM weights; they are downloaded from Hugging Face at user request. Attribution: Sber/ai-sage and handy-computer. |
 | GigaAM-Dev / GigaAM-Dev 10K GGUF (community fine-tune) | MIT | Synthetic-speech fine-tune of GigaAM v4 for IT terminology by alesha-pro; weights are downloaded from Hugging Face at user request. |
 | GigaAM Multilingual v2 ru+en GGUF (community fine-tune) | MIT | Community modification by egorsok that conditions the Russian language slot on a Russian+English mix so English terms stay in Latin script; weights are downloaded from Hugging Face at user request. |
