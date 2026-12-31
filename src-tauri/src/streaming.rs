@@ -174,6 +174,24 @@ impl LocalAgreement {
     }
 }
 
+/// TinyASR's streaming events separate finalized `Commit` words from an
+/// `open` tentative hypothesis that is re-decoded and may change; typing a
+/// tentative prefix into the target app cannot be undone. Its worker therefore
+/// marks the stream as commit-only: insert only finalized text and use the
+/// tentative tail for the preview. Other engines keep LocalAgreement-2.
+fn stream_update(
+    commit_only: bool,
+    agreement: &mut LocalAgreement,
+    raw_committed: &str,
+    tentative: &str,
+) -> (String, String) {
+    if commit_only {
+        (raw_committed.to_string(), tentative.to_string())
+    } else {
+        agreement.update(raw_committed, tentative)
+    }
+}
+
 pub(crate) fn normalize_segment(samples: &mut [f32]) {
     let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
     if peak > 0.0005 && peak < 0.7 {
@@ -812,6 +830,14 @@ fn run_stream(
         .clone()
         .filter(|v| !v.is_empty() && v != "auto");
     crate::engine_manager::stream_begin(app, &em, &vocabulary, language.as_deref())?;
+    // Use the model actually loaded in the worker, not just the persisted
+    // selection: they can differ briefly during a model switch.
+    let commit_only = {
+        let g = em.inner.lock().map_err(|_| "engine state poisoned")?;
+        g.model_path
+            .as_deref()
+            .is_some_and(crate::tinyasr_engine::is_tinyasr_path)
+    };
 
     let mut all_samples: Vec<f32> = Vec::new();
     let mut total_samples = 0u64;
@@ -851,7 +877,8 @@ fn run_stream(
                     }
                     match crate::engine_manager::stream_feed(&em, &samples) {
                         Ok((text, tentative)) => {
-                            let (agreed, pending) = agreement.update(&text, &tentative);
+                            let (agreed, pending) =
+                                stream_update(commit_only, &mut agreement, &text, &tentative);
                             // Live mode shows only the uncommitted suffix.
                             let _ = app.emit("stream-preview", &pending);
                             if crate::engine_manager::is_decoder_loop(&agreed) {
@@ -885,6 +912,14 @@ fn run_stream(
                             }
                         }
                         Err(e) => {
+                            if commit_only {
+                                // A restarted commit-only stream would start
+                                // from an empty prefix that cannot be
+                                // reconciled with text already typed; let the
+                                // batch salvage below deliver the full audio.
+                                failure = Some(e);
+                                break;
+                            }
                             // A respawned worker starts without a model.
                             // One transparent reload attempt keeps the
                             // rest of the dictation from being lost.
@@ -893,7 +928,12 @@ fn run_stream(
                             {
                                 match crate::engine_manager::stream_feed(&em, &samples) {
                                     Ok((text, tentative)) => {
-                                        let (agreed, pending) = agreement.update(&text, &tentative);
+                                        let (agreed, pending) = stream_update(
+                                            commit_only,
+                                            &mut agreement,
+                                            &text,
+                                            &tentative,
+                                        );
                                         let _ = app.emit("stream-preview", &pending);
                                         if crate::engine_manager::is_decoder_loop(&agreed) {
                                             failure = Some("decoder loop detected".into());
@@ -981,7 +1021,7 @@ fn run_stream(
             }
         }
     }
-    if failure.is_some() {
+    if failure.is_some() && !commit_only {
         // One transparent recovery shot before the final flush.
         if reload_stream_model(app, &em, &vocabulary, language.as_deref()).is_ok() {
             failure = None;
@@ -1003,7 +1043,13 @@ fn run_stream(
     }
     if failure.is_none() {
         match crate::engine_manager::stream_end(&em) {
-            Ok(final_text) if !final_text.trim().is_empty() => committed = final_text,
+            Ok(final_text) if !final_text.trim().is_empty() => {
+                if crate::engine_manager::is_decoder_loop(&final_text) {
+                    failure = Some("decoder loop detected".into());
+                } else {
+                    committed = final_text;
+                }
+            }
             Ok(_) => {}
             Err(e) => failure = Some(e),
         }
@@ -1532,6 +1578,27 @@ mod salvage_plan_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commit_only_stream_never_types_tentative_words() {
+        let mut agreement = LocalAgreement::new();
+        // TinyASR often re-decodes open words: "было" -> "была" -> "она".
+        let (c1, p1) = stream_update(true, &mut agreement, "Раз, два.", "Но зато не было.");
+        assert_eq!(c1, "Раз, два.");
+        assert_eq!(p1, "Но зато не было.");
+        let (c2, p2) = stream_update(true, &mut agreement, "Раз, два.", "Но зато она не была.");
+        assert_eq!(c2, "Раз, два.");
+        assert_eq!(p2, "Но зато она не была.");
+        let (c3, p3) = stream_update(true, &mut agreement, "Раз, два.", "");
+        assert_eq!(c3, "Раз, два.");
+        assert_eq!(p3, "");
+        // Legacy LocalAgreement still advances on a stable prefix.
+        let mut legacy = LocalAgreement::new();
+        let (c4, _) = stream_update(false, &mut legacy, "Привет ", "мир");
+        let (c5, _) = stream_update(false, &mut legacy, "Привет ", "мир");
+        assert_eq!(c4, "");
+        assert_eq!(c5, "Привет мир");
+    }
 
     #[test]
     fn short_filler_is_dropped() {
