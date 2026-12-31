@@ -148,6 +148,9 @@ export interface OutputPrefs {
   terminal_direct: boolean;
   streaming_dictation: boolean;
   copy_only: boolean;
+  insertion_whitelist: string;
+  insertion_verify_after_write: boolean;
+  insertion_on_unverifiable: string;
 }
 
 /** Where a dictionary rule came from (#393). */

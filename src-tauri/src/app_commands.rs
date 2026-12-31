@@ -443,6 +443,38 @@ pub fn autostart_set(
     Ok(())
 }
 
+const DEFAULT_INSERTION_WHITELIST: &str = "edit, richedit20w, richedit50w";
+
+fn insertion_whitelist_display(s: &crate::settings::Settings) -> String {
+    match s.insertion_whitelist.as_ref() {
+        Some(list) if !list.is_empty() => list.join(", "),
+        _ => DEFAULT_INSERTION_WHITELIST.to_string(),
+    }
+}
+
+/// Parse the comma/semicolon separated list from Studio; empty resets to the
+/// default whitelist represented by None in settings (#569).
+fn parse_insertion_whitelist(raw: &str) -> Option<Vec<String>> {
+    let list: Vec<String> = raw
+        .split([',', ';', '\n'])
+        .map(|item| item.trim().to_ascii_lowercase())
+        .filter(|item| !item.is_empty())
+        .collect();
+    if list.is_empty() {
+        None
+    } else {
+        Some(list)
+    }
+}
+
+fn normalize_on_unverifiable(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "panel" => "panel".into(),
+        "block" => "block".into(),
+        _ => "clipboard".into(),
+    }
+}
+
 #[derive(serde::Serialize, Clone)]
 pub struct OutputPrefs {
     pub paste_method: String,
@@ -462,12 +494,22 @@ pub struct OutputPrefs {
     pub terminal_direct: bool,
     pub streaming_dictation: bool,
     pub copy_only: bool,
+    pub insertion_whitelist: String,
+    pub insertion_verify_after_write: bool,
+    pub insertion_on_unverifiable: String,
 }
 
 #[tauri::command]
 pub fn get_output_prefs(app: tauri::AppHandle) -> OutputPrefs {
     let s = crate::settings::load(&app);
     let translate_selection_replace = s.translate_selection_mode_choice() == "replace";
+    let insertion_whitelist = insertion_whitelist_display(&s);
+    let insertion_verify_after_write = s.insertion_verify_after_write.unwrap_or(true);
+    let insertion_on_unverifiable = normalize_on_unverifiable(
+        s.insertion_on_unverifiable
+            .as_deref()
+            .unwrap_or("clipboard"),
+    );
     OutputPrefs {
         paste_method: s.paste_method.unwrap_or_else(|| "clipboard".into()),
         paste_fallback_app: s.paste_fallback_app.clone().unwrap_or_default(),
@@ -489,6 +531,9 @@ pub fn get_output_prefs(app: tauri::AppHandle) -> OutputPrefs {
         terminal_direct: s.terminal_direct.unwrap_or(true),
         streaming_dictation: s.streaming_dictation.unwrap_or(false),
         copy_only: s.copy_only.unwrap_or(false),
+        insertion_whitelist,
+        insertion_verify_after_write,
+        insertion_on_unverifiable,
     }
 }
 
@@ -512,6 +557,9 @@ pub fn set_output_prefs(
     streaming_dictation: Option<bool>,
     copy_only: Option<bool>,
     paste_fallback_app: Option<String>,
+    insertion_whitelist: Option<String>,
+    insertion_verify_after_write: Option<bool>,
+    insertion_on_unverifiable: Option<String>,
 ) -> Result<(), String> {
     crate::settings::update(&app, |s| {
         s.paste_method = Some(paste_method);
@@ -522,6 +570,15 @@ pub fn set_output_prefs(
             } else {
                 Some(trimmed.to_string())
             };
+        }
+        if let Some(raw) = insertion_whitelist {
+            s.insertion_whitelist = parse_insertion_whitelist(&raw);
+        }
+        if let Some(verify) = insertion_verify_after_write {
+            s.insertion_verify_after_write = Some(verify);
+        }
+        if let Some(mode) = insertion_on_unverifiable {
+            s.insertion_on_unverifiable = Some(normalize_on_unverifiable(&mode));
         }
         s.auto_submit = Some(auto_submit);
         s.auto_submit_key = Some(auto_submit_key);
@@ -2687,7 +2744,10 @@ pub fn reveal_path(window: tauri::Window, path: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_model_loaded_default_for, preview_counts, KEEP_MODEL_LOADED_MIN_RAM_BYTES};
+    use super::{
+        insertion_whitelist_display, keep_model_loaded_default_for, normalize_on_unverifiable,
+        parse_insertion_whitelist, preview_counts, KEEP_MODEL_LOADED_MIN_RAM_BYTES,
+    };
     use crate::wordbook::{
         PortableDictionary, PortableReplacement, PortableSnippet, PortableTerm, PORTABLE_FORMAT,
         PORTABLE_VERSION,
@@ -2749,5 +2809,26 @@ mod tests {
         // Unknown RAM falls back to freeing the memory after idle time.
         assert!(!keep_model_loaded_default_for(None));
         assert_eq!(KEEP_MODEL_LOADED_MIN_RAM_BYTES, 8 << 30);
+    }
+
+    #[test]
+    fn insertion_prefs_parse_whitelist_and_fallback() {
+        assert_eq!(
+            parse_insertion_whitelist(" Edit, RichEdit20W;edit "),
+            Some(vec![
+                "edit".to_string(),
+                "richedit20w".to_string(),
+                "edit".to_string()
+            ])
+        );
+        assert_eq!(parse_insertion_whitelist("  "), None);
+        assert_eq!(normalize_on_unverifiable("Panel"), "panel");
+        assert_eq!(normalize_on_unverifiable("block"), "block");
+        assert_eq!(normalize_on_unverifiable("bogus"), "clipboard");
+        let settings = crate::settings::Settings::default();
+        assert_eq!(
+            insertion_whitelist_display(&settings),
+            "edit, richedit20w, richedit50w"
+        );
     }
 }

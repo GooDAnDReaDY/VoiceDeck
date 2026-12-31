@@ -381,6 +381,7 @@ export function InputOutputTab({
   // would swallow the comma before the next entry is typed.
   const [appsDraft, setAppsDraft] = useState<string | null>(null);
   const [fallbackAppDraft, setFallbackAppDraft] = useState<string | null>(null);
+  const [insertionWhitelistDraft, setInsertionWhitelistDraft] = useState<string | null>(null);
 
   const lang = language ?? {
     dictation_language: output?.dictation_language ?? "auto",
@@ -884,6 +885,64 @@ export function InputOutputTab({
                 onBlur={() => {
                   saveOutput({ paste_fallback_app: (fallbackAppDraft ?? "").trim() });
                   setFallbackAppDraft(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                }}
+              />
+            </SettingRow>
+
+            <SettingRow
+              label={t("general.insertion_verify_after_write")}
+              hidden={simple}
+              hint={t("general.hint_insertion_verify_after_write")}
+            >
+              <Switch
+                checked={output?.insertion_verify_after_write ?? true}
+                label={t("general.insertion_verify_after_write")}
+                onToggle={() =>
+                  saveOutput({
+                    insertion_verify_after_write: !(output?.insertion_verify_after_write ?? true),
+                  })
+                }
+              />
+            </SettingRow>
+
+            <SettingRow
+              label={t("general.insertion_fallback")}
+              hidden={simple}
+              hint={t("general.hint_insertion_fallback")}
+            >
+              <Segmented
+                value={(output?.insertion_on_unverifiable ?? "clipboard") as "panel" | "clipboard" | "block"}
+                options={[
+                  { value: "panel", label: t("general.insertion_fallback_panel") },
+                  { value: "clipboard", label: t("general.insertion_fallback_clipboard") },
+                  { value: "block", label: t("general.insertion_fallback_block") },
+                ]}
+                onChange={(insertion_on_unverifiable) =>
+                  saveOutput({ insertion_on_unverifiable })
+                }
+              />
+            </SettingRow>
+
+            <SettingRow
+              label={t("general.insertion_whitelist")}
+              hidden={simple}
+              hint={t("general.hint_insertion_whitelist")}
+            >
+              <input
+                type="text"
+                className="vd-input mono w-44"
+                aria-label={t("general.insertion_whitelist")}
+                placeholder={t("general.placeholder_insertion_whitelist")}
+                value={insertionWhitelistDraft ?? output?.insertion_whitelist ?? ""}
+                onChange={(e) => setInsertionWhitelistDraft(e.target.value)}
+                onBlur={() => {
+                  saveOutput({
+                    insertion_whitelist: (insertionWhitelistDraft ?? "").trim(),
+                  });
+                  setInsertionWhitelistDraft(null);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") e.currentTarget.blur();

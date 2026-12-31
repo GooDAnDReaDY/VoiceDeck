@@ -546,6 +546,9 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         terminal_direct: true,
         streaming_dictation: false,
         copy_only: false,
+        insertion_whitelist: "edit, richedit20w, richedit50w",
+        insertion_verify_after_write: true,
+        insertion_on_unverifiable: "clipboard",
       };
       const next = { ...base, ...patch };
       setOutput(next);
