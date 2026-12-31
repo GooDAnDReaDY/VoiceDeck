@@ -846,6 +846,7 @@ pub struct WritingPrefs {
     pub profanity_filter: bool,
     pub preview_before_insert: bool,
     pub live_editor: bool,
+    pub reconcile_tail_words: u32,
     pub auto_route: bool,
     pub island_position: String,
     pub island_margin_px: u32,
@@ -887,6 +888,7 @@ pub fn get_writing_prefs(app: tauri::AppHandle) -> WritingPrefs {
         profanity_filter: s.profanity_filter.unwrap_or(false),
         preview_before_insert: s.preview_before_insert.unwrap_or(false),
         live_editor: s.live_editor.unwrap_or(false),
+        reconcile_tail_words: s.reconcile_tail_words.unwrap_or(6).clamp(1, 12),
         auto_route: s.auto_route.unwrap_or(false),
         island_position: s.island_position.unwrap_or_else(|| "bottom".into()),
         island_margin_px: s.island_margin_px.unwrap_or(52).min(500),
@@ -1244,6 +1246,7 @@ pub fn set_writing_prefs(
     profanity_filter: bool,
     preview_before_insert: bool,
     live_editor: Option<bool>,
+    reconcile_tail_words: Option<u32>,
     auto_route: bool,
     island_position: String,
     island_margin_px: u32,
@@ -1311,6 +1314,9 @@ pub fn set_writing_prefs(
         s.preview_before_insert = Some(preview_before_insert);
         if let Some(live_editor) = live_editor {
             s.live_editor = Some(live_editor);
+        }
+        if let Some(tail_words) = reconcile_tail_words {
+            s.reconcile_tail_words = Some(tail_words.clamp(1, 12));
         }
         s.auto_route = Some(auto_route);
         s.island_position = Some(island_position);

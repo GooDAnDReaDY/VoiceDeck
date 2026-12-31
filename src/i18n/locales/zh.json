@@ -135,6 +135,8 @@
     "hint_streaming": "对支持流式的模型会在您说话时插入已识别单词。其他模型按短语插入。不会按 Enter。实时文本按识别结果直接插入，不经过润色和 AI 处理；历史记录中的副本仍会应用词典和规则。",
     "live_editor": "Live editor (streaming)",
     "hint_live_editor": "Show the streaming draft in an editable panel instead of typing it directly. Stop dictation, edit the text, then press Insert.",
+    "reconcile_tail_words": "Tail words for revisions",
+    "hint_reconcile_tail_words": "How many trailing spoken words anchor a revised hypothesis in the live editor (1–12, default 6).",
     "hint_auto_submit": "插入后按 Enter 或 Ctrl+Enter。适合聊天框；文档和代码建议关闭。",
     "hint_paste_delay": "第一次粘贴前的等待时间。应用较慢、需要时间获得焦点时可调大。",
     "hint_clipboard": "恢复会在粘贴后还原之前的剪贴板内容。保留会让听写文本留在剪贴板中。",

@@ -980,8 +980,9 @@ fn run_stream(
             .is_some_and(crate::tinyasr_engine::is_tinyasr_path)
     };
     let live_editor_mode = settings.live_editor.unwrap_or(false);
+    let tail_words = settings.reconcile_tail_words.unwrap_or(6).clamp(1, 12) as usize;
     let mut editor_session = if live_editor_mode {
-        match crate::live_editor::EditorSession::start(app) {
+        match crate::live_editor::EditorSession::start(app, tail_words) {
             Ok(session) => Some(session),
             Err(e) => {
                 log::warn!("streaming: live editor unavailable ({e}); typing directly");

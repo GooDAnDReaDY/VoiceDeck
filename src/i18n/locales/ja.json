@@ -135,6 +135,8 @@
     "hint_streaming": "ストリーミング対応モデルでは話しながら認識語を挿入します。他のモデルはフレーズ単位で挿入します。Enter は押しません。ライブのテキストは認識されたまま挿入され、ポリッシュや AI 処理は適用されません。履歴のコピーには引き続き単語辞書とルールが適用されます。",
     "live_editor": "Live editor (streaming)",
     "hint_live_editor": "Show the streaming draft in an editable panel instead of typing it directly. Stop dictation, edit the text, then press Insert.",
+    "reconcile_tail_words": "Tail words for revisions",
+    "hint_reconcile_tail_words": "How many trailing spoken words anchor a revised hypothesis in the live editor (1–12, default 6).",
     "hint_auto_submit": "挿入後に Enter または Ctrl+Enter を押します。チャット向け。文書やコードではオフにしてください。",
     "hint_paste_delay": "最初の貼り付け前の待ち時間。フォーカスに時間がかかる遅いアプリでは増やしてください。",
     "hint_clipboard": "復元は貼り付け後に以前のクリップボードへ戻します。保持はディクテーション結果をクリップボードに残します。",

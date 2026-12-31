@@ -256,6 +256,9 @@ pub struct Settings {
     /// Streaming dictation opens an editable live panel instead of typing
     /// directly; manual edits are preserved by Manuscript reconciliation (#568).
     pub live_editor: Option<bool>,
+    /// How many trailing spoken words anchor a revised ASR hypothesis in the
+    /// live editor (1..=12, default 6) (#568).
+    pub reconcile_tail_words: Option<u32>,
     /// Route dictation to the matching model by detected language.
     pub auto_route: Option<bool>,
     /// Island placement: "bottom" (default) or "top".

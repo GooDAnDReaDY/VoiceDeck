@@ -137,7 +137,7 @@ pub(crate) struct EditorSession {
 }
 
 impl EditorSession {
-    pub(crate) fn start(app: &AppHandle) -> Result<Self, String> {
+    pub(crate) fn start(app: &AppHandle, tail_words: usize) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
         let state = app.state::<LiveEditorState>();
         {
@@ -166,7 +166,7 @@ impl EditorSession {
         );
         Ok(Self {
             app: app.clone(),
-            manuscript: Manuscript::new(),
+            manuscript: Manuscript::with_tail_words(tail_words),
             rx,
             active: true,
         })

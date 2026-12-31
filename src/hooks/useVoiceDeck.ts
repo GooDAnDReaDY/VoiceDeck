@@ -583,6 +583,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
         profanity_filter: false,
         preview_before_insert: false,
         live_editor: false,
+        reconcile_tail_words: 6,
         auto_route: false,
         island_position: "bottom",
         island_margin_px: 52,

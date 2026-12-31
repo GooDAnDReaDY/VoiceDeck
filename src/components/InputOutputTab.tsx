@@ -833,6 +833,21 @@ export function InputOutputTab({
               />
             </SettingRow>
 
+            <SettingRow
+              label={t("general.reconcile_tail_words")}
+              hidden={simple || !writing?.live_editor}
+              hint={t("general.hint_reconcile_tail_words")}
+            >
+              <NumberInput
+                min={1}
+                max={12}
+                step={1}
+                className="vd-input mono w-20 text-right"
+                value={writing?.reconcile_tail_words ?? 6}
+                onCommit={(reconcile_tail_words) => saveWriting({ reconcile_tail_words })}
+              />
+            </SettingRow>
+
             <SettingRow label={t("general.auto_submit")} hint={t("general.hint_auto_submit")}>
               {output?.streaming_dictation ? (
                 <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>

@@ -233,6 +233,7 @@ export interface WritingPrefs {
   profanity_filter: boolean;
   preview_before_insert: boolean;
   live_editor: boolean;
+  reconcile_tail_words: number;
   auto_route: boolean;
   island_position: string;
   island_margin_px: number;

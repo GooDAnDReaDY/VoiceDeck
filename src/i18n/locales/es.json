@@ -135,6 +135,8 @@
     "hint_streaming": "Inserta palabras reconocidas mientras hablas en los modelos compatibles con streaming. Otros modelos insertan por frases. Nunca pulsa Enter. El texto en vivo se inserta tal como se reconoce, sin pulido ni procesamiento de IA; la copia del historial sí pasa por el diccionario y las reglas.",
     "live_editor": "Live editor (streaming)",
     "hint_live_editor": "Show the streaming draft in an editable panel instead of typing it directly. Stop dictation, edit the text, then press Insert.",
+    "reconcile_tail_words": "Tail words for revisions",
+    "hint_reconcile_tail_words": "How many trailing spoken words anchor a revised hypothesis in the live editor (1–12, default 6).",
     "hint_auto_submit": "Pulsa Enter o Ctrl+Enter tras insertar. Útil en chats; desactívalo para documentos y código.",
     "hint_paste_delay": "Espera antes del primer intento de pegado. Auméntala en aplicaciones lentas que necesitan enfocarse.",
     "hint_clipboard": "Restaurar devuelve el portapapeles anterior tras pegar. Dejar mantiene el texto dictado en el portapapeles.",

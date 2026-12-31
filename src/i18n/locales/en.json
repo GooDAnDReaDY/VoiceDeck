@@ -135,6 +135,8 @@
     "hint_streaming": "Inserts recognized words while you speak for streaming-capable models. Other models insert phrase by phrase. Enter is never pressed. Live-streamed text is typed as recognized, without polish or AI processing; the History copy still gets the word dictionary and rules.",
     "live_editor": "Live editor (streaming)",
     "hint_live_editor": "Show the streaming draft in an editable panel instead of typing it directly. Stop dictation, edit the text, then press Insert.",
+    "reconcile_tail_words": "Tail words for revisions",
+    "hint_reconcile_tail_words": "How many trailing spoken words anchor a revised hypothesis in the live editor (1–12, default 6).",
     "hint_auto_submit": "Presses Enter or Ctrl+Enter after insertion. Useful for chat boxes; off for documents and code.",
     "hint_paste_delay": "Wait before the first paste attempt. Increase it for slow applications that need time to focus.",
     "hint_clipboard": "Restore puts your previous clipboard back after pasting. Leave keeps the transcript in the clipboard.",

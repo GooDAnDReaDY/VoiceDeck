@@ -135,6 +135,8 @@
     "hint_streaming": "يدرج الكلمات المتعرَّف عليها أثناء تحدثك في النماذج الداعمة للبث. وتدرج النماذج الأخرى عبارة تلو الأخرى. لا يُضغط Enter أبدًا. يُدرج النص المباشر كما تُعرِّف عليه، من دون تلميع أو معالجة بالذكاء الاصطناعي؛ ونسخة السجل تمرّ عبر القاموس والقواعد.",
     "live_editor": "Live editor (streaming)",
     "hint_live_editor": "Show the streaming draft in an editable panel instead of typing it directly. Stop dictation, edit the text, then press Insert.",
+    "reconcile_tail_words": "Tail words for revisions",
+    "hint_reconcile_tail_words": "How many trailing spoken words anchor a revised hypothesis in the live editor (1–12, default 6).",
     "hint_auto_submit": "يضغط Enter أو Ctrl+Enter بعد الإدراج. مفيد في حقول الدردشة؛ أوقفه في المستندات والشيفرة.",
     "hint_paste_delay": "الانتظار قبل أول محاولة لصق. زده للتطبيقات البطيئة التي تحتاج وقتًا للتركيز.",
     "hint_clipboard": "يعيد خيار «استعادة» محتوى حافظتك السابق بعد اللصق، ويبقي خيار «ترك» النص في الحافظة.",
