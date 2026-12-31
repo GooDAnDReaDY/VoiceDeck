@@ -134,61 +134,188 @@ pub fn cancel(app: &AppHandle) {
     }
 }
 
-fn common_prefix(left: &str, right: &str) -> String {
-    let mut out = String::new();
-    for (a, b) in left.chars().zip(right.chars()) {
-        if a != b {
-            break;
-        }
-        out.push(a);
-    }
-    out
-}
-
-/// LocalAgreement-2 for live previews (#286): commit only the longest common
-/// prefix of two consecutive hypotheses; the rest stays tentative.
+/// Append-only streaming output for re-decodable hypotheses (#571). Only
+/// stable words are typed; when a model re-punctuates earlier output, a
+/// unique anchor of the last spoken words lets us resume without deleting or
+/// rewriting what is already in the target field. Ambiguous revisions stop
+/// appending instead of guessing.
 #[derive(Default)]
-struct LocalAgreement {
+struct WordStream {
+    sent: String,
     previous: String,
-    committed: String,
+    revised: bool,
 }
 
-impl LocalAgreement {
+#[derive(Debug, PartialEq)]
+enum WordUpdate {
+    Appended(String),
+    Unchanged,
+    Ambiguous,
+}
+
+fn word_key(word: &str) -> String {
+    word.trim_matches(|ch: char| !ch.is_alphanumeric())
+        .to_lowercase()
+}
+
+impl WordStream {
     fn new() -> Self {
         Self::default()
     }
 
-    fn update(&mut self, raw_committed: &str, tentative: &str) -> (String, String) {
-        let full = format!("{raw_committed}{tentative}");
-        let prefix = common_prefix(&self.previous, &full);
-        if prefix.chars().count() > self.committed.chars().count() {
-            self.committed = prefix;
+    fn update(&mut self, text: &str, final_pass: bool) -> WordUpdate {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let prior: Vec<String> = self
+            .previous
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        self.previous = text.to_string();
+        let mut limit = words.len();
+        if !final_pass {
+            limit = 0;
+            while limit < words.len().saturating_sub(1)
+                && limit < prior.len()
+                && words[limit] == prior[limit]
+            {
+                limit += 1;
+            }
         }
-        self.previous = full.clone();
-        let pending = if full.starts_with(&self.committed) {
-            full[self.committed.len()..].to_string()
+        let stable = words[..limit].join(" ");
+        if !stable.starts_with(&self.sent) {
+            // The model revised text we already typed. Re-anchor only at a
+            // unique matching suffix of spoken words near the previous end.
+            let old: Vec<&str> = self.sent.split_whitespace().collect();
+            let count = old.len().min(3);
+            if count == 0 || words.len() < count {
+                return if final_pass {
+                    WordUpdate::Ambiguous
+                } else {
+                    WordUpdate::Unchanged
+                };
+            }
+            let anchor: Vec<String> = old[old.len() - count..]
+                .iter()
+                .map(|word| word_key(word))
+                .collect();
+            if anchor.iter().any(String::is_empty) {
+                return if final_pass {
+                    WordUpdate::Ambiguous
+                } else {
+                    WordUpdate::Unchanged
+                };
+            }
+            let low = count.max(old.len().saturating_sub(3));
+            let high = words.len().min(old.len() + 3);
+            if low > high {
+                return if final_pass {
+                    WordUpdate::Ambiguous
+                } else {
+                    WordUpdate::Unchanged
+                };
+            }
+            let hits: Vec<usize> = (low..=high)
+                .filter(|&end| {
+                    words[end - count..end]
+                        .iter()
+                        .map(|word| word_key(word))
+                        .eq(anchor.iter().cloned())
+                })
+                .collect();
+            if hits.len() != 1 {
+                return if final_pass {
+                    WordUpdate::Ambiguous
+                } else {
+                    WordUpdate::Unchanged
+                };
+            }
+            let boundary = words[..hits[0]].join(" ");
+            if !stable.starts_with(&boundary) {
+                return if final_pass {
+                    WordUpdate::Ambiguous
+                } else {
+                    WordUpdate::Unchanged
+                };
+            }
+            let addition = stable[boundary.len()..].to_string();
+            self.sent = stable;
+            self.revised = true;
+            return if addition.is_empty() {
+                WordUpdate::Unchanged
+            } else {
+                WordUpdate::Appended(addition)
+            };
+        }
+        let addition = stable[self.sent.len()..].to_string();
+        self.sent = stable;
+        if addition.is_empty() {
+            WordUpdate::Unchanged
         } else {
-            String::new()
-        };
-        (self.committed.clone(), pending)
+            WordUpdate::Appended(addition)
+        }
+    }
+
+    fn pending(&self, full: &str) -> String {
+        full.strip_prefix(&self.sent)
+            .map(str::to_string)
+            .unwrap_or_else(|| full.to_string())
     }
 }
 
-/// TinyASR's streaming events separate finalized `Commit` words from an
-/// `open` tentative hypothesis that is re-decoded and may change; typing a
-/// tentative prefix into the target app cannot be undone. Its worker therefore
-/// marks the stream as commit-only: insert only finalized text and use the
-/// tentative tail for the preview. Other engines keep LocalAgreement-2.
-fn stream_update(
+/// Apply one worker streaming reply. Returns the uncommitted preview suffix;
+/// `committed` accumulates what was actually sent to the target field.
+fn update_stream_text(
     commit_only: bool,
-    agreement: &mut LocalAgreement,
+    words: &mut WordStream,
     raw_committed: &str,
     tentative: &str,
-) -> (String, String) {
+    committed: &mut String,
+) -> String {
     if commit_only {
-        (raw_committed.to_string(), tentative.to_string())
-    } else {
-        agreement.update(raw_committed, tentative)
+        // TinyASR's finalized Commit words are append-only; its tentative
+        // hypothesis is re-decoded and must never be typed.
+        *committed = raw_committed.to_string();
+        return tentative.to_string();
+    }
+    let full = format!("{raw_committed}{tentative}");
+    let pending = words.pending(&full);
+    let was_revised = words.revised;
+    match words.update(&full, false) {
+        WordUpdate::Appended(addition) => committed.push_str(&addition),
+        WordUpdate::Unchanged => {}
+        WordUpdate::Ambiguous => {
+            log::warn!("streaming: hypothesis revision could not be anchored; keeping typed text");
+        }
+    }
+    if words.revised && !was_revised {
+        log::info!("streaming: hypothesis revised; resumed after a unique word anchor");
+    }
+    pending
+}
+
+/// Fold the final stream text into the typed prefix. For legacy engines the
+/// final hypothesis is reconciled through WordStream; an ambiguous revision
+/// is reported instead of overwriting the field.
+fn apply_stream_final(
+    commit_only: bool,
+    words: &mut WordStream,
+    final_text: &str,
+    committed: &mut String,
+) -> Result<(), String> {
+    if commit_only {
+        if crate::engine_manager::is_stream_decoder_loop(final_text) {
+            return Err("decoder loop detected".into());
+        }
+        *committed = final_text.to_string();
+        return Ok(());
+    }
+    match words.update(final_text, true) {
+        WordUpdate::Appended(addition) => {
+            committed.push_str(&addition);
+            Ok(())
+        }
+        WordUpdate::Unchanged => Ok(()),
+        WordUpdate::Ambiguous => Err("stream revision could not be anchored".into()),
     }
 }
 
@@ -844,7 +971,7 @@ fn run_stream(
     let mut truncated = false;
     let mut typed_chars = 0usize;
     let mut committed = String::new();
-    let mut agreement = LocalAgreement::new();
+    let mut word_stream = WordStream::new();
     let mut failure: Option<String> = None;
     // Only a stream_feed error can be retried transparently. Loop, insert
     // and capture failures need batch salvage instead of a fresh stream.
@@ -881,15 +1008,19 @@ fn run_stream(
                     }
                     match crate::engine_manager::stream_feed(&em, &samples) {
                         Ok((text, tentative)) => {
-                            let (agreed, pending) =
-                                stream_update(commit_only, &mut agreement, &text, &tentative);
+                            let pending = update_stream_text(
+                                commit_only,
+                                &mut word_stream,
+                                &text,
+                                &tentative,
+                                &mut committed,
+                            );
                             // Live mode shows only the uncommitted suffix.
                             let _ = app.emit("stream-preview", &pending);
-                            if crate::engine_manager::is_stream_decoder_loop(&agreed) {
+                            if crate::engine_manager::is_stream_decoder_loop(&committed) {
                                 failure = Some("decoder loop detected".into());
                                 break;
                             }
-                            committed = agreed;
                             if cancel.load(Ordering::Relaxed) {
                                 break;
                             }
@@ -932,18 +1063,19 @@ fn run_stream(
                             {
                                 match crate::engine_manager::stream_feed(&em, &samples) {
                                     Ok((text, tentative)) => {
-                                        let (agreed, pending) = stream_update(
+                                        let pending = update_stream_text(
                                             commit_only,
-                                            &mut agreement,
+                                            &mut word_stream,
                                             &text,
                                             &tentative,
+                                            &mut committed,
                                         );
                                         let _ = app.emit("stream-preview", &pending);
-                                        if crate::engine_manager::is_stream_decoder_loop(&agreed) {
+                                        if crate::engine_manager::is_stream_decoder_loop(&committed)
+                                        {
                                             failure = Some("decoder loop detected".into());
                                             break;
                                         }
-                                        committed = agreed;
                                         if cancel.load(Ordering::Relaxed) {
                                             break;
                                         }
@@ -1054,10 +1186,13 @@ fn run_stream(
             Ok(final_text) => {
                 stream_ended_ok = true;
                 if !final_text.trim().is_empty() {
-                    if crate::engine_manager::is_stream_decoder_loop(&final_text) {
-                        failure = Some("decoder loop detected".into());
-                    } else {
-                        committed = final_text;
+                    if let Err(e) = apply_stream_final(
+                        commit_only,
+                        &mut word_stream,
+                        &final_text,
+                        &mut committed,
+                    ) {
+                        failure = Some(e);
                     }
                 }
             }
@@ -1492,32 +1627,62 @@ fn run_phrases(
 }
 
 #[cfg(test)]
-mod local_agreement_tests {
-    use super::LocalAgreement;
+mod word_stream_tests {
+    use super::{WordStream, WordUpdate};
 
     #[test]
-    fn commits_only_the_common_prefix_of_consecutive_hypotheses() {
-        let mut agreement = LocalAgreement::new();
+    fn types_only_stable_words_and_finishes_the_last_word() {
+        let mut stream = WordStream::new();
+        assert_eq!(stream.update("Добрый", false), WordUpdate::Unchanged);
         assert_eq!(
-            agreement.update("", "helo"),
-            ("".to_string(), "helo".to_string())
+            stream.update("Добрый ден", false),
+            WordUpdate::Appended("Добрый".into())
         );
         assert_eq!(
-            agreement.update("", "hello"),
-            ("hel".to_string(), "lo".to_string())
+            stream.update("Добрый день!", true),
+            WordUpdate::Appended(" день!".into())
+        );
+        assert!(!stream.revised);
+    }
+
+    #[test]
+    fn resumes_after_repunctuation_instead_of_erasing() {
+        let mut stream = WordStream::new();
+        assert_eq!(stream.update("В лесу", false), WordUpdate::Unchanged);
+        assert_eq!(
+            stream.update("В лесу гуляем", false),
+            WordUpdate::Appended("В лесу".into())
         );
         assert_eq!(
-            agreement.update("", "hello wor"),
-            ("hello".to_string(), " wor".to_string())
+            stream.update("В, лесу гуляем.", true),
+            WordUpdate::Appended(" гуляем.".into())
+        );
+        assert!(stream.revised);
+    }
+
+    #[test]
+    fn ambiguous_revision_never_guesses_on_final() {
+        let mut stream = WordStream::new();
+        assert_eq!(
+            stream.update("Это старый текст", true),
+            WordUpdate::Appended("Это старый текст".into())
         );
         assert_eq!(
-            agreement.update("", "hello world"),
-            ("hello wor".to_string(), "ld".to_string())
+            stream.update("совсем другая фраза", true),
+            WordUpdate::Ambiguous
         );
-        // A later correction cannot shrink an already committed prefix.
-        let (committed, pending) = agreement.update("", "hullo world");
-        assert_eq!(committed, "hello wor");
-        assert_eq!(pending, "");
+        assert_eq!(stream.sent, "Это старый текст");
+    }
+
+    #[test]
+    fn unreachable_anchor_is_ambiguous() {
+        let mut stream = WordStream::new();
+        assert_eq!(
+            stream.update("раз два три", true),
+            WordUpdate::Appended("раз два три".into())
+        );
+        assert_eq!(stream.update("раз два четыре", true), WordUpdate::Ambiguous);
+        assert_eq!(stream.sent, "раз два три");
     }
 }
 
@@ -1612,23 +1777,56 @@ mod tests {
 
     #[test]
     fn commit_only_stream_never_types_tentative_words() {
-        let mut agreement = LocalAgreement::new();
+        let mut words = WordStream::new();
+        let mut committed = String::new();
         // TinyASR often re-decodes open words: "было" -> "была" -> "она".
-        let (c1, p1) = stream_update(true, &mut agreement, "Раз, два.", "Но зато не было.");
-        assert_eq!(c1, "Раз, два.");
+        let p1 = update_stream_text(
+            true,
+            &mut words,
+            "Раз, два.",
+            "Но зато не было.",
+            &mut committed,
+        );
+        assert_eq!(committed, "Раз, два.");
         assert_eq!(p1, "Но зато не было.");
-        let (c2, p2) = stream_update(true, &mut agreement, "Раз, два.", "Но зато она не была.");
-        assert_eq!(c2, "Раз, два.");
+        let p2 = update_stream_text(
+            true,
+            &mut words,
+            "Раз, два.",
+            "Но зато она не была.",
+            &mut committed,
+        );
+        assert_eq!(committed, "Раз, два.");
         assert_eq!(p2, "Но зато она не была.");
-        let (c3, p3) = stream_update(true, &mut agreement, "Раз, два.", "");
-        assert_eq!(c3, "Раз, два.");
-        assert_eq!(p3, "");
-        // Legacy LocalAgreement still advances on a stable prefix.
-        let mut legacy = LocalAgreement::new();
-        let (c4, _) = stream_update(false, &mut legacy, "Привет ", "мир");
-        let (c5, _) = stream_update(false, &mut legacy, "Привет ", "мир");
-        assert_eq!(c4, "");
-        assert_eq!(c5, "Привет мир");
+        // Legacy engines type only the stable word prefix.
+        let mut legacy_words = WordStream::new();
+        let mut legacy_committed = String::new();
+        let _ = update_stream_text(
+            false,
+            &mut legacy_words,
+            "Привет ",
+            "мир",
+            &mut legacy_committed,
+        );
+        assert_eq!(legacy_committed, "");
+        let _ = update_stream_text(
+            false,
+            &mut legacy_words,
+            "Привет ",
+            "мир",
+            &mut legacy_committed,
+        );
+        assert_eq!(legacy_committed, "Привет");
+        assert_eq!(
+            apply_stream_final(
+                false,
+                &mut legacy_words,
+                "Привет мир!",
+                &mut legacy_committed
+            ),
+            Ok(())
+        );
+        assert_eq!(legacy_committed, "Привет мир!");
     }
 
     #[test]
