@@ -253,6 +253,9 @@ pub struct Settings {
     /// Show a preview window with "Insert corrected / Insert original"
     /// before inserting when cleanup or AI changed the text (#459).
     pub preview_before_insert: Option<bool>,
+    /// Streaming dictation opens an editable live panel instead of typing
+    /// directly; manual edits are preserved by Manuscript reconciliation (#568).
+    pub live_editor: Option<bool>,
     /// Route dictation to the matching model by detected language.
     pub auto_route: Option<bool>,
     /// Island placement: "bottom" (default) or "top".

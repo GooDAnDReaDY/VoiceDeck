@@ -55,6 +55,7 @@ mod keyboard_hook;
 #[cfg(target_os = "linux")]
 mod linux_audio;
 mod live_captions;
+mod live_editor;
 mod llm;
 mod local_llm;
 mod loopback_api;
@@ -2072,6 +2073,7 @@ pub fn run() {
         .manage(runtime_packages::RuntimePackagesManager::default())
         .manage(translation::TranslationState::default())
         .manage(preview::PreviewState::default())
+        .manage(live_editor::LiveEditorState::default())
         .manage(live_captions::LiveCaptionsManager::default())
         .manage(picker::PickerState::default())
         .manage(result_panel::AssistantResultState::default())
@@ -2115,6 +2117,8 @@ pub fn run() {
             runtime_packages::remove_runtime_package,
             preview::get_preview_display,
             preview::preview_choose,
+            live_editor::live_editor_edit,
+            live_editor::live_editor_finish,
             translation::translation_hide,
             translation::get_translation_display,
             live_captions::get_live_captions_prefs,

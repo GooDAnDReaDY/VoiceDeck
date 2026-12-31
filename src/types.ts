@@ -232,6 +232,7 @@ export interface WritingPrefs {
   number_style: string;
   profanity_filter: boolean;
   preview_before_insert: boolean;
+  live_editor: boolean;
   auto_route: boolean;
   island_position: string;
   island_margin_px: number;

@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{Emitter, Manager, PhysicalPosition};
+use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition};
 
 pub(crate) const PREVIEW_TIMEOUT_MS: u64 = 8_000;
 
@@ -41,7 +41,10 @@ fn parse_choice(raw: &str) -> Result<PreviewChoice, String> {
     }
 }
 
-fn position_bottom_right(app: &tauri::AppHandle, win: &tauri::WebviewWindow) -> Result<(), String> {
+pub(crate) fn position_bottom_right(
+    app: &tauri::AppHandle,
+    win: &tauri::WebviewWindow,
+) -> Result<(), String> {
     let cursor = app.cursor_position().ok();
     let monitors = app
         .available_monitors()
@@ -88,6 +91,7 @@ pub(crate) fn request(app: &tauri::AppHandle, original: &str, corrected: &str) -
         };
     }
     if let Some(win) = app.get_webview_window("preview") {
+        let _ = win.set_size(LogicalSize::new(520.0, 260.0));
         let _ = position_bottom_right(app, &win);
         let _ = win.show();
         let _ = win.set_focus();

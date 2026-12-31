@@ -825,6 +825,14 @@ export function InputOutputTab({
               />
             </SettingRow>
 
+            <SettingRow label={t("general.live_editor")} hint={t("general.hint_live_editor")}>
+              <Switch
+                checked={!!writing?.live_editor}
+                label={t("general.live_editor")}
+                onToggle={() => saveWriting({ live_editor: !(writing?.live_editor ?? false) })}
+              />
+            </SettingRow>
+
             <SettingRow label={t("general.auto_submit")} hint={t("general.hint_auto_submit")}>
               {output?.streaming_dictation ? (
                 <span className="text-[11px]" style={{ color: "var(--vd-muted)" }}>

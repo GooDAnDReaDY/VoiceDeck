@@ -32,6 +32,10 @@ impl Manuscript {
         self.review
     }
 
+    pub(crate) fn raw(&self) -> &str {
+        &self.raw
+    }
+
     pub(crate) fn edit(&mut self, text: &str) {
         self.anchor = self.raw.clone();
         self.pinned = Some(text.to_string());
@@ -202,5 +206,22 @@ mod tests {
             "Новый текст"
         );
         assert!(!doc.review());
+    }
+
+    #[test]
+    fn two_edits_in_different_places_survive_new_hypotheses() {
+        let mut doc = Manuscript::new();
+        assert_eq!(doc.accept("один два три четыре"), "один два три четыре");
+        doc.edit("один! два три четыре");
+        assert_eq!(
+            doc.accept("один два три четыре пять"),
+            "один! два три четыре пять"
+        );
+        doc.edit("один! два три четыре пять?");
+        assert_eq!(
+            doc.accept("один два три четыре пять шесть"),
+            "один! два три четыре пять? шесть"
+        );
+        assert!(doc.edited() && !doc.review());
     }
 }

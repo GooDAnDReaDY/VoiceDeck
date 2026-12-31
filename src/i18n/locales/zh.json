@@ -133,6 +133,8 @@
     "hotkey_single_key_hint": "单键只能为 F1–F24、Caps Lock、Scroll Lock、Num Lock、Pause、Print Screen 或空格。",
     "hint_paste_method": "剪贴板使用 Ctrl+V，几乎适用于所有应用。直接输入会逐字键入，在某些游戏和远程桌面中更可靠。",
     "hint_streaming": "对支持流式的模型会在您说话时插入已识别单词。其他模型按短语插入。不会按 Enter。实时文本按识别结果直接插入，不经过润色和 AI 处理；历史记录中的副本仍会应用词典和规则。",
+    "live_editor": "Live editor (streaming)",
+    "hint_live_editor": "Show the streaming draft in an editable panel instead of typing it directly. Stop dictation, edit the text, then press Insert.",
     "hint_auto_submit": "插入后按 Enter 或 Ctrl+Enter。适合聊天框；文档和代码建议关闭。",
     "hint_paste_delay": "第一次粘贴前的等待时间。应用较慢、需要时间获得焦点时可调大。",
     "hint_clipboard": "恢复会在粘贴后还原之前的剪贴板内容。保留会让听写文本留在剪贴板中。",
@@ -965,7 +967,14 @@
     "insert_corrected": "插入修正文本",
     "insert_original": "插入原文",
     "cancel": "取消",
-    "timeout": "未作答：{{sec}} 秒后插入修正文本"
+    "timeout": "未作答：{{sec}} 秒后插入修正文本",
+    "live_title": "Live dictation",
+    "live_recording": "Listening… stop dictation to insert",
+    "live_done": "Check the text and insert",
+    "live_review": "Recognition proposed a revision — review it",
+    "live_accept_suggestion": "Use recognition",
+    "live_keep_mine": "Keep mine",
+    "live_insert": "Insert"
   },
   "translation": {
     "title": "翻译",

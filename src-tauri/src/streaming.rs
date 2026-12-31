@@ -121,6 +121,7 @@ pub fn stop_with_reason(app: &AppHandle, reason: &'static str) {
 }
 
 pub fn cancel(app: &AppHandle) {
+    crate::live_editor::cancel_active(app);
     if let Some(session) = take_session(app) {
         session.cancel.store(true, Ordering::Relaxed);
         session.stop.store(true, Ordering::Relaxed);
@@ -978,6 +979,18 @@ fn run_stream(
             .as_deref()
             .is_some_and(crate::tinyasr_engine::is_tinyasr_path)
     };
+    let live_editor_mode = settings.live_editor.unwrap_or(false);
+    let mut editor_session = if live_editor_mode {
+        match crate::live_editor::EditorSession::start(app) {
+            Ok(session) => Some(session),
+            Err(e) => {
+                log::warn!("streaming: live editor unavailable ({e}); typing directly");
+                None
+            }
+        }
+    } else {
+        None
+    };
 
     let mut all_samples: Vec<f32> = Vec::new();
     let mut total_samples = 0u64;
@@ -1037,7 +1050,10 @@ fn run_stream(
                             if cancel.load(Ordering::Relaxed) {
                                 break;
                             }
-                            if let Err(e) = insert_committed(
+                            if let Some(editor) = editor_session.as_mut() {
+                                let raw_display = format!("{committed}{pending}");
+                                editor.update(app, &raw_display);
+                            } else if let Err(e) = insert_committed(
                                 &committed,
                                 &mut typed_chars,
                                 target_window,
@@ -1093,7 +1109,10 @@ fn run_stream(
                                         if cancel.load(Ordering::Relaxed) {
                                             break;
                                         }
-                                        if let Err(e2) = insert_committed(
+                                        if let Some(editor) = editor_session.as_mut() {
+                                            let raw_display = format!("{committed}{pending}");
+                                            editor.update(app, &raw_display);
+                                        } else if let Err(e2) = insert_committed(
                                             &committed,
                                             &mut typed_chars,
                                             target_window,
@@ -1149,6 +1168,9 @@ fn run_stream(
         );
     }
     if cancel.load(Ordering::Relaxed) {
+        if let Some(editor) = editor_session.as_mut() {
+            editor.abort(app);
+        }
         crate::engine_manager::stream_cancel(&em);
         let _ = crate::audio_manager::cancel_capture(app, &am);
         crate::overlay::set_state(app, "hidden", None, None);
@@ -1215,33 +1237,69 @@ fn run_stream(
         }
     }
     if cancel.load(Ordering::Relaxed) {
+        if let Some(editor) = editor_session.as_mut() {
+            editor.abort(app);
+        }
         crate::engine_manager::stream_cancel(&em);
         crate::overlay::set_state(app, "hidden", None, None);
         log::info!("streaming: stream cancelled before final insert");
         return Ok(());
     }
     let mut insert_state = InsertState::NotAttempted;
+    let mut raw_final_override: Option<String> = None;
+    let mut final_text_override: Option<String> = None;
+    let mut paste_status_override: Option<String> = None;
+    let mut paste_reason_override: Option<String> = None;
+    let mut delivery_failed = false;
     if failure.is_none() && !cancel.load(Ordering::Relaxed) {
-        match insert_committed(
-            &committed,
-            &mut typed_chars,
-            target_window,
-            &cancel,
-            &insertion_policy,
-        ) {
-            Ok(true) => insert_state = InsertState::Full,
-            Ok(false) => {
-                insert_state = InsertState::Partial;
-                failure = Some("only part of the text was inserted".into());
+        if let Some(editor) = editor_session.as_mut() {
+            let raw_final = strip_trailing_hallucination(committed.trim()).to_string();
+            if let Some(edited) = editor.finish(app, &raw_final) {
+                if target_window != 0 {
+                    let _ = crate::paste::focus_window(target_window);
+                }
+                std::thread::sleep(Duration::from_millis(150));
+                let delivered = crate::paste::paste_transcript_ex(app, &edited, target_window);
+                raw_final_override = Some(raw_final);
+                final_text_override = Some(edited);
+                paste_status_override = delivered.insert_status.clone();
+                if delivered.inserted {
+                    insert_state = InsertState::Full;
+                } else {
+                    insert_state = InsertState::Failed;
+                    delivery_failed = true;
+                    paste_reason_override = delivered.insert_reason;
+                }
+            } else {
+                crate::overlay::set_state(app, "hidden", None, None);
+                log::info!("streaming: live editor cancelled");
+                return Ok(());
             }
-            Err(e) => {
-                insert_state = InsertState::Failed;
-                failure = Some(e);
+        } else {
+            match insert_committed(
+                &committed,
+                &mut typed_chars,
+                target_window,
+                &cancel,
+                &insertion_policy,
+            ) {
+                Ok(true) => insert_state = InsertState::Full,
+                Ok(false) => {
+                    insert_state = InsertState::Partial;
+                    failure = Some("only part of the text was inserted".into());
+                }
+                Err(e) => {
+                    insert_state = InsertState::Failed;
+                    failure = Some(e);
+                }
             }
         }
     }
 
     if cancel.load(Ordering::Relaxed) {
+        if let Some(editor) = editor_session.as_mut() {
+            editor.abort(app);
+        }
         crate::engine_manager::stream_cancel(&em);
         crate::overlay::set_state(app, "hidden", None, None);
         log::info!("streaming: stream cancelled during final insertion");
@@ -1276,71 +1334,100 @@ fn run_stream(
             {
                 let batch = batch_text.trim();
                 if !batch.is_empty() {
-                    match plan_after_salvage(typed_chars, &committed, batch) {
-                        SalvagePlan::DeliverBatch | SalvagePlan::DeliverTail => {
-                            log::info!(
+                    if editor_session.is_some() {
+                        log::info!(
+                            "streaming: salvage batch transcription for live editor ({} chars)",
+                            batch.chars().count()
+                        );
+                        committed = batch.to_string();
+                        failure = None;
+                    } else {
+                        match plan_after_salvage(typed_chars, &committed, batch) {
+                            SalvagePlan::DeliverBatch | SalvagePlan::DeliverTail => {
+                                log::info!(
                                 "streaming: salvage batch transcription, {} chars vs streamed {}",
                                 batch.chars().count(),
                                 committed.chars().count()
                             );
-                            match insert_committed(
-                                batch,
-                                &mut typed_chars,
-                                target_window,
-                                &cancel,
-                                &insertion_policy,
-                            ) {
-                                Ok(true) => {
-                                    committed = batch.to_string();
-                                    insert_state = InsertState::Full;
-                                    failure = None;
-                                }
-                                Ok(false) => {
-                                    committed = batch.to_string();
-                                    insert_state = InsertState::Partial;
-                                }
-                                Err(e) => {
-                                    committed = batch.to_string();
-                                    insert_state = InsertState::Failed;
-                                    failure = Some(e);
+                                match insert_committed(
+                                    batch,
+                                    &mut typed_chars,
+                                    target_window,
+                                    &cancel,
+                                    &insertion_policy,
+                                ) {
+                                    Ok(true) => {
+                                        committed = batch.to_string();
+                                        insert_state = InsertState::Full;
+                                        failure = None;
+                                    }
+                                    Ok(false) => {
+                                        committed = batch.to_string();
+                                        insert_state = InsertState::Partial;
+                                    }
+                                    Err(e) => {
+                                        committed = batch.to_string();
+                                        insert_state = InsertState::Failed;
+                                        failure = Some(e);
+                                    }
                                 }
                             }
-                        }
-                        SalvagePlan::Clipboard => {
-                            log::info!(
+                            SalvagePlan::Clipboard => {
+                                log::info!(
                                 "streaming: salvage text diverges from what was typed; keeping it on the clipboard"
                             );
-                            if let Err(e) = crate::paste::copy_to_clipboard(batch) {
-                                log::warn!("streaming: salvage clipboard write failed: {e}");
+                                if let Err(e) = crate::paste::copy_to_clipboard(batch) {
+                                    log::warn!("streaming: salvage clipboard write failed: {e}");
+                                }
+                                committed = batch.to_string();
                             }
-                            committed = batch.to_string();
+                            SalvagePlan::KeepError => {}
                         }
-                        SalvagePlan::KeepError => {}
                     }
                 }
             }
         }
     }
     if cancel.load(Ordering::Relaxed) {
+        if let Some(editor) = editor_session.as_mut() {
+            editor.abort(app);
+        }
         crate::engine_manager::stream_cancel(&em);
         crate::overlay::set_state(app, "hidden", None, None);
         log::info!("streaming: stream cancelled during salvage");
         return Ok(());
     }
+    if failure.is_some() {
+        if let Some(editor) = editor_session.as_mut() {
+            editor.abort(app);
+        }
+    }
 
-    let text = strip_trailing_hallucination(committed.trim());
+    let raw_text = raw_final_override
+        .unwrap_or_else(|| strip_trailing_hallucination(committed.trim()).to_string());
+    let text = final_text_override
+        .clone()
+        .unwrap_or_else(|| raw_text.clone());
     // The phrases were typed as the model produced them; the History copy
     // still gets the built-in cleanup every other transcript receives
-    // (#442), with the raw words kept next to it.
-    let history_text = if text.is_empty() {
+    // (#442), with the raw words kept next to it. In the live editor the
+    // user's confirmed text is already final and is stored as-is.
+    let history_text = if final_text_override.is_some() {
+        text.clone()
+    } else if text.is_empty() {
         String::new()
     } else {
         built_in_cleanup(app, &settings, &text).trim().to_string()
     };
     let history_text = if history_text.is_empty() {
-        text.to_string()
+        text.clone()
     } else {
         history_text
+    };
+    let raw_history_text = if final_text_override.is_some() {
+        raw_text.clone()
+    } else {
+        text.clone()
     };
     if !text.is_empty() && !all_samples.is_empty() {
         let source = settings.source.clone().unwrap_or_else(|| "mic".into());
@@ -1369,9 +1456,21 @@ fn run_stream(
                 &tags,
             ) {
                 Ok(entry) => {
-                    if history_text != text {
-                        if let Err(e) = crate::history::set_raw_text(app, &entry.id, &text) {
+                    if history_text != raw_history_text {
+                        if let Err(e) =
+                            crate::history::set_raw_text(app, &entry.id, &raw_history_text)
+                        {
                             log::warn!("streaming: history raw text failed: {e}");
+                        }
+                    }
+                    if let Some(status) = paste_status_override.as_deref() {
+                        if let Err(e) = crate::history::set_insert_status(app, &entry.id, status) {
+                            log::warn!("streaming: history insert status failed: {e}");
+                        }
+                    }
+                    if let Some(reason) = paste_reason_override.as_deref() {
+                        if let Err(e) = crate::history::set_insert_reason(app, &entry.id, reason) {
+                            log::warn!("streaming: history insert reason failed: {e}");
                         }
                     }
                     if let Some(reason) = failure
@@ -1422,7 +1521,7 @@ fn run_stream(
         // entry is marked failed so it is visible in History, and the
         // transcript sits on the clipboard.
         if let (Some(entry), false) = (recorded, matches!(insert_state, InsertState::Full)) {
-            if failure.is_some() {
+            if failure.is_some() || delivery_failed {
                 crate::history::tag_failed(app, &entry.id);
             }
         }
@@ -1485,6 +1584,8 @@ fn run_stream(
             }
         }
         crate::overlay::set_state(app, "error", None, Some(&shown));
+    } else if delivery_failed {
+        // paste_transcript_ex already published the error/fallback notice.
     } else {
         crate::overlay::set_state(app, "done", Some(text.chars().count() as u64), None);
     }

@@ -133,6 +133,8 @@
     "hotkey_single_key_hint": "単一キーは F1〜f24、Caps Lock、Scroll Lock、Num Lock、Pause、Print Screen、Space のいずれかです。",
     "hint_paste_method": "クリップボードは Ctrl+V を使い、ほぼすべてのアプリで動作します。直接入力は文字を打ち、一部のゲームやリモートデスクトップでより確実です。",
     "hint_streaming": "ストリーミング対応モデルでは話しながら認識語を挿入します。他のモデルはフレーズ単位で挿入します。Enter は押しません。ライブのテキストは認識されたまま挿入され、ポリッシュや AI 処理は適用されません。履歴のコピーには引き続き単語辞書とルールが適用されます。",
+    "live_editor": "Live editor (streaming)",
+    "hint_live_editor": "Show the streaming draft in an editable panel instead of typing it directly. Stop dictation, edit the text, then press Insert.",
     "hint_auto_submit": "挿入後に Enter または Ctrl+Enter を押します。チャット向け。文書やコードではオフにしてください。",
     "hint_paste_delay": "最初の貼り付け前の待ち時間。フォーカスに時間がかかる遅いアプリでは増やしてください。",
     "hint_clipboard": "復元は貼り付け後に以前のクリップボードへ戻します。保持はディクテーション結果をクリップボードに残します。",
@@ -965,7 +967,14 @@
     "insert_corrected": "修正版を挿入",
     "insert_original": "原文を挿入",
     "cancel": "キャンセル",
-    "timeout": "無回答：{{sec}} 秒後に修正版"
+    "timeout": "無回答：{{sec}} 秒後に修正版",
+    "live_title": "Live dictation",
+    "live_recording": "Listening… stop dictation to insert",
+    "live_done": "Check the text and insert",
+    "live_review": "Recognition proposed a revision — review it",
+    "live_accept_suggestion": "Use recognition",
+    "live_keep_mine": "Keep mine",
+    "live_insert": "Insert"
   },
   "translation": {
     "title": "翻訳",

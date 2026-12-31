@@ -133,6 +133,8 @@
     "hotkey_single_key_hint": "A single key must be F1–F24, Caps Lock, Scroll Lock, Num Lock, Pause, Print Screen or Space.",
     "hint_paste_method": "Clipboard uses Ctrl+V and works almost everywhere. Direct types characters and is more reliable in some games and remote desktops.",
     "hint_streaming": "Inserts recognized words while you speak for streaming-capable models. Other models insert phrase by phrase. Enter is never pressed. Live-streamed text is typed as recognized, without polish or AI processing; the History copy still gets the word dictionary and rules.",
+    "live_editor": "Live editor (streaming)",
+    "hint_live_editor": "Show the streaming draft in an editable panel instead of typing it directly. Stop dictation, edit the text, then press Insert.",
     "hint_auto_submit": "Presses Enter or Ctrl+Enter after insertion. Useful for chat boxes; off for documents and code.",
     "hint_paste_delay": "Wait before the first paste attempt. Increase it for slow applications that need time to focus.",
     "hint_clipboard": "Restore puts your previous clipboard back after pasting. Leave keeps the transcript in the clipboard.",
@@ -965,7 +967,14 @@
     "insert_corrected": "Insert corrected",
     "insert_original": "Insert original",
     "cancel": "Cancel",
-    "timeout": "No answer: corrected in {{sec}} s"
+    "timeout": "No answer: corrected in {{sec}} s",
+    "live_title": "Live dictation",
+    "live_recording": "Listening… stop dictation to insert",
+    "live_done": "Check the text and insert",
+    "live_review": "Recognition proposed a revision — review it",
+    "live_accept_suggestion": "Use recognition",
+    "live_keep_mine": "Keep mine",
+    "live_insert": "Insert"
   },
   "translation": {
     "title": "Translation",
