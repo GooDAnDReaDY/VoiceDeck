@@ -81,6 +81,7 @@ mod preview;
 mod profanity;
 mod project_context;
 mod punct_rules;
+mod reconcile;
 mod recovery;
 mod redact;
 mod result_panel;
