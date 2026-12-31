@@ -9,7 +9,7 @@ use crate::side_hotkey::{PressedMods, SideCombo};
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, VK_CAPITAL, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetMessageW, SetWindowsHookExW, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL,
@@ -21,6 +21,10 @@ const LLKHF_INJECTED: u32 = 0x10;
 
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 static SPACE_HELD: AtomicBool = AtomicBool::new(false);
+static CAPS_HELD: AtomicBool = AtomicBool::new(false);
+/// Bare Caps Lock as the dictation key is handled by this hook so its normal
+/// case-toggle side effect can be suppressed while the app runs (#574).
+static CAPS_DICTATION: AtomicBool = AtomicBool::new(false);
 /// When the dictation hotkey is a bare Space, hold-Space mute is
 /// disabled: the two gestures are the same key and cannot coexist.
 static TRANSCRIBE_IS_SPACE: AtomicBool = AtomicBool::new(false);
@@ -125,9 +129,56 @@ fn modifier_held() -> bool {
     }
 }
 
+/// Whether a Caps Lock key event belongs to the dictation hook: only the
+/// configured bare dictation key, never injected events, during capture
+/// rebinding, or with another modifier held.
+fn caps_lock_handled(
+    vk: u32,
+    injected: bool,
+    modifiers: bool,
+    capture_suspended: bool,
+    caps_enabled: bool,
+) -> bool {
+    vk == VK_CAPITAL.0 as u32 && caps_enabled && !injected && !modifiers && !capture_suspended
+}
+
+fn handle_caps_dictation(pressed: bool) {
+    if let Some(app) = APP.get() {
+        crate::hotkey_manager::dispatch_side_hotkey(app, "transcribe", pressed);
+    }
+}
+
 unsafe extern "system" fn key_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+        let injected = info.flags.0 & LLKHF_INJECTED != 0;
+        if info.vkCode == VK_CAPITAL.0 as u32 && CAPS_DICTATION.load(Ordering::Relaxed) && !injected
+        {
+            let pressed = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+            let released = matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP);
+            // Always finish a press that we swallowed, even if modifiers were
+            // pressed meanwhile, so the hold/toggle state machine cannot stick.
+            if released && CAPS_HELD.swap(false, Ordering::SeqCst) {
+                if !crate::hotkey_manager::capture_suspended() {
+                    handle_caps_dictation(false);
+                }
+                return LRESULT(1);
+            }
+            if pressed
+                && caps_lock_handled(
+                    info.vkCode,
+                    injected,
+                    modifier_held(),
+                    crate::hotkey_manager::capture_suspended(),
+                    CAPS_DICTATION.load(Ordering::Relaxed),
+                )
+            {
+                if !CAPS_HELD.swap(true, Ordering::SeqCst) {
+                    handle_caps_dictation(true);
+                }
+                return LRESULT(1);
+            }
+        }
         if info.vkCode == VK_SPACE
             && info.flags.0 & LLKHF_INJECTED == 0
             && !TRANSCRIBE_IS_SPACE.load(Ordering::Relaxed)
@@ -173,6 +224,11 @@ pub fn set_transcribe_is_space(v: bool) {
     TRANSCRIBE_IS_SPACE.store(v, Ordering::Relaxed);
 }
 
+pub fn set_capslock_dictation(v: bool) {
+    CAPS_DICTATION.store(v, Ordering::Relaxed);
+    CAPS_HELD.store(false, Ordering::SeqCst);
+}
+
 pub fn install(app: tauri::AppHandle) {
     if APP.set(app).is_err() {
         return;
@@ -205,4 +261,20 @@ pub fn install(app: tauri::AppHandle) {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caps_hook_only_handles_the_configured_solo_key() {
+        let caps = VK_CAPITAL.0 as u32;
+        assert!(caps_lock_handled(caps, false, false, false, true));
+        assert!(!caps_lock_handled(caps, true, false, false, true)); // injected
+        assert!(!caps_lock_handled(caps, false, true, false, true)); // Ctrl/Alt
+        assert!(!caps_lock_handled(caps, false, false, true, true)); // capture UI
+        assert!(!caps_lock_handled(caps, false, false, false, false)); // not configured
+        assert!(!caps_lock_handled(0x20, false, false, false, true)); // Space
+    }
 }

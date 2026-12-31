@@ -955,6 +955,10 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
     }
     #[cfg(windows)]
     crate::keyboard_hook::set_transcribe_is_space(cfg.transcribe.trim() == "space");
+    #[cfg(windows)]
+    let capslock_transcribe = cfg.transcribe.trim().eq_ignore_ascii_case("capslock");
+    #[cfg(windows)]
+    crate::keyboard_hook::set_capslock_dictation(capslock_transcribe);
 
     #[cfg(target_os = "linux")]
     if crate::wayland::is_wayland() {
@@ -990,14 +994,31 @@ fn register_main(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), Strin
             }
         }
         None => {
-            let shortcut: Shortcut = transcribe
-                .parse()
-                .map_err(|e| format!("invalid hotkey '{transcribe}': {e}"))?;
-            app.global_shortcut()
-                .on_shortcut(shortcut, |app, _shortcut, event| {
-                    handle_main(app, event, false, false, false, false);
-                })
-                .map_err(|e| e.to_string())?;
+            #[cfg(windows)]
+            if capslock_transcribe {
+                // The low-level hook owns Caps Lock so it can suppress the
+                // normal case-toggle side effect (#574).
+            } else {
+                let shortcut: Shortcut = transcribe
+                    .parse()
+                    .map_err(|e| format!("invalid hotkey '{transcribe}': {e}"))?;
+                app.global_shortcut()
+                    .on_shortcut(shortcut, |app, _shortcut, event| {
+                        handle_main(app, event, false, false, false, false);
+                    })
+                    .map_err(|e| e.to_string())?;
+            }
+            #[cfg(not(windows))]
+            {
+                let shortcut: Shortcut = transcribe
+                    .parse()
+                    .map_err(|e| format!("invalid hotkey '{transcribe}': {e}"))?;
+                app.global_shortcut()
+                    .on_shortcut(shortcut, |app, _shortcut, event| {
+                        handle_main(app, event, false, false, false, false);
+                    })
+                    .map_err(|e| e.to_string())?;
+            }
         }
     }
 
