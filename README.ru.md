@@ -201,6 +201,7 @@ macOS-сборка arm64 экспериментальная: подписана 
 | GigaAM Multilingual v2 Q5_K_M · CPU Windows · FLEURS-en | 100 | 4.85% | 2.13% | 0.061 |
 | TinyASR EN/RU/UK INT4 · CPU Windows · FLEURS-ru | 100 | 6.78% | 1.95% | 0.007 |
 | TinyASR EN/RU/UK INT4 · CPU Windows · FLEURS-en | 100 | 7.46% | 3.69% | 0.007 |
+| TinyASR EN/RU/UK INT4 · CPU Windows · FLEURS-uk | 100 | 7.24% | 2.13% | 0.006 |
 | Whisper Base Q5_K_M · CPU Linux · FLEURS-ru | 100 | 23.10% | 6.08% | 0.028 |
 | Whisper Base Q5_K_M · CPU Linux · FLEURS-en | 100 | 10.58% | 5.22% | 0.029 |
 | Whisper Tiny Q5_K_M · CPU Linux · FLEURS-ru | 100 | 34.65% | 8.95% | 0.018 |

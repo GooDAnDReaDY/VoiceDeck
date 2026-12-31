@@ -17,7 +17,8 @@ maintained in English and Russian; the public history starts at 0.2.0.
 ### Fixed
 
 - **Repeated “Okay.Okay…” hallucination.** Decoder loops made of a single repeated word or period-joined copies (for example `Okay.Okay.Okay…`) are now detected and discarded instead of being pasted after a failed or silent recording; a normal single “Okay” is preserved.
-- **Settings layout gaps.** In “Input and output”, cards now sit in two independent columns, so a short card no longer leaves a large empty gap under a taller neighbour.
+- **TinyASR live mode.** Only finalized words are typed into the target field, so re-decoded tentative words no longer garble live dictation; automatic language waits for a stable detection, and a failed stream is cancelled cleanly before batch salvage reloads the model and preserves the recording.
+- **Settings layout gaps.** In “Input and output”, cards now sit in two independent columns on desktop while keeping their original order on narrow screens, so a short card no longer leaves a large empty gap under a taller neighbour.
 
 **Русский**
 
@@ -28,7 +29,8 @@ maintained in English and Russian; the public history starts at 0.2.0.
 ### Исправлено
 
 - **Повторяющееся «Okay.Okay…».** Циклы декодера из одного повторяющегося слова или склеенных точками копий (например `Okay.Okay.Okay…`) теперь распознаются и отбрасываются, а не вставляются после сорванной или тихой записи; обычное одиночное «Okay» сохраняется.
-- **Пустоты в настройках.** В разделе «Ввод и вывод» карточки разложены в две независимые колонки, поэтому короткая карточка больше не оставляет большой пустой промежуток под высокой соседкой.
+- **Live-режим TinyASR.** В целевое поле вставляются только финальные слова, поэтому передекодированные черновые слова больше не портят живую диктовку; автоопределение языка ждёт стабильного результата, а сорванный поток корректно закрывается перед пакетным восстановлением, перезагружающим модель и сохраняющим запись.
+- **Пустоты в настройках.** В разделе «Ввод и вывод» на десктопе карточки разложены в две независимые колонки, а на узких экранах сохранён исходный порядок, поэтому короткая карточка больше не оставляет большой пустой промежуток под высокой соседкой.
 
 ## 0.2.13 — 2026-12-31
 

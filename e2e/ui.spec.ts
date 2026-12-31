@@ -51,6 +51,32 @@ test("input and output toggles reach the backend", async ({ page }) => {
   ).toBeTruthy();
 });
 
+test("mobile input and output keeps the original card order", async ({ page }) => {
+  await installTauriMock(page, "studio");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(root);
+  await page.getByRole("button", { name: "Input & Output" }).click();
+  const order = [
+    "Hotkeys & Capture",
+    "Audio input",
+    "Paste",
+    "Live captions & translation",
+    "Language",
+    "Sound & overlay",
+    "Translation",
+  ];
+  const visualOrder = await page.locator(".vd-settings-card").evaluateAll((cards) =>
+    cards
+      .map((card) => ({
+        title: card.querySelector(".vd-settings-title")?.textContent?.trim() ?? "",
+        top: card.getBoundingClientRect().top,
+      }))
+      .sort((a, b) => a.top - b.top)
+      .map((card) => card.title),
+  );
+  expect(visualOrder).toEqual(order);
+});
+
 test("settings a platform cannot use stay hidden", async ({ page }) => {
   await installTauriMock(page, "studio", {
     platform_caps: {

@@ -13,7 +13,7 @@ pinned in `package-lock.json`, `src-tauri/Cargo.lock` and
 |---|---|---|
 | Tauri 2 / Wry / Tao | MIT OR Apache-2.0 | desktop shell |
 | transcribe.cpp / ggml | MIT | ASR engine |
-| TinyASR | Apache-2.0 | lightweight CPU ASR engine (source vendored in `src-tauri/vendor/tinyasr` at pinned revision `c2e03f2…`; embedded in the inference worker) |
+| TinyASR | Apache-2.0 | lightweight CPU ASR engine (source vendored in `src-tauri/vendor/tinyasr` at pinned revision `c2e03f26442ab2e4b9e14c3919a85eede2f86d84`; embedded in the inference worker; local patch and checksums in `src-tauri/vendor/tinyasr/VENDOR.md`) |
 | CTranslate2 | MIT | local translation worker |
 | ruy | Apache-2.0 | CPU GEMM backend |
 | sentencepiece | Apache-2.0 | MT tokenizers |

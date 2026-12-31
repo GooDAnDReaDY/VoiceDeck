@@ -670,8 +670,8 @@ export function InputOutputTab({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-        <div className="flex min-w-0 flex-col gap-4">
-          <SettingsCard icon={Keyboard} title={t("general.hotkey")}>
+        <div className="contents md:flex md:min-w-0 md:flex-col md:gap-4">
+          <SettingsCard icon={Keyboard} title={t("general.hotkey")} className="order-1 md:order-none">
             {hotkeyRows.map((row) => {
               const value =
                 row.role === "transcribe"
@@ -754,7 +754,7 @@ export function InputOutputTab({
               </p>
             )}
           </SettingsCard>
-          <SettingsCard icon={ClipboardPaste} title={t("general.card_paste")}>
+          <SettingsCard icon={ClipboardPaste} title={t("general.card_paste")} className="order-3 md:order-none">
             <SettingRow label={t("general.paste_method")} hint={t("general.hint_paste_method")}>
               <Segmented
                 value={(output?.paste_method ?? "clipboard") as "clipboard" | "direct"}
@@ -925,7 +925,7 @@ export function InputOutputTab({
               />
             </SettingRow>
           </SettingsCard>
-          <SettingsCard icon={Languages} title={t("general.card_language")}>
+          <SettingsCard icon={Languages} title={t("general.card_language")} className="order-5 md:order-none">
             <SettingRow
               label={t("general.dictation_language")}
               hint={t("general.hint_dictation_language")}
@@ -997,7 +997,7 @@ export function InputOutputTab({
               </SettingRow>
             )}
           </SettingsCard>
-          <SettingsCard icon={ArrowLeftRight} title={t("general.card_translation")} hidden={simple}>
+          <SettingsCard icon={ArrowLeftRight} title={t("general.card_translation")} className="order-7 md:order-none" hidden={simple}>
             <SettingRow label={t("general.translate_en")} hint={t("general.hint_translate_en")}>
               <Switch
                 checked={!!output?.translate_to_english}
@@ -1089,8 +1089,8 @@ export function InputOutputTab({
             </div>
           </SettingsCard>
         </div>
-        <div className="flex min-w-0 flex-col gap-4">
-          <SettingsCard icon={Mic} title={t("general.audio_input")}>
+        <div className="contents md:flex md:min-w-0 md:flex-col md:gap-4">
+          <SettingsCard icon={Mic} title={t("general.audio_input")} className="order-2 md:order-none">
             <SettingRow label={t("overview.kpi_source")} hint={t("general.hint_source")}>
               <Segmented
                 value={(audio?.source ?? "mic") as "mic" | "system"}
@@ -1267,8 +1267,10 @@ export function InputOutputTab({
               </div>
             </SettingRow>
           </SettingsCard>
-          <LiveCaptionsCard simple={simple} />
-          <SettingsCard icon={Volume2} title={t("general.card_feedback")} hidden={simple}>
+          <div className="order-4 md:order-none">
+            <LiveCaptionsCard simple={simple} />
+          </div>
+          <SettingsCard icon={Volume2} title={t("general.card_feedback")} className="order-6 md:order-none" hidden={simple}>
             <SettingRow label={t("general.audio_feedback")} hint={t("general.hint_audio_feedback")}>
               <Switch
                 checked={!!audio?.audio_feedback}

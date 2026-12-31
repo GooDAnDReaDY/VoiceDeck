@@ -846,6 +846,10 @@ fn run_stream(
     let mut committed = String::new();
     let mut agreement = LocalAgreement::new();
     let mut failure: Option<String> = None;
+    // Only a stream_feed error can be retried transparently. Loop, insert
+    // and capture failures need batch salvage instead of a fresh stream.
+    let mut recover_stream = false;
+    let mut stream_ended_ok = false;
     let mut stop_reason: Option<&'static str> = None;
     let end_words =
         crate::settings::sanitize_end_words(settings.end_words.clone().unwrap_or_default());
@@ -881,7 +885,7 @@ fn run_stream(
                                 stream_update(commit_only, &mut agreement, &text, &tentative);
                             // Live mode shows only the uncommitted suffix.
                             let _ = app.emit("stream-preview", &pending);
-                            if crate::engine_manager::is_decoder_loop(&agreed) {
+                            if crate::engine_manager::is_stream_decoder_loop(&agreed) {
                                 failure = Some("decoder loop detected".into());
                                 break;
                             }
@@ -935,7 +939,7 @@ fn run_stream(
                                             &tentative,
                                         );
                                         let _ = app.emit("stream-preview", &pending);
-                                        if crate::engine_manager::is_decoder_loop(&agreed) {
+                                        if crate::engine_manager::is_stream_decoder_loop(&agreed) {
                                             failure = Some("decoder loop detected".into());
                                             break;
                                         }
@@ -967,11 +971,13 @@ fn run_stream(
                                     }
                                     Err(e2) => {
                                         failure = Some(e2);
+                                        recover_stream = true;
                                         break;
                                     }
                                 }
                             } else {
                                 failure = Some(e);
+                                recover_stream = true;
                                 break;
                             }
                         }
@@ -1021,8 +1027,10 @@ fn run_stream(
             }
         }
     }
-    if failure.is_some() && !commit_only {
-        // One transparent recovery shot before the final flush.
+    if failure.is_some() && recover_stream && !commit_only {
+        // One transparent recovery shot before the final flush. Only a
+        // stream_feed failure is retried this way; loop/insert/capture
+        // failures keep their error and use batch salvage below.
         if reload_stream_model(app, &em, &vocabulary, language.as_deref()).is_ok() {
             failure = None;
         }
@@ -1043,14 +1051,16 @@ fn run_stream(
     }
     if failure.is_none() {
         match crate::engine_manager::stream_end(&em) {
-            Ok(final_text) if !final_text.trim().is_empty() => {
-                if crate::engine_manager::is_decoder_loop(&final_text) {
-                    failure = Some("decoder loop detected".into());
-                } else {
-                    committed = final_text;
+            Ok(final_text) => {
+                stream_ended_ok = true;
+                if !final_text.trim().is_empty() {
+                    if crate::engine_manager::is_stream_decoder_loop(&final_text) {
+                        failure = Some("decoder loop detected".into());
+                    } else {
+                        committed = final_text;
+                    }
                 }
             }
-            Ok(_) => {}
             Err(e) => failure = Some(e),
         }
     }
@@ -1082,49 +1092,70 @@ fn run_stream(
         return Ok(());
     }
 
+    // A failed stream leaves the worker inside its stream loop. Close that
+    // session first so the batch salvage command is not rejected as an
+    // unknown stream command. If stream_end already ran, the worker is back
+    // in its main loop and there is nothing to cancel.
+    if failure.is_some() && !stream_ended_ok {
+        crate::engine_manager::stream_cancel(&em);
+    }
+
     // Salvage: if streaming failed but audio was captured, fall back to
     // batch transcription of the whole session. A recovered text only
     // counts when it is actually delivered to the target app; what was
     // already typed is never repeated (idea #306).
     if failure.is_some() && !all_samples.is_empty() {
         let mgr = app.state::<crate::engine_manager::EngineManager>();
-        if let Ok(batch_text) = crate::engine_manager::transcribe_clip_only(&mgr, &all_samples) {
-            let batch = batch_text.trim();
-            if !batch.is_empty() {
-                match plan_after_salvage(typed_chars, &committed, batch) {
-                    SalvagePlan::DeliverBatch | SalvagePlan::DeliverTail => {
-                        log::info!(
-                            "streaming: salvage batch transcription, {} chars vs streamed {}",
-                            batch.chars().count(),
-                            committed.chars().count()
-                        );
-                        match insert_committed(batch, &mut typed_chars, target_window, &cancel) {
-                            Ok(true) => {
-                                committed = batch.to_string();
-                                insert_state = InsertState::Full;
-                                failure = None;
-                            }
-                            Ok(false) => {
-                                committed = batch.to_string();
-                                insert_state = InsertState::Partial;
-                            }
-                            Err(e) => {
-                                committed = batch.to_string();
-                                insert_state = InsertState::Failed;
-                                failure = Some(e);
+        // A crashed/respawned worker starts without a model; reload the
+        // persisted active model before sending the salvage transcribe.
+        let salvage_ready = match crate::engine_manager::ensure_active_model(app, &mgr) {
+            Ok(_) => true,
+            Err(e) => {
+                log::warn!("streaming: salvage model reload failed: {e}");
+                false
+            }
+        };
+        if salvage_ready {
+            if let Ok(batch_text) = crate::engine_manager::transcribe_clip_only(&mgr, &all_samples)
+            {
+                let batch = batch_text.trim();
+                if !batch.is_empty() {
+                    match plan_after_salvage(typed_chars, &committed, batch) {
+                        SalvagePlan::DeliverBatch | SalvagePlan::DeliverTail => {
+                            log::info!(
+                                "streaming: salvage batch transcription, {} chars vs streamed {}",
+                                batch.chars().count(),
+                                committed.chars().count()
+                            );
+                            match insert_committed(batch, &mut typed_chars, target_window, &cancel)
+                            {
+                                Ok(true) => {
+                                    committed = batch.to_string();
+                                    insert_state = InsertState::Full;
+                                    failure = None;
+                                }
+                                Ok(false) => {
+                                    committed = batch.to_string();
+                                    insert_state = InsertState::Partial;
+                                }
+                                Err(e) => {
+                                    committed = batch.to_string();
+                                    insert_state = InsertState::Failed;
+                                    failure = Some(e);
+                                }
                             }
                         }
-                    }
-                    SalvagePlan::Clipboard => {
-                        log::info!(
-                            "streaming: salvage text diverges from what was typed; keeping it on the clipboard"
-                        );
-                        if let Err(e) = crate::paste::copy_to_clipboard(batch) {
-                            log::warn!("streaming: salvage clipboard write failed: {e}");
+                        SalvagePlan::Clipboard => {
+                            log::info!(
+                                "streaming: salvage text diverges from what was typed; keeping it on the clipboard"
+                            );
+                            if let Err(e) = crate::paste::copy_to_clipboard(batch) {
+                                log::warn!("streaming: salvage clipboard write failed: {e}");
+                            }
+                            committed = batch.to_string();
                         }
-                        committed = batch.to_string();
+                        SalvagePlan::KeepError => {}
                     }
-                    SalvagePlan::KeepError => {}
                 }
             }
         }

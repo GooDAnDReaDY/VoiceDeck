@@ -28,6 +28,7 @@ PROXY_FAKE_IP_RANGE = ipaddress.ip_network("198.18.0.0/15")
 LANGUAGES = [
     ("ru", "ru_ru"),
     ("en", "en_us"),
+    ("uk", "uk_ua"),
 ]
 
 

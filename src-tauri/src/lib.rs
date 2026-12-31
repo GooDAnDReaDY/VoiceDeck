@@ -897,9 +897,9 @@ fn run_stream_worker(
 
 /// Streaming protocol for TinyASR: `stream_begin`, `stream_feed`, `stream_end`
 /// and `stream_cancel` use the same JSON envelopes as the transcribe.cpp
-/// stream worker. If the language is automatic, buffer roughly one second of
-/// audio and let tinylid choose among the model's languages before opening
-/// the session.
+/// stream worker. If the language is automatic (or the requested code is not
+/// supported by the pack), keep a rolling 30-second buffer and wait for two
+/// consecutive equal tinylid detections before opening the session.
 fn run_tinyasr_stream_worker(
     engine: &crate::tinyasr_engine::Engine,
     reader: &mut impl std::io::BufRead,
@@ -923,6 +923,9 @@ fn run_tinyasr_stream_worker(
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
         .map(str::to_string);
     let mut pending_pcm: Vec<f32> = Vec::new();
+    let mut language_gate = crate::tinyasr_engine::LanguageGate::new();
+    let mut fed_samples = 0usize;
+    let mut last_detect_at = 0usize;
     let mut accumulator = crate::tinyasr_engine::StreamAccumulator::new();
     let mut session: Option<tinyasr::Session<'_>> = None;
     reply(serde_json::json!({"ev":"ready","id":start_id}));
@@ -955,19 +958,40 @@ fn run_tinyasr_stream_worker(
                 let started = std::time::Instant::now();
                 if session.is_none() {
                     pending_pcm.extend_from_slice(&pcm);
-                    // Automatic language: keep buffering until tinylid has a
-                    // confident speech sample, so a second of silence before
-                    // speaking does not lock the session to the first
-                    // language. Without a detector fall back after one second;
-                    // with one, cap the wait at 30 seconds of audio.
-                    let language = if let Some(requested) = requested_language.as_deref() {
-                        Some(engine.resolve_language(Some(requested), &pending_pcm))
-                    } else if let Some(detected) = engine.detect_language(&pending_pcm) {
-                        Some(engine.resolve_language(Some(&detected), &pending_pcm))
-                    } else if (!engine.has_language_detector() && pending_pcm.len() >= 16_000)
-                        || pending_pcm.len() >= 30 * 16_000
-                    {
-                        Some(engine.resolve_language(None, &pending_pcm))
+                    fed_samples = fed_samples.saturating_add(pcm.len());
+                    // Keep a rolling 30-second window: leading silence must
+                    // not pin the model to a wrong language when speech later
+                    // arrives, and memory stays bounded.
+                    let max_pending = 30 * 16_000;
+                    if pending_pcm.len() > max_pending {
+                        let excess = pending_pcm.len() - max_pending;
+                        pending_pcm.drain(..excess);
+                    }
+                    // Explicit supported language starts immediately. Auto
+                    // mode (and an unsupported explicit setting) waits for
+                    // two seconds and then two consecutive equal tinylid
+                    // answers, so a single noisy 0.5 s prediction cannot lock
+                    // Russian speech to Ukrainian for the whole recording.
+                    let requested_match = requested_language
+                        .as_deref()
+                        .and_then(|lang| engine.match_model_language(lang));
+                    let language = if let Some(matched) = requested_match {
+                        Some(matched)
+                    } else if engine.has_language_detector() {
+                        if pending_pcm.len() >= crate::tinyasr_engine::STREAM_LANGUAGE_MIN_SAMPLES
+                            && (last_detect_at == 0
+                                || fed_samples
+                                    >= last_detect_at
+                                        + crate::tinyasr_engine::STREAM_LANGUAGE_STEP_SAMPLES)
+                        {
+                            last_detect_at = fed_samples;
+                            language_gate.observe(engine.detect_language_scored(&pending_pcm))
+                        } else {
+                            None
+                        }
+                    } else if pending_pcm.len() >= 16_000 {
+                        // No detector: keep the one-second fallback.
+                        Some(engine.resolve_language(requested_language.as_deref(), &pending_pcm))
                     } else {
                         None
                     };
@@ -1014,12 +1038,16 @@ fn run_tinyasr_stream_worker(
             }
             Some("stream_end") => {
                 if session.is_none() {
-                    let language = if let Some(requested) = requested_language.as_deref() {
-                        engine.resolve_language(Some(requested), &pending_pcm)
-                    } else if let Some(detected) = engine.detect_language(&pending_pcm) {
+                    let requested_match = requested_language
+                        .as_deref()
+                        .and_then(|lang| engine.match_model_language(lang));
+                    let language = if let Some(matched) = requested_match {
+                        matched
+                    } else if let Some((detected, _)) = engine.detect_language_scored(&pending_pcm)
+                    {
                         engine.resolve_language(Some(&detected), &pending_pcm)
                     } else {
-                        engine.resolve_language(None, &pending_pcm)
+                        engine.resolve_language(requested_language.as_deref(), &pending_pcm)
                     };
                     match engine.stream_session(&language, &vocabulary) {
                         Ok(s) => session = Some(s),

@@ -17,10 +17,11 @@ outside the repository or in a release asset.
 
 ## Fixed FLEURS subset
 
-The README table uses 100 Russian and 100 English test utterances from
-[FLEURS](https://huggingface.co/datasets/google/fleurs) (CC-BY-4.0), pinned to
-dataset revision `70bb2e84b976b7e960aa89f1c648e09c59f894dd`. Audio is written to
-`benchmarks/audio/fleurs/` (git-ignored) and two manifests are written to
+The README table uses 100 Russian, 100 English and 100 Ukrainian test
+utterances from [FLEURS](https://huggingface.co/datasets/google/fleurs)
+(CC-BY-4.0), pinned to dataset revision
+`70bb2e84b976b7e960aa89f1c648e09c59f894dd`. Audio is written to
+`benchmarks/audio/fleurs/` (git-ignored) and three manifests are written to
 `benchmarks/manifests/`:
 
 ```bash
@@ -28,8 +29,8 @@ python3 benchmarks/fetch_fleurs.py
 ```
 
 This downloads only enough of each FLEURS `test.tar.gz` stream to collect the
-first 100 entries: 100 `ru_ru` + 100 `en_us` (`~130 MiB`). The script is
-idempotent: re-running it replaces the same files and manifests.
+first 100 entries: 100 `ru_ru`, 100 `en_us` and 100 `uk_ua` (`~200 MiB`). The
+script is idempotent: re-running it replaces the same files and manifests.
 
 ## Run the VoiceDeck worker
 
@@ -50,13 +51,27 @@ python3 scripts/stt-bench.py --results /tmp/voicedeck-ru.jsonl \
   --json benchmarks/results/model-cpu-platform-ru.json
 ```
 
+For a TinyASR catalog pack pass the downloaded `.tzf.gz` file; the worker
+unpacks it and uses the sibling `tinyasr-silero_vad.onnx.gz` and
+`tinyasr-tinylid.bin.gz` support files from the same models directory:
+
+```bash
+python3 benchmarks/run_worker.py \
+  --exe voicedeck \
+  --model /path/to/models/tinyasr-en-ru-uk.tzf.gz \
+  --backend cpu \
+  --manifest benchmarks/manifests/fleurs-ru-100.jsonl \
+  --results /tmp/voicedeck-tinyasr-ru.jsonl
+```
+
 `--backend` accepts `auto`, `cpu`, `vulkan`, `cuda`, `metal`, `rocm`;
 `--device` pins a device key. WAV files must be 16 kHz mono, either 16-bit PCM
 or 32-bit IEEE float (FLEURS uses float). Use `--limit 5` for a smoke run.
 
 On Windows, the installed binary and downloaded models are:
 `%LOCALAPPDATA%\VoiceDeck\voicedeck.exe` and
-`%APPDATA%\com.goodandready.voicedeck\models\*.gguf`:
+`%APPDATA%\com.goodandready.voicedeck\models\` (`*.gguf`, `*.bin`, or TinyASR
+`*.tzf.gz` with its support files):
 
 ```powershell
 $exe = "$env:LOCALAPPDATA\VoiceDeck\voicedeck.exe"

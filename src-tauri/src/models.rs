@@ -6,9 +6,10 @@
 //! MIT-licensed Handy catalog; per-language quality numbers are our
 //! curated WER estimates.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ureq::ResponseExt;
 
@@ -611,7 +612,21 @@ fn is_local_model_file(path: &std::path::Path) -> bool {
     let Some(name) = path.file_name().and_then(|e| e.to_str()) else {
         return false;
     };
-    if name.to_ascii_lowercase().starts_with("tinyasr-") {
+    // TinyASR's downloaded support files and their unpacked sibling cache
+    // (`tinyasr-tinylid.bin` etc.) are not user-selectable local models.
+    // Only catalog-stored names are excluded so a custom `tinyasr-*.gguf`
+    // model still appears in the local list.
+    let lower = name.to_ascii_lowercase();
+    let tinyasr_asset = catalog().models.iter().any(|model| {
+        model.family == "tinyasr"
+            && std::iter::once(&model.file)
+                .chain(model.extra_files.iter())
+                .any(|file| {
+                    let stored = file.local_name().to_ascii_lowercase();
+                    stored == lower || stored.strip_suffix(".gz") == Some(lower.as_str())
+                })
+    });
+    if tinyasr_asset {
         return false;
     }
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
@@ -1159,6 +1174,41 @@ fn catalog_model_size(model: &CatalogModel) -> u64 {
         .fold(model.file.size, |sum, file| sum.saturating_add(file.size))
 }
 
+/// Per-stored-filename locks prevent two concurrent downloads from writing
+/// the same `.partial`/final shared auxiliary file. Entries are leaked once
+/// (bounded by distinct filenames) so guards can be `'static`.
+static DOWNLOAD_FILE_LOCKS: OnceLock<Mutex<HashMap<String, &'static Mutex<()>>>> = OnceLock::new();
+
+fn download_file_lock(name: &str) -> &'static Mutex<()> {
+    let map = DOWNLOAD_FILE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(lock) = guard.get(name) {
+        return lock;
+    }
+    let lock: &'static Mutex<()> = Box::leak(Box::new(Mutex::new(())));
+    guard.insert(name.to_string(), lock);
+    lock
+}
+
+fn acquire_download_file_lock(
+    name: &str,
+    cancel: &AtomicBool,
+) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    let lock = download_file_lock(name);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
+        match lock.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(std::sync::TryLockError::Poisoned(e)) => return Ok(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+}
+
 fn catalog_download_job(model: &CatalogModel) -> DownloadJob {
     let file_of = |file: &CatalogFile| DownloadFile {
         filename: file.local_name().to_string(),
@@ -1405,6 +1455,9 @@ fn run_download(
         if cancel.load(Ordering::Relaxed) {
             return Err("cancelled".into());
         }
+        // Shared support files (for example VAD/tinylid used by several
+        // future TinyASR packs) serialize on their stored filename.
+        let _file_lock = acquire_download_file_lock(&item.filename, &cancel)?;
         let final_path = dir.join(&item.filename);
         // A shared auxiliary file (TinyASR's VAD/tinylid) may already be
         // installed by another model, and a retry after a partial failure
@@ -2016,13 +2069,22 @@ fn remove_unused_extra_files_in(
     for extra in &deleted.extra_files {
         let name = extra.local_name();
         let used_by_other = models.iter().any(|other| {
-            other.id != deleted.id
-                && other.extra_files.iter().any(|e| e.local_name() == name)
-                && dir.join(other.file.local_name()).is_file()
+            let uses_same =
+                other.id != deleted.id && other.extra_files.iter().any(|e| e.local_name() == name);
+            let other_present = dir.join(other.file.local_name()).is_file()
+                || dir
+                    .join(format!("{}.partial", other.file.local_name()))
+                    .is_file();
+            uses_same && other_present
         });
         if used_by_other {
             continue;
         }
+        // Never delete a shared file while its download lock is held.
+        let lock = download_file_lock(name);
+        let Ok(_guard) = lock.try_lock() else {
+            continue;
+        };
         let path = dir.join(name);
         let _ = remove_file_entry(&path);
         let partial = dir.join(format!("{name}.partial"));
@@ -2635,6 +2697,30 @@ mod tests {
         assert!(root.join("tinyasr-silero_vad.onnx.gz").exists());
         assert!(root.join("tinyasr-silero_vad.onnx").exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn local_model_discovery_only_excludes_catalog_tinyasr_assets() {
+        let root = std::env::temp_dir().join(format!("vd-local-model-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for name in ["tinyasr-tinylid.bin", "tinyasr-custom.gguf"] {
+            let file = std::fs::File::create(root.join(name)).unwrap();
+            file.set_len(4 * 1024 * 1024).unwrap();
+        }
+        assert!(!is_local_model_file(&root.join("tinyasr-tinylid.bin")));
+        assert!(is_local_model_file(&root.join("tinyasr-custom.gguf")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn shared_download_file_locks_serialize_by_stored_name() {
+        let name = format!("vd-shared-lock-{}.bin", std::process::id());
+        let lock = download_file_lock(&name);
+        let guard = lock.try_lock().expect("first lock");
+        assert!(download_file_lock(&name).try_lock().is_err());
+        drop(guard);
+        assert!(download_file_lock(&name).try_lock().is_ok());
     }
 
     #[test]

@@ -19,6 +19,13 @@ pub(crate) const TINYLID_STORED: &str = "tinyasr-tinylid.bin.gz";
 const VAD_CACHE: &str = "tinyasr-silero_vad.onnx";
 const TINYLID_CACHE: &str = "tinyasr-tinylid.bin";
 const MAX_UNPACKED_BYTES: u64 = 512 * 1024 * 1024;
+/// tinylid's VAD keeps speech windows of at least 250 ms; clips shorter than
+/// that cannot produce a language decision.
+const MIN_LANGUAGE_SAMPLES: usize = 4_000;
+/// Streaming auto-language waits for two seconds before asking tinylid, then
+/// requires two consecutive equal detections before opening a session.
+pub(crate) const STREAM_LANGUAGE_MIN_SAMPLES: usize = 2 * 16_000;
+pub(crate) const STREAM_LANGUAGE_STEP_SAMPLES: usize = 8_000;
 
 /// True when the catalog marks `path` as a TinyASR model. Unknown/custom
 /// files use the default transcribe.cpp engine.
@@ -44,28 +51,46 @@ fn cache_name(stored_name: &str) -> String {
         .to_string()
 }
 
-/// Cache directory for unpacked TinyASR files. It lives under the app's
-/// writable runtime directory (not next to the model), so a model directory
-/// on a read-only share still works.
+/// Cache root for unpacked TinyASR files. It lives under the app's writable
+/// runtime directory (not next to the model), so a model directory on a
+/// read-only share still works. The temp fallback is shared with cleanup so a
+/// cache unpacked there is still removed when the model is deleted.
+fn cache_root() -> PathBuf {
+    crate::paths::runtime_dir()
+        .unwrap_or_else(|| std::env::temp_dir().join("voicedeck-tinyasr"))
+        .join("tinyasr-cache")
+}
+
 fn cache_dir() -> Result<PathBuf, String> {
-    let base = crate::paths::runtime_dir()
-        .unwrap_or_else(|| std::env::temp_dir().join("voicedeck-tinyasr"));
-    let dir = base.join("tinyasr-cache");
+    let dir = cache_root();
     std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     Ok(dir)
 }
 
 pub(crate) fn remove_cache_for_name(stored_name: &str) {
-    let Some(base) = crate::paths::runtime_dir() else {
-        return;
-    };
-    let path = base.join("tinyasr-cache").join(cache_name(stored_name));
+    let path = cache_root().join(cache_name(stored_name));
     if path.is_file() {
         let _ = std::fs::remove_file(path);
     }
 }
 
+fn cache_is_current(gz: &Path, cache: &Path) -> bool {
+    let (Ok(source), Ok(cached)) = (gz.metadata(), cache.metadata()) else {
+        return false;
+    };
+    if !cached.is_file() || cached.len() == 0 || cached.len() > MAX_UNPACKED_BYTES {
+        return false;
+    }
+    match (source.modified(), cached.modified()) {
+        (Ok(source_time), Ok(cache_time)) => cache_time >= source_time,
+        _ => false,
+    }
+}
+
 fn decompress_to_cache(gz: &Path, cache: &Path) -> Result<(), String> {
+    if cache_is_current(gz, cache) {
+        return Ok(());
+    }
     let input = File::open(gz).map_err(|e| format!("open {}: {e}", gz.display()))?;
     let mut decoder = GzDecoder::new(input);
     let tmp = cache.with_extension(format!("tmp-{:016x}", rand::random::<u64>()));
@@ -145,16 +170,22 @@ fn word_stamps(words: &[Word]) -> Vec<crate::timestamps::WordStamp> {
 
 fn match_language(langs: &[String], requested: &str) -> Option<String> {
     let normalized = requested.trim().replace('_', "-").to_ascii_lowercase();
+    if normalized.is_empty() {
+        return None;
+    }
     if let Some(existing) = langs
         .iter()
-        .find(|code| code.to_ascii_lowercase() == normalized)
+        .find(|code| code.replace('_', "-").to_ascii_lowercase() == normalized)
     {
         return Some(existing.clone());
     }
     let base = normalized.split('-').next()?;
     langs
         .iter()
-        .find(|code| code.eq_ignore_ascii_case(base))
+        .find(|code| {
+            let candidate = code.replace('_', "-").to_ascii_lowercase();
+            candidate == normalized || candidate.split('-').next() == Some(base)
+        })
         .cloned()
 }
 
@@ -167,8 +198,8 @@ pub(crate) struct Engine {
 
 impl Engine {
     /// Load `<model>.tzf.gz` and its sibling VAD/tinylid files. The `.gz`
-    /// files were verified by the catalog loader; unpacked caches live next
-    /// to them in the models directory.
+    /// files were verified by the catalog loader; unpacked caches live under
+    /// the app runtime directory and are reused while current.
     pub(crate) fn load(model_path: &Path) -> Result<Self, String> {
         let dir = model_path
             .parent()
@@ -238,17 +269,28 @@ impl Engine {
         self.lid.is_some()
     }
 
-    /// Detect the spoken language among this model's languages.
-    pub(crate) fn detect_language(&self, pcm: &[f32]) -> Option<String> {
+    /// Detect the spoken language among this model's languages, returning
+    /// tinylid's confidence score alongside the code.
+    pub(crate) fn detect_language_scored(&self, pcm: &[f32]) -> Option<(String, f32)> {
         // tinylid only uses the first 30 seconds; do not run VAD/copy over a
         // long meeting or file buffer.
         let pcm = &pcm[..pcm.len().min(30 * 16_000)];
-        if pcm.len() < 8_000 {
+        if pcm.len() < MIN_LANGUAGE_SAMPLES {
             return None;
         }
         let lid = self.lid.as_ref()?;
         let candidates: Vec<&str> = self.langs.iter().map(String::as_str).collect();
-        lid.detect(pcm, &candidates).map(|(lang, _)| lang)
+        lid.detect(pcm, &candidates)
+    }
+
+    /// Detect the spoken language among this model's languages.
+    pub(crate) fn detect_language(&self, pcm: &[f32]) -> Option<String> {
+        self.detect_language_scored(pcm).map(|(lang, _)| lang)
+    }
+
+    /// Match a requested language against the model's advertised codes.
+    pub(crate) fn match_model_language(&self, requested: &str) -> Option<String> {
+        match_language(&self.langs, requested)
     }
 
     /// Explicit language, otherwise tinylid's answer, otherwise the model's
@@ -326,6 +368,31 @@ impl Engine {
     }
 }
 
+/// Streaming language gate: a single 0.5 s tinylid prediction is unstable
+/// for Russian/Ukrainian, so require two consecutive equal non-empty
+/// detections before locking the session language.
+#[derive(Default)]
+pub(crate) struct LanguageGate {
+    last: Option<String>,
+}
+
+impl LanguageGate {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Feed one detection result. Returns the language once it has been seen
+    /// twice in a row.
+    pub(crate) fn observe(&mut self, detected: Option<(String, f32)>) -> Option<String> {
+        let (lang, _score) = detected?;
+        if self.last.as_deref() == Some(lang.as_str()) {
+            return Some(lang);
+        }
+        self.last = Some(lang);
+        None
+    }
+}
+
 /// Streaming event accumulator: committed words plus the open/tail partial.
 #[derive(Default)]
 pub(crate) struct StreamAccumulator {
@@ -381,6 +448,51 @@ mod tests {
         assert_eq!(match_language(&langs, "uk_UA").as_deref(), Some("uk"));
         assert_eq!(match_language(&langs, "de"), None);
         assert_eq!(match_language(&langs, ""), None);
+        // Base language requests match script/region variants like tinylid does.
+        let variants = vec![
+            "en".to_string(),
+            "uz-Cyrl".to_string(),
+            "sr_Latn".to_string(),
+        ];
+        assert_eq!(match_language(&variants, "uz").as_deref(), Some("uz-Cyrl"));
+        assert_eq!(match_language(&variants, "sr").as_deref(), Some("sr_Latn"));
+        assert_eq!(
+            match_language(&variants, "sr-latn").as_deref(),
+            Some("sr_Latn")
+        );
+    }
+
+    #[test]
+    fn language_gate_requires_two_consecutive_equal_detections() {
+        let mut gate = LanguageGate::new();
+        assert_eq!(gate.observe(Some(("uk".into(), 0.3))), None);
+        assert_eq!(gate.observe(Some(("ru".into(), 0.1))), None);
+        assert_eq!(gate.observe(Some(("ru".into(), 0.1))), Some("ru".into()));
+        // A missing detection does not erase the previous vote.
+        assert_eq!(gate.observe(None), None);
+        assert_eq!(gate.observe(Some(("ru".into(), 0.2))), Some("ru".into()));
+    }
+
+    #[test]
+    fn cache_is_current_reuses_only_newer_valid_cache() {
+        use std::time::{Duration, SystemTime};
+        let root = std::env::temp_dir().join(format!("vd-tinyasr-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let gz = root.join("model.tzf.gz");
+        let cache = root.join("model.tzf");
+        std::fs::write(&gz, b"x").unwrap();
+        assert!(!cache_is_current(&gz, &cache));
+        std::fs::write(&cache, b"unpacked").unwrap();
+        let now = SystemTime::now();
+        let source = OpenOptions::new().write(true).open(&gz).unwrap();
+        source.set_modified(now - Duration::from_secs(10)).unwrap();
+        let cached = OpenOptions::new().write(true).open(&cache).unwrap();
+        cached.set_modified(now - Duration::from_secs(5)).unwrap();
+        assert!(cache_is_current(&gz, &cache));
+        source.set_modified(now + Duration::from_secs(5)).unwrap();
+        assert!(!cache_is_current(&gz, &cache));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

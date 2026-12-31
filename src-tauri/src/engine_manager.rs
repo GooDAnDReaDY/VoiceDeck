@@ -1009,10 +1009,15 @@ pub(crate) fn transcribe_samples(
         g.next_id += 1;
         let real_load_id = g.next_id;
         drop(g);
+        let reload_backend = if crate::tinyasr_engine::is_tinyasr_path(&path) {
+            "cpu".to_string()
+        } else {
+            compute_backend_effective(app)
+        };
         request(
             &mgr.inner,
             real_load_id,
-            serde_json::json!({"cmd":"load","path":path,"backend":compute_backend_effective(app),"device":compute_device(app)}),
+            serde_json::json!({"cmd":"load","path":path,"backend":reload_backend,"device":compute_device(app)}),
             None,
             Duration::from_secs(120),
         )?;
@@ -2974,15 +2979,10 @@ where
     }
 }
 
-/// Detect a decoder repetition loop (#407): the same phrase repeated
-/// consecutively in a single chunk. The three-word / nine-word rule is the
-/// original guard; a single short word repeated many times is also a loop
-/// (GigaAM occasionally emits `Okay.Okay.Okay...`), even when the model puts
-/// no spaces between the copies.
-pub(crate) fn is_decoder_loop(text: &str) -> bool {
-    // Tokenize into alphanumeric runs: any punctuation or whitespace is a
-    // boundary, so `Okay.Okay...`, `Okay-Okay...` and CJK stops all split the
-    // same way. Case does not hide a loop.
+/// Split text into lowercase alphanumeric runs: punctuation and whitespace
+/// are boundaries, so `Okay.Okay...`, `Okay-Okay...` and CJK stops split the
+/// same way and case does not hide a loop.
+fn decoder_loop_words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut current = String::new();
     for ch in text.chars() {
@@ -2995,42 +2995,71 @@ pub(crate) fn is_decoder_loop(text: &str) -> bool {
     if !current.is_empty() {
         words.push(current);
     }
+    words
+}
+
+fn is_decoder_loop_words(words: &[String]) -> bool {
     if words.is_empty() {
         return false;
     }
-    // A whole chunk made of one short word/phrase repeated at least six
-    // times is a stuck decoder (`Okay.Okay.Okay...`); ordinary speech has
-    // context around natural repetitions such as "нет, нет, нет".
-    if words.len() >= 6 {
-        for phrase_len in 1..=2.min(words.len() / 6) {
-            if !words.len().is_multiple_of(phrase_len) {
-                continue;
-            }
-            let repeats = words.len() / phrase_len;
-            if repeats < 6 {
-                continue;
-            }
-            let first = &words[..phrase_len];
+    // A short phrase repeated seven or more times consecutively is a stuck
+    // decoder (`Okay.Okay.Okay...`). Seven (not five/six) avoids ordinary
+    // emphatic repetitions such as "нет, нет, нет, нет, нет, нет", while
+    // still catching the observed GigaAM hallucination.
+    for phrase_len in 1..=2 {
+        let span = phrase_len * 7;
+        if words.len() < span {
+            continue;
+        }
+        for start in 0..=(words.len() - span) {
+            let first = &words[start..start + phrase_len];
             if first.concat().chars().count() < 3 {
                 continue;
             }
-            if words.chunks_exact(phrase_len).all(|copy| copy == first) {
+            let mut repeats = 1usize;
+            while start + phrase_len * (repeats + 1) <= words.len()
+                && words[start + phrase_len * repeats..start + phrase_len * (repeats + 1)] == *first
+            {
+                repeats += 1;
+            }
+            if repeats >= 7 {
                 return true;
             }
         }
     }
-    // Original rule: the same >=3-word phrase repeated 3+ times anywhere.
+    // The original >=3-word phrase repeated 3+ times rule, tightened so a
+    // phrase repeated a few times inside a longer ordinary sentence is not
+    // mistaken for a stuck decoder: the repetition must dominate the chunk
+    // (at least 70% of its tokens).
     for phrase_len in 3..=(words.len() / 3).min(12) {
-        for start in 0..=(words.len() - phrase_len * 3) {
+        let span = phrase_len * 3;
+        for start in 0..=(words.len() - span) {
             let first = &words[start..start + phrase_len];
             if words[start + phrase_len..start + phrase_len * 2] == *first
                 && words[start + phrase_len * 2..start + phrase_len * 3] == *first
             {
-                return true;
+                if span as f32 / words.len() as f32 >= 0.7 {
+                    return true;
+                }
             }
         }
     }
     false
+}
+
+/// Detect a decoder repetition loop (#407) in a complete chunk.
+pub(crate) fn is_decoder_loop(text: &str) -> bool {
+    is_decoder_loop_words(&decoder_loop_words(text))
+}
+
+/// Streaming guard: only inspect the recent 16 words instead of the whole
+/// cumulative session, so an intentional repeated phrase early in a long
+/// dictation cannot abort the rest of it.
+pub(crate) fn is_stream_decoder_loop(text: &str) -> bool {
+    const TAIL_WORDS: usize = 16;
+    let words = decoder_loop_words(text);
+    let start = words.len().saturating_sub(TAIL_WORDS);
+    is_decoder_loop_words(&words[start..])
 }
 
 /// One request/response round trip for a chunk.
@@ -5504,12 +5533,16 @@ mod cleanup_tests {
         // GigaAM v4 hallucinates this exact no-space loop on failed/silent
         // recordings; it must be treated like a decoder loop.
         assert!(is_decoder_loop("Okay.Okay.Okay.Okay.Okay.Okay.Okay."));
-        assert!(is_decoder_loop("Okay. Okay. Okay. Okay. Okay. Okay."));
+        assert!(is_decoder_loop("Okay. Okay. Okay. Okay. Okay. Okay. Okay."));
         assert!(is_decoder_loop("Окей.Окей.Окей.Окей.Окей.Окей.Окей."));
         assert!(is_decoder_loop("Okay-Okay-Okay-Okay-Okay-Okay-Okay"));
         assert!(!is_decoder_loop("Okay."));
         assert!(!is_decoder_loop("Окей, хорошо."));
         assert!(!is_decoder_loop("да да да"));
+        // Six emphatic repetitions are ordinary speech, not a stuck decoder.
+        assert!(!is_decoder_loop("Okay. Okay. Okay. Okay. Okay. Okay."));
+        assert!(!is_decoder_loop("Нет, нет, нет, нет, нет, нет"));
+        assert!(!is_decoder_loop("What? What? What? What? What? What?"));
         // Natural repetitions and repetitions inside a longer sentence must
         // not be treated as a stuck decoder.
         assert!(!is_decoder_loop("I said okay okay okay okay okay"));
@@ -5517,6 +5550,22 @@ mod cleanup_tests {
         assert!(!is_decoder_loop("Нет, нет, нет, нет, нет!"));
         assert!(!is_decoder_loop("Yes, yes, yes, yes, yes"));
         assert!(!is_decoder_loop("да нет, да нет, да нет, да нет, да нет"));
+        assert!(!is_decoder_loop(
+            "Вчера я сказал это не так, это не так, это не так, и пошел домой"
+        ));
+    }
+
+    #[test]
+    fn stream_decoder_loop_only_checks_the_recent_tail() {
+        use super::is_stream_decoder_loop;
+        // A loop at the end of a long dictation is still caught.
+        assert!(is_stream_decoder_loop(
+            "Длинная обычная фраза про дела и планы на сегодня, а потом Okay.Okay.Okay.Okay.Okay.Okay.Okay."
+        ));
+        // A phrase repeated three times inside a longer sentence is not.
+        assert!(!is_stream_decoder_loop(
+            "Длинная обычная фраза про дела и планы на сегодня это не так это не так это не так"
+        ));
     }
 
     #[test]

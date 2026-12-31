@@ -55,6 +55,7 @@ cpal = "0.15"
 transcribe-cpp = { git = "https://github.com/handy-computer/transcribe.cpp", rev = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866" }
 # TinyASR: lightweight CPU ASR engine (Apache-2.0), vendored source at the
 # pinned revision c2e03f26442ab2e4b9e14c3919a85eede2f86d84 (no model blobs).
+# Local patch and checksums: vendor/tinyasr/VENDOR.md.
 tinyasr = { path = "vendor/tinyasr" }
 libc = "0.2"
 ureq = "3"
