@@ -326,6 +326,33 @@ jobs:
       - name: clippy (translation worker)
         run: cargo clippy --locked --manifest-path src-tauri/translate-worker/Cargo.toml -- -D warnings
 
+  clippy-windows:
+    # The gate above runs on Linux only while Windows compiles its own code
+    # paths (Win32 APIs, cfg(windows) modules); lint them the same way (#740).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.99.1"
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            src-tauri -> target
+          shared-key: ci-clippy-windows
+          cache-on-failure: true
+      - run: npm ci
+      - run: npm run build
+      - name: clippy (main crate, Windows)
+        run: cargo clippy --locked --lib --manifest-path src-tauri/Cargo.toml -- -D warnings
+
   cargo-deny:
     runs-on: ubuntu-latest
     steps:

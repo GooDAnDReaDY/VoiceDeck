@@ -118,11 +118,11 @@ pub fn set(app: &AppHandle, enable: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
         let name = app_name(app);
-        return if enable {
+        if enable {
             win::enable(&name)
         } else {
             win::disable(&name)
-        };
+        }
     }
     #[cfg(not(windows))]
     {
