@@ -65,6 +65,16 @@ pub(crate) struct EngineInner {
     pub load_target: Option<String>,
     /// Backend the current worker was loaded with, for GPU quarantine (#405).
     pub active_backend: Option<String>,
+    /// Generation whose exit the app asked for (kill, restart, shutdown):
+    /// the reader thread treats that EOF as routine (#666, #671).
+    pub expected_exit_generation: u64,
+    /// Consecutive timed-out requests of the live worker; any reply resets
+    /// it (#667).
+    pub timeouts: u32,
+    /// Serializes worker requests: one process answers one request at a time,
+    /// and parallel callers wait their turn instead of being failed together
+    /// when one of them times out (#668).
+    pub request_gate: Arc<Mutex<()>>,
 }
 
 impl Default for EngineManager {
@@ -88,6 +98,9 @@ impl Default for EngineManager {
                 load_seq: 0,
                 load_target: None,
                 active_backend: None,
+                expected_exit_generation: 0,
+                timeouts: 0,
+                request_gate: Arc::new(Mutex::new(())),
             })),
         }
     }
@@ -134,9 +147,16 @@ fn discard_worker(inner: &mut EngineInner) {
     inner.model_generation = 0;
     inner.translator_generation = 0;
     inner.langid_generation = 0;
+    let had_child = inner.child.is_some();
     if let Some(mut c) = inner.child.take() {
         let _ = c.kill();
         let _ = c.wait();
+    }
+    if had_child {
+        // We killed a live worker: its exit is routine, not a crash (#666).
+        // The flag names the generation that owned that child, so a worker
+        // spawned afterwards cannot inherit it (#671).
+        inner.expected_exit_generation = inner.generation;
     }
 }
 
@@ -150,6 +170,9 @@ fn spawn_worker_locked(
     inner: &mut EngineInner,
 ) -> Result<(), String> {
     discard_worker(inner);
+    // A fresh worker has no model yet: the backend of the previous worker
+    // must not be blamed for its crash (#672).
+    inner.active_backend = None;
     log::info!("spawning inference worker: current_exe --worker");
     let worker_log = crate::paths::logs_dir().join("engine-worker.log");
     if let Some(parent) = worker_log.parent() {
@@ -288,43 +311,58 @@ fn spawn_worker_locked(
         // Hold the engine lock while draining so a new generation cannot
         // insert fresh requests between the generation check and the drain.
         let worker_log = crate::paths::logs_dir().join("engine-worker.log");
-        // An exit we asked for (app shutdown, recycling a wedged worker) is
-        // routine: log it quietly without dumping the worker log.
-        let expected = EXPECTED_EXIT.swap(false, std::sync::atomic::Ordering::SeqCst);
-        if expected {
-            log::info!("inference worker exited as requested");
-        } else {
-            log::warn!("inference worker exited; details: {}", worker_log.display());
-        }
-        // A crash on a GPU backend quarantines it (#405). Done once, before
-        // the state lock is taken: the helper locks the same mutex and
-        // std::sync::Mutex is not reentrant. An exit we asked for is routine
-        // and must never quarantine anything.
-        if !expected {
-            mark_gpu_quarantine_on_worker_death(&mgr_arc);
-        }
-        if let Ok(mut g) = mgr_arc.lock() {
-            if g.generation != generation {
-                log::info!("stale worker reader {generation} ignored");
-                return;
+        // The verdict is taken under the lock and acted on after it is
+        // dropped: logging and the GPU quarantine (#405) must not run with
+        // the state lock held.
+        let verdict = match mgr_arc.lock() {
+            Ok(mut g) => {
+                if g.generation != generation {
+                    log::info!("stale worker reader {generation} ignored");
+                    return;
+                }
+                // An exit we asked for is routine and never quarantines
+                // (#666); the flag names the generation that was killed (#671).
+                let (expected, quarantine) = worker_exit_verdict(
+                    g.expected_exit_generation,
+                    generation,
+                    g.active_backend.as_deref(),
+                );
+                if expected {
+                    g.expected_exit_generation = 0;
+                }
+                // A fresh worker starts with a clean timeout count; the count
+                // of a worker killed for hanging lives in the caller (#667).
+                g.timeouts = 0;
+                let tail = if expected {
+                    String::new()
+                } else {
+                    read_log_tail(&worker_log, 8 * 1024)
+                };
+                if !tail.is_empty() {
+                    log::error!("engine worker log tail: {tail}");
+                }
+                if let Ok(mut p) = g.pending.lock() {
+                    for (_, tx) in p.drain() {
+                        let _ = tx.send(Err(format!(
+                            "engine worker exited; see {}",
+                            worker_log.display()
+                        )));
+                    }
+                }
+                discard_worker(&mut g);
+                Some((expected, quarantine))
             }
-            let tail = if expected {
-                String::new()
+            Err(_) => None,
+        };
+        if let Some((expected, quarantine)) = verdict {
+            if expected {
+                log::info!("inference worker exited as requested");
             } else {
-                read_log_tail(&worker_log, 8 * 1024)
-            };
-            if !tail.is_empty() {
-                log::error!("engine worker log tail: {tail}");
-            }
-            if let Ok(mut p) = g.pending.lock() {
-                for (_, tx) in p.drain() {
-                    let _ = tx.send(Err(format!(
-                        "engine worker exited; see {}",
-                        worker_log.display()
-                    )));
+                log::warn!("inference worker exited; details: {}", worker_log.display());
+                if let Some(backend) = quarantine {
+                    mark_gpu_quarantine(backend);
                 }
             }
-            discard_worker(&mut g);
         }
     });
     Ok(())
@@ -359,6 +397,31 @@ fn request(
 }
 
 fn request_value(
+    arc: &Arc<Mutex<EngineInner>>,
+    id: u64,
+    cmd: serde_json::Value,
+    pcm: Option<&[f32]>,
+    timeout: Duration,
+) -> Result<serde_json::Value, String> {
+    // One worker answers one request at a time: a live dictation, a file job
+    // and a Studio check wait their turn instead of being failed together
+    // when one of them times out (#668). A cancel path that needs the worker
+    // gone calls kill_worker, which does not wait for this gate.
+    with_request_gate(arc, || request_value_serialized(arc, id, cmd, pcm, timeout))?
+}
+
+/// Run `f` while holding the request gate of `arc` (#668).
+fn with_request_gate<R>(arc: &Arc<Mutex<EngineInner>>, f: impl FnOnce() -> R) -> Result<R, String> {
+    let gate = Arc::clone(
+        &arc.lock()
+            .map_err(|_| "engine state poisoned")?
+            .request_gate,
+    );
+    let _serialized = gate.lock().map_err(|_| "engine request gate poisoned")?;
+    Ok(f())
+}
+
+fn request_value_serialized(
     arc: &Arc<Mutex<EngineInner>>,
     id: u64,
     cmd: serde_json::Value,
@@ -421,43 +484,106 @@ fn request_value(
     match rx.recv_timeout(timeout) {
         Ok(res) => {
             log::info!("request {id}: reply received");
+            // The worker answered: it is alive, so consecutive timeouts end.
+            if let Ok(mut g) = arc.lock() {
+                if g.generation == generation {
+                    g.timeouts = 0;
+                }
+            }
             res
         }
         Err(_) => {
-            let _ = arc.lock().map(|g| {
-                g.pending.lock().ok().map(|mut p| p.remove(&id));
-            });
-            // A hung worker must die so the next request respawns cleanly,
-            // but an old request must never kill a newer generation.
+            let mut quarantine: Option<&'static str> = None;
             if let Ok(mut g) = arc.lock() {
+                g.pending.lock().ok().map(|mut p| p.remove(&id));
+                // A hung worker must die so the next request respawns cleanly,
+                // but an old request must never kill a newer generation.
                 if g.generation == generation {
+                    g.timeouts = g.timeouts.saturating_add(1);
+                    let backend = g.active_backend.clone();
+                    // discard_worker marks this generation's exit as expected:
+                    // the kill is ours, not a crash (#667).
                     discard_worker(&mut g);
                     if let Ok(mut pending) = g.pending.lock() {
                         for (_, tx) in pending.drain() {
                             let _ = tx.send(Err("engine worker recycled after a timeout".into()));
                         }
                     }
+                    // One slow request on a busy machine is not a broken GPU;
+                    // a repeated hang of the worker is (#667).
+                    quarantine = quarantine_after_timeouts(g.timeouts, backend.as_deref());
                 }
             }
             log::error!("request {id}: timed out after {timeout:?}; worker killed");
-            mark_gpu_quarantine_on_worker_death(arc);
+            if let Some(backend) = quarantine {
+                mark_gpu_quarantine(backend);
+            }
             Err("engine request timed out".into())
         }
     }
 }
 
-/// A worker death or timeout while a GPU backend is loaded is attributed to
-/// that backend: the quarantine file downgrades the engine to CPU until the
-/// state is reset (#405).
-fn mark_gpu_quarantine_on_worker_death(arc: &Arc<Mutex<EngineInner>>) {
-    let backend = arc.lock().ok().and_then(|g| g.active_backend.clone());
-    let Some(backend) = backend else {
-        return;
-    };
-    if matches!(backend.as_str(), "vulkan" | "cuda")
-        && !crate::gpu_quarantine::is_quarantined(&backend)
-    {
-        crate::gpu_quarantine::mark(&backend, "inference worker exited or timed out");
+/// Backend a worker death is attributed to: only a GPU backend is
+/// quarantined (#405).
+fn gpu_backend_to_quarantine(backend: Option<&str>) -> Option<&'static str> {
+    match backend {
+        Some("vulkan") => Some("vulkan"),
+        Some("cuda") => Some("cuda"),
+        // "auto" names no GPU: a crash while loading with it is attributed to
+        // the GPU kind this machine has, the same way a failed load is (#672).
+        Some("auto") => {
+            let kinds: Vec<String> = crate::enumerate_devices()
+                .into_iter()
+                .map(|device| device.kind.to_ascii_lowercase())
+                .collect();
+            fallback_quarantine_target("auto", &kinds)
+        }
+        _ => None,
+    }
+}
+
+/// How many consecutive timeouts of the worker mean it is hung, not slow
+/// (#667). A single slow request on a busy machine quarantines nothing.
+const TIMEOUT_QUARANTINE_AFTER: u32 = 2;
+
+fn timeout_quarantines(consecutive_timeouts: u32) -> bool {
+    consecutive_timeouts >= TIMEOUT_QUARANTINE_AFTER
+}
+
+/// Backend to quarantine after this many consecutive timeouts.
+fn quarantine_after_timeouts(
+    consecutive_timeouts: u32,
+    backend: Option<&str>,
+) -> Option<&'static str> {
+    if timeout_quarantines(consecutive_timeouts) {
+        gpu_backend_to_quarantine(backend)
+    } else {
+        None
+    }
+}
+
+/// What the reader thread makes of its worker's EOF (#405, #666, #671): an
+/// exit the app asked for is routine and never quarantines; a crash of a GPU
+/// worker quarantines its backend. The request flag names the generation
+/// that was killed, so it cannot cover a later worker.
+fn worker_exit_verdict(
+    expected_exit_generation: u64,
+    worker_generation: u64,
+    active_backend: Option<&str>,
+) -> (bool, Option<&'static str>) {
+    let requested = expected_exit_generation != 0 && expected_exit_generation == worker_generation;
+    if requested {
+        (true, None)
+    } else {
+        (false, gpu_backend_to_quarantine(active_backend))
+    }
+}
+
+/// Quarantine `backend` after its worker died or hung: the quarantine file
+/// downgrades the engine to CPU until the state is reset (#405).
+fn mark_gpu_quarantine(backend: &str) {
+    if !crate::gpu_quarantine::is_quarantined(backend) {
+        crate::gpu_quarantine::mark(backend, "inference worker exited or timed out");
         crate::gpu_quarantine::set_just_marked();
     }
 }
@@ -1003,35 +1129,17 @@ pub(crate) fn transcribe_samples(
         }
     }
     let path = path.ok_or("no model loaded - load a model first")?;
-    // Short lock: reserve id, maybe schedule a transparent reload.
-    let (id, need_reload) = {
-        let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
-        let need_reload = model_needs_reload(&g);
-        g.next_id += 1;
-        (g.next_id, need_reload)
+    // Short lock: does the live worker need the model loaded again?
+    let need_reload = {
+        let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+        model_needs_reload(&g)
     };
     if need_reload {
         log::info!("worker was respawned: reloading model before transcribe");
-        let load_id = id;
-        let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
-        g.next_id += 1;
-        let real_load_id = g.next_id;
-        drop(g);
-        let reload_backend = if crate::tinyasr_engine::is_tinyasr_path(&path) {
-            "cpu".to_string()
-        } else {
-            compute_backend_effective(app)
-        };
-        request(
-            &mgr.inner,
-            real_load_id,
-            serde_json::json!({"cmd":"load","path":path,"backend":reload_backend,"device":compute_device(app)}),
-            None,
-            Duration::from_secs(120),
-        )?;
-        let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
-        g.model_generation = g.generation;
-        let _ = load_id;
+        // One load path for batch dictation and Studio (#670): retries,
+        // backend classification, CPU fallback, quarantine and the model
+        // generation bookkeeping live in ensure_model.
+        ensure_model(app, mgr, path.clone())?;
     }
     let mut settings = crate::settings::load(app);
     if force_translate || settings.translate_to_english.unwrap_or(false) {
@@ -3474,18 +3582,18 @@ pub(crate) fn transcribe_last_core(
 /// Set when the worker is about to be stopped on purpose (app shutdown or
 /// recycling a wedged worker) so the reader thread can tell a routine exit
 /// from a crash.
-pub(crate) static EXPECTED_EXIT: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Mark the next worker exit as intentional.
-pub(crate) fn expect_worker_exit() {
-    EXPECTED_EXIT.store(true, std::sync::atomic::Ordering::SeqCst);
+/// Mark the next exit of the live worker as intentional (app shutdown).
+/// The flag names the generation that is running now: a worker spawned
+/// afterwards is not covered (#671).
+pub(crate) fn expect_worker_exit(mgr: &EngineManager) {
+    if let Ok(mut g) = mgr.inner.lock() {
+        g.expected_exit_generation = g.generation;
+    }
 }
 
 /// Kill the current worker so an in-flight request fails immediately.
 /// Used by streaming stop/cancel when the worker is wedged.
 pub(crate) fn kill_worker(mgr: &EngineManager) {
-    expect_worker_exit();
     if let Ok(mut guard) = mgr.inner.lock() {
         discard_worker(&mut guard);
         // Requests already waiting have no reply coming; failing them now
@@ -3622,7 +3730,6 @@ fn spawn_unload_timer(app: tauri::AppHandle, arc: Arc<Mutex<EngineInner>>) {
 pub async fn set_model(
     app: tauri::AppHandle,
     window: tauri::Window,
-    mgr: tauri::State<'_, EngineManager>,
     path: String,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
@@ -3650,8 +3757,18 @@ pub async fn set_model(
     if !(1024 * 1024..=16 * 1024 * 1024 * 1024).contains(&size) {
         return Err("model file size is outside the supported range".into());
     }
-    ensure_unload_timer(&app, &mgr);
-    ensure_model(&app, &mgr, path)
+    // A model switch is a swap of the worker's model (#669): the exclusive
+    // side of the worker gate refuses it while a dictation or a live stream
+    // holds the shared side, instead of loading the model under a running
+    // request. The blocking load runs off the async runtime.
+    tauri::async_runtime::spawn_blocking(move || {
+        let mgr = app.state::<EngineManager>();
+        let _exclusive = mgr.take_worker_exclusive()?;
+        ensure_unload_timer(&app, &mgr);
+        ensure_model(&app, &mgr, path)
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
 }
 
 #[tauri::command]
@@ -3666,18 +3783,23 @@ pub async fn transcribe_last(app: tauri::AppHandle) -> Result<String, String> {
 
 pub(crate) fn restart_worker(mgr: &EngineManager) -> Result<(), String> {
     let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
-    if let Some(mut c) = g.child.take() {
-        let _ = c.kill();
-        let _ = c.wait();
+    // discard_worker kills the child and records the kill as the expected
+    // exit of the current generation, so the reader does not take a routine
+    // restart for a crash and quarantine a healthy GPU (#666).
+    discard_worker(&mut g);
+    // Requests that waited on the old worker have no reply coming: fail them
+    // now instead of letting each wait for its own timeout (#666).
+    if let Ok(mut pending) = g.pending.lock() {
+        for (_, tx) in pending.drain() {
+            let _ = tx.send(Err("engine worker restarted".into()));
+        }
     }
-    g.io_tx = None;
     g.model_path = None;
+    g.active_backend = None;
     g.generation += 1;
-    g.model_generation = 0;
     g.translator_path = None;
-    g.translator_generation = 0;
     g.langid_path = None;
-    g.langid_generation = 0;
+    g.timeouts = 0;
     Ok(())
 }
 
@@ -5648,6 +5770,193 @@ mod model_load_tests {
             assert_eq!(g.translator_generation, 0);
             assert_eq!(g.langid_generation, 0);
         }
+    }
+}
+
+#[cfg(test)]
+mod worker_lifecycle_tests {
+    use super::{
+        discard_worker, quarantine_after_timeouts, restart_worker, timeout_quarantines,
+        with_request_gate, worker_exit_verdict, EngineManager,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[test]
+    fn a_kill_we_asked_for_never_quarantines_the_gpu() {
+        // #666: restart_worker, a timeout kill and shutdown all ask for the
+        // exit; a GPU worker leaving that way is routine, not a crash.
+        assert_eq!(worker_exit_verdict(5, 5, Some("vulkan")), (true, None));
+        assert_eq!(worker_exit_verdict(5, 5, Some("cuda")), (true, None));
+    }
+
+    #[test]
+    fn a_crash_of_a_gpu_worker_quarantines_its_backend() {
+        assert_eq!(
+            worker_exit_verdict(0, 5, Some("vulkan")),
+            (false, Some("vulkan"))
+        );
+        assert_eq!(
+            worker_exit_verdict(0, 5, Some("cuda")),
+            (false, Some("cuda"))
+        );
+        // CPU and an unknown backend have nothing to quarantine (#405).
+        assert_eq!(worker_exit_verdict(0, 5, Some("cpu")), (false, None));
+        assert_eq!(worker_exit_verdict(0, 5, None), (false, None));
+    }
+
+    #[test]
+    fn the_auto_backend_blames_the_gpu_kind_the_machine_has() {
+        // #672: a crash while loading with "auto" quarantines the GPU kind
+        // present, so the next load falls back to CPU instead of looping.
+        use super::fallback_quarantine_target;
+        assert_eq!(
+            fallback_quarantine_target("auto", &["vulkan".into(), "cuda".into()]),
+            Some("vulkan")
+        );
+        assert_eq!(
+            fallback_quarantine_target("auto", &["cuda".into()]),
+            Some("cuda")
+        );
+        assert_eq!(fallback_quarantine_target("auto", &[]), None);
+    }
+
+    #[test]
+    fn an_expected_exit_does_not_cover_a_newer_worker() {
+        // #671: generation 5 was killed on purpose; generation 6 then crashes
+        // by itself and must still quarantine its GPU backend.
+        assert_eq!(
+            worker_exit_verdict(5, 6, Some("vulkan")),
+            (false, Some("vulkan"))
+        );
+    }
+
+    #[test]
+    fn a_single_timeout_does_not_quarantine_the_gpu() {
+        // #667: one slow request on a busy machine quarantines nothing; a
+        // second consecutive hang of the worker does.
+        assert!(!timeout_quarantines(0));
+        assert!(!timeout_quarantines(1));
+        assert!(timeout_quarantines(2));
+        assert_eq!(quarantine_after_timeouts(1, Some("vulkan")), None);
+        assert_eq!(quarantine_after_timeouts(2, Some("vulkan")), Some("vulkan"));
+        assert_eq!(quarantine_after_timeouts(2, Some("cpu")), None);
+        assert_eq!(quarantine_after_timeouts(3, None), None);
+    }
+
+    fn sleeper() -> std::process::Child {
+        #[cfg(windows)]
+        {
+            std::process::Command::new("cmd")
+                .args(["/C", "ping", "-n", "5", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("sleeper process")
+        }
+        #[cfg(not(windows))]
+        {
+            std::process::Command::new("sleep")
+                .arg("5")
+                .spawn()
+                .expect("sleeper process")
+        }
+    }
+
+    #[test]
+    fn discarding_a_live_worker_marks_its_generation_only() {
+        // #666/#671: the killed child is covered; a discard without a child
+        // leaves the flag alone, so the next real crash is still a crash.
+        let mgr = EngineManager::default();
+        {
+            let mut g = mgr.inner.lock().unwrap();
+            g.generation = 3;
+            g.child = Some(sleeper());
+            discard_worker(&mut g);
+            assert_eq!(g.expected_exit_generation, 3);
+            g.generation = 4;
+            discard_worker(&mut g);
+            assert_eq!(g.expected_exit_generation, 3, "no child, nothing killed");
+            assert_eq!(
+                worker_exit_verdict(g.expected_exit_generation, 4, Some("vulkan")),
+                (false, Some("vulkan")),
+                "generation 4 crashing is a crash"
+            );
+        }
+    }
+
+    #[test]
+    fn a_restart_marks_the_exit_expected_and_fails_waiting_requests() {
+        // #666: restart_worker fails the requests that waited on the old
+        // worker right away instead of by timeout, and its kill is an
+        // expected exit.
+        let mgr = EngineManager::default();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        {
+            let mut g = mgr.inner.lock().unwrap();
+            g.generation = 5;
+            g.model_generation = 5;
+            g.model_path = Some("/models/model.gguf".into());
+            g.active_backend = Some("vulkan".into());
+            g.timeouts = 1;
+            g.pending.lock().unwrap().insert(99, tx);
+            g.child = Some(sleeper());
+        }
+        restart_worker(&mgr).expect("restart");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(1)),
+            Ok(Err("engine worker restarted".into()))
+        );
+        let g = mgr.inner.lock().unwrap();
+        assert_eq!(g.generation, 6);
+        assert!(g.model_path.is_none());
+        assert!(g.active_backend.is_none());
+        assert_eq!(g.timeouts, 0);
+        assert_eq!(
+            worker_exit_verdict(g.expected_exit_generation, 5, Some("vulkan")),
+            (true, None),
+            "the kill of generation 5 is the exit we asked for"
+        );
+        assert_eq!(
+            worker_exit_verdict(g.expected_exit_generation, 6, Some("vulkan")),
+            (false, Some("vulkan")),
+            "generation 6 has not been killed"
+        );
+        g.pending.lock().unwrap().clear();
+    }
+
+    #[test]
+    fn worker_requests_run_one_at_a_time() {
+        // #668: a second caller waits for the request gate instead of
+        // sending its request into the same worker concurrently.
+        let mgr = EngineManager::default();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let inner_a = Arc::clone(&mgr.inner);
+        let first = std::thread::spawn(move || {
+            with_request_gate(&inner_a, || {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            })
+            .unwrap();
+        });
+        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        let second_entered = Arc::new(AtomicBool::new(false));
+        let inner_b = Arc::clone(&mgr.inner);
+        let flag = Arc::clone(&second_entered);
+        let second = std::thread::spawn(move || {
+            with_request_gate(&inner_b, || flag.store(true, Ordering::SeqCst)).unwrap();
+        });
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(
+            !second_entered.load(Ordering::SeqCst),
+            "the second request must wait for the first"
+        );
+        release_tx.send(()).unwrap();
+        first.join().unwrap();
+        second.join().unwrap();
+        assert!(second_entered.load(Ordering::SeqCst));
     }
 }
 
