@@ -944,10 +944,7 @@ pub fn init(app: &tauri::AppHandle) -> Result<(), String> {
         inner.cfg = cfg.clone();
     }
     hm.initialized.store(true, Ordering::Release);
-    hm.mouse_button
-        .store(mouse_button_code(&cfg.mouse_button), Ordering::Relaxed);
-    #[cfg(windows)]
-    crate::mouse_hook::set_button(mouse_button_code(&cfg.mouse_button));
+    apply_mouse_button(&hm.mouse_button, mouse_button_code(&cfg.mouse_button));
     let result = register_main(app, &cfg);
     record_registration(app, &result);
     announce_registration_problems(app, &cfg, &result);
@@ -2720,6 +2717,7 @@ fn end_with_reason(
                         cap.target_window,
                         &cap.target_exe,
                         cap.edit_selection,
+                        reason,
                     )
                 }));
                 match outcome {
@@ -2918,10 +2916,17 @@ pub fn set_hotkey_config(
     if cancel_changed && crate::wayland::is_wayland() && !capture_suspended() {
         crate::hotkey_portal::bind(&app, &portal_cfg);
     }
-    app.state::<HotkeyManager>()
-        .mouse_button
-        .store(mouse_code, Ordering::Relaxed);
+    apply_mouse_button(&app.state::<HotkeyManager>().mouse_button, mouse_code);
     Ok(())
+}
+
+/// Store the configured mouse button and hand it to the live mouse hook (#684):
+/// a button chosen in the settings must work right after saving, not after a
+/// restart.
+fn apply_mouse_button(slot: &std::sync::atomic::AtomicU8, code: u8) {
+    slot.store(code, Ordering::Relaxed);
+    #[cfg(windows)]
+    crate::mouse_hook::set_button(code);
 }
 
 #[cfg(test)]
@@ -3230,6 +3235,18 @@ mod stop_tests {
 #[cfg(test)]
 mod tests {
     use super::{mouse_button_code, mouse_button_name};
+
+    #[test]
+    fn a_saved_mouse_button_applies_to_the_live_hook() {
+        // #684: the low-level mouse hook keeps its own copy of the button;
+        // the save path and the startup share one setter that updates both.
+        use super::apply_mouse_button;
+        let slot = std::sync::atomic::AtomicU8::new(0);
+        apply_mouse_button(&slot, 2);
+        assert_eq!(slot.load(std::sync::atomic::Ordering::Relaxed), 2);
+        #[cfg(windows)]
+        assert_eq!(crate::mouse_hook::configured_code(), 2);
+    }
 
     #[test]
     fn mouse_button_codes_roundtrip() {

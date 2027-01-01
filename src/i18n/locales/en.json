@@ -132,6 +132,7 @@
     "island_scale_large": "Large",
     "hotkey_single_key_hint": "A single key must be F1–F24, Caps Lock, Scroll Lock, Num Lock, Pause, Print Screen or Space.",
     "hint_paste_method": "Clipboard uses Ctrl+V and works almost everywhere. Direct types characters and is more reliable in some games and remote desktops.",
+    "hint_punto_switcher": "Punto Switcher is running: it may rewrite text typed with Direct. While it runs, Direct and live typing go through the clipboard.",
     "hint_streaming": "Inserts recognized words while you speak for streaming-capable models. Other models insert phrase by phrase. Enter is never pressed. Live-streamed text is typed as recognized, without polish or AI processing; the History copy still gets the word dictionary and rules.",
     "live_editor": "Live editor (streaming)",
     "hint_live_editor": "Show the streaming draft in an editable panel instead of typing it directly. Stop dictation, edit the text, then press Insert.",

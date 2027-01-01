@@ -1445,6 +1445,9 @@ struct SpeechMeter {
     best_voice_run_ms: u32,
     /// Quiet signal that stood above the recent floor.
     signal_ms: u32,
+    /// Current run of ticks whose level stood well above the recent floor:
+    /// a quiet voice over the room holds the silence timer (#741).
+    signal_run_ms: u32,
     /// Ring buffer of the last [`FLOOR_TICKS`] levels.
     history: [f32; FLOOR_TICKS],
     history_len: usize,
@@ -1471,6 +1474,9 @@ impl SpeechMeter {
             && rms >= floor * SIGNAL_FLOOR_RATIO
         {
             self.signal_ms = self.signal_ms.saturating_add(LEVEL_TICK_MS);
+            self.signal_run_ms = self.signal_run_ms.saturating_add(LEVEL_TICK_MS);
+        } else {
+            self.signal_run_ms = 0;
         }
         self.history[self.history_pos] = rms;
         self.history_pos = (self.history_pos + 1) % FLOOR_TICKS;
@@ -1479,6 +1485,12 @@ impl SpeechMeter {
 
     fn speech_seen(&self) -> bool {
         self.best_voice_run_ms >= MIN_VOICE_RUN_MS || self.signal_ms >= MIN_SIGNAL_MS
+    }
+
+    /// True while the level has stood well above the recent floor for
+    /// [`MIN_SIGNAL_MS`]: a quiet voice over a noisy room (#741).
+    fn quiet_voice_active(&self) -> bool {
+        self.signal_run_ms >= MIN_SIGNAL_MS
     }
 }
 
@@ -1509,16 +1521,22 @@ fn classify_tick(rms: f32, speech: bool, muted: bool) -> LevelTick {
     }
 }
 
-/// The silence timer after one tick. [`LevelTick::Noise`] leaves it alone.
+/// The silence timer after one tick. Noise counts as silence, like a level
+/// below the silence floor: a steady room must not keep the timer from ever
+/// starting (#741). A quiet voice that stands above the recent floor holds
+/// the timer like speech does, so a quiet speaker over a noisy room is not
+/// cut off.
 fn next_silent_since(
     silent_since: Option<std::time::Instant>,
     tick: LevelTick,
+    quiet_voice: bool,
     now: std::time::Instant,
 ) -> Option<std::time::Instant> {
     match tick {
         LevelTick::Muted | LevelTick::Speech => None,
         LevelTick::Silent => Some(silent_since.unwrap_or(now)),
-        LevelTick::Noise => silent_since,
+        LevelTick::Noise if quiet_voice => None,
+        LevelTick::Noise => Some(silent_since.unwrap_or(now)),
     }
 }
 
@@ -1614,10 +1632,14 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                 if tick != LevelTick::Muted {
                     speech_meter.observe(level.rms, level.speech);
                 }
-                silent_since = next_silent_since(silent_since, tick, now);
+                let quiet_voice = speech_meter.quiet_voice_active();
+                silent_since = next_silent_since(silent_since, tick, quiet_voice, now);
                 let silent_ms = silent_since
                     .map(|started| now.saturating_duration_since(started).as_millis() as u32);
-                if tick == LevelTick::Silent && silent_ms.is_some_and(|ms| ms >= auto_stop_ms) {
+                // True silence and a steady room both run the timer (#741).
+                if matches!(tick, LevelTick::Silent | LevelTick::Noise)
+                    && silent_ms.is_some_and(|ms| ms >= auto_stop_ms)
+                {
                     auto_stop_done = true;
                     if speech_meter.speech_seen() {
                         log::info!("capture: auto-stop after {} ms of silence", auto_stop_ms);
@@ -2087,7 +2109,7 @@ mod tests {
             let now = Instant::now() + Duration::from_millis(t_ms as u64);
             let tick = classify_tick(level.rms, level.speech, false);
             meter.observe(level.rms, level.speech);
-            silent_since = next_silent_since(silent_since, tick, now);
+            silent_since = next_silent_since(silent_since, tick, meter.quiet_voice_active(), now);
             trace.push(match tick {
                 LevelTick::Speech => 'S',
                 LevelTick::Silent => 's',
@@ -2097,7 +2119,8 @@ mod tests {
             let silent_ms = silent_since
                 .map(|since| now.saturating_duration_since(since).as_millis() as u32)
                 .unwrap_or(0);
-            let done = tick == LevelTick::Silent && silent_ms >= auto_stop_ms
+            let done = matches!(tick, LevelTick::Silent | LevelTick::Noise)
+                && silent_ms >= auto_stop_ms
                 || trace.len() >= 30_000 / LEVEL_TICK_MS as usize;
             if done {
                 break;
@@ -2139,9 +2162,9 @@ mod tests {
         assert!(quiet.speech_seen, "{quiet:?}");
 
         // Room tone alone is not a speaker: the recording is discarded at
-        // the auto-stop. A room above the silence floor defeats the auto-stop
-        // altogether today; that is tracked in #741.
-        for room in [SILENCE_RMS / 2.0, 0.002] {
+        // the auto-stop. A steady room above the silence floor stops at the
+        // limit too (#741): its ticks count as silence.
+        for room in [SILENCE_RMS / 2.0, 0.002, 0.003, 0.006] {
             let alone = dictate(&[], 1.0, 0, 0, room, 5000);
             assert!(!alone.speech_seen, "room {room}: {alone:?}");
             assert!(
@@ -2149,6 +2172,12 @@ mod tests {
                 "room {room}: {alone:?}"
             );
         }
+
+        // A word said in a noisy room still stops the recording five seconds
+        // after it (#741).
+        let noisy = dictate(&voiced(180, 0.05), 1.0, 1000, 200, 0.004, 5000);
+        assert!(noisy.speech_seen, "{noisy:?}");
+        assert!((5500..6600).contains(&noisy.stopped_after_ms), "{noisy:?}");
 
         // A click of the hotkey is not a word either.
         let mut click = vec![0.0; 16 * 8];
@@ -2218,8 +2247,8 @@ mod tests {
     }
 
     #[test]
-    fn quiet_noise_neither_starts_nor_restarts_the_silence_timer() {
-        use super::{classify_tick, next_silent_since, LevelTick};
+    fn noise_is_silence_and_a_quiet_voice_holds_the_timer() {
+        use super::{classify_tick, next_silent_since, LevelTick, SpeechMeter};
         use std::time::{Duration, Instant};
         assert_eq!(classify_tick(0.004, false, false), LevelTick::Noise);
         assert_eq!(classify_tick(0.001, false, false), LevelTick::Silent);
@@ -2229,25 +2258,53 @@ mod tests {
         let start = Instant::now();
         let later = start + Duration::from_millis(300);
         assert_eq!(
-            next_silent_since(None, LevelTick::Silent, start),
+            next_silent_since(None, LevelTick::Silent, false, start),
             Some(start)
         );
-        // A rustle above the silence floor keeps the timer running: a noisy
-        // room used to reset it on every tick and never auto-stopped.
+        // A steady room runs the timer like true silence does (#741): a room
+        // above the silence floor used to never auto-stop.
         assert_eq!(
-            next_silent_since(Some(start), LevelTick::Noise, later),
+            next_silent_since(None, LevelTick::Noise, false, later),
+            Some(later)
+        );
+        assert_eq!(
+            next_silent_since(Some(start), LevelTick::Noise, false, later),
             Some(start)
         );
-        assert_eq!(next_silent_since(None, LevelTick::Noise, later), None);
-        // Speech and a pause do restart it.
+        // A quiet voice standing above the floor holds the timer.
         assert_eq!(
-            next_silent_since(Some(start), LevelTick::Speech, later),
+            next_silent_since(Some(start), LevelTick::Noise, true, later),
+            None
+        );
+        assert_eq!(next_silent_since(None, LevelTick::Noise, true, later), None);
+        // Speech and a pause restart it.
+        assert_eq!(
+            next_silent_since(Some(start), LevelTick::Speech, false, later),
             None
         );
         assert_eq!(
-            next_silent_since(Some(start), LevelTick::Muted, later),
+            next_silent_since(Some(start), LevelTick::Muted, false, later),
             None
         );
+
+        // The meter's own run: 400 ms of a quiet voice over the floor is a
+        // voice, a pause ends it, and a steady room never stands out.
+        let mut quiet = SpeechMeter::default();
+        for _ in 0..30 {
+            quiet.observe(0.001, false);
+        }
+        assert!(!quiet.quiet_voice_active());
+        for _ in 0..13 {
+            quiet.observe(0.004, false);
+        }
+        assert!(quiet.quiet_voice_active(), "about 430 ms of a quiet voice");
+        quiet.observe(0.001, false);
+        assert!(!quiet.quiet_voice_active(), "the voice ended");
+        let mut room = SpeechMeter::default();
+        for _ in 0..60 {
+            room.observe(0.004, false);
+        }
+        assert!(!room.quiet_voice_active(), "a steady room is not a voice");
     }
 
     #[test]

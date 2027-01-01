@@ -211,6 +211,14 @@ NVIDIA driver R580 or newer; the Windows CUDA backend package (`ggml-cuda.dll`)
 is built for Ada Lovelace (sm_89, e.g. RTX 40 series). VoiceDeck shows the
 reason and refuses to download an incompatible package.
 
+### Punto Switcher on Windows
+
+Punto Switcher and similar keyboard-layout switchers watch every keystroke and
+may rewrite the words VoiceDeck types with the "Direct" method. While a Punto
+Switcher process (`Punto.exe`, `PuntoSwitcher.exe`) is running, VoiceDeck types
+through the clipboard instead, and the insertion settings show a hint to add
+VoiceDeck to Punto's exceptions.
+
 ## Benchmarks
 
 Quality and speed are measured with the harness in

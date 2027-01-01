@@ -132,6 +132,7 @@
     "island_scale_large": "Grand",
     "hotkey_single_key_hint": "Une touche seule doit être F1–F24, Verr Maj, Arrêt Défil, Verr Num, Pause, Impr écran ou Espace.",
     "hint_paste_method": "Presse-papiers utilise Ctrl+V et fonctionne presque partout. Direct tape les caractères et est plus fiable dans certains jeux et bureaux distants.",
+    "hint_punto_switcher": "Punto Switcher est en cours d’exécution : il peut réécrire le texte saisi en « Saisie directe ». Tant qu’il tourne, la saisie directe et la saisie en direct passent par le presse-papiers.",
     "hint_streaming": "Insère les mots reconnus pendant que vous parlez avec les modèles compatibles. Les autres insèrent par phrases. Entrée n’est jamais pressée. Le texte en direct est inséré tel que reconnu, sans polissage ni traitement IA ; la copie de l’historique passe tout de même par le dictionnaire et les règles.",
     "live_editor": "Éditeur en direct (streaming)",
     "hint_live_editor": "Affiche le brouillon du streaming dans un panneau modifiable au lieu de le taper directement. Arrêtez la dictée, modifiez le texte puis appuyez sur « Insérer ».",

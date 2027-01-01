@@ -1,6 +1,7 @@
 const APP_COMMANDS: &[&str] = &[
     "app_info",
     "platform_caps",
+    "punto_switcher_detected",
     "open_permission_settings",
     "list_mics",
     "list_output_devices",

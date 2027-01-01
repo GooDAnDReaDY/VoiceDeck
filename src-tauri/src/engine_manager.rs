@@ -1103,6 +1103,7 @@ pub(crate) fn transcribe_samples(
     target_exe: &str,
     edit_selection: Option<&str>,
     spool_session: Option<u64>,
+    stop_reason: &'static str,
 ) -> Result<String, String> {
     check_audio_arbitration(app);
     // Serialize delivery in transcription-start order (#499). The ticket is
@@ -2277,6 +2278,13 @@ pub(crate) fn transcribe_samples(
                     ) {
                         Ok(entry) => {
                             history_id = Some(entry.id.clone());
+                            // How the dictation was ended: the user's stop,
+                            // the silence auto-stop or the capture limit (#674).
+                            if let Err(e) =
+                                crate::history::set_stop_reason(app, &entry.id, stop_reason)
+                            {
+                                log::warn!("history stop reason failed: {e}");
+                            }
                             // History owns the audio and text now; only this
                             // session's sealed crash spool is no longer needed (#589).
                             if let Some(session) = spool_session {
@@ -3551,6 +3559,7 @@ pub(crate) fn transcribe_last_core(
     target_window: isize,
     target_exe: &str,
     edit_selection: Option<String>,
+    stop_reason: &'static str,
 ) -> Result<String, String> {
     let _guard = TranscribeActiveGuard::new();
     let am = app.state::<crate::audio_manager::AudioManager>();
@@ -3576,6 +3585,7 @@ pub(crate) fn transcribe_last_core(
         target_exe,
         edit_selection.as_deref(),
         spool_session,
+        stop_reason,
     )
 }
 
@@ -3775,7 +3785,7 @@ pub async fn set_model(
 pub async fn transcribe_last(app: tauri::AppHandle) -> Result<String, String> {
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        transcribe_last_core(&app2, false, false, false, 0, "", None)
+        transcribe_last_core(&app2, false, false, false, 0, "", None, "hotkey")
     })
     .await
     .map_err(|e| format!("join: {e}"))?

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-punto-switcher-detected"
+description = "Enables the punto_switcher_detected command without any pre-configured scope."
+commands.allow = ["punto_switcher_detected"]
+
+[[permission]]
+identifier = "deny-punto-switcher-detected"
+description = "Denies the punto_switcher_detected command without any pre-configured scope."
+commands.deny = ["punto_switcher_detected"]

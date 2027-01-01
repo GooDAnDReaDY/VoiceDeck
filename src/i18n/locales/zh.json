@@ -132,6 +132,7 @@
     "island_scale_large": "大",
     "hotkey_single_key_hint": "单键只能为 F1–F24、Caps Lock、Scroll Lock、Num Lock、Pause、Print Screen 或空格。",
     "hint_paste_method": "剪贴板使用 Ctrl+V，几乎适用于所有应用。直接输入会逐字键入，在某些游戏和远程桌面中更可靠。",
+    "hint_punto_switcher": "正在运行 Punto Switcher：它可能改写用“直接输入”键入的文本。运行期间，“直接输入”和实时输入将通过剪贴板完成。",
     "hint_streaming": "对支持流式的模型会在您说话时插入已识别单词。其他模型按短语插入。不会按 Enter。实时文本按识别结果直接插入，不经过润色和 AI 处理；历史记录中的副本仍会应用词典和规则。",
     "live_editor": "实时编辑（流式）",
     "hint_live_editor": "在可编辑面板中显示流式草稿，而不是直接键入。停止听写，编辑文本，然后按“插入”。",

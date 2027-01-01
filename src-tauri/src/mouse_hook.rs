@@ -19,6 +19,11 @@ pub fn set_button(code: u8) {
     BUTTON.store(code, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg(test)]
+pub(crate) fn configured_code() -> u8 {
+    BUTTON.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn configured_button() -> Option<&'static str> {
     let code = BUTTON.load(std::sync::atomic::Ordering::Relaxed);
     crate::hotkey_manager::mouse_button_name(code)
