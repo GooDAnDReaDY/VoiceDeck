@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
 import { Check, Copy, Download, Loader2, Mic, RotateCcw, Square, Users, Volume2 } from "lucide-react";
+import { writeClipboardText } from "../lib/clipboard";
 import type { HistoryEntry, TranscriptSegment } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 
@@ -261,9 +262,9 @@ export function MeetingsTab({ deck }: { deck: DeckState }) {
 
   const copyTranscript = async () => {
     if (!transcriptText) return;
-    try {
-      await navigator.clipboard.writeText(transcriptText);
-    } catch {
+    if (!(await writeClipboardText(transcriptText))) {
+      setCopied(false);
+      if (shown) setActionStatus({ id: shown.id, text: t("history.copy_failed") });
       return;
     }
     setCopied(true);

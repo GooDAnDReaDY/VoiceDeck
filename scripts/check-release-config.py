@@ -173,12 +173,20 @@ def check_workflow() -> None:
         fail("Linux updater manifest entries are missing")
     if ".deb.sig" not in text:
         fail("release workflow does not collect the Debian signature")
+    if "verify-updater-sig.sh" not in text:
+        fail("release workflow does not cryptographically verify updater signatures")
+    if "npm install --prefix" in text or "@tauri-apps/cli@2.13.0" in text:
+        fail("release workflow still installs an unpinned Tauri CLI from the network")
+    if "cp package.json package-lock.json" not in text:
+        fail("release signer must install from the lockfile")
     pages = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
     for marker in (
         "preflight:",
         "test:e2e:demo",
         "verify-apt-pages.py",
         "needs.preflight.outputs.deploy == 'true'",
+        "RELEASE_PRERELEASE",
+        "--local-dir",
     ):
         if marker not in pages:
             fail(f"pages workflow is missing required release check: {marker}")
@@ -190,6 +198,12 @@ def check_workflow() -> None:
         fail("pages deploy job does not check out the verification script and APT keyring")
     if "packaging/apt/voicedeck.gpg" not in deploy_job:
         fail("pages deploy job does not pass the APT keyring to the verifier")
+    local_verify = deploy_job.find("--local-dir")
+    deploy_step = deploy_job.find("actions/deploy-pages@")
+    if local_verify < 0 or deploy_step < 0 or local_verify > deploy_step:
+        fail("pages workflow must verify staged APT data before deploying")
+    if "release.prerelease" not in deploy_job and "release.prerelease" not in pages:
+        fail("pages workflow does not reject prerelease deployments")
     for match in re.finditer(r"uses:\s+([^\s#]+)", text):
         ref = match.group(1)
         if ref.startswith("./"):

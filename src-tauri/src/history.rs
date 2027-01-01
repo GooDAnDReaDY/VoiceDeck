@@ -668,9 +668,6 @@ pub fn record_with_duration(
         String::new()
     };
     let final_path = keep_audio.then(|| dir.join("recordings").join(&file));
-    if let Some(path) = final_path.as_deref() {
-        write_wav(path, samples)?;
-    }
     let entry = HistoryEntry {
         id: id.clone(),
         created_at,
@@ -722,16 +719,16 @@ pub fn record_with_duration(
         device_id: None,
         variants: Vec::new(),
     };
-    let path = match index_path(app) {
-        Ok(path) => path,
-        Err(error) => {
-            if let Some(path) = final_path.as_deref() {
-                let _ = std::fs::remove_file(path);
-            }
+    // Read the index before creating the WAV: a corrupt/unreadable index must
+    // not leave an orphan recording behind.
+    let path = index_path(app)?;
+    let mut entries = read_entries_checked(&path)?;
+    if let Some(path) = final_path.as_deref() {
+        if let Err(error) = write_wav(path, samples) {
+            let _ = std::fs::remove_file(path);
             return Err(error);
         }
-    };
-    let mut entries = read_entries_checked(&path)?;
+    }
     entries.push(entry.clone());
     let mut plan = plan_prune(
         &mut entries,
@@ -812,14 +809,6 @@ pub fn record_from_wav_with(
         String::new()
     };
     let final_path = keep_audio.then(|| dir.join("recordings").join(&file));
-    if let Some(path) = final_path.as_deref() {
-        if let Err(error) = std::fs::rename(wav_path, path) {
-            let _ = std::fs::remove_file(wav_path);
-            return Err(error.to_string());
-        }
-    } else {
-        let _ = std::fs::remove_file(wav_path);
-    }
     let entry = HistoryEntry {
         id: id.clone(),
         created_at,
@@ -871,16 +860,13 @@ pub fn record_from_wav_with(
         device_id: None,
         variants: Vec::new(),
     };
-    let path = match index_path(app) {
-        Ok(path) => path,
-        Err(error) => {
-            if let Some(path) = final_path.as_deref() {
-                let _ = std::fs::remove_file(path);
-            }
-            return Err(error);
-        }
-    };
+    // Read the index before moving/deleting the source WAV; on any later
+    // failure return the source file instead of destroying the recording.
+    let path = index_path(app)?;
     let mut entries = read_entries_checked(&path)?;
+    if let Some(target) = final_path.as_deref() {
+        std::fs::rename(wav_path, target).map_err(|error| error.to_string())?;
+    }
     entries.push(entry.clone());
     let mut plan = plan_prune(
         &mut entries,
@@ -896,10 +882,15 @@ pub fn record_from_wav_with(
         }
     }
     if let Err(e) = write_entries(&path, &entries) {
-        if let Some(path) = final_path.as_deref() {
-            let _ = std::fs::remove_file(path);
+        if let Some(target) = final_path.as_deref() {
+            // Put the source WAV back where the caller expects it; only a
+            // failed rollback would leave the moved file behind.
+            let _ = std::fs::rename(target, wav_path);
         }
         return Err(e);
+    }
+    if final_path.is_none() {
+        let _ = std::fs::remove_file(wav_path);
     }
     plan.delete_files.sort();
     plan.delete_files.dedup();
@@ -2575,7 +2566,7 @@ fn clip_wav<R: std::io::Read + std::io::Seek>(
 }
 
 /// Return a short standalone WAV slice around a word or segment (#461).
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn get_history_audio_clip(
     window: tauri::Window,
     app: tauri::AppHandle,
@@ -3061,8 +3052,9 @@ async fn retranscribe_history_inner(
     }
     if decoder_loops > 0 {
         // The new transcript is missing chunks (#430): keep that fact with it.
+        // HISTORY_LOCK is already held here; never call add_warning(), which
+        // would try to take the same non-reentrant lock and deadlock.
         let warning = format!("decoder_loop_discarded: {decoder_loops}");
-        let _ = crate::history::add_warning(&app, &updated.id, &warning);
         updated.warnings.push(warning);
     }
     let result = updated.clone();

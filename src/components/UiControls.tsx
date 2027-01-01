@@ -1,6 +1,14 @@
+import { createContext, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import type { MicLevel } from "../types";
 import { usePrefersReducedMotion } from "../lib/usePrefersReducedMotion";
+
+/** Label of the surrounding SettingRow so controls get the setting's name
+ * instead of a generic "On"/"Off" accessible name. */
+export const SettingRowLabelContext = createContext<string | undefined>(undefined);
+export function useSettingRowLabel() {
+  return useContext(SettingRowLabelContext);
+}
 
 export function Switch({
   checked,
@@ -16,13 +24,16 @@ export function Switch({
   "aria-label"?: string;
 }) {
   const { t } = useTranslation();
+  const rowLabel = useSettingRowLabel();
   return (
     <button
       type="button"
       className={`vd-switch${checked ? " on" : ""}`}
       aria-pressed={checked}
       disabled={disabled}
-      aria-label={ariaLabel || label || (checked ? t("general.on") : t("general.off"))}
+      aria-label={
+        ariaLabel || label || rowLabel || (checked ? t("general.on") : t("general.off"))
+      }
       onClick={onToggle}
     >
       <span className="knob" />

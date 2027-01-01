@@ -8,9 +8,11 @@ repositories.
 
 ## No accounts and no telemetry
 
-VoiceDeck does not require an account and has no analytics, crash reporting,
-advertising, or background telemetry. We do not collect, sell, rent, or share
-personal data.
+VoiceDeck does not require an account and has no analytics, remote crash
+reporting, advertising, or background telemetry. Crash reports are written
+locally and are never uploaded automatically; only you can copy one or open a
+prefilled GitHub issue, and the optional log tail is off by default. We do
+not collect, sell, rent, or share personal data.
 
 ## Data kept on your computer
 

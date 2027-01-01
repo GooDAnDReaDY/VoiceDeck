@@ -460,11 +460,13 @@ fn insertion_whitelist_display(s: &crate::settings::Settings) -> String {
 /// Parse the comma/semicolon separated list from Studio; empty resets to the
 /// default whitelist represented by None in settings (#569).
 fn parse_insertion_whitelist(raw: &str) -> Option<Vec<String>> {
-    let list: Vec<String> = raw
+    let mut list: Vec<String> = raw
         .split([',', ';', '\n'])
         .map(|item| item.trim().to_ascii_lowercase())
         .filter(|item| !item.is_empty())
         .collect();
+    list.sort();
+    list.dedup();
     if list.is_empty() {
         None
     } else {
@@ -545,6 +547,7 @@ pub fn get_output_prefs(app: tauri::AppHandle) -> OutputPrefs {
 #[tauri::command(rename_all = "snake_case")]
 pub fn set_output_prefs(
     app: tauri::AppHandle,
+    window: tauri::Window,
     paste_method: String,
     auto_submit: bool,
     auto_submit_key: String,
@@ -566,6 +569,7 @@ pub fn set_output_prefs(
     insertion_verify_after_write: Option<bool>,
     insertion_on_unverifiable: Option<String>,
 ) -> Result<(), String> {
+    crate::require_studio(&window)?;
     crate::settings::update(&app, |s| {
         s.paste_method = Some(paste_method);
         if let Some(app_name) = paste_fallback_app {
@@ -2844,11 +2848,7 @@ mod tests {
     fn insertion_prefs_parse_whitelist_and_fallback() {
         assert_eq!(
             parse_insertion_whitelist(" Edit, RichEdit20W;edit "),
-            Some(vec![
-                "edit".to_string(),
-                "richedit20w".to_string(),
-                "edit".to_string()
-            ])
+            Some(vec!["edit".to_string(), "richedit20w".to_string()])
         );
         assert_eq!(parse_insertion_whitelist("  "), None);
         assert_eq!(normalize_on_unverifiable("Panel"), "panel");

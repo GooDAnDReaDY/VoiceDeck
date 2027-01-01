@@ -22,6 +22,7 @@ export function StudioSearch({
   const [activeIndex, setActiveIndex] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const skipFocusOpenRef = useRef(false);
   const listId = useId();
   const optionId = (index: number) => `${listId}-option-${index}`;
 
@@ -56,6 +57,26 @@ export function StudioSearch({
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, []);
 
+  const showPanel = open && query.trim().length > 0;
+  const showPanelRef = useRef(false);
+  showPanelRef.current = showPanel;
+  useEffect(() => {
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !showPanelRef.current) return;
+      event.preventDefault();
+      setOpen(false);
+      setActiveIndex(0);
+      // Focusing the input must not immediately reopen the popup.
+      skipFocusOpenRef.current = true;
+      inputRef.current?.focus();
+      window.setTimeout(() => {
+        skipFocusOpenRef.current = false;
+      }, 0);
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, []);
+
   const choose = (hit: StudioSearchHit) => {
     setOpen(false);
     setQuery("");
@@ -67,14 +88,22 @@ export function StudioSearch({
     if (event.key === "ArrowDown") {
       event.preventDefault();
       if (!results.length) return;
-      setOpen(true);
+      if (!open) {
+        setOpen(true);
+        setActiveIndex(0);
+        return;
+      }
       setActiveIndex((index) => (index + 1) % results.length);
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
       if (!results.length) return;
-      setOpen(true);
+      if (!open) {
+        setOpen(true);
+        setActiveIndex(results.length - 1);
+        return;
+      }
       setActiveIndex((index) => (index - 1 + results.length) % results.length);
       return;
     }
@@ -83,13 +112,19 @@ export function StudioSearch({
       choose(results[activeIndex]);
       return;
     }
-    if (event.key === "Escape") {
-      setOpen(false);
-      inputRef.current?.blur();
+  };
+
+  const onRootKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.target === inputRef.current) return;
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && showPanel) {
+      event.preventDefault();
+      inputRef.current?.focus();
+      if (!results.length) return;
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      setActiveIndex((index) => (index + delta + results.length) % results.length);
     }
   };
 
-  const showPanel = open && query.trim().length > 0;
   const placeholder = t("studio_search.placeholder");
   const tabLabel = (tab: StudioTab) => {
     const value = t(STUDIO_TAB_LABEL_KEYS[tab]);
@@ -97,7 +132,12 @@ export function StudioSearch({
   };
 
   return (
-    <div ref={rootRef} className="vd-card p-3 space-y-2" data-testid="studio-search">
+    <div
+      ref={rootRef}
+      className="vd-card p-3 space-y-2"
+      data-testid="studio-search"
+      onKeyDown={onRootKeyDown}
+    >
       <div className="relative flex items-center">
         <Search
           size={15}
@@ -111,7 +151,7 @@ export function StudioSearch({
           role="combobox"
           aria-label={placeholder}
           aria-expanded={showPanel}
-          aria-controls={listId}
+          aria-controls={showPanel ? listId : undefined}
           aria-autocomplete="list"
           aria-activedescendant={
             showPanel && results[activeIndex] ? optionId(activeIndex) : undefined
@@ -124,6 +164,10 @@ export function StudioSearch({
             setOpen(true);
           }}
           onFocus={() => {
+            if (skipFocusOpenRef.current) {
+              skipFocusOpenRef.current = false;
+              return;
+            }
             if (query.trim()) setOpen(true);
           }}
           onKeyDown={onKeyDown}
@@ -167,6 +211,7 @@ export function StudioSearch({
                 id={optionId(index)}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={index === activeIndex}
                 className="w-full flex items-center justify-between gap-3 px-2 py-1.5 rounded-md border-0 text-left cursor-pointer"
                 style={{

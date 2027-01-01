@@ -93,7 +93,9 @@ fn apply_preferences(settings: &mut Settings, mode: &str) -> Vec<&'static str> {
             }
         }
         "file_transcription" => {
-            if settings.file_transcription_enabled != Some(true) {
+            // Only fill a missing preference. An explicit `false` is the
+            // user's Labs opt-out and must never be flipped by mode setup.
+            if settings.file_transcription_enabled.is_none() {
                 settings.file_transcription_enabled = Some(true);
                 applied.push("file_transcription_enabled");
             }
@@ -198,12 +200,16 @@ mod tests {
         apply_preferences(&mut streaming, "streaming");
         assert_eq!(streaming.streaming_dictation, Some(true));
 
-        let mut files = Settings {
+        let mut files = Settings::default();
+        apply_preferences(&mut files, "file_transcription");
+        assert_eq!(files.file_transcription_enabled, Some(true));
+
+        let mut disabled = Settings {
             file_transcription_enabled: Some(false),
             ..Default::default()
         };
-        apply_preferences(&mut files, "file_transcription");
-        assert_eq!(files.file_transcription_enabled, Some(true));
+        assert!(apply_preferences(&mut disabled, "file_transcription").is_empty());
+        assert_eq!(disabled.file_transcription_enabled, Some(false));
 
         let mut translation = Settings::default();
         apply_preferences(&mut translation, "translation");

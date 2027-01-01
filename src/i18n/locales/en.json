@@ -640,6 +640,7 @@
     "proc_dictionary": "Dictionary rules",
     "proc_assistant": "Assistant",
     "proc_translation": "Translation",
+    "proc_insert": "Insertion",
     "proc_post_insert": "Post-insert",
     "proc_asr_time": "Recognition",
     "proc_profile": "Profile"

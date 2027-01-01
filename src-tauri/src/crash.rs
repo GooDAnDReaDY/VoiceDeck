@@ -168,11 +168,10 @@ fn read_log_tail(path: &Path, max_bytes: u64) -> Option<String> {
     }
 }
 
-fn configured_log_tail(_app: &tauri::AppHandle) -> Option<String> {
-    if !LOG_TAIL_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+fn log_tail_from_dir(dir: &std::path::Path, enabled: bool) -> Option<String> {
+    if !enabled {
         return None;
     }
-    let dir = crate::paths::logs_dir();
     let mut sections = Vec::new();
     for name in ["voice.log", "engine-worker.log"] {
         if let Some(tail) = read_log_tail(&dir.join(name), LOG_TAIL_BYTES) {
@@ -182,8 +181,17 @@ fn configured_log_tail(_app: &tauri::AppHandle) -> Option<String> {
     if sections.is_empty() {
         None
     } else {
-        Some(take_chars(&sections.join("\n"), LOG_TAIL_CHARS))
+        // Keep the newest lines, not the beginning of the 8 KiB window: the
+        // last lines before a panic are the useful diagnostic context.
+        Some(take_last_chars(&sections.join("\n"), LOG_TAIL_CHARS))
     }
+}
+
+fn configured_log_tail(_app: &tauri::AppHandle) -> Option<String> {
+    log_tail_from_dir(
+        &crate::paths::logs_dir(),
+        LOG_TAIL_ENABLED.load(std::sync::atomic::Ordering::Relaxed),
+    )
 }
 
 fn build_body(app: &tauri::AppHandle, message: &str, location: &str) -> String {
@@ -214,6 +222,12 @@ fn build_body(app: &tauri::AppHandle, message: &str, location: &str) -> String {
 /// multi-byte character.
 fn take_chars(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
+}
+
+/// Keep the last `limit` characters on a character boundary.
+fn take_last_chars(text: &str, limit: usize) -> String {
+    let count = text.chars().count();
+    text.chars().skip(count.saturating_sub(limit)).collect()
 }
 
 fn write_report(app: &tauri::AppHandle, report: &StoredReport) {
@@ -534,6 +548,29 @@ mod tests {
         assert!(!tail.contains("old line"));
         let clipped = take_chars(&"x".repeat(LOG_TAIL_CHARS + 10), LOG_TAIL_CHARS);
         assert_eq!(clipped.chars().count(), LOG_TAIL_CHARS);
+        let newest = take_last_chars(
+            &format!("old {}", "x".repeat(LOG_TAIL_CHARS)),
+            LOG_TAIL_CHARS,
+        );
+        assert!(newest.ends_with(&"x".repeat(LOG_TAIL_CHARS - 4)));
+        assert!(!newest.contains("old "));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn log_tail_is_off_by_default_and_keeps_newest_lines() {
+        let dir = std::env::temp_dir().join(format!("vd-crash-tail-gate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = format!(
+            "oldest\n{}\nnewest-marker\n",
+            "x".repeat(LOG_TAIL_CHARS + 100)
+        );
+        std::fs::write(dir.join("voice.log"), log).unwrap();
+        assert!(log_tail_from_dir(&dir, false).is_none());
+        let tail = log_tail_from_dir(&dir, true).unwrap();
+        assert!(tail.contains("newest-marker"), "newest line must survive");
+        assert!(!tail.contains("oldest"), "old lines must be dropped");
+        assert!(tail.chars().count() <= LOG_TAIL_CHARS);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

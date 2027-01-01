@@ -418,6 +418,21 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
 
   const saveAudio = useCallback(
     (patch: Partial<AudioPrefs>) => {
+      if (!audio) {
+        // Never send defaults before the group has loaded: one early click
+        // would overwrite the user's devices, private apps and other prefs.
+        invoke<AudioPrefs>("get_audio_prefs")
+          .then((loaded) => {
+            const next = { ...loaded, ...patch };
+            setAudio(next);
+            invoke("set_audio_prefs", next).catch((e) => {
+              setAudio(loaded);
+              setError(String(e));
+            });
+          })
+          .catch((e) => setError(String(e)));
+        return;
+      }
       const prev = audio;
       const next: AudioPrefs = {
         mic_device: patch.mic_device !== undefined ? patch.mic_device : audio?.mic_device ?? null,
@@ -537,6 +552,19 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
 
   const saveOutput = useCallback(
     (patch: Partial<OutputPrefs>) => {
+      if (!output) {
+        invoke<OutputPrefs>("get_output_prefs")
+          .then((loaded) => {
+            const next = { ...loaded, ...patch };
+            setOutput(next);
+            invoke("set_output_prefs", next).catch((e) => {
+              setOutput(loaded);
+              setError(String(e));
+            });
+          })
+          .catch((e) => setError(String(e)));
+        return;
+      }
       const prev = output;
       const base: OutputPrefs = output ?? {
         paste_method: "clipboard",
@@ -572,6 +600,19 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
 
   const saveWriting = useCallback(
     (patch: Partial<WritingPrefs>) => {
+      if (!writing) {
+        invoke<WritingPrefs>("get_writing_prefs")
+          .then((loaded) => {
+            const next = { ...loaded, ...patch };
+            setWriting(next);
+            invoke("set_writing_prefs", next).catch((e) => {
+              setWriting(loaded);
+              setError(String(e));
+            });
+          })
+          .catch((e) => setError(String(e)));
+        return;
+      }
       const prev = writing;
       const base: WritingPrefs = writing ?? {
         custom_words: [],
@@ -672,6 +713,20 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
 
   const savePostprocess = useCallback(
     (patch: Partial<PostprocessPrefs>) => {
+      if (!postprocess) {
+        invoke<PostprocessPrefs>("get_postprocess_prefs")
+          .then((loaded) => {
+            const next = { ...loaded, ...patch };
+            setPostprocess(next);
+            const { has_api_key: _hasKey, ...payload } = next;
+            invoke("set_postprocess_prefs", payload).catch((e) => {
+              setPostprocess(loaded);
+              setError(String(e));
+            });
+          })
+          .catch((e) => setError(String(e)));
+        return;
+      }
       const prev = postprocess;
       const base: PostprocessPrefs = postprocess ?? {
         enabled: false,
@@ -710,6 +765,22 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
 
   const saveHistoryPrefs = useCallback(
     (patch: Partial<HistoryPrefs>) => {
+      if (!historyPrefs) {
+        return invoke<HistoryPrefs>("get_history_prefs")
+          .then((loaded) => {
+            const next = { ...loaded, ...patch };
+            setHistoryPrefs(next);
+            return invoke("set_history_prefs", next)
+              .then(() => refreshHistory())
+              .catch((e) => {
+                setHistoryPrefs(loaded);
+                setError(String(e));
+              });
+          })
+          .catch((e) => {
+            setError(String(e));
+          });
+      }
       const prev = historyPrefs;
       const base: HistoryPrefs = historyPrefs ?? {
         history_limit: null,

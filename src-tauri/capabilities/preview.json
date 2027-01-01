@@ -8,6 +8,8 @@
     "allow-get-theme",
     "allow-get-preview-display",
     "allow-preview-choose",
+    "allow-live-editor-edit",
+    "allow-live-editor-finish",
     "allow-get-ui-language"
   ]
 }

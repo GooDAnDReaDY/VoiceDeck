@@ -128,16 +128,27 @@ def release_sums(path: Path) -> dict[str, str]:
     return sums
 
 
+def load_apt(base: str, local: Path | None, rel: str) -> bytes:
+    if local is not None:
+        path = local / rel
+        try:
+            return path.read_bytes()
+        except OSError as exc:
+            raise RuntimeError(f"{path}: {exc}") from exc
+    return fetch(f"{base}/{rel}")
+
+
 def verify_once(
     base: str,
+    local: Path | None,
     expected_version: str,
     keyring: Path,
     sums: dict[str, str],
     work: Path,
 ) -> str:
-    in_release = fetch(f"{base}/dists/stable/InRelease")
-    release = fetch(f"{base}/dists/stable/Release")
-    release_gpg = fetch(f"{base}/dists/stable/Release.gpg")
+    in_release = load_apt(base, local, "dists/stable/InRelease")
+    release = load_apt(base, local, "dists/stable/Release")
+    release_gpg = load_apt(base, local, "dists/stable/Release.gpg")
     release_text = verify_signed_release(keyring, work, in_release, release, release_gpg)
     hashes = release_hashes(release_text)
     packages_path = "main/binary-amd64/Packages"
@@ -146,10 +157,10 @@ def verify_once(
         if rel not in hashes:
             raise RuntimeError(f"Release does not list {rel}")
         expected_sha, expected_size = hashes[rel]
-        data = fetch(f"{base}/dists/stable/{rel}")
+        data = load_apt(base, local, f"dists/stable/{rel}")
         if len(data) != expected_size or sha256_bytes(data) != expected_sha:
             raise RuntimeError(f"index {rel} does not match signed Release")
-    packages_text = fetch(f"{base}/dists/stable/{packages_path}").decode("utf-8")
+    packages_text = load_apt(base, local, f"dists/stable/{packages_path}").decode("utf-8")
     candidates = [
         stanza
         for stanza in parse_packages(packages_text)
@@ -177,7 +188,7 @@ def verify_once(
             raise RuntimeError(
                 f"public APT SHA256 for {base_name} differs from release SHA256SUMS"
             )
-    deb = fetch(f"{base}/{filename}")
+    deb = load_apt(base, local, filename)
     if sha256_bytes(deb) != package_sha:
         raise RuntimeError(f"downloaded {filename} SHA256 differs from Packages index")
     return f"{expected_version} {filename} {package_sha}"
@@ -185,15 +196,18 @@ def verify_once(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base-url", required=True)
+    parser.add_argument("--base-url")
+    parser.add_argument("--local-dir", type=Path)
     parser.add_argument("--expected-tag", required=True)
     parser.add_argument("--keyring", required=True, type=Path)
     parser.add_argument("--release-sums", type=Path)
     parser.add_argument("--attempts", type=int, default=12)
     parser.add_argument("--delay", type=float, default=20.0)
     args = parser.parse_args()
+    if bool(args.base_url) == bool(args.local_dir):
+        fail("pass exactly one of --base-url or --local-dir")
 
-    base = args.base_url.rstrip("/") + "/apt"
+    base = (args.base_url or "").rstrip("/") + "/apt" if args.base_url else ""
     expected_version = (
         args.expected_tag[1:] if args.expected_tag.startswith("v") else args.expected_tag
     )
@@ -205,7 +219,9 @@ def main() -> int:
     try:
         for attempt in range(1, max(1, args.attempts) + 1):
             try:
-                result = verify_once(base, expected_version, args.keyring, sums, work)
+                result = verify_once(
+                    base, args.local_dir, expected_version, args.keyring, sums, work
+                )
                 print(f"verify-apt-pages: OK {result}")
                 return 0
             except (RuntimeError, OSError, ValueError) as exc:
@@ -217,8 +233,8 @@ def main() -> int:
                 if attempt < args.attempts:
                     time.sleep(args.delay)
         fail(
-            f"public APT did not match {args.expected_tag} after {args.attempts} attempts: "
-            f"{last_error}"
+            f"{'staged' if args.local_dir else 'public'} APT did not match "
+            f"{args.expected_tag} after {args.attempts} attempts: {last_error}"
         )
     finally:
         shutil.rmtree(work, ignore_errors=True)

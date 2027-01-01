@@ -69,6 +69,10 @@ expected_fingerprint="SHA256:209BDmH3jsRyO9UeGPPgLWPSegKmYCBIya0nR/AWWCY"
 known_hosts="$tmp_dir/known_hosts"
 cp "$host_key" "$known_hosts"
 
-rsync -avP -e "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts" \
+# Upload only the release assets: the SSH host-key files are not part of the
+# release and must not appear in the public SourceForge folder.
+rsync -avP \
+  --exclude='sourceforge-host-key' --exclude='known_hosts' \
+  -e "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts" \
   "$tmp_dir"/ "$target"
 echo "Published $tag to https://sourceforge.net/projects/$project/files/$folder/"

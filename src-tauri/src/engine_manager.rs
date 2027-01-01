@@ -2132,6 +2132,12 @@ pub(crate) fn transcribe_samples(
                 } else {
                     log::warn!("history translation target id is missing");
                 }
+                // This command updates the previous entry instead of writing a
+                // new history recording, so its sealed crash spool must not be
+                // restored as a phantom dictation on the next launch.
+                if let Some(session) = spool_session {
+                    crate::recovery::discard_session(session);
+                }
             } else if !samples.is_empty() {
                 let source = settings.source.clone().unwrap_or_else(|| "mic".into());
                 // Privacy: the app the session was started in decides, not

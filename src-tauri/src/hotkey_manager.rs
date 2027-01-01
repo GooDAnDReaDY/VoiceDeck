@@ -2389,6 +2389,25 @@ fn end(app: &tauri::AppHandle, hm: &HotkeyManager, mode: EndMode) {
     end_with_reason(app, hm, mode, "hotkey");
 }
 
+/// Cancel a live-editor recording from the preview window. Going through the
+/// normal streaming cancel plan releases audio mute, the cancel shortcut and
+/// the recording flags that the hotkey transaction owns while recording.
+pub(crate) fn cancel_live_editor_session(app: &tauri::AppHandle) {
+    let hm = app.state::<HotkeyManager>();
+    end_with_reason(
+        app,
+        &hm,
+        EndMode::Cancel {
+            reason: "cancel",
+            mode: "live_editor",
+        },
+        "cancel",
+    );
+    // If the stop key was already released, `end_with_reason` had no active
+    // recording to cancel; still wake the editor/streaming thread.
+    crate::streaming::cancel(app);
+}
+
 struct CaptureEnd {
     held: u64,
     cfg_mode: HotkeyMode,

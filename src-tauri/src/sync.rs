@@ -432,15 +432,26 @@ fn pull(s: &Settings, code: &str) -> Result<(SyncPayload, u64), String> {
     let envelope: SyncEnvelope = serde_json::from_str(&raw).map_err(|_| {
         "sync: legacy plaintext payload is not accepted; update both devices".to_string()
     })?;
-    if s.sync_last_envelope_ts
-        .is_some_and(|last| envelope.ts <= last)
-    {
+    if envelope_is_stale(s.sync_last_envelope_ts, envelope.ts, now_secs()) {
         return Err("sync: replayed or older envelope rejected".into());
     }
     let plaintext = open(&code, &envelope)?;
     let payload =
         serde_json::from_slice(&plaintext).map_err(|e| format!("некорректные данные: {e}"))?;
     Ok((payload, envelope.ts))
+}
+
+/// A future clock from another device must never poison the stored high-water
+/// mark. Equal timestamps are allowed: two legitimate pushes can land in the
+/// same second, and the AEAD nonce still protects the envelope.
+fn envelope_is_stale(last: Option<u64>, incoming: u64, now: u64) -> bool {
+    last.filter(|last| *last <= now)
+        .is_some_and(|last| incoming < last)
+}
+
+fn store_envelope_ts(previous: Option<u64>, incoming: u64, now: u64) -> u64 {
+    let previous = previous.unwrap_or(0).min(now);
+    previous.max(incoming.min(now))
 }
 
 fn now_stamp() -> String {
@@ -563,11 +574,16 @@ pub fn sync_pull(
     let code =
         normalize_code(&raw).ok_or("код должен состоять из 12 символов вида ABCD-EFGH-JKLM")?;
     let (payload, envelope_ts) = pull(&s, &code)?;
+    let now = now_secs();
     settings::update(&app, |st| {
         merge(st, payload);
         st.sync_code = Some(code.clone());
         st.sync_last_at = Some(now_stamp());
-        st.sync_last_envelope_ts = Some(st.sync_last_envelope_ts.unwrap_or(0).max(envelope_ts));
+        st.sync_last_envelope_ts = Some(store_envelope_ts(
+            st.sync_last_envelope_ts,
+            envelope_ts,
+            now,
+        ));
     })?;
     let _ = app.emit("settings-changed", ());
     Ok(())
@@ -587,6 +603,17 @@ mod tests {
             normalize_code("  ABCD EFGH JKLM  ").as_deref(),
             Some("ABCDEFGHJKLM")
         );
+    }
+
+    #[test]
+    fn future_and_same_second_envelopes_do_not_lock_sync() {
+        let now = 1_000_000;
+        assert!(envelope_is_stale(Some(now - 10), now - 20, now));
+        assert!(!envelope_is_stale(Some(now), now, now));
+        assert!(!envelope_is_stale(Some(now + 3600), now, now));
+        assert_eq!(store_envelope_ts(Some(now + 3600), now - 5, now), now);
+        assert_eq!(store_envelope_ts(None, now + 3600, now), now);
+        assert_eq!(store_envelope_ts(Some(now - 10), now - 20, now), now - 10);
     }
 
     #[test]

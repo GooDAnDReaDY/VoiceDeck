@@ -324,6 +324,7 @@ export interface HistoryEntry {
   assistant_action?: string | null;
   delivery?: string | null;
   insert_status?: string | null;
+  insert_reason?: string | null;
   import_source?: string | null;
   external_id?: string | null;
   cleanup_skipped?: boolean;

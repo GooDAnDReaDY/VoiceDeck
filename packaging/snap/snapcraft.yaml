@@ -10,7 +10,7 @@ description: |
   The snap packages the official release AppImage. For X11 paste install
   xdotool with xclip or xsel; for Wayland install wtype and wl-clipboard.
 license: GPL-3.0-or-later
-version: '0.2.6'
+version: '0.2.13'
 grade: stable
 confinement: classic
 base: core22
@@ -23,9 +23,9 @@ source-code: https://github.com/GooDAnDReaDY/VoiceDeck
 parts:
   voicedeck:
     plugin: nil
-    source: https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v0.2.6/VoiceDeck_0.2.6_amd64.AppImage
+    source: https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v0.2.13/VoiceDeck_0.2.13_amd64.AppImage
     source-type: file
-    source-checksum: sha256/c25ef9774734e6b50a089b0f089a52ddcc7dce780fbcd318c6b78d0765e71be9
+    source-checksum: sha256/246bb1292f29751d2a9d865c69f4fb74119a227b4cfe034f6b242224b1db3f76
     build-packages:
       - ca-certificates
     stage-packages:
@@ -34,9 +34,9 @@ parts:
       - libayatana-appindicator3-1
       - libasound2
     override-build: |
-      chmod +x "$SNAPCRAFT_PART_BUILD/VoiceDeck_0.2.6_amd64.AppImage"
+      chmod +x "$SNAPCRAFT_PART_BUILD/VoiceDeck_0.2.13_amd64.AppImage"
       cd "$SNAPCRAFT_PART_BUILD"
-      ./VoiceDeck_0.2.6_amd64.AppImage --appimage-extract
+      ./VoiceDeck_0.2.13_amd64.AppImage --appimage-extract
       mkdir -p "$SNAPCRAFT_PART_INSTALL/opt/voicedeck"
       cp -a squashfs-root/. "$SNAPCRAFT_PART_INSTALL/opt/voicedeck/"
       cat > "$SNAPCRAFT_PART_INSTALL/voicedeck" <<'EOF'

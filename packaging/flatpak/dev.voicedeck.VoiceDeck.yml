@@ -45,8 +45,8 @@ modules:
       - install -Dm644 dev.voicedeck.VoiceDeck.png /app/share/icons/hicolor/512x512/apps/dev.voicedeck.VoiceDeck.png
     sources:
       - type: archive
-        url: https://github.com/GooDAnDReaDY/VoiceDeck/archive/refs/tags/v0.2.6.tar.gz
-        sha256: 391c37dd7b8e12da1e9e60b789df78ba6f73c80099d777e9640338cd98136e77
+        url: https://github.com/GooDAnDReaDY/VoiceDeck/archive/refs/tags/v0.2.13.tar.gz
+        sha256: cf10f71270eef682e28c115fec3071fc7bf8365a603e4c293ffc69a210f2cff1
         strip-components: 1
       - cargo-sources.json
       - node-sources.json

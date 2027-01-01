@@ -47,15 +47,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           set -euo pipefail
           tag=""
           deploy="false"
           if [ "$EVENT_NAME" = "release" ]; then
             tag="$RELEASE_TAG"
-            case "$tag" in
-              v*) deploy="true" ;;
-            esac
+            # Only a stable installer release may publish Pages/APT. A beta
+            # tag still fires `release: published`; never let it overwrite
+            # the stable repository.
+            if [ "${RELEASE_PRERELEASE:-false}" != "true" ] &&
+               [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              deploy="true"
+            fi
           else
             version="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
             candidate="v${version}"
@@ -71,8 +76,9 @@ jobs:
 
   demo:
     # Release events fire for every published release, including asset-only
-    # channels (cleanup-*, runtime-*); only installer releases may deploy.
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    # channels (cleanup-*, runtime-*) and prereleases; only stable installer
+    # releases may deploy.
+    if: github.event_name != 'release' || (github.event.release.prerelease == false && startsWith(github.event.release.tag_name, 'v'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -204,6 +210,21 @@ jobs:
         with:
           name: pages-apt
           path: pages-dist
+      - name: Verify staged APT matches the published release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p apt-verify
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern SHA256SUMS --dir apt-verify
+          python3 scripts/verify-apt-pages.py \
+            --local-dir pages-dist/apt \
+            --expected-tag "$RELEASE_TAG" \
+            --keyring packaging/apt/voicedeck.gpg \
+            --release-sums apt-verify/SHA256SUMS \
+            --attempts 1 --delay 0
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

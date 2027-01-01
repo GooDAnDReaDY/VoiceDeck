@@ -11,7 +11,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use ureq::ResponseExt;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -481,6 +480,9 @@ fn set_models_dir_impl(
     path: Option<String>,
 ) -> Result<ModelsDirInfo, String> {
     let mgr = app.state::<ModelsManager>();
+    let _dir_op = MODELS_DIR_LOCK
+        .lock()
+        .map_err(|_| "model directory lock poisoned")?;
     let downloads = mgr
         .cancels
         .lock()
@@ -488,6 +490,14 @@ fn set_models_dir_impl(
         .unwrap_or(false);
     if downloads {
         return Err("a model download is running; wait for it to finish".into());
+    }
+    let busy = mgr
+        .busy
+        .lock()
+        .map(|busy| !busy.is_empty())
+        .unwrap_or(false);
+    if busy {
+        return Err("a model operation is running; wait for it to finish".into());
     }
     let current = models_dir(&app)?;
     let default_dir = default_models_dir(&app)?;
@@ -1231,6 +1241,11 @@ fn catalog_model_size(model: &CatalogModel) -> u64 {
 /// Per-stored-filename locks prevent two concurrent downloads from writing
 /// the same `.partial`/final shared auxiliary file. Entries are leaked once
 /// (bounded by distinct filenames) so guards can be `'static`.
+/// Serializes changing the models directory with starting a download or
+/// activating a model, so a download cannot register after the directory check
+/// and still write into the old folder.
+static MODELS_DIR_LOCK: Mutex<()> = Mutex::new(());
+
 static DOWNLOAD_FILE_LOCKS: OnceLock<Mutex<HashMap<String, &'static Mutex<()>>>> = OnceLock::new();
 
 fn download_file_lock(name: &str) -> &'static Mutex<()> {
@@ -1308,8 +1323,11 @@ pub fn download_model(
     } else {
         return Err(format!("unknown model id: {id}"));
     };
-    let dir = models_dir(&app)?;
-    {
+    let (dir, cancel, active_before) = {
+        let _dir_op = MODELS_DIR_LOCK
+            .lock()
+            .map_err(|_| "model directory lock poisoned")?;
+        let dir = models_dir(&app)?;
         let busy = mgr.busy.lock().map_err(|_| "model state poisoned")?;
         if busy.contains(&job.id) {
             return Err("model is busy (download, activation or deletion)".into());
@@ -1319,9 +1337,13 @@ pub fn download_model(
             return Err("already downloading".into());
         }
         cancels.insert(job.id.clone(), Arc::new(AtomicBool::new(false)));
-    }
-    let cancel = mgr.cancels.lock().map_err(|_| "cancels poisoned")?[&job.id].clone();
-    let active_before = mgr.active_model.lock().ok().and_then(|g| g.clone());
+        let cancel = cancels
+            .get(&job.id)
+            .cloned()
+            .ok_or_else(|| "download registration race".to_string())?;
+        let active_before = mgr.active_model.lock().ok().and_then(|g| g.clone());
+        (dir, cancel, active_before)
+    };
     let app2 = app.clone();
     std::thread::spawn(move || {
         let res = run_download(&app2, &job, dir, Arc::clone(&cancel));
@@ -1494,6 +1516,8 @@ fn run_download(
 
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
             .timeout_connect(Some(Duration::from_secs(30)))
             .timeout_per_read(Some(Duration::from_secs(60)))
             .build(),
@@ -1565,17 +1589,13 @@ fn run_download(
             start = 0;
         }
         let target_url = crate::settings::hf_url(&download_settings, &item.url);
-        crate::egress::check_endpoint(&target_url, crate::egress::Mode::ModelDownload)?;
-        let mut req = agent.get(&target_url);
-        if start > 0 {
-            req = req.header("Range", &format!("bytes={start}-"));
-        }
-        let resp = req.call().map_err(|e| format!("request: {e}"))?;
-        let final_url = resp.get_uri().to_string();
-        if !final_url.starts_with("https://") {
-            return Err("model download redirected to a non-HTTPS URL".into());
-        }
-        crate::egress::check_endpoint(&final_url, crate::egress::Mode::ModelDownload)?;
+        let (resp, _final_url) = crate::egress::request_with_safe_redirects(
+            &agent,
+            &target_url,
+            crate::egress::Mode::ModelDownload,
+            false,
+            Some(start),
+        )?;
         let status = resp.status().as_u16();
         if status != 200 && status != 206 {
             return Err(format!("HTTP {status}"));
@@ -1837,21 +1857,27 @@ fn normalize_sha256(raw: Option<String>) -> Result<Option<String>, String> {
 fn probe_size(url: &str) -> Option<u64> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_per_read(Some(Duration::from_secs(10)))
             .build(),
     );
-    agent
-        .head(url)
-        .call()
-        .ok()
-        .and_then(|resp| {
-            resp.headers()
-                .get("Content-Length")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.trim().parse::<u64>().ok())
-        })
-        .filter(|n| *n > 0)
+    crate::egress::request_with_safe_redirects(
+        &agent,
+        url,
+        crate::egress::Mode::ModelDownload,
+        true,
+        None,
+    )
+    .ok()
+    .and_then(|(resp, _)| {
+        resp.headers()
+            .get("Content-Length")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+    })
+    .filter(|n| *n > 0)
 }
 
 /// Register a user-supplied GGUF model (direct URL or Hugging Face file link).
@@ -2157,6 +2183,9 @@ pub(crate) fn activate_model_path(
     em: &crate::engine_manager::EngineManager,
     path: &std::path::Path,
 ) -> Result<(), String> {
+    let _dir_op = MODELS_DIR_LOCK
+        .lock()
+        .map_err(|_| "model directory lock poisoned")?;
     if !path.is_file() {
         return Err("model is not installed".into());
     }
@@ -2204,7 +2233,7 @@ fn pick_installed_speech_model(
     let lang = language
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty() && value != "auto");
-    let mut candidates: Vec<(PathBuf, i64, bool)> = Vec::new();
+    let mut candidates: Vec<(PathBuf, i64, bool, bool)> = Vec::new();
     for model in &catalog().models {
         if model.family == "voxlingua" || !model_files_installed(&dir, model) {
             continue;
@@ -2213,6 +2242,12 @@ fn pick_installed_speech_model(
         if !path.is_file() {
             continue;
         }
+        let language_compatible = lang.as_deref().is_none_or(|lang| {
+            model
+                .languages
+                .iter()
+                .any(|item| item.eq_ignore_ascii_case(lang))
+        });
         let mut score = 0i64;
         if let Some(lang) = lang.as_deref() {
             if model
@@ -2240,24 +2275,31 @@ fn pick_installed_speech_model(
         {
             score += total;
         }
-        candidates.push((path, score, model.capabilities.streaming));
+        candidates.push((
+            path,
+            score,
+            model.capabilities.streaming,
+            language_compatible,
+        ));
     }
     for model in settings.custom_models.clone().unwrap_or_default() {
         let path = dir.join(&model.filename);
         if path.is_file() {
-            candidates.push((path, 10, false));
+            candidates.push((path, 10, false, true));
         }
     }
     for path in local_models(app) {
         if path.is_file() {
-            candidates.push((path, 5, false));
+            candidates.push((path, 5, false, true));
         }
     }
-    let streaming_installed = candidates.iter().any(|(_, _, streaming)| *streaming);
+    let streaming_installed = candidates
+        .iter()
+        .any(|(_, _, streaming, compatible)| *streaming && *compatible);
     let require_streaming = prefer_streaming && streaming_installed;
     candidates.sort_by(|a, b| {
-        let stream_rank = |entry: &(PathBuf, i64, bool)| {
-            if require_streaming && entry.2 {
+        let stream_rank = |entry: &(PathBuf, i64, bool, bool)| {
+            if require_streaming && entry.2 && entry.3 {
                 1
             } else {
                 0
@@ -2268,7 +2310,7 @@ fn pick_installed_speech_model(
             .then_with(|| b.1.cmp(&a.1))
             .then_with(|| a.0.cmp(&b.0))
     });
-    candidates.into_iter().next().map(|(path, _, _)| path)
+    candidates.into_iter().next().map(|(path, _, _, _)| path)
 }
 
 fn persist_model_selection(

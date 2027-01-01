@@ -446,12 +446,17 @@ pub fn recover_on_startup(app: &tauri::AppHandle) {
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
     };
+    let scan_started_ms = now_ms();
+    // Snapshot the directory before decoding any large old spool. A live
+    // dictation started while recovery is still running creates a new spool
+    // after this point and must not be mistaken for a crashed session.
+    let paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("json"))
+        .collect();
     let mut recovered = 0usize;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
+    for path in paths {
         let Ok(raw) = std::fs::read(&path) else {
             continue;
         };
@@ -459,6 +464,11 @@ pub fn recover_on_startup(app: &tauri::AppHandle) {
             let _ = std::fs::remove_file(&path);
             continue;
         };
+        if meta.started_at >= scan_started_ms {
+            // Created after this recovery pass began: it belongs to a live
+            // session, not to the crashed previous run.
+            continue;
+        }
         let pcm = path.with_extension("pcm");
         let Some(mono) = decode_spool(&pcm, &meta) else {
             let _ = std::fs::remove_file(&path);

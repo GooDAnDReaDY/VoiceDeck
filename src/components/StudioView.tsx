@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Activity, BookOpen, Cpu, History as HistoryIcon, Languages, LayoutGrid, MessageSquare, Package, Sliders, Sparkles, Users } from "lucide-react";
 import { LogoMark } from "./LogoMark";
@@ -36,6 +36,7 @@ export function StudioView({
     label: string;
     nonce: number;
   } | null>(null);
+  const highlightedSearchTarget = useRef<HTMLElement | null>(null);
   useEffect(() => {
     invoke<{ meetings?: boolean }>("platform_caps")
       .then((caps) => setMeetingSupported(caps.meetings === true))
@@ -157,10 +158,15 @@ export function StudioView({
       if (target) {
         const details = target.closest("details");
         if (details) details.open = true;
+        highlightedSearchTarget.current?.classList.remove("vd-search-target");
+        highlightedSearchTarget.current = target;
         target.classList.add("vd-search-target");
         target.scrollIntoView({ block: "center", behavior: "smooth" });
         timer = window.setTimeout(() => {
-          target.classList.remove("vd-search-target");
+          if (highlightedSearchTarget.current === target) {
+            target.classList.remove("vd-search-target");
+            highlightedSearchTarget.current = null;
+          }
           setSearchTarget(null);
         }, 2600);
         return;
@@ -176,6 +182,10 @@ export function StudioView({
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      if (highlightedSearchTarget.current) {
+        highlightedSearchTarget.current.classList.remove("vd-search-target");
+        highlightedSearchTarget.current = null;
+      }
     };
   }, [searchTarget, effectiveTab]);
   const navigateFromSearch = (nextTab: StudioTab, label: string) => {

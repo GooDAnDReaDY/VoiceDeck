@@ -605,6 +605,13 @@ fn install_staged(app: &AppHandle) -> Result<bool, String> {
         let _ = std::fs::remove_file(&pkg_path);
         return Ok(false);
     }
+    // Dictation or the update channel may have changed while the staged
+    // package was being read or while a manual download was running; keep the
+    // cached package and ask the user to retry instead of stopping workers.
+    ensure_not_dictating(crate::hotkey_manager::dictation_busy(app))?;
+    if !check_result_current(app, &checked_channel, checked_generation) {
+        return Err("update channel changed; try again".into());
+    }
 
     // Windows exits inside install(); remove the cache first so a relaunch
     // cannot install the same package again.
@@ -683,6 +690,13 @@ fn install_remote_now(app: &AppHandle) -> Result<(), String> {
     // Validate before stopping workers: a corrupt or unsigned download must
     // leave the running app fully usable (#575).
     validate_update_package(&bytes, update.verify(&bytes).is_ok())?;
+    // The download can take minutes; re-check dictation and the channel
+    // immediately before the destructive shutdown so a session started or a
+    // channel switch meanwhile does not lose work.
+    ensure_not_dictating(crate::hotkey_manager::dictation_busy(app))?;
+    if !check_result_current(app, &checked_channel, checked_generation) {
+        return Err("update channel changed; try again".into());
+    }
     // Windows exits inside the install step; clean up children and audio state
     // before that can terminate the process.
     crate::shutdown_cleanup(app);

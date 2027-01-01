@@ -2,10 +2,10 @@
 
 let
   pname = "voicedeck";
-  version = "0.2.6";
+  version = "0.2.13";
   src = fetchurl {
     url = "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v${version}/VoiceDeck_${version}_amd64.AppImage";
-    hash = "sha256-wl75d0c05rUKCJsPCJpS3cx9zngPvNMYxreNB2XnG+k=";
+    hash = "sha256-JGuxKS8pdR0qnYZcafT7dBGaIntM/gNPayQiJLHbP3Y=";
   };
   appimageContents = appimageTools.extractType2 {
     inherit pname version src;

@@ -640,6 +640,7 @@
     "proc_dictionary": "Правил словаря",
     "proc_assistant": "Ассистент",
     "proc_translation": "Перевод",
+    "proc_insert": "Вставка",
     "proc_post_insert": "После вставки",
     "proc_asr_time": "Распознавание",
     "proc_profile": "Профиль"

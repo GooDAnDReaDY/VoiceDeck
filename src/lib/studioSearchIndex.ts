@@ -94,6 +94,8 @@ export const STUDIO_SEARCH_TABS: Record<string, string | string[]> = {
   "crash.copy": "system",
   "crash.delete": "system",
   "crash.empty": "system",
+  "crash.hint_include_log_tail": "system",
+  "crash.include_log_tail": "system",
   "crash.issue": "system",
   "crash.preview": "system",
   "crash.title": "system",

@@ -2201,6 +2201,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     { id: string; created_at: string; version: string; message: string }[]
   >([]);
   const [crashPreview, setCrashPreview] = useState<{ id: string; body: string } | null>(null);
+  const [crashStatus, setCrashStatus] = useState("");
   const [modelsDir, setModelsDir] = useState<import("../types").ModelsDirInfo | null>(null);
   const [modelsDirPath, setModelsDirPath] = useState("");
   const [modelsDirStatus, setModelsDirStatus] = useState("");
@@ -2402,7 +2403,17 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
         </p>
         <div className="flex items-center gap-2">
           <span className="mono text-sm tracking-widest">{sync?.code || "—"}</span>
-          <button type="button" className="vd-btn" disabled={!sync?.code} onClick={() => sync?.code && navigator.clipboard?.writeText(sync.code).catch(() => {})}>
+          <button
+            type="button"
+            className="vd-btn"
+            disabled={!sync?.code}
+            onClick={() => {
+              if (!sync?.code) return;
+              void writeClipboardText(sync.code).then((ok) => {
+                if (!ok) setSyncStatus(t("history.copy_failed"));
+              });
+            }}
+          >
             {t("history.copy")}
           </button>
           <button
@@ -2734,7 +2745,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
         <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
           {t("crash.hint")}
         </p>
-        <div className="space-y-1">
+        <div className="space-y-1" role="group" aria-label={t("crash.include_log_tail")}>
           <div className="flex justify-between items-center gap-2">
             <span>{t("crash.include_log_tail")}</span>
             <Switch
@@ -2816,18 +2827,30 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
               <button
                 type="button"
                 className="vd-btn text-[11px]"
-                onClick={() => navigator.clipboard.writeText(crashPreview.body).catch(() => {})}
+                onClick={() => {
+                  void writeClipboardText(crashPreview.body).then((ok) => {
+                    setCrashStatus(ok ? "" : t("history.copy_failed"));
+                  });
+                }}
               >
                 {t("crash.copy")}
               </button>
               <button
                 type="button"
                 className="vd-btn text-[11px]"
-                onClick={() => setCrashPreview(null)}
+                onClick={() => {
+                  setCrashPreview(null);
+                  setCrashStatus("");
+                }}
               >
                 {t("crash.close")}
               </button>
             </div>
+            {crashStatus && (
+              <div className="text-[10.5px]" style={{ color: "var(--vd-danger)" }}>
+                {crashStatus}
+              </div>
+            )}
           </div>
         )}
       </div>

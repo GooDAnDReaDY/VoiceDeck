@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 PackageIdentifier: GoodAndReady.VoiceDeck
-PackageVersion: 0.2.6
+PackageVersion: 0.2.13
 InstallerType: nullsoft
 Scope: user
 InstallModes:
@@ -11,8 +11,8 @@ InstallerSwitches:
   SilentWithProgress: /S
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v0.2.6/VoiceDeck_0.2.6_x64-setup.exe
-    InstallerSha256: 13a963459a0f5fb2e8dc473426513f0fd93c1ba34313c16119c604762d56816d
+    InstallerUrl: https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v0.2.13/VoiceDeck_0.2.13_x64-setup.exe
+    InstallerSha256: 409920f98780687ab253c702c27b7c8c187f873f23b4300bd288c769ef751f68
     InstallerLocale: en-US
 ManifestType: installer
 ManifestVersion: 1.28.0

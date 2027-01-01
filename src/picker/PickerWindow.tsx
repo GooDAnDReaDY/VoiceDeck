@@ -47,6 +47,7 @@ export default function PickerWindow() {
         setEntries(Array.isArray(list) ? list : []);
         setLoadedQuery(search.trim());
         setSelected(0);
+        setError("");
       })
       .catch((reason) => {
         if (seq === loadSeq.current) setError(String(reason));
@@ -96,6 +97,7 @@ export default function PickerWindow() {
     setEntries([]);
     setSelected(0);
     setLoadedQuery(null);
+    setError("");
     const search = query.trim();
     const timer = window.setTimeout(() => load(search), 120);
     return () => window.clearTimeout(timer);

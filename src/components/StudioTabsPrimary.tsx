@@ -908,6 +908,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   const clipUrlRef = useRef<string | null>(null);
   /// Latest clip intent (#494): late IPC responses older than this are ignored.
   const clipSeq = useRef(0);
+  const audioSeq = useRef(0);
   const [activeClip, setActiveClip] = useState<{
     wordIndex?: number;
     segmentIndex?: number;
@@ -1022,6 +1023,14 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     if (activeEntry.assistant_action) {
       processingItems.push([t("history.proc_assistant"), activeEntry.assistant_action]);
     }
+    if (activeEntry.insert_status) {
+      processingItems.push([
+        t("history.proc_insert"),
+        activeEntry.insert_reason
+          ? `${activeEntry.insert_status} · ${activeEntry.insert_reason}`
+          : activeEntry.insert_status,
+      ]);
+    }
     if (activeEntry.translation) {
       processingItems.push([t("history.proc_translation"), "✓"]);
     }
@@ -1064,6 +1073,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   };
 
   const stopAudio = () => {
+    audioSeq.current += 1;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
@@ -1127,29 +1137,50 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
       return;
     }
     setAudioError("");
+    const seq = ++audioSeq.current;
+    const entryId = entry.id;
     try {
       // Long recordings can be hundreds of MB; do not copy them through IPC
       // into the webview. Hand them to the system media player instead.
       if (entry.duration_ms > 5 * 60 * 1000) {
-        await invoke("open_history_audio", { id: entry.id });
+        await invoke("open_history_audio", { id: entryId });
         return;
       }
-      const raw = await invoke<ArrayBuffer>("get_history_audio", { id: entry.id });
+      const raw = await invoke<ArrayBuffer>("get_history_audio", { id: entryId });
+      // A newer click, a row change or unmount owns the player now.
+      if (seq !== audioSeq.current || activeEntryRef.current?.id !== entryId) {
+        return;
+      }
       const blob = new Blob([raw], { type: "audio/wav" });
       const url = URL.createObjectURL(blob);
       urlRef.current = url;
       const el = new Audio(url);
       audioRef.current = el;
-      el.onloadedmetadata = () => setDurTime(el.duration || entry.duration_ms / 1000);
-      el.ontimeupdate = () => setCurTime(el.currentTime);
+      el.onloadedmetadata = () => {
+        if (seq === audioSeq.current) setDurTime(el.duration || entry.duration_ms / 1000);
+      };
+      el.ontimeupdate = () => {
+        if (seq === audioSeq.current) setCurTime(el.currentTime);
+      };
       el.onended = () => {
-        setPlaying(false);
-        setCurTime(0);
+        if (seq === audioSeq.current) {
+          setPlaying(false);
+          setCurTime(0);
+        }
       };
       await el.play();
+      if (seq !== audioSeq.current || activeEntryRef.current?.id !== entryId) {
+        el.pause();
+        if (urlRef.current === url) {
+          URL.revokeObjectURL(url);
+          urlRef.current = null;
+        }
+        if (audioRef.current === el) audioRef.current = null;
+        return;
+      }
       setPlaying(true);
     } catch {
-      setAudioError(t("history.audio_missing"));
+      if (seq === audioSeq.current) setAudioError(t("history.audio_missing"));
     }
   };
 

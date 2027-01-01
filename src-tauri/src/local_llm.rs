@@ -953,56 +953,64 @@ fn verify_runtime_files(
             ));
         }
     }
+    // Reject extra files too: a dropped DLL/plugin next to the verified
+    // runtime could otherwise be loaded even though every listed hash matches.
+    let current = runtime_file_manifest(dir)?;
+    let extra: Vec<&String> = current
+        .keys()
+        .filter(|rel| rel.as_str() != RUNTIME_MARKER && !files.contains_key(*rel))
+        .collect();
+    if !extra.is_empty() {
+        let names = extra
+            .iter()
+            .map(|name| name.as_str())
+            .take(5)
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!(
+            "local LLM runtime contains unexpected file(s): {names}; reinstall it in Components"
+        ));
+    }
     Ok(())
 }
 
-/// Verify the installed llama-server binary against the hash recorded at
-/// install time. Old installations are trusted once (TOFU) and get the hash
-/// recorded on first use (audit L4).
+/// Verify the installed llama-server binary against the hash and file
+/// manifest recorded at install time. Never fall back to TOFU: a missing or
+/// damaged marker must be treated as untrusted and repaired by reinstalling.
 fn verify_runtime_dir(dest: &Path) -> Result<(), String> {
     let server = server_in(dest).ok_or_else(|| "local LLM runtime is not installed".to_string())?;
     let hash = cached_file_hash(&server)?;
     let marker_path = dest.join(RUNTIME_MARKER);
-    let mut marker: serde_json::Value = std::fs::read_to_string(&marker_path)
+    let marker: serde_json::Value = std::fs::read_to_string(&marker_path)
         .ok()
         .and_then(|body| serde_json::from_str(&body).ok())
-        .unwrap_or_else(|| serde_json::json!({}));
-    let mut dirty = false;
-    match marker.get("server_sha256").and_then(|v| v.as_str()) {
-        Some(want) if !want.eq_ignore_ascii_case(&hash) => {
-            return Err(
-                "local LLM runtime was modified (server hash mismatch); reinstall it in Components"
-                    .into(),
-            )
-        }
-        Some(_) => {}
-        None => dirty = true,
+        .ok_or_else(|| {
+            "local LLM runtime marker is missing or invalid; reinstall it in Components".to_string()
+        })?;
+    if marker.get("version").and_then(|v| v.as_str()) != Some(RUNTIME_TAG) {
+        return Err(
+            "local LLM runtime version marker is invalid; reinstall it in Components".into(),
+        );
     }
-    match marker.get("files").and_then(|v| v.as_object()) {
-        Some(files) => verify_runtime_files(dest, files)?,
-        None => {
-            // Installations from before the manifest are trusted once (TOFU)
-            // and get their files recorded, like the server hash above.
-            dirty = true;
-        }
+    let want = marker
+        .get("server_sha256")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            "local LLM runtime marker has no server hash; reinstall it in Components".to_string()
+        })?;
+    if !want.eq_ignore_ascii_case(&hash) {
+        return Err(
+            "local LLM runtime was modified (server hash mismatch); reinstall it in Components"
+                .into(),
+        );
     }
-    if dirty {
-        if let Some(obj) = marker.as_object_mut() {
-            obj.insert(
-                "version".into(),
-                serde_json::Value::String(RUNTIME_TAG.into()),
-            );
-            obj.insert("server_sha256".into(), serde_json::Value::String(hash));
-            if obj.get("files").and_then(|v| v.as_object()).is_none() {
-                obj.insert(
-                    "files".into(),
-                    serde_json::Value::Object(runtime_file_manifest(dest)?),
-                );
-            }
-            let body = serde_json::to_string(&marker).unwrap_or_default();
-            let _ = std::fs::write(&marker_path, body);
-        }
-    }
+    let files = marker
+        .get("files")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| {
+            "local LLM runtime marker has no file manifest; reinstall it in Components".to_string()
+        })?;
+    verify_runtime_files(dest, files)?;
     Ok(())
 }
 
@@ -1147,6 +1155,8 @@ fn download_into(
     }
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
             .timeout_connect(Some(Duration::from_secs(30)))
             .timeout_per_read(Some(Duration::from_secs(120)))
             .build(),
@@ -1154,11 +1164,14 @@ fn download_into(
     let download_settings = crate::settings::load(app);
     let target_url = crate::settings::hf_url(&download_settings, url);
     let mut throttle = crate::download_throttle::Throttle::from_settings(&download_settings);
-    let mut req = agent.get(&target_url);
-    if start > 0 {
-        req = req.header("Range", &format!("bytes={start}-"));
-    }
-    let resp = req.call().map_err(|e| format!("download {id}: {e}"))?;
+    let (resp, _) = crate::egress::request_with_safe_redirects(
+        &agent,
+        &target_url,
+        crate::egress::Mode::ModelDownload,
+        false,
+        Some(start),
+    )
+    .map_err(|e| format!("download {id}: {e}"))?;
     let status = resp.status().as_u16();
     if status != 200 && status != 206 {
         return Err(format!("{id}: HTTP {status}"));
@@ -1601,6 +1614,13 @@ pub(crate) fn warm_start(app: &tauri::AppHandle) {
     if !s.cleanup_warmup_enabled() {
         return;
     }
+    // A user who selected a remote provider must not be silently switched
+    // back to the local llama-server by background cleanup warmup.
+    let local_provider = s.postprocess_provider.as_deref() == Some("voicedeck-local")
+        || crate::postprocess::provider_needs_local(&s);
+    if !local_provider {
+        return;
+    }
     let Some(id) = s.local_llm_model.clone() else {
         return;
     };
@@ -1825,26 +1845,62 @@ pub fn remove_local_llm_model(
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
     let mgr = app.state::<LocalLlmManager>();
-    {
-        let _op = LOCAL_LLM_OP
-            .lock()
-            .map_err(|_| "local LLM operation lock poisoned")?;
-        let running = mgr
-            .child
-            .lock()
-            .map(|child| child.is_some())
-            .unwrap_or(false);
-        let active = mgr.active_model.lock().ok().and_then(|m| m.clone());
-        if running && active.as_deref() == Some(id.as_str()) {
-            return Err("stop the local LLM before removing its active model".into());
+    // Cancel an in-flight download first: otherwise the worker can finish
+    // after deletion and rename `.partial` into the removed model path.
+    if let Ok(cancels) = mgr.cancels.lock() {
+        if let Some(flag) = cancels.get(&id) {
+            flag.store(true, Ordering::Relaxed);
         }
+    }
+    for _ in 0..100 {
+        let still_downloading = mgr
+            .cancels
+            .lock()
+            .map(|cancels| cancels.contains_key(&id))
+            .unwrap_or(false);
+        if !still_downloading {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _op = LOCAL_LLM_OP
+        .lock()
+        .map_err(|_| "local LLM operation lock poisoned")?;
+    let running = mgr
+        .child
+        .lock()
+        .map(|child| child.is_some())
+        .unwrap_or(false);
+    let active = mgr.active_model.lock().ok().and_then(|m| m.clone());
+    if running && active.as_deref() == Some(id.as_str()) {
+        return Err("stop the local LLM before removing its active model".into());
     }
     let def = model(&id).ok_or_else(|| "unknown local LLM model".to_string())?;
     let root = root()?;
     let path = model_path(&root, def);
-    if path.exists() {
-        std::fs::remove_file(&path).map_err(|e| format!("remove model: {e}"))?;
+    for candidate in [
+        path.clone(),
+        path.with_extension("partial"),
+        path.with_extension("old"),
+    ] {
+        if candidate.exists() {
+            std::fs::remove_file(&candidate)
+                .map_err(|e| format!("remove model {}: {e}", candidate.display()))?;
+        }
     }
+    if let Ok(mut slot) = mgr.active_model.lock() {
+        if slot.as_deref() == Some(id.as_str()) {
+            *slot = None;
+        }
+    }
+    if let Err(e) = crate::settings::update(&app, |s| {
+        if s.local_llm_model.as_deref() == Some(id.as_str()) {
+            s.local_llm_model = None;
+        }
+    }) {
+        log::warn!("local llm: could not clear removed model from settings: {e}");
+    }
+    let _ = app.emit("settings-changed", ());
     let _ = app.emit("local-llm-refresh", ());
     Ok(())
 }
@@ -2443,6 +2499,18 @@ mod tests {
         assert_eq!(effective_start(40, 200), 0);
         assert_eq!(effective_start(0, 200), 0);
     }
+    fn record_runtime_marker(dir: &Path) {
+        let server = server_in(dir).unwrap();
+        let hash = cached_file_hash(&server).unwrap();
+        let files = runtime_file_manifest(dir).unwrap();
+        let body = serde_json::json!({
+            "version": RUNTIME_TAG,
+            "server_sha256": hash,
+            "files": files,
+        });
+        std::fs::write(dir.join(RUNTIME_MARKER), body.to_string()).unwrap();
+    }
+
     #[test]
     fn runtime_hash_detects_a_modified_server() {
         let dir = std::env::temp_dir().join(format!("vd-llmhash-{}", std::process::id()));
@@ -2454,13 +2522,34 @@ mod tests {
             "llama-server"
         };
         std::fs::write(dir.join(name), b"server-binary").unwrap();
-        std::fs::write(dir.join(RUNTIME_MARKER), "{\"version\":\"test\"}").unwrap();
+        // A missing marker must fail instead of trusting whatever is on disk.
+        assert!(verify_runtime_dir(&dir).is_err());
+        record_runtime_marker(&dir);
         assert!(verify_runtime_dir(&dir).is_ok());
         let marker = std::fs::read_to_string(dir.join(RUNTIME_MARKER)).unwrap();
         assert!(marker.contains("server_sha256"));
         // Tamper with the recorded hash: verification must fail.
         std::fs::write(dir.join(RUNTIME_MARKER), "{\"server_sha256\":\"00\"}").unwrap();
         assert!(verify_runtime_dir(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn runtime_rejects_extra_files() {
+        let dir = std::env::temp_dir().join(format!("vd-llmextra-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = if cfg!(windows) {
+            "llama-server.exe"
+        } else {
+            "llama-server"
+        };
+        std::fs::write(dir.join(name), b"server-binary").unwrap();
+        record_runtime_marker(&dir);
+        assert!(verify_runtime_dir(&dir).is_ok());
+        std::fs::write(dir.join("ggml-vulkan.dll"), b"unexpected").unwrap();
+        let err = verify_runtime_dir(&dir).unwrap_err();
+        assert!(err.contains("unexpected"), "unexpected error: {err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2473,14 +2562,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("llama-server"), b"server-binary").unwrap();
         std::fs::write(dir.join("libllama.so.1"), b"library").unwrap();
+        std::fs::write(dir.join("other.so"), b"other").unwrap();
         symlink("libllama.so.1", dir.join("libllama.so")).unwrap();
-        std::fs::write(dir.join(RUNTIME_MARKER), "{\"version\":\"test\"}").unwrap();
+        record_runtime_marker(&dir);
         assert!(verify_runtime_dir(&dir).is_ok());
         let marker = std::fs::read_to_string(dir.join(RUNTIME_MARKER)).unwrap();
         assert!(marker.contains("symlink"), "symlink manifest entry missing");
 
         // Repointing the alias to another file must invalidate the runtime.
-        std::fs::write(dir.join("other.so"), b"other").unwrap();
         let _ = std::fs::remove_file(dir.join("libllama.so"));
         symlink("other.so", dir.join("libllama.so")).unwrap();
         let err = verify_runtime_dir(&dir).unwrap_err();
@@ -2500,8 +2589,7 @@ mod tests {
         };
         std::fs::write(&server, b"server-binary").unwrap();
         std::fs::write(dir.join("ggml.dll"), b"original-dll").unwrap();
-        std::fs::write(dir.join(RUNTIME_MARKER), "{\"version\":\"test\"}").unwrap();
-        // The first run records the manifest (TOFU).
+        record_runtime_marker(&dir);
         assert!(verify_runtime_dir(&dir).is_ok());
         let marker = std::fs::read_to_string(dir.join(RUNTIME_MARKER)).unwrap();
         assert!(marker.contains("files"), "manifest must be recorded");

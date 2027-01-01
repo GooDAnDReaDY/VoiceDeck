@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, type LucideIcon } from "lucide-react";
+import { SettingRowLabelContext } from "./UiControls";
 
 export function HintLabel({ text, hint }: { text: string; hint?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -76,7 +77,9 @@ export function SettingRow({
       <div className="vd-setting-label">
         <HintLabel text={label} hint={hint} />
       </div>
-      <div className="vd-setting-control">{children}</div>
+      <div className="vd-setting-control">
+        <SettingRowLabelContext.Provider value={label}>{children}</SettingRowLabelContext.Provider>
+      </div>
       {note && <div className="vd-setting-note">{note}</div>}
     </div>
   );

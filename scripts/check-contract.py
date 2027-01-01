@@ -24,6 +24,22 @@ COMMAND_RE = re.compile(r'"([a-z0-9_]+)",')
 EMIT_RE = re.compile(r'\.emit(?:_to)?\(\s*(?:"[^"]*"\s*,\s*)?"([a-z0-9_:-]+)"')
 LISTEN_RE = re.compile(r'listen(?:<[^>]*>)?\(\s*"([a-z0-9_:-]+)"')
 ONCE_RE = re.compile(r'once(?:<[^>]*>)?\(\s*"([a-z0-9_:-]+)"')
+INVOKE_RE = re.compile(r'invoke(?:<[^>\n]*>)?\(\s*["\']([a-z0-9_]+)["\']')
+INVOKE_OBJECT_RE = re.compile(
+    r'invoke(?:<[^>\n]*>)?\(\s*["\']([a-z0-9_]+)["\']\s*,\s*\{([^{}]*)\}', re.S
+)
+COMMAND_DEF_RE = re.compile(
+    r'#\[tauri::command(?P<attrs>[^\]]*)\]\s*'
+    r'(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(?P<name>[a-z0-9_]+)\s*\((?P<params>[^)]*)\)',
+    re.S,
+)
+SKIP_PARAM_TYPES = (
+    "tauri::Window",
+    "tauri::AppHandle",
+    "tauri::State",
+    "tauri::WebviewWindow",
+    "tauri::ipc::Channel",
+)
 
 
 def read(path):
@@ -55,15 +71,67 @@ def rust_events():
     return found
 
 
-def ui_events():
-    found = set()
+def ui_files():
     for folder, _dirs, files in os.walk(os.path.join(ROOT, "src")):
         for name in files:
             if not name.endswith((".ts", ".tsx")):
                 continue
+            yield os.path.join(folder, name)
+
+
+def ui_events():
+    found = set()
+    for path in ui_files():
+        raw = read(path)
+        found.update(LISTEN_RE.findall(raw))
+        found.update(ONCE_RE.findall(raw))
+    return found
+
+
+def ui_invokes():
+    found = set()
+    for path in ui_files():
+        found.update(INVOKE_RE.findall(read(path)))
+    return found
+
+
+def command_arguments():
+    """Map command -> (argument case, Rust parameter names)."""
+    found = {}
+    base = os.path.join(ROOT, "src-tauri", "src")
+    for folder, _dirs, files in os.walk(base):
+        for name in files:
+            if not name.endswith(".rs"):
+                continue
             raw = read(os.path.join(folder, name))
-            found.update(LISTEN_RE.findall(raw))
-            found.update(ONCE_RE.findall(raw))
+            for match in COMMAND_DEF_RE.finditer(raw):
+                attrs = match.group("attrs")
+                case = "snake" if 'rename_all = "snake_case"' in attrs else "camel"
+                params = []
+                for part in match.group("params").split(","):
+                    if ":" not in part:
+                        continue
+                    param, typ = part.split(":", 1)
+                    param = param.strip()
+                    typ = typ.strip()
+                    if not re.fullmatch(r"[a-z_][a-z0-9_]*", param):
+                        continue
+                    if any(skip in typ for skip in SKIP_PARAM_TYPES):
+                        continue
+                    params.append(param)
+                found[match.group("name")] = (case, params)
+    return found
+
+
+def ui_invoke_object_keys():
+    found = []
+    for path in ui_files():
+        raw = read(path)
+        for match in INVOKE_OBJECT_RE.finditer(raw):
+            cmd = match.group(1)
+            body = match.group(2)
+            keys = re.findall(r"([A-Za-z_][A-Za-z0-9_]*)\s*:", body)
+            found.append((cmd, keys))
     return found
 
 
@@ -103,6 +171,24 @@ def main():
         errors.append("command registered but missing from APP_COMMANDS: %s" % name)
     for name in sorted(set(built) - set(registered)):
         errors.append("command in APP_COMMANDS but not registered: %s" % name)
+    for name in sorted(ui_invokes() - set(built)):
+        errors.append("UI invokes a command missing from the Rust core: %s" % name)
+    arg_specs = command_arguments()
+    for name in sorted(ui_invokes()):
+        if name not in arg_specs:
+            continue
+        case, params = arg_specs[name]
+        if case != "camel":
+            continue
+        for cmd, keys in ui_invoke_object_keys():
+            if cmd != name:
+                continue
+            for key in keys:
+                if "_" in key and key in params:
+                    errors.append(
+                        "UI passes snake_case key %r to %s, but Tauri expects camelCase"
+                        % (key, name)
+                    )
     if errors:
         for error in errors:
             print(error)

@@ -846,6 +846,7 @@ fn download_file(
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .max_redirects(0)
             .timeout_connect(Some(Duration::from_secs(30)))
             .timeout_per_read(Some(Duration::from_secs(60)))
             .build(),
@@ -854,13 +855,14 @@ fn download_file(
     let mut last_error = String::new();
     let mut response = None;
     for (index, url) in urls.iter().enumerate() {
-        crate::egress::check_endpoint(url, crate::egress::Mode::ModelDownload)?;
-        let mut req = agent.get(url);
-        if start > 0 {
-            req = req.header("Range", &format!("bytes={start}-"));
-        }
-        let resp = match req.call() {
-            Ok(resp) => resp,
+        let resp = match crate::egress::request_with_safe_redirects(
+            &agent,
+            url,
+            crate::egress::Mode::ModelDownload,
+            false,
+            Some(start),
+        ) {
+            Ok((resp, _)) => resp,
             Err(e) => return Err(format!("request {}: {e}", spec.name)),
         };
         let status = resp.status().as_u16();

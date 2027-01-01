@@ -109,6 +109,27 @@ pub(crate) fn sanitize_clipboard_text(text: &str) -> String {
         .collect()
 }
 
+/// Text that should actually appear in the target field for this paste path.
+/// Direct/terminal typing flattens control characters; clipboard pastes keep
+/// line breaks but drop C0 controls.
+pub(crate) fn expected_pasted_text(
+    text: &str,
+    method: &str,
+    terminal_direct: bool,
+    target_exe: &str,
+) -> String {
+    let is_terminal = crate::result_panel::is_terminal_exe(target_exe);
+    let typed_path = method == "direct" || method == "type" || (terminal_direct && is_terminal);
+    if typed_path {
+        return flatten_control_chars(text);
+    }
+    if is_terminal {
+        sanitize_clipboard_text(&flatten_control_chars(text))
+    } else {
+        sanitize_clipboard_text(text)
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{flatten_control_chars, record_type_stop, sanitize_clipboard_text};
@@ -856,7 +877,9 @@ mod imp {
         ) {
             record_type_stop(reason.as_str());
             log::warn!("streaming: edit control content did not verify after append");
-            return Some((super::TypeOutcome::Failed, 0));
+            // EM_REPLACESEL already succeeded; report how much was written so
+            // salvage does not append the same suffix a second time.
+            return Some((super::TypeOutcome::Partial, typed.chars().count()));
         }
         Some((super::TypeOutcome::Full, text.chars().count()))
     }
@@ -1040,9 +1063,14 @@ mod imp {
 
         if !tx.restore {
             // DontModify: leave the transcript on the clipboard as real data
-            // before the delayed-render owner window goes away (#143).
-            let _ = clipboard_set_transcript(&tx.text);
-            log::info!("reliable paste: clipboard left with transcript");
+            // before the delayed-render owner window goes away (#143). If
+            // another app took ownership meanwhile, never overwrite its copy.
+            if ownership_lost {
+                log::info!("reliable paste: clipboard ownership lost; leaving the foreign copy");
+            } else {
+                let _ = clipboard_set_transcript(&tx.text);
+                log::info!("reliable paste: clipboard left with transcript");
+            }
         } else {
             let sequence = tx.sequence.lock().map(|s| *s).unwrap_or(0);
             let still_ours = !ownership_lost && unsafe { GetClipboardSequenceNumber() } == sequence;
@@ -1279,8 +1307,9 @@ mod imp {
             if let Some(key) = submit {
                 std::thread::sleep(Duration::from_millis(50));
                 // #525: verify the field right BEFORE Enter, which may clear it.
-                let confirmed_before_submit = if verify_field && typed == text {
-                    super::field_contains_settled(expected_window, text)
+                // The field contains the flattened typed text, not raw newlines.
+                let confirmed_before_submit = if verify_field {
+                    super::field_contains_settled(expected_window, &typed)
                 } else {
                     None
                 };
@@ -1335,8 +1364,8 @@ mod imp {
             type_unicode(&typed, 2);
             if let Some(key) = submit {
                 std::thread::sleep(Duration::from_millis(50));
-                let confirmed_before_submit = if verify_field && typed == text {
-                    super::field_contains_settled(expected_window, text)
+                let confirmed_before_submit = if verify_field {
+                    super::field_contains_settled(expected_window, &typed)
                 } else {
                     None
                 };
@@ -1386,7 +1415,7 @@ mod imp {
             Ok(()) => return Ok(super::PasteReport::default()),
             Err(e) if e == super::WINDOW_CHANGED => return Err(e),
             Err(e) => {
-                if verify_field && crate::insert_verify::field_contains_text(expected_window, text)
+                if verify_field && crate::insert_verify::field_contains_text(expected_window, &clip)
                 {
                     log::info!(
                         "paste: reliable path failed ({e}) but the text is already in the field; skipping fallback"
@@ -2970,7 +2999,7 @@ fn paste_transcript_with_selection(
     let restore_clipboard =
         restore_clipboard_for(settings.clipboard_handling.as_deref().unwrap_or("restore"));
     let terminal_direct = settings.terminal_direct.unwrap_or(true);
-    let verify_text = text;
+    let verify_text = expected_pasted_text(text, &method, terminal_direct, &target_exe);
     let read_supported = expected_window != 0
         && !verify_text.is_empty()
         && crate::insert_verify::read_allowed(&settings, &target_exe);
@@ -2979,11 +3008,14 @@ fn paste_transcript_with_selection(
     } else {
         None
     };
-    if read_supported
-        && before
-            .as_deref()
-            .is_some_and(|value| value.contains(verify_text))
-    {
+    let duplicate = before.as_deref().is_some_and(|value| {
+        let wanted = verify_text.trim();
+        if wanted.is_empty() {
+            return false;
+        }
+        value.trim() == wanted || (wanted.chars().count() >= 12 && value.contains(wanted))
+    });
+    if read_supported && duplicate {
         log::info!("paste: target already contains the transcript; suppressing duplicate");
         return PasteOutcome {
             inserted: true,
@@ -3075,7 +3107,7 @@ fn paste_transcript_with_selection(
                     report.confirmed_before_submit,
                     before.as_deref(),
                     after.as_deref(),
-                    verify_text,
+                    &verify_text,
                     paste_was_submitted(submit.is_some(), report.submit_skipped, post_insert_sent),
                 );
                 log::info!("paste: verification outcome={}", decided.as_str());
@@ -3286,6 +3318,27 @@ mod tests {
         assert_eq!(
             decide_paste_insert_outcome(None, Some(""), Some("prefix sent"), "sent", false),
             InsertOutcome::Confirmed
+        );
+    }
+
+    #[test]
+    fn expected_pasted_text_matches_typing_and_clipboard_paths() {
+        assert_eq!(
+            super::expected_pasted_text("line one\nline two", "direct", false, "notepad.exe"),
+            "line one line two"
+        );
+        assert_eq!(
+            super::expected_pasted_text("line one\nline two", "clipboard", true, "notepad.exe"),
+            "line one\nline two"
+        );
+        assert_eq!(
+            super::expected_pasted_text(
+                "line one\nline two",
+                "clipboard",
+                true,
+                "windowsterminal.exe"
+            ),
+            "line one line two"
         );
     }
 }

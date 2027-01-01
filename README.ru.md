@@ -99,7 +99,11 @@ Debian/Ubuntu — можно использовать установку одн�
 
 ```bash
 sudo install -d /usr/share/keyrings
-curl -fsSL https://goodandready.github.io/VoiceDeck/apt/voicedeck.gpg | sudo tee /usr/share/keyrings/voicedeck-archive-keyring.gpg >/dev/null
+tmp_key="$(mktemp)"
+curl -fsSL https://goodandready.github.io/VoiceDeck/apt/voicedeck.gpg -o "$tmp_key"
+echo "8c0023ccdc04b4f3ad802f9f503413ac41ff770a92400718aaeb1b67d283d3b7  $tmp_key" | sha256sum -c -
+sudo install -m 0644 "$tmp_key" /usr/share/keyrings/voicedeck-archive-keyring.gpg
+rm -f "$tmp_key"
 echo "deb [signed-by=/usr/share/keyrings/voicedeck-archive-keyring.gpg] https://goodandready.github.io/VoiceDeck/apt stable main" | sudo tee /etc/apt/sources.list.d/voicedeck.list
 sudo apt update && sudo apt install voice-deck
 ```
@@ -159,7 +163,7 @@ VoiceDeck нужны разрешения «Микрофон» и «Универ
 - Удалённая постобработка и удалённый перевод выключены, пока вы не настроите провайдера и не включите opt-in.
 - Ключи API хранятся в Windows Credential Manager, Linux Secret Service или macOS Keychain, не в `settings.json`.
 - LAN-синхронизация opt-in, публичный релей по умолчанию не настроен. Релей получает только lookup id и AES-256-GCM контейнер, а не код сопряжения или настройки.
-- Без аналитики, crash reporting и фоновой телеметрии.
+- Без аналитики, автоматического crash reporting и фоновой телеметрии. Crash-отчёты по умолчанию остаются локально на диске; ничего не отправляется, пока вы сами не скопируете отчёт или не откроете заполненный GitHub issue, а необязательный хвост лога выключен.
 
 Полная политика конфиденциальности — в [PRIVACY.md](PRIVACY.md).
 

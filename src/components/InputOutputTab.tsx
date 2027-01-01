@@ -14,7 +14,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { Segmented, Switch } from "./UiControls";
+import { Segmented, Switch, useSettingRowLabel } from "./UiControls";
 import { AdvancedCard, SettingRow, SettingsCard } from "./SettingsPrimitives";
 import { LiveCaptionsCard } from "./LiveCaptionsCard";
 import type { DeviceInfo, HotkeyConfig, LanguagePrefs } from "../types";
@@ -226,6 +226,7 @@ function NumberInput({
   onCommit: (value: number) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const rowLabel = useSettingRowLabel();
   return (
     <input
       type="number"
@@ -234,7 +235,7 @@ function NumberInput({
       step={step}
       className={className}
       disabled={disabled}
-      aria-label={ariaLabel}
+      aria-label={ariaLabel || rowLabel}
       value={draft ?? String(value)}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={(e) => {
@@ -301,6 +302,9 @@ export function InputOutputTab({
   }, []);
 
   const saveEndWords = () => {
+    // Blurring an untouched field must not overwrite end words with an empty
+    // map before get_end_words has loaded (or after it failed).
+    if (!endWordsTouched.current) return;
     const map: Record<string, string[]> = {};
     const invalid: string[] = [];
     endWordsText.split(/\r?\n/).forEach((rawLine, index) => {
@@ -328,6 +332,7 @@ export function InputOutputTab({
     }
     invoke<Record<string, string[]>>("set_end_words", { endWords: map })
       .then((clean) => {
+        endWordsTouched.current = false;
         setEndWordsText(formatEndWords(clean ?? map));
         setEndWordsStatus(t("general.end_words_saved"));
       })
@@ -393,16 +398,26 @@ export function InputOutputTab({
   };
 
   const saveLanguage = (patch: Partial<LanguagePrefs>) => {
-    if (!language) return;
-    const next = { ...language, ...patch };
-    setLanguage(next);
-    invoke("set_language_prefs", {
-      dictation_language: next.dictation_language,
-      policy: next.policy,
-      window_secs: next.window_secs,
-      spoken_languages: next.spoken_languages,
-      chinese_script: next.chinese_script,
-    }).catch(() => {});
+    const persist = (base: LanguagePrefs) => {
+      const next = { ...base, ...patch };
+      setLanguage(next);
+      invoke("set_language_prefs", {
+        dictation_language: next.dictation_language,
+        policy: next.policy,
+        window_secs: next.window_secs,
+        spoken_languages: next.spoken_languages,
+        chinese_script: next.chinese_script,
+      }).catch(() => {});
+    };
+    if (!language) {
+      // Do not drop the click silently when the prefs request is still in
+      // flight; merge it onto the loaded values instead of defaults.
+      invoke<LanguagePrefs>("get_language_prefs")
+        .then(persist)
+        .catch(() => {});
+      return;
+    }
+    persist(language);
   };
 
   const toggleSpoken = (code: string) => {
@@ -906,7 +921,11 @@ export function InputOutputTab({
                 value={fallbackAppDraft ?? output?.paste_fallback_app ?? ""}
                 onChange={(e) => setFallbackAppDraft(e.target.value)}
                 onBlur={() => {
-                  saveOutput({ paste_fallback_app: (fallbackAppDraft ?? "").trim() });
+                  if (fallbackAppDraft === null) return;
+                  const next = fallbackAppDraft.trim();
+                  if (next !== (output?.paste_fallback_app ?? "")) {
+                    saveOutput({ paste_fallback_app: next });
+                  }
                   setFallbackAppDraft(null);
                 }}
                 onKeyDown={(e) => {
@@ -962,9 +981,11 @@ export function InputOutputTab({
                 value={insertionWhitelistDraft ?? output?.insertion_whitelist ?? ""}
                 onChange={(e) => setInsertionWhitelistDraft(e.target.value)}
                 onBlur={() => {
-                  saveOutput({
-                    insertion_whitelist: (insertionWhitelistDraft ?? "").trim(),
-                  });
+                  if (insertionWhitelistDraft === null) return;
+                  const next = insertionWhitelistDraft.trim();
+                  if (next !== (output?.insertion_whitelist ?? "")) {
+                    saveOutput({ insertion_whitelist: next });
+                  }
                   setInsertionWhitelistDraft(null);
                 }}
                 onKeyDown={(e) => {

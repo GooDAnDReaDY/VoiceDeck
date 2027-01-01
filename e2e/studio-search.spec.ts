@@ -77,3 +77,38 @@ test("searching an expert-only setting switches simple mode to expert", async ({
     /vd-search-target/,
   );
 });
+
+test("Studio search reopens on the first result after Escape and handles Tab+Escape", async ({
+  page,
+}) => {
+  await installTauriMock(page, "studio");
+  await page.goto(root);
+  const search = page.getByRole("combobox", { name: "Search settings and features…" });
+  await search.fill("Dictation language");
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(search).toBeFocused();
+});
+
+test("Studio search finds the crash log tail opt-in", async ({ page }) => {
+  await installTauriMock(page, "studio");
+  await page.goto(root);
+  const search = page.getByRole("combobox", { name: "Search settings and features…" });
+  await search.fill("log tail");
+  const option = page.getByRole("option").filter({ hasText: "Include log tail in crash reports" }).first();
+  await expect(option).toBeVisible();
+  await option.click();
+  await expect(
+    page.getByRole("navigation").getByRole("button", { name: "System & Logs" }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(
+    page.getByRole("group", { name: "Include log tail in crash reports" }),
+  ).toHaveClass(/vd-search-target/);
+});

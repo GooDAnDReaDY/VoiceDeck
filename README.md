@@ -99,7 +99,11 @@ Debian/Ubuntu — either use the one-command installer above or add the APT repo
 
 ```bash
 sudo install -d /usr/share/keyrings
-curl -fsSL https://goodandready.github.io/VoiceDeck/apt/voicedeck.gpg | sudo tee /usr/share/keyrings/voicedeck-archive-keyring.gpg >/dev/null
+tmp_key="$(mktemp)"
+curl -fsSL https://goodandready.github.io/VoiceDeck/apt/voicedeck.gpg -o "$tmp_key"
+echo "8c0023ccdc04b4f3ad802f9f503413ac41ff770a92400718aaeb1b67d283d3b7  $tmp_key" | sha256sum -c -
+sudo install -m 0644 "$tmp_key" /usr/share/keyrings/voicedeck-archive-keyring.gpg
+rm -f "$tmp_key"
 echo "deb [signed-by=/usr/share/keyrings/voicedeck-archive-keyring.gpg] https://goodandready.github.io/VoiceDeck/apt stable main" | sudo tee /etc/apt/sources.list.d/voicedeck.list
 sudo apt update && sudo apt install voice-deck
 ```
@@ -158,7 +162,7 @@ VoiceDeck needs Microphone and Accessibility permissions to capture audio and pa
 - Remote post-processing and remote translation are disabled until you configure a provider and opt in.
 - API keys are stored in Windows Credential Manager, Linux Secret Service, or macOS Keychain — not in `settings.json`.
 - LAN sync is opt-in and has no public relay configured by default. The relay receives an opaque lookup id and an AES-256-GCM container, not the pairing code or plaintext settings.
-- No analytics, crash reporting or background telemetry.
+- No analytics, automatic crash reporting or background telemetry. Crash reports stay on disk locally; nothing is sent unless you copy one or open a prefilled GitHub issue, and the optional log tail is off by default.
 
 See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
 

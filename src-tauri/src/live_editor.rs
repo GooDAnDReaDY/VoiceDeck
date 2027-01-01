@@ -276,7 +276,13 @@ impl EditorSession {
                 Err(mpsc::RecvTimeoutError::Disconnected) => return LiveEditorAction::Cancel,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if !preview_visible(&self.app) {
-                        return LiveEditorAction::Cancel;
+                        // Closing the preview window must not silently throw
+                        // away the draft: bring the editor back so the user
+                        // can explicitly press Insert or Cancel.
+                        if let Some(win) = self.app.get_webview_window("preview") {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
                     }
                 }
             }
@@ -399,15 +405,17 @@ pub fn live_editor_finish(
         let _ = tx.send(action);
     }
     if action == LiveEditorAction::Cancel {
-        // During recording the stream thread may be blocked in a model call;
-        // request the existing cancel path instead of waiting for finish().
-        // A detached stop no longer holds the streaming session, so also
-        // break a blocked model call here.
+        // During recording the hotkey transaction still owns audio mute,
+        // cancel-shortcut registration and the recording flags. Finish it
+        // through the normal session-cancel path so the next hotkey press
+        // is not mistaken for "stop" of a ghost session. After the stop key
+        // was already released, only the streaming thread/editor needs the
+        // cancel signal.
         if recording {
-            let em = app.state::<crate::engine_manager::EngineManager>();
-            crate::engine_manager::kill_worker(&em);
+            crate::hotkey_manager::cancel_live_editor_session(&app);
+        } else {
+            crate::streaming::cancel(&app);
         }
-        crate::streaming::cancel(&app);
     }
     Ok(())
 }

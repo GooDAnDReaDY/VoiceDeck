@@ -1,6 +1,6 @@
 # Maintainer: GooDAnDReaDY
 pkgname=voicedeck-bin
-pkgver=0.2.6
+pkgver=0.2.13
 pkgrel=1
 pkgdesc="Local-first voice-to-text for Windows and Linux"
 arch=('x86_64')
@@ -21,7 +21,7 @@ source=(
   "voicedeck.png::https://raw.githubusercontent.com/GooDAnDReaDY/VoiceDeck/v${pkgver}/src-tauri/icons/icon.png"
 )
 sha256sums=(
-  'c25ef9774734e6b50a089b0f089a52ddcc7dce780fbcd318c6b78d0765e71be9'
+  '246bb1292f29751d2a9d865c69f4fb74119a227b4cfe034f6b242224b1db3f76'
   'e05d35b15f8a9ea9eebfe4b002ded3f99d3b0528495b091f2c4fac3157d33712'
 )
 options=(!strip !debug)

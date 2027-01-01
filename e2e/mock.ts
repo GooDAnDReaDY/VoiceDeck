@@ -1,11 +1,21 @@
+import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 
 const today = new Date().toISOString().slice(0, 10);
+const CONTRACT_COMMANDS: string[] = (() => {
+  try {
+    const raw = JSON.parse(readFileSync("contract/core-ui.json", "utf-8"));
+    return Array.isArray(raw.commands) ? raw.commands : [];
+  } catch {
+    return [];
+  }
+})();
 
 /**
  * Minimal IPC fixtures: every command the UI fires on mount, with sane
- * defaults. Unknown commands resolve to null exactly like the runtime
- * commands that return Option.
+ * defaults. A command listed in the Core/UI contract but without a fixture
+ * still resolves to null (like an optional runtime value); a command missing
+ * from the contract fails the test instead of silently looking successful.
  */
 export const fixtures: Record<string, unknown> = {
   app_info: { version: "0.2.3" },
@@ -358,7 +368,7 @@ export async function installTauriMock(
   overrides: Record<string, unknown> = {},
 ) {
   await page.addInitScript(
-    ({ label, fixtures }) => {
+    ({ label, fixtures, knownCommands }) => {
       const callbacks: ((event: { payload: unknown }) => void)[] = [];
       const listeners = new Map<string, Set<number>>();
       window.addEventListener("vd-test-event", (event) => {
@@ -392,11 +402,16 @@ export async function installTauriMock(
           if (cmd in fixtures) {
             return Promise.resolve(structuredClone(fixtures[cmd as string]));
           }
-          return Promise.resolve(null);
+          if (knownCommands.includes(cmd)) {
+            return Promise.resolve(null);
+          }
+          // Never silently resolve an unknown IPC call: a typo or a renamed
+          // Rust command must fail the test, not look like success.
+          return Promise.reject(new Error(`Unknown IPC command: ${cmd}`));
         },
       };
     },
-    { label, fixtures: { ...fixtures, ...overrides } },
+    { label, fixtures: { ...fixtures, ...overrides }, knownCommands: CONTRACT_COMMANDS },
   );
 }
 

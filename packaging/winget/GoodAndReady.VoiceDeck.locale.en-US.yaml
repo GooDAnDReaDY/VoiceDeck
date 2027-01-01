@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 PackageIdentifier: GoodAndReady.VoiceDeck
-PackageVersion: 0.2.6
+PackageVersion: 0.2.13
 PackageLocale: en-US
 Publisher: goodandready
 PublisherUrl: https://github.com/GooDAnDReaDY/VoiceDeck

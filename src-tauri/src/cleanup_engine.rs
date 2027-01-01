@@ -391,14 +391,20 @@ fn download_file(url: &str, dest: &Path, max_size: u64) -> Result<(), String> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .https_only(true)
+            .http_status_as_error(false)
+            .max_redirects(0)
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_per_read(Some(Duration::from_secs(120)))
             .build(),
     );
-    let response = agent
-        .get(url)
-        .call()
-        .map_err(|error| format!("request {url}: {error}"))?;
+    let (response, _) = crate::egress::request_with_safe_redirects(
+        &agent,
+        url,
+        crate::egress::Mode::ModelDownload,
+        false,
+        None,
+    )
+    .map_err(|error| format!("request {url}: {error}"))?;
     let status = response.status().as_u16();
     if status != 200 {
         return Err(format!("request {url}: HTTP {status}"));
@@ -1026,14 +1032,20 @@ fn fetch_text(url: &str, limit: u64) -> Result<String, String> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .https_only(true)
+            .http_status_as_error(false)
+            .max_redirects(0)
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_per_read(Some(Duration::from_secs(30)))
             .build(),
     );
-    let response = agent
-        .get(url)
-        .call()
-        .map_err(|error| format!("request {url}: {error}"))?;
+    let (response, _) = crate::egress::request_with_safe_redirects(
+        &agent,
+        url,
+        crate::egress::Mode::ModelDownload,
+        false,
+        None,
+    )
+    .map_err(|error| format!("request {url}: {error}"))?;
     let status = response.status().as_u16();
     if status != 200 {
         return Err(format!("request {url}: HTTP {status}"));

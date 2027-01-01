@@ -636,6 +636,8 @@ fn finalize_segment(
     target: &str,
     editor: Option<&mut crate::live_editor::EditorSession>,
     live_raw: &mut String,
+    phrase_insert_status: &mut Option<String>,
+    phrase_insert_reason: &mut Option<String>,
 ) -> bool {
     let policy = settings.utterance_policy();
     let analysis = vd_core::audio::utterance::analyze_utterance(pending, policy);
@@ -783,22 +785,70 @@ fn finalize_segment(
     let insertion_policy = crate::insert_protocol::InsertionPolicy::from_settings(settings);
     let (outcome, typed) =
         type_phrase_reliable(&format!("{out} "), &insertion_policy, target_window);
+    // History keeps what was recognized, both sides of a translation pair in
+    // full (#443); how much of it reached the app is tracked separately.
+    append_history_pair(&cleaned, translated.as_deref(), source_all, translation_all);
     match outcome {
-        crate::paste::TypeOutcome::Full => {}
+        crate::paste::TypeOutcome::Full => true,
         crate::paste::TypeOutcome::Partial => {
             log::warn!("streaming: SendInput accepted only {typed} chars of the phrase");
+            false
         }
         crate::paste::TypeOutcome::Failed => {
             log::warn!("streaming: SendInput failed; phrase not inserted (elevated window?)");
-            return false;
+            let reason = crate::paste::take_last_type_stop()
+                .map(str::to_string)
+                .unwrap_or_else(|| "send_input_failed".to_string());
+            let fallback_text = format!("{out} ");
+            match insertion_policy.on_unverifiable {
+                crate::insert_protocol::OnUnverifiable::Panel => {
+                    let _ = crate::result_panel::show(app, &fallback_text, Some("insert_stopped"));
+                }
+                crate::insert_protocol::OnUnverifiable::Clipboard => {
+                    match crate::paste::copy_to_clipboard(&fallback_text) {
+                        Ok(()) => log::info!("streaming: phrase placed on the clipboard"),
+                        Err(ce) => log::warn!("streaming: clipboard write failed: {ce}"),
+                    }
+                    let _ = crate::paste_fallback::open_fallback_app(&fallback_text, settings);
+                }
+                crate::insert_protocol::OnUnverifiable::Block => {}
+            }
+            let msg = match insertion_policy.on_unverifiable {
+                crate::insert_protocol::OnUnverifiable::Panel => crate::overlay::localized_message(
+                    app,
+                    "Вставка остановлена — текст в панели",
+                    "Insertion stopped — transcript is in the panel",
+                ),
+                crate::insert_protocol::OnUnverifiable::Clipboard => {
+                    crate::overlay::localized_message(
+                        app,
+                        "Вставка остановлена — текст в буфере обмена",
+                        "Insertion stopped — transcript is on the clipboard",
+                    )
+                }
+                crate::insert_protocol::OnUnverifiable::Block => crate::overlay::localized_message(
+                    app,
+                    "Вставка остановлена",
+                    "Insertion stopped",
+                ),
+            };
+            crate::notices::publish(
+                app,
+                "insert.stopped",
+                "warning",
+                &msg,
+                serde_json::json!({
+                    "reason": reason,
+                    "fallback": insertion_policy.on_unverifiable.as_str(),
+                }),
+                12_000,
+            );
+            crate::overlay::set_state(app, "error", None, Some(&msg));
+            *phrase_insert_status = Some("insert_failed".into());
+            *phrase_insert_reason = Some(reason);
+            false
         }
     }
-    let full = matches!(outcome, crate::paste::TypeOutcome::Full);
-    // History keeps what was recognized, both sides of a translation pair in
-    // full (#443); how much of it reached the app is the return value and is
-    // tracked separately.
-    append_history_pair(&cleaned, translated.as_deref(), source_all, translation_all);
-    full
 }
 
 /// Add one recognized phrase to the session's History text: the whole
@@ -1354,8 +1404,25 @@ fn run_stream(
                 let _ = app.emit("streaming-audio-truncated", total_samples / 16_000);
             }
             if failure.is_none() {
-                if let Ok((text, _)) = crate::engine_manager::stream_feed(&em, &samples) {
-                    committed = text;
+                match crate::engine_manager::stream_feed(&em, &samples) {
+                    Ok((text, tentative)) => {
+                        if let Err(error) = apply_recovered_feed(
+                            app,
+                            &mut editor_session,
+                            commit_only,
+                            &mut word_stream,
+                            &mut committed,
+                            &mut typed_chars,
+                            target_window,
+                            &cancel,
+                            &insertion_policy,
+                            &text,
+                            &tentative,
+                        ) {
+                            failure = Some(error);
+                        }
+                    }
+                    Err(error) => log::warn!("streaming: final drained feed failed: {error}"),
                 }
             } else if recover_stream && !commit_only {
                 recovery_tail.extend_from_slice(&samples);
@@ -1424,8 +1491,25 @@ fn run_stream(
                 let _ = app.emit("streaming-audio-truncated", total_samples / 16_000);
             }
             if failure.is_none() {
-                if let Ok((text, _)) = crate::engine_manager::stream_feed(&em, &tail) {
-                    committed = text;
+                match crate::engine_manager::stream_feed(&em, &tail) {
+                    Ok((text, tentative)) => {
+                        if let Err(error) = apply_recovered_feed(
+                            app,
+                            &mut editor_session,
+                            commit_only,
+                            &mut word_stream,
+                            &mut committed,
+                            &mut typed_chars,
+                            target_window,
+                            &cancel,
+                            &insertion_policy,
+                            &text,
+                            &tentative,
+                        ) {
+                            failure = Some(error);
+                        }
+                    }
+                    Err(error) => log::warn!("streaming: final tail feed failed: {error}"),
                 }
             } else if recover_stream && !commit_only {
                 recovery_tail.extend_from_slice(&tail);
@@ -1945,6 +2029,8 @@ fn run_phrases(
     let mut live_delivery_failed = false;
     let mut live_insert_status: Option<String> = None;
     let mut live_insert_reason: Option<String> = None;
+    let mut phrase_insert_status: Option<String> = None;
+    let mut phrase_insert_reason: Option<String> = None;
 
     while !stop.load(Ordering::Relaxed) {
         if take_editor_cancel(&mut editor) {
@@ -1982,6 +2068,8 @@ fn run_phrases(
                 &target,
                 editor.as_mut(),
                 &mut live_raw,
+                &mut phrase_insert_status,
+                &mut phrase_insert_reason,
             );
             speech_seen = false;
             silence = 0;
@@ -2026,6 +2114,8 @@ fn run_phrases(
         &target,
         editor.as_mut(),
         &mut live_raw,
+        &mut phrase_insert_status,
+        &mut phrase_insert_reason,
     );
 
     if let Some(editor) = editor.as_mut() {
@@ -2117,7 +2207,17 @@ fn run_phrases(
                             log::warn!("streaming: history insert reason failed: {e}");
                         }
                     }
-                    if live_delivery_failed {
+                    if let Some(status) = phrase_insert_status.as_deref() {
+                        if let Err(e) = crate::history::set_insert_status(&app, &entry.id, status) {
+                            log::warn!("streaming: history insert status failed: {e}");
+                        }
+                    }
+                    if let Some(reason) = phrase_insert_reason.as_deref() {
+                        if let Err(e) = crate::history::set_insert_reason(&app, &entry.id, reason) {
+                            log::warn!("streaming: history insert reason failed: {e}");
+                        }
+                    }
+                    if live_delivery_failed || phrase_insert_reason.is_some() {
                         crate::history::tag_failed(&app, &entry.id);
                     }
                     if let Some(device) = crate::audio_manager::last_input_device(&app) {
@@ -2150,12 +2250,14 @@ fn run_phrases(
     if live_delivery_failed {
         // paste_transcript_ex already published the error/fallback notice.
     } else if insertion_failed && live_final_text.is_none() {
-        crate::overlay::set_state(
-            &app,
-            "error",
-            None,
-            Some("only part of the text was inserted"),
-        );
+        if phrase_insert_reason.is_none() {
+            crate::overlay::set_state(
+                &app,
+                "error",
+                None,
+                Some("only part of the text was inserted"),
+            );
+        }
     } else {
         crate::overlay::set_state(&app, "done", Some(final_chars as u64), None);
     }
