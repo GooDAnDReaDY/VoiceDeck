@@ -1527,6 +1527,9 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
         let mut speech_meter = SpeechMeter::default();
         let mut silent_since: Option<std::time::Instant> = None;
         let mut auto_stop_done = false;
+        // The dictation this recording belongs to: a silence discard names
+        // it, not a newer dictation that started after it was judged.
+        let mut judged_session: Option<u64> = None;
         while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(33));
             let (pipeline, recording, auto_stop_ms) = {
@@ -1599,6 +1602,7 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                 speech_meter = SpeechMeter::default();
                 silent_since = None;
                 auto_stop_done = false;
+                judged_session = crate::hotkey_manager::active_session(&app);
             }
             if recording && auto_stop_ms > 0 && !auto_stop_done {
                 let now = std::time::Instant::now();
@@ -1629,7 +1633,8 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                             "capture: {} ms of silence without sustained speech; discarding",
                             auto_stop_ms
                         );
-                        let handled = crate::hotkey_manager::discard_silent_session(&app);
+                        let handled =
+                            crate::hotkey_manager::discard_silent_session(&app, judged_session);
                         if !handled {
                             let am = app.state::<AudioManager>();
                             let _ = cancel_capture(&app, &am);

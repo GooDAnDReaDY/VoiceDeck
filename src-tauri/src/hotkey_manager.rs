@@ -1514,24 +1514,50 @@ pub(crate) fn abort_session(app: &tauri::AppHandle) -> bool {
 /// Like [`finish_from_limit`], it is bound to the session the timer judged:
 /// events are handled in order, and by then that dictation may be over with
 /// a newer one running, which must not be cancelled.
-pub(crate) fn discard_silent_session(app: &tauri::AppHandle) -> bool {
+pub(crate) fn discard_silent_session(app: &tauri::AppHandle, judged: Option<u64>) -> bool {
+    // The session whose audio the silence timer judged: the level thread
+    // remembers it when the recording starts. Reading the current session
+    // here would cancel a dictation that started since then.
+    let Some(session) = judged else {
+        // A direct capture without a hotkey session: the level thread falls
+        // back to the audio-manager cancel.
+        return false;
+    };
     let hm = app.state::<HotkeyManager>();
-    let session = hm
+    let current = hm
         .inner
         .lock()
-        .map(|inner| (inner.recording || inner.streaming, inner.session))
-        .unwrap_or((false, 0));
-    if session.0 {
-        enqueue(
-            app,
-            HotkeyEvent::Cancel {
-                reason: SILENT_DISCARD,
-                mode: current_cancel_mode().as_str(),
-                session: Some(session.1),
-            },
-        );
+        .map(|inner| (inner.recording || inner.streaming).then_some(inner.session))
+        .unwrap_or(None);
+    if !silence_discard_applies(session, current) {
+        // The judged dictation is over. A newer one that started since then
+        // is left alone, and the audio capture must not be cancelled either.
+        return current.is_some();
     }
-    session.0
+    enqueue(
+        app,
+        HotkeyEvent::Cancel {
+            reason: SILENT_DISCARD,
+            mode: current_cancel_mode().as_str(),
+            session: Some(session),
+        },
+    );
+    true
+}
+
+/// The hotkey session that is recording or streaming right now, if any.
+pub(crate) fn active_session(app: &tauri::AppHandle) -> Option<u64> {
+    let hm = app.state::<HotkeyManager>();
+    hm.inner
+        .lock()
+        .ok()
+        .and_then(|inner| (inner.recording || inner.streaming).then_some(inner.session))
+}
+
+/// Whether the silence discard of `judged` may cancel the session `current`:
+/// only while that same session is still running.
+fn silence_discard_applies(judged: u64, current: Option<u64>) -> bool {
+    current == Some(judged)
 }
 
 /// Toggle recording from the command line (`voicedeck --toggle`). Wayland
@@ -3151,7 +3177,7 @@ mod translate_selection_tests {
 
 #[cfg(test)]
 mod stop_tests {
-    use super::{is_silent_discard, stop_applies};
+    use super::{is_silent_discard, silence_discard_applies, stop_applies};
 
     #[test]
     fn a_stop_bound_to_a_session_dies_with_it() {
@@ -3177,6 +3203,15 @@ mod stop_tests {
         assert!(!stop_applies(Some(9), 10, true));
         assert!(stop_applies(Some(10), 10, true));
         assert!(stop_applies(None, 10, true));
+    }
+
+    #[test]
+    fn a_silence_discard_names_only_the_session_it_judged() {
+        // The level thread judged session 9; by the time the discard runs,
+        // session 10 is recording. Session 10 must not be cancelled.
+        assert!(silence_discard_applies(9, Some(9)));
+        assert!(!silence_discard_applies(9, Some(10)));
+        assert!(!silence_discard_applies(9, None));
     }
 
     #[test]
