@@ -224,7 +224,9 @@ fn install_seed(app: &AppHandle) -> String {
     }
     let bytes: [u8; 16] = rand::random();
     let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let _ = crate::settings::update(app, |s| s.install_id = Some(id.clone()));
+    if let Err(e) = crate::settings::update(app, |s| s.install_id = Some(id.clone())) {
+        log::warn!("update: install id was not saved: {e}");
+    }
     id
 }
 

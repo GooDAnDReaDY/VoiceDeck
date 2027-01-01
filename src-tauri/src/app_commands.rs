@@ -2160,8 +2160,9 @@ pub fn set_postprocess_prefs(
     })?;
     if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
         crate::secrets::set_llm_key_for(&provider, Some(&key))?;
-        // A new key supersedes any legacy plaintext value.
-        let _ = crate::settings::update(&app, |s| s.postprocess_api_key = None);
+        // A new key supersedes any legacy plaintext value; a failed write
+        // must surface instead of leaving the old key in the file (#687).
+        crate::settings::update(&app, |s| s.postprocess_api_key = None)?;
     }
     if let Some(key) = fallback_api_key.filter(|k| !k.trim().is_empty()) {
         let fb_provider = fallback_provider
@@ -2186,7 +2187,7 @@ pub fn clear_llm_key(
         .filter(|p| !p.trim().is_empty())
         .unwrap_or_else(|| "custom".into());
     crate::secrets::set_llm_key_for(&provider, None)?;
-    let _ = crate::settings::update(&app, |s| s.postprocess_api_key = None);
+    crate::settings::update(&app, |s| s.postprocess_api_key = None)?;
     let _ = app.emit("settings-changed", ());
     Ok(())
 }
@@ -2532,24 +2533,10 @@ fn vocabulary_suggestions_impl(app: tauri::AppHandle, limit: usize) -> Vec<Vocab
         return Vec::new();
     };
     // Scan off the main thread and read at most the tail budget of the
-    // history file (audit 0.1.112).
+    // history file (audit 0.1.112). The shared reader skips a malformed line
+    // or invalid UTF-8 in the tail instead of hiding every suggestion (#720).
     const SCAN_BUDGET: u64 = 8 * 1024 * 1024;
-    let content = {
-        use std::io::{Read, Seek, SeekFrom};
-        let Ok(mut file) = std::fs::File::open(dir.join("history.jsonl")) else {
-            return Vec::new();
-        };
-        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-        let skip = len.saturating_sub(SCAN_BUDGET);
-        if skip > 0 && file.seek(SeekFrom::Start(skip)).is_err() {
-            return Vec::new();
-        }
-        let mut text = String::new();
-        if file.read_to_string(&mut text).is_err() {
-            return Vec::new();
-        }
-        text
-    };
+    let recent = crate::history::read_recent_entries(&dir.join("history.jsonl"), SCAN_BUDGET);
     let s = crate::settings::load(&app);
     let mut known: HashSet<String> = HashSet::new();
     for w in s.custom_words.unwrap_or_default() {
@@ -2560,11 +2547,8 @@ fn vocabulary_suggestions_impl(app: tauri::AppHandle, limit: usize) -> Vec<Vocab
     }
     let mut counts: HashMap<String, u32> = HashMap::new();
     let mut proper: HashMap<String, u32> = HashMap::new();
-    for line in content.lines() {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        let text = v["text"].as_str().unwrap_or("");
+    for entry in &recent {
+        let text = entry.text.as_str();
         let mut sentence_start = true;
         for raw in text.split_whitespace() {
             let core = raw.trim_matches(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'));

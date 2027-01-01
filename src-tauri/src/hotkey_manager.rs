@@ -874,7 +874,9 @@ fn load_cfg(app: &tauri::AppHandle) -> HotkeyConfig {
             "hotkey config had duplicate shortcuts; cleared later role(s): {}",
             cleared.join(", ")
         );
-        save_cfg(app, &cfg);
+        if let Err(e) = save_cfg(app, &cfg) {
+            log::warn!("hotkey config save failed: {e}");
+        }
     }
     if let Some(backup) = corrupt_backup {
         log::warn!(
@@ -931,17 +933,16 @@ fn read_cfg(path: &Path) -> (HotkeyConfig, Option<PathBuf>) {
     }
 }
 
-fn save_cfg(app: &tauri::AppHandle, cfg: &HotkeyConfig) {
-    if let Some(path) = settings_path(app) {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(cfg) {
-            if let Err(e) = crate::atomic_file::write_atomic(&path, json.as_bytes()) {
-                log::warn!("hotkey config save failed: {e}");
-            }
-        }
+fn save_cfg(app: &tauri::AppHandle, cfg: &HotkeyConfig) -> Result<(), String> {
+    let Some(path) = settings_path(app) else {
+        return Ok(());
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
     }
+    let json = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    crate::atomic_file::write_atomic(&path, json.as_bytes())
+        .map_err(|e| format!("hotkey config save failed: {e}"))
 }
 
 /// Register the main shortcut with the state-machine handler. The
@@ -2928,7 +2929,9 @@ pub fn set_hotkey_config(
         // cancel key in the swap; put it back.
         restore_session_cancel(&app);
     }
-    save_cfg(&app, &config);
+    // A failed write means the old shortcuts come back at the next start:
+    // the user must hear about it instead of thinking the change was saved (#687).
+    save_cfg(&app, &config)?;
     set_cancel_mode(cancel_mode);
     let mouse_code = mouse_button_code(&config.mouse_button);
     #[cfg(target_os = "linux")]
