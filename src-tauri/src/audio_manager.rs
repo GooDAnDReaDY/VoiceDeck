@@ -1403,36 +1403,115 @@ pub fn capture_state(manager: State<'_, AudioManager>) -> Result<CaptureState, S
 const SILENCE_RMS: f32 = 0.0025;
 /// Cadence of the level thread that drives the silence timer.
 const LEVEL_TICK_MS: u32 = 33;
-/// Speech-or-loud-input time after which the silence timer may end the
-/// dictation and hand the clip to recognition.
-const MIN_VOICE_MS: u32 = 250;
-/// Any signal above the silence floor for this long also counts: a very
-/// quiet microphone never reaches the voice level, and its speech must not
-/// be discarded as noise.
+/// One run of voice shorter than this is a click of the hotkey or of a key,
+/// not a word; a word is a hundred milliseconds of voicing at least.
+const MIN_VOICE_RUN_MS: u32 = 100;
+/// A microphone so quiet that the voice never crosses the speech level still
+/// counts as speech once its signal stood above the recent floor for this
+/// long; otherwise a quiet speaker would be discarded as noise.
 const MIN_SIGNAL_MS: u32 = 400;
+/// Levels remembered as the recent floor: about one second.
+const FLOOR_TICKS: usize = 30;
+/// At least this many ticks of history before anything can stand out.
+const FLOOR_MIN_TICKS: usize = 5;
+/// A quiet signal must stand this far above the quietest recent level, so
+/// steady room noise does not count as a speaker.
+const SIGNAL_FLOOR_RATIO: f32 = 2.5;
 
 /// How much speech-like input a recording has heard, tick by tick. A single
 /// click of the hotkey or of a key is one or two ticks; it used to arm the
 /// silence timer, which then stopped the dictation five seconds later and a
 /// phantom "Okay." was inserted for the click (#663).
+///
+/// Two things count as speech, and both need more than a click:
+/// - a run of at least [`MIN_VOICE_RUN_MS`] of consecutive voice ticks (the
+///   energy VAD or a level above the speech threshold). One run is one word,
+///   so a short "да" counts while two clicks a moment apart do not;
+/// - [`MIN_SIGNAL_MS`] of signal that stands well above the quietest level of
+///   the last second, for the very quiet microphone. Room noise does not
+///   stand above itself.
 #[derive(Default)]
 struct SpeechMeter {
-    voice_ms: u32,
+    /// Length of the current run of voice ticks; any other tick resets it.
+    voice_run_ms: u32,
+    /// The longest run of voice ticks seen so far.
+    best_voice_run_ms: u32,
+    /// Quiet signal that stood above the recent floor.
     signal_ms: u32,
+    /// Ring buffer of the last [`FLOOR_TICKS`] levels.
+    history: [f32; FLOOR_TICKS],
+    history_len: usize,
+    history_pos: usize,
 }
 
 impl SpeechMeter {
     fn observe(&mut self, rms: f32, speech: bool) {
-        if speech || rms > 0.01 {
-            self.voice_ms = self.voice_ms.saturating_add(LEVEL_TICK_MS);
-        }
-        if rms >= SILENCE_RMS {
+        let voice = speech || rms > 0.01;
+        self.voice_run_ms = if voice {
+            self.voice_run_ms.saturating_add(LEVEL_TICK_MS)
+        } else {
+            0
+        };
+        self.best_voice_run_ms = self.best_voice_run_ms.max(self.voice_run_ms);
+        // Only the ticks seen so far: the untouched slots of the buffer are
+        // zeros and would make a floor of zero out of nothing.
+        let floor = self.history[..self.history_len]
+            .iter()
+            .copied()
+            .fold(f32::MAX, f32::min);
+        if self.history_len >= FLOOR_MIN_TICKS
+            && rms >= SILENCE_RMS
+            && rms >= floor * SIGNAL_FLOOR_RATIO
+        {
             self.signal_ms = self.signal_ms.saturating_add(LEVEL_TICK_MS);
         }
+        self.history[self.history_pos] = rms;
+        self.history_pos = (self.history_pos + 1) % FLOOR_TICKS;
+        self.history_len = (self.history_len + 1).min(FLOOR_TICKS);
     }
 
     fn speech_seen(&self) -> bool {
-        self.voice_ms >= MIN_VOICE_MS || self.signal_ms >= MIN_SIGNAL_MS
+        self.best_voice_run_ms >= MIN_VOICE_RUN_MS || self.signal_ms >= MIN_SIGNAL_MS
+    }
+}
+
+/// What one level tick means for the silence timer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LevelTick {
+    /// The user paused: the timer restarts and does not count.
+    Muted,
+    /// Speech: the timer restarts.
+    Speech,
+    /// Below the silence floor: the timer runs.
+    Silent,
+    /// Quiet background noise, between the silence floor and the speech
+    /// level. It is neither: the timer keeps whatever state it has, so a
+    /// noisy room still auto-stops instead of resetting on every rustle.
+    Noise,
+}
+
+fn classify_tick(rms: f32, speech: bool, muted: bool) -> LevelTick {
+    if muted {
+        LevelTick::Muted
+    } else if speech || rms > 0.01 {
+        LevelTick::Speech
+    } else if rms < SILENCE_RMS {
+        LevelTick::Silent
+    } else {
+        LevelTick::Noise
+    }
+}
+
+/// The silence timer after one tick. [`LevelTick::Noise`] leaves it alone.
+fn next_silent_since(
+    silent_since: Option<std::time::Instant>,
+    tick: LevelTick,
+    now: std::time::Instant,
+) -> Option<std::time::Instant> {
+    match tick {
+        LevelTick::Muted | LevelTick::Speech => None,
+        LevelTick::Silent => Some(silent_since.unwrap_or(now)),
+        LevelTick::Noise => silent_since,
     }
 }
 
@@ -1519,50 +1598,42 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                 auto_stop_done = false;
             }
             if recording && auto_stop_ms > 0 && !auto_stop_done {
-                if muted {
-                    // A pause must not count towards the silence timeout.
-                    silent_since = None;
-                } else if level.speech || level.rms > 0.01 {
+                let now = std::time::Instant::now();
+                let tick = classify_tick(level.rms, level.speech, muted);
+                if tick != LevelTick::Muted {
                     speech_meter.observe(level.rms, level.speech);
-                    silent_since = None;
-                } else if level.rms < SILENCE_RMS {
-                    speech_meter.observe(level.rms, level.speech);
-                    let started = *silent_since.get_or_insert_with(std::time::Instant::now);
-                    if started.elapsed().as_millis() as u32 >= auto_stop_ms {
-                        auto_stop_done = true;
-                        if speech_meter.speech_seen() {
-                            log::info!("capture: auto-stop after {} ms of silence", auto_stop_ms);
-                            let handled =
-                                crate::hotkey_manager::finish_from_limit(&app, "vad_silence");
-                            if !handled {
-                                let am = app.state::<AudioManager>();
-                                let _ = stop_capture(&app, &am);
-                                crate::overlay::set_state(&app, "hidden", None, None);
-                                let _ = app.emit("capture-state", "idle");
-                            }
-                        } else {
-                            // Nothing resembling speech was ever heard: the
-                            // timer ran out on room noise or the click of the
-                            // hotkey itself. Transcribing that clip produced
-                            // a phantom "Okay." (#663); discard it instead.
-                            log::info!(
-                                "capture: {} ms of silence without sustained speech; discarding",
-                                auto_stop_ms
-                            );
-                            let handled = crate::hotkey_manager::discard_silent_session(&app);
-                            if !handled {
-                                let am = app.state::<AudioManager>();
-                                let _ = cancel_capture(&app, &am);
-                                crate::overlay::set_state(&app, "hidden", None, None);
-                                let _ = app.emit("capture-state", "idle");
-                            }
+                }
+                silent_since = next_silent_since(silent_since, tick, now);
+                let silent_ms = silent_since
+                    .map(|started| now.saturating_duration_since(started).as_millis() as u32);
+                if tick == LevelTick::Silent && silent_ms.is_some_and(|ms| ms >= auto_stop_ms) {
+                    auto_stop_done = true;
+                    if speech_meter.speech_seen() {
+                        log::info!("capture: auto-stop after {} ms of silence", auto_stop_ms);
+                        let handled = crate::hotkey_manager::finish_from_limit(&app, "vad_silence");
+                        if !handled {
+                            let am = app.state::<AudioManager>();
+                            let _ = stop_capture(&app, &am);
+                            crate::overlay::set_state(&app, "hidden", None, None);
+                            let _ = app.emit("capture-state", "idle");
+                        }
+                    } else {
+                        // Nothing resembling speech was ever heard: the
+                        // timer ran out on room noise or the click of the
+                        // hotkey itself. Transcribing that clip produced
+                        // a phantom "Okay." (#663); discard it instead.
+                        log::info!(
+                            "capture: {} ms of silence without sustained speech; discarding",
+                            auto_stop_ms
+                        );
+                        let handled = crate::hotkey_manager::discard_silent_session(&app);
+                        if !handled {
+                            let am = app.state::<AudioManager>();
+                            let _ = cancel_capture(&app, &am);
+                            crate::overlay::set_state(&app, "hidden", None, None);
+                            let _ = app.emit("capture-state", "idle");
                         }
                     }
-                } else {
-                    // Quiet background noise is not silence either: the
-                    // silence timer restarts once it stops.
-                    speech_meter.observe(level.rms, level.speech);
-                    silent_since = None;
                 }
             }
             // ~30 FPS steady while recording; when idle, emit only on
@@ -1832,7 +1903,7 @@ mod tests {
     fn a_click_does_not_count_as_speech() {
         // #663: one or two loud ticks are the hotkey or a key click; they
         // must not arm the silence timer that ends the dictation.
-        use super::{SpeechMeter, MIN_SIGNAL_MS, MIN_VOICE_MS};
+        use super::SpeechMeter;
         let mut meter = SpeechMeter::default();
         meter.observe(0.4, true);
         meter.observe(0.3, true);
@@ -1840,33 +1911,101 @@ mod tests {
             meter.observe(0.0001, false);
         }
         assert!(!meter.speech_seen());
-        assert!(meter.voice_ms < MIN_VOICE_MS);
-        assert!(meter.signal_ms < MIN_SIGNAL_MS);
+
+        // Two clicks a moment apart are still not a word.
+        let mut meter = SpeechMeter::default();
+        for _ in 0..6 {
+            meter.observe(0.3, false);
+            for _ in 0..4 {
+                meter.observe(0.0001, false);
+            }
+        }
+        assert!(!meter.speech_seen());
     }
 
     #[test]
-    fn a_word_and_a_quiet_but_audible_voice_count_as_speech() {
+    fn a_short_word_right_at_the_start_is_speech() {
+        // "Да" is about 200 ms of voicing: a handful of ticks. Asking for a
+        // quarter of a second of speech discarded it as silence and the
+        // word was lost.
         use super::SpeechMeter;
         let mut meter = SpeechMeter::default();
-        for _ in 0..10 {
-            meter.observe(0.05, true);
+        for _ in 0..5 {
+            meter.observe(0.03, false);
         }
-        assert!(meter.speech_seen(), "about 330 ms of speech");
+        assert!(meter.speech_seen());
+        for _ in 0..20 {
+            meter.observe(0.0001, false);
+        }
+        assert!(meter.speech_seen(), "speech stays seen once heard");
+    }
 
+    #[test]
+    fn a_quiet_voice_over_a_quiet_floor_counts_as_speech() {
         // A very quiet microphone never reaches the voice level; a signal
-        // above the silence floor for 400 ms is still its user speaking.
+        // that stands above the recent floor for 400 ms is its user speaking.
+        use super::SpeechMeter;
         let mut meter = SpeechMeter::default();
+        for _ in 0..30 {
+            meter.observe(0.0005, false);
+        }
         for _ in 0..13 {
             meter.observe(0.004, false);
         }
         assert!(meter.speech_seen(), "about 430 ms of quiet signal");
+    }
 
-        // Pure silence is not speech, however long.
+    #[test]
+    fn steady_room_noise_is_not_speech() {
+        // Room tone just above the silence floor is what a phantom "Okay."
+        // was made of (#663): it must not arm the silence timer.
+        use super::SpeechMeter;
+        for level in [0.003, 0.004, 0.008] {
+            let mut meter = SpeechMeter::default();
+            for _ in 0..600 {
+                meter.observe(level, false);
+            }
+            assert!(!meter.speech_seen(), "steady {level}");
+        }
+        // Pure silence is not speech either, however long.
         let mut meter = SpeechMeter::default();
         for _ in 0..600 {
             meter.observe(0.0005, false);
         }
         assert!(!meter.speech_seen());
+    }
+
+    #[test]
+    fn quiet_noise_neither_starts_nor_restarts_the_silence_timer() {
+        use super::{classify_tick, next_silent_since, LevelTick};
+        use std::time::{Duration, Instant};
+        assert_eq!(classify_tick(0.004, false, false), LevelTick::Noise);
+        assert_eq!(classify_tick(0.001, false, false), LevelTick::Silent);
+        assert_eq!(classify_tick(0.004, true, false), LevelTick::Speech);
+        assert_eq!(classify_tick(0.05, true, true), LevelTick::Muted);
+
+        let start = Instant::now();
+        let later = start + Duration::from_millis(300);
+        assert_eq!(
+            next_silent_since(None, LevelTick::Silent, start),
+            Some(start)
+        );
+        // A rustle above the silence floor keeps the timer running: a noisy
+        // room used to reset it on every tick and never auto-stopped.
+        assert_eq!(
+            next_silent_since(Some(start), LevelTick::Noise, later),
+            Some(start)
+        );
+        assert_eq!(next_silent_since(None, LevelTick::Noise, later), None);
+        // Speech and a pause do restart it.
+        assert_eq!(
+            next_silent_since(Some(start), LevelTick::Speech, later),
+            None
+        );
+        assert_eq!(
+            next_silent_since(Some(start), LevelTick::Muted, later),
+            None
+        );
     }
 
     #[test]

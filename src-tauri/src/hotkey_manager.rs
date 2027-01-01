@@ -372,6 +372,10 @@ enum HotkeyEvent {
     Cancel {
         reason: &'static str,
         mode: &'static str,
+        /// Like [`HotkeyEvent::Stop`]: a timer of one session (the silence
+        /// discard, the capture watchdog) binds its cancel to that session
+        /// and can never end a newer one; a user's cancel is unbound.
+        session: Option<u64>,
     },
     Toggle,
     Start,
@@ -1322,6 +1326,7 @@ pub(crate) fn dispatch_side_hotkey(app: &tauri::AppHandle, role: &str, pressed: 
             HotkeyEvent::Cancel {
                 reason: "chord",
                 mode: current_cancel_mode().as_str(),
+                session: None,
             },
         ),
         "postprocess" => enqueue(app, main(true, false, false, false)),
@@ -1385,9 +1390,19 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
         HotkeyEvent::Button { pressed, at } => {
             handle_main_worker(app, pressed, at, false, false, false, false)
         }
-        HotkeyEvent::Cancel { reason, mode } => {
+        HotkeyEvent::Cancel {
+            reason,
+            mode,
+            session,
+        } => {
             let hm = app.state::<HotkeyManager>();
-            end_with_reason(app, &hm, EndMode::Cancel { reason, mode }, "cancel");
+            end_with_reason(
+                app,
+                &hm,
+                EndMode::Cancel { reason, mode },
+                "cancel",
+                session,
+            );
         }
         HotkeyEvent::Toggle => {
             let hm = app.state::<HotkeyManager>();
@@ -1426,7 +1441,7 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
                 })
                 .unwrap_or(false);
             if applies {
-                end_with_reason(app, &hm, EndMode::Finish, reason);
+                end_with_reason(app, &hm, EndMode::Finish, reason, None);
             }
         }
     }
@@ -1483,6 +1498,10 @@ pub(crate) fn abort_session(app: &tauri::AppHandle) -> bool {
         HotkeyEvent::Cancel {
             reason: "discard",
             mode: current_cancel_mode().as_str(),
+            // Unbound on purpose: the capture is gone and whatever is left
+            // of the session (an armed cancel, mute, the overlay) must be
+            // cleaned up even when no session is recording any more.
+            session: None,
         },
     );
     had_session
@@ -1492,23 +1511,27 @@ pub(crate) fn abort_session(app: &tauri::AppHandle) -> bool {
 /// out on room noise or the click of the hotkey itself, so there is nothing
 /// worth transcribing and the clip is discarded instead of recognized
 /// (#663). Queued like the watchdog's abort, never run on the level thread.
+/// Like [`finish_from_limit`], it is bound to the session the timer judged:
+/// events are handled in order, and by then that dictation may be over with
+/// a newer one running, which must not be cancelled.
 pub(crate) fn discard_silent_session(app: &tauri::AppHandle) -> bool {
     let hm = app.state::<HotkeyManager>();
-    let active = hm
+    let session = hm
         .inner
         .lock()
-        .map(|inner| inner.recording || inner.streaming)
-        .unwrap_or(false);
-    if active {
+        .map(|inner| (inner.recording || inner.streaming, inner.session))
+        .unwrap_or((false, 0));
+    if session.0 {
         enqueue(
             app,
             HotkeyEvent::Cancel {
-                reason: "discard",
+                reason: SILENT_DISCARD,
                 mode: current_cancel_mode().as_str(),
+                session: Some(session.1),
             },
         );
     }
-    active
+    session.0
 }
 
 /// Toggle recording from the command line (`voicedeck --toggle`). Wayland
@@ -1567,6 +1590,7 @@ pub(crate) fn cancel_from_cli(app: &tauri::AppHandle) {
         HotkeyEvent::Cancel {
             reason: "cancel",
             mode: current_cancel_mode().as_str(),
+            session: None,
         },
     );
 }
@@ -2244,6 +2268,7 @@ fn trigger_cancel_from_shortcut(app: &tauri::AppHandle, mode: CancelMode) {
             HotkeyEvent::Cancel {
                 reason: "cancel",
                 mode: mode.as_str(),
+                session: None,
             },
         ),
         CancelMode::Double => {
@@ -2257,6 +2282,7 @@ fn trigger_cancel_from_shortcut(app: &tauri::AppHandle, mode: CancelMode) {
                     HotkeyEvent::Cancel {
                         reason: "cancel",
                         mode: mode.as_str(),
+                        session: None,
                     },
                 ),
                 CancelAction::Armed => {
@@ -2374,8 +2400,38 @@ struct CancelInfo {
     source: String,
 }
 
+/// Cancel reason of a dictation discarded because nothing like speech was
+/// heard (`discard_silent_session`).
+const SILENT_DISCARD: &str = "silence";
+
+/// Whether a cancel ended a dictation that never contained speech. Such a
+/// dictation is not a cancelled one: it is not written to History, and the
+/// user hears why nothing happened (#663).
+fn is_silent_discard(reason: &str) -> bool {
+    reason == SILENT_DISCARD
+}
+
 fn finish_cancelled(app: &tauri::AppHandle, info: CancelInfo) {
     crate::notices::dismiss_code(app, "dictation.cancel_armed");
+    if is_silent_discard(info.reason) {
+        let msg = crate::overlay::localized_message(
+            app,
+            "Речь не распознана — запись сброшена",
+            "No speech detected — the recording was discarded",
+        );
+        crate::notices::publish(
+            app,
+            "dictation.discarded",
+            "info",
+            &msg,
+            serde_json::json!({
+                "reason": info.reason,
+                "duration_ms": info.duration_ms,
+            }),
+            2_500,
+        );
+        return;
+    }
     let msg = crate::overlay::localized_message(app, "Диктовка отменена", "Dictation cancelled");
     crate::notices::publish(
         app,
@@ -2435,7 +2491,7 @@ fn release_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
 }
 
 fn end(app: &tauri::AppHandle, hm: &HotkeyManager, mode: EndMode) {
-    end_with_reason(app, hm, mode, "hotkey");
+    end_with_reason(app, hm, mode, "hotkey", None);
 }
 
 /// Cancel a live-editor recording from the preview window. Going through the
@@ -2451,6 +2507,7 @@ pub(crate) fn cancel_live_editor_session(app: &tauri::AppHandle) {
             mode: "live_editor",
         },
         "cancel",
+        None,
     );
     // If the stop key was already released, `end_with_reason` had no active
     // recording to cancel; still wake the editor/streaming thread.
@@ -2477,11 +2534,16 @@ enum EndPlan {
     Capture(CaptureEnd),
 }
 
+/// End the active session. `bound` is the session a timer armed the event
+/// for (`finish_from_limit`, `discard_silent_session`): once that session is
+/// over the event is a no-op and a newer session keeps running. `None` is a
+/// stop or cancel by the user and ends whatever is active.
 fn end_with_reason(
     app: &tauri::AppHandle,
     hm: &HotkeyManager,
     mode: EndMode,
     reason: &'static str,
+    bound: Option<u64>,
 ) {
     // Transition the session under the lock, then release it before any slow
     // audio stop / worker join / mute restore work. Status heartbeats and the
@@ -2490,6 +2552,19 @@ fn end_with_reason(
         let Ok(mut inner) = hm.inner.lock() else {
             return;
         };
+        if let Some(expected) = bound {
+            if !stop_applies(
+                Some(expected),
+                inner.session,
+                inner.recording || inner.streaming,
+            ) {
+                log::info!(
+                    "hotkey: event for session {expected} arrived late; session {} is running",
+                    inner.session
+                );
+                return;
+            }
+        }
         if !inner.recording {
             release_cancel(app, &mut inner);
             if mode.is_cancel() {
@@ -3076,7 +3151,7 @@ mod translate_selection_tests {
 
 #[cfg(test)]
 mod stop_tests {
-    use super::stop_applies;
+    use super::{is_silent_discard, stop_applies};
 
     #[test]
     fn a_stop_bound_to_a_session_dies_with_it() {
@@ -3092,6 +3167,26 @@ mod stop_tests {
     fn a_user_stop_applies_whenever_something_records() {
         assert!(stop_applies(None, 5, true));
         assert!(!stop_applies(None, 5, false));
+    }
+
+    #[test]
+    fn a_timer_cancel_cannot_end_a_newer_session() {
+        // The silence timer of session 9 is still in the queue when session
+        // 10 starts: it must leave the new dictation alone, while a user's
+        // cancel still ends whatever is active.
+        assert!(!stop_applies(Some(9), 10, true));
+        assert!(stop_applies(Some(10), 10, true));
+        assert!(stop_applies(None, 10, true));
+    }
+
+    #[test]
+    fn only_the_silence_discard_is_a_silent_discard() {
+        // A capture failure and a user's cancel are recorded as cancelled
+        // dictations; a recording without speech is not a dictation at all.
+        assert!(is_silent_discard("silence"));
+        for reason in ["cancel", "chord", "discard", "live_editor", ""] {
+            assert!(!is_silent_discard(reason), "{reason}");
+        }
     }
 }
 
