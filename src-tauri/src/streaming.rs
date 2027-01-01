@@ -422,19 +422,18 @@ fn one_line(text: &str) -> String {
         .join(" ")
 }
 
-/// Short silence/noise tails make small ASR models emit fillers such as
-/// "Ohh." or "Mm-hmm". Drop those segments instead of inserting them. A bare
-/// "ok" belongs here too: a click plus a pause was recognized as "Ок." (#663).
-pub(crate) fn is_short_hallucination(text: &str, samples: usize) -> bool {
-    if samples > SAMPLE_RATE * 3 / 5 {
-        return false;
-    }
-    let word = text
-        .trim()
+/// The text as one lowercase word without punctuation.
+fn bare_word(text: &str) -> String {
+    text.trim()
         .trim_matches(|c: char| !c.is_alphanumeric())
-        .to_lowercase();
+        .to_lowercase()
+}
+
+/// Fillers that short silence/noise tails make small ASR models emit, such
+/// as "Ohh." or "Mm-hmm".
+fn is_filler_word(word: &str) -> bool {
     matches!(
-        word.as_str(),
+        word,
         "ohh"
             | "oh"
             | "ooh"
@@ -448,10 +447,6 @@ pub(crate) fn is_short_hallucination(text: &str, samples: usize) -> bool {
             | "eh"
             | "er"
             | "erm"
-            | "ok"
-            | "okay"
-            | "ок"
-            | "окей"
             | "э"
             | "эм"
             | "мм"
@@ -459,6 +454,25 @@ pub(crate) fn is_short_hallucination(text: &str, samples: usize) -> bool {
             | "ага"
             | "угу"
     )
+}
+
+/// A bare acknowledgement is the phantom of a click plus a pause: it was
+/// recognized as "Ок." (#663). It only marks a whole short clip as a phantom:
+/// at the end of a longer transcript the same word is real speech.
+fn is_bare_ack(word: &str) -> bool {
+    matches!(word, "ok" | "okay" | "ок" | "окей")
+}
+
+/// Short silence/noise tails make small ASR models emit fillers such as
+/// "Ohh." or "Mm-hmm", or a bare "ok". Drop those segments instead of
+/// inserting them. This judges a whole clip; it must not trim words off a
+/// longer transcript (#663).
+pub(crate) fn is_short_hallucination(text: &str, samples: usize) -> bool {
+    if samples > SAMPLE_RATE * 3 / 5 {
+        return false;
+    }
+    let word = bare_word(text);
+    is_filler_word(&word) || is_bare_ack(&word)
 }
 
 /// Stock phrases that small ASR models hallucinate on long silence or
@@ -492,17 +506,19 @@ pub(crate) fn is_common_hallucination(text: &str) -> bool {
         .any(|prefix| normalized.starts_with(prefix))
 }
 
+/// Remove a filler the model appended to a native streaming transcript. Only
+/// fillers: a trailing "ок" is a word the user said, not a phantom.
 fn strip_trailing_hallucination(text: &str) -> String {
     let trimmed = text.trim_end();
     let Some(cut) = trimmed.rfind(char::is_whitespace) else {
-        return if is_short_hallucination(trimmed, 0) {
+        return if is_filler_word(&bare_word(trimmed)) {
             String::new()
         } else {
             text.to_string()
         };
     };
     let last = trimmed[cut..].trim();
-    if is_short_hallucination(last, 0) {
+    if is_filler_word(&bare_word(last)) {
         trimmed[..cut].trim_end().to_string()
     } else {
         text.to_string()
@@ -1036,7 +1052,9 @@ fn phrase_outcome(
         match outcome {
             crate::paste::TypeOutcome::Full => {
                 return if partial_seen {
-                    (crate::paste::TypeOutcome::Partial, typed_total)
+                    // The retry wrote the rest of the phrase; the outcome
+                    // stays partial because the first part is unconfirmed.
+                    (crate::paste::TypeOutcome::Partial, typed_total + typed)
                 } else {
                     (crate::paste::TypeOutcome::Full, total)
                 };
@@ -2600,10 +2618,11 @@ mod tests {
         use crate::paste::TypeOutcome as O;
         assert_eq!(phrase_outcome(12, &[(O::Partial, 12)]), (O::Partial, 12));
         // A complete retry after a partial write is still partial: the
-        // earlier part was never confirmed.
+        // earlier part was never confirmed. Every character reached the
+        // field, so the count reports all of them.
         assert_eq!(
             phrase_outcome(12, &[(O::Partial, 5), (O::Full, 7)]),
-            (O::Partial, 5)
+            (O::Partial, 12)
         );
         assert_eq!(phrase_outcome(12, &[(O::Full, 12)]), (O::Full, 12));
         assert_eq!(
@@ -2653,6 +2672,21 @@ mod tests {
             strip_trailing_hallucination("Обычный текст"),
             "Обычный текст"
         );
+    }
+
+    #[test]
+    fn a_real_trailing_ack_survives_streaming_finalization() {
+        // #663 added "ок"/"окей"/"ok"/"okay" to the short-clip phantom
+        // check. The trailing-word trim shares the list, so it cut a real
+        // word off the end of every native streaming transcript.
+        for text in ["Готово, ок.", "Нажми ОК", "Всё хорошо, okay.", "Ok", "Окей"]
+        {
+            assert_eq!(strip_trailing_hallucination(text), text, "{text}");
+        }
+        // The whole-clip check still treats a bare "ок" on a short clip as
+        // the phantom of a click.
+        assert!(is_short_hallucination("Ок.", 7_040));
+        assert!(is_short_hallucination("Okay.", 7_040));
     }
 
     #[test]
