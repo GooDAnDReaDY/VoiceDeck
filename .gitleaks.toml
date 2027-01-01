@@ -11,8 +11,12 @@ useDefault = true
 # any other file, or any other value in this file, is still reported.
 # `condition = "AND"` is required: gitleaks ORs the conditions of one
 # allowlist unless told otherwise.
+# The regexes match the secret (gitleaks' default regexTarget) and are
+# anchored at both ends with the exact length of the two historical literals
+# (48 hex characters, the prefixed one 51): a new hex credential in this file
+# is reported, and a longer value does not contain a matching substring.
 [[allowlists]]
 description = "Fake token fixture in the crash sanitizer tests (history only)"
 condition = "AND"
 paths = ['''src-tauri/src/crash\.rs$''']
-regexes = ['''sk-01[0-9a-f]{20,}''', '''01[0-9a-f]{20,}''']
+regexes = ['''^sk-01[0-9a-f]{46}$''', '''^01[0-9a-f]{46}$''']

@@ -64,11 +64,15 @@ jobs:
             # Scheduled refresh (#658): rebuild from the newest published
             # stable installer release, independent of the package.json
             # version on main, which may already be ahead of the release.
-            tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
+            # A failed lookup fails the step: postponing on an API error
+            # would let the signed repository expire unnoticed.
+            if ! tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
               --order desc --exclude-drafts --exclude-pre-releases \
               --json tagName,publishedAt \
-              --jq '[.[] | select(.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] | sort_by(.publishedAt) | reverse | .[0].tagName // empty' \
-              2>/dev/null || true)"
+              --jq '[.[] | select(.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] | sort_by(.publishedAt) | reverse | .[0].tagName // empty')"; then
+              echo "release lookup failed; the APT repository was not refreshed" >&2
+              exit 1
+            fi
             if [ -n "$tag" ]; then
               deploy="true"
             else
