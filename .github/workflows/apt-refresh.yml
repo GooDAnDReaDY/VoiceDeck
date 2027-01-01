@@ -1,0 +1,25 @@
+name: APT refresh
+
+# Debian/Ubuntu clients refuse the APT repository once the signed InRelease
+# Valid-Until passes (#658). Refresh it weekly from the newest published
+# stable release, independent of the package.json version on main, and deploy
+# it through the same Pages pipeline as a release.
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  pages:
+    uses: ./.github/workflows/pages.yml
+    with:
+      refresh: true

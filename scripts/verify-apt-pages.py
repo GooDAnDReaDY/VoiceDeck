@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import datetime
+import email.utils
 import hashlib
 import os
 import shutil
@@ -14,6 +16,9 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+# The signed InRelease must stay valid well past the weekly rebuild (#658).
+MIN_VALID_UNTIL_DAYS = 14
 
 
 def fail(message: str) -> None:
@@ -80,6 +85,40 @@ def verify_signed_release(
     if in_text != release_text:
         raise RuntimeError("InRelease and Release describe different indexes")
     return release_text
+
+
+def release_valid_until(release_text: str) -> str | None:
+    for line in release_text.splitlines():
+        if line.lower().startswith("valid-until:"):
+            return line.split(":", 1)[1].strip()
+    return None
+
+
+def check_valid_until(
+    release_text: str, now: datetime.datetime | None = None
+) -> None:
+    value = release_valid_until(release_text)
+    if value is None:
+        return
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    try:
+        expires = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError) as exc:
+        raise RuntimeError(
+            f"InRelease has an invalid Valid-Until date: {value!r}"
+        ) from exc
+    if expires is None:
+        raise RuntimeError(f"InRelease has an invalid Valid-Until date: {value!r}")
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=datetime.timezone.utc)
+    expires = expires.astimezone(datetime.timezone.utc)
+    minimum = now + datetime.timedelta(days=MIN_VALID_UNTIL_DAYS)
+    if expires < minimum:
+        raise RuntimeError(
+            f"InRelease Valid-Until {value} is less than "
+            f"{MIN_VALID_UNTIL_DAYS} days in the future"
+        )
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -150,6 +189,7 @@ def verify_once(
     release = load_apt(base, local, "dists/stable/Release")
     release_gpg = load_apt(base, local, "dists/stable/Release.gpg")
     release_text = verify_signed_release(keyring, work, in_release, release, release_gpg)
+    check_valid_until(release_text)
     hashes = release_hashes(release_text)
     packages_path = "main/binary-amd64/Packages"
     packages_gz_path = "main/binary-amd64/Packages.gz"
