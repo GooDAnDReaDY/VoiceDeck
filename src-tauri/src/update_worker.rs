@@ -144,6 +144,45 @@ fn endpoints_for(channel: &str) -> Vec<&'static str> {
     }
 }
 
+/// Decide whether the updater client may fetch the first URL or follow a
+/// redirect hop (#694). The plugin has its own HTTP client, so the egress
+/// policy is enforced on every request it starts.
+fn update_redirect_allowed(previous: &[String], next: &str) -> Result<(), String> {
+    if previous.len() >= 5 {
+        return Err("too many redirects".into());
+    }
+    match previous.last() {
+        Some(from) => crate::egress::check_redirect(from, next, crate::egress::Mode::Update),
+        None => crate::egress::check_endpoint(next, crate::egress::Mode::Update),
+    }
+}
+
+fn update_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let previous: Vec<String> = attempt
+            .previous()
+            .iter()
+            .map(|url| url.as_str().to_string())
+            .collect();
+        match update_redirect_allowed(&previous, attempt.url().as_str()) {
+            Ok(()) => attempt.follow(),
+            Err(reason) => {
+                log::warn!(
+                    "update: blocked request to {} ({reason})",
+                    attempt.url().as_str()
+                );
+                attempt.error("update request rejected by the egress policy")
+            }
+        }
+    })
+}
+
+/// The manifest names the package URL; it must pass the update policy before
+/// the plugin downloads anything from it (#694).
+fn check_update_download_url(url: &tauri::Url) -> Result<(), String> {
+    crate::egress::check_endpoint(url.as_str(), crate::egress::Mode::Update)
+}
+
 fn build_updater(
     app: &AppHandle,
     endpoints: &[&str],
@@ -158,6 +197,7 @@ fn build_updater(
     app.updater_builder()
         .endpoints(urls)
         .map_err(|e| e.to_string())?
+        .configure_client(|client| client.redirect(update_redirect_policy()))
         .build()
         .map_err(|e| e.to_string())
 }
@@ -684,6 +724,7 @@ fn install_remote_now(app: &AppHandle) -> Result<(), String> {
             }
         }
     };
+    check_update_download_url(&update.download_url)?;
     log::info!("update install: downloading {}", update.version);
     let bytes = tauri::async_runtime::block_on(
         update.download(|_chunk: usize, _total: Option<u64>| {}, || {}),
@@ -1577,6 +1618,50 @@ mod tests {
         assert!(validate_update_package(b"package", true).is_ok());
         assert!(validate_update_package(b"", true).is_err());
         assert!(validate_update_package(b"corrupt", false).is_err());
+    }
+
+    #[test]
+    fn updater_requests_go_through_the_egress_policy() {
+        // #694: the manifest, the package URL and every redirect hop are
+        // checked before the updater client sends a request.
+        assert!(super::update_redirect_allowed(
+            &[],
+            "https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest/download/latest.json"
+        )
+        .is_ok());
+        assert!(super::update_redirect_allowed(
+            &[
+                "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v1/latest.json"
+                    .to_string()
+            ],
+            "https://objects.githubusercontent.com/asset"
+        )
+        .is_ok());
+        // A redirect to a local service or an unknown host is refused.
+        assert!(super::update_redirect_allowed(
+            &["https://github.com/x".to_string()],
+            "http://127.0.0.1:8080/x"
+        )
+        .is_err());
+        assert!(super::update_redirect_allowed(
+            &["https://github.com/x".to_string()],
+            "https://evil.example/x"
+        )
+        .is_err());
+        assert!(super::update_redirect_allowed(
+            &["https://github.com/x".to_string()],
+            "https://[::ffff:127.0.0.1]/x"
+        )
+        .is_err());
+        // Too many hops are refused even when every target is allowlisted.
+        let many = vec!["https://github.com/x".to_string(); 5];
+        assert!(super::update_redirect_allowed(&many, "https://github.com/x").is_err());
+        let url: tauri::Url = "https://evil.example/pkg.exe".parse().unwrap();
+        assert!(super::check_update_download_url(&url).is_err());
+        let ok: tauri::Url = "https://objects.githubusercontent.com/pkg.exe"
+            .parse()
+            .unwrap();
+        assert!(super::check_update_download_url(&ok).is_ok());
     }
 
     #[test]
