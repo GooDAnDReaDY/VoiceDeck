@@ -943,6 +943,8 @@ fn download_and_open_dmg(
     let _install_guard = MACOS_INSTALL_LOCK
         .try_lock()
         .map_err(|_| "an update download is already running".to_string())?;
+    // Never start an update while the user is dictating (#692, #693).
+    ensure_not_dictating(crate::hotkey_manager::dictation_busy(app))?;
     if !url.starts_with("https://") {
         return Err("update URL is not HTTPS".into());
     }
@@ -1555,6 +1557,7 @@ pub async fn install_release_version(
             let endpoint = format!(
                 "https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/{tag}/latest.json"
             );
+            crate::egress::check_endpoint(&endpoint, crate::egress::Mode::Update)?;
             let url = tauri::Url::parse(&endpoint).map_err(|e| format!("release endpoint: {e}"))?;
             let updater = app
                 .updater_builder()
@@ -1562,17 +1565,30 @@ pub async fn install_release_version(
                 .map_err(|e| e.to_string())?
                 // A rollback explicitly targets an older, signed release.
                 .version_comparator(|_current, _release| true)
+                .configure_client(|client| client.redirect(update_redirect_policy()))
                 .build()
                 .map_err(|e| e.to_string())?;
             let update = tauri::async_runtime::block_on(updater.check())
                 .map_err(|e| format!("check: {e}"))?
                 .ok_or_else(|| "release has no update manifest".to_string())?;
-            log::info!("update rollback: installing {}", update.version);
-            crate::shutdown_cleanup(&app);
-            tauri::async_runtime::block_on(
-                update.download_and_install(|_chunk: usize, _total: Option<u64>| {}, || {}),
+            check_update_download_url(&update.download_url)?;
+            let checked_channel = channel(&app);
+            let checked_generation = channel_generation();
+            // Download and verify first; only a verified package may stop the
+            // cleanup service and the workers (#693). A failed download leaves
+            // the running app untouched.
+            ensure_not_dictating(crate::hotkey_manager::dictation_busy(&app))?;
+            log::info!("update rollback: downloading {}", update.version);
+            let bytes = tauri::async_runtime::block_on(
+                update.download(|_chunk: usize, _total: Option<u64>| {}, || {}),
             )
-            .map_err(|e| format!("download/install: {e}"))?;
+            .map_err(|e| format!("download: {e}"))?;
+            validate_update_package(&bytes, update.verify(&bytes).is_ok())?;
+            // The download can take minutes: re-check dictation and the
+            // channel right before the destructive step.
+            ensure_not_dictating(crate::hotkey_manager::dictation_busy(&app))?;
+            crate::shutdown_cleanup(&app);
+            install_verified_bytes(&app, &update, &bytes, &checked_channel, checked_generation)?;
             #[cfg(not(windows))]
             {
                 app.restart();
