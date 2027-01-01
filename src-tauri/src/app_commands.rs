@@ -569,7 +569,10 @@ pub fn set_output_prefs(
     insertion_verify_after_write: Option<bool>,
     insertion_on_unverifiable: Option<String>,
 ) -> Result<(), String> {
-    crate::require_studio(&window)?;
+    // The flyout switches translation from its own panel through the shared
+    // UI hook: output preferences are plain settings, so both trusted
+    // surfaces may write them (#654).
+    crate::require_desktop(&window)?;
     crate::settings::update(&app, |s| {
         s.paste_method = Some(paste_method);
         if let Some(app_name) = paste_fallback_app {

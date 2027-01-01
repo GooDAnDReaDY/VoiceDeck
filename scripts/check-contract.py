@@ -7,6 +7,9 @@ against contract/core-ui.json:
 
 - every command in src-tauri/build.rs must be listed;
 - every event emitted from Rust or listened to in TypeScript must be listed;
+- `window_gates` mirrors which commands the Rust core restricts to the
+  Studio window or to the two trusted surfaces, so the e2e mock rejects the
+  same calls the application rejects;
 - the contract may not contain stale entries.
 
 Run with --write after an intentional change to regenerate the file.
@@ -33,6 +36,9 @@ COMMAND_DEF_RE = re.compile(
     r'(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(?P<name>[a-z0-9_]+)\s*\((?P<params>[^)]*)\)',
     re.S,
 )
+# First-level end of a command body: a closing brace in column 0.
+FN_END_RE = re.compile(r"\n}")
+GATE_RE = re.compile(r"require_(studio|desktop)\(&window\)")
 SKIP_PARAM_TYPES = (
     "tauri::Window",
     "tauri::AppHandle",
@@ -97,6 +103,18 @@ def ui_invokes():
 
 def command_arguments():
     """Map command -> (argument case, Rust parameter names)."""
+    return {
+        name: (case, params)
+        for name, _gate, case, params in command_definitions().values()
+    }
+
+
+def command_definitions():
+    """Map command -> (file, gate, argument case, Rust parameter names).
+
+    `gate` is "studio" or "desktop" for a command whose own body calls the
+    corresponding window check, otherwise None.
+    """
     found = {}
     base = os.path.join(ROOT, "src-tauri", "src")
     for folder, _dirs, files in os.walk(base):
@@ -119,8 +137,25 @@ def command_arguments():
                     if any(skip in typ for skip in SKIP_PARAM_TYPES):
                         continue
                     params.append(param)
-                found[match.group("name")] = (case, params)
+                body_end = FN_END_RE.search(raw, match.end())
+                body = raw[match.end() : body_end.start()] if body_end else ""
+                gate = GATE_RE.search(body)
+                found[match.group("name")] = (
+                    os.path.join(folder, name),
+                    gate.group(1) if gate else None,
+                    case,
+                    params,
+                )
     return found
+
+
+def window_gates():
+    """Map command -> window gate for the contract and the e2e mock."""
+    return {
+        name: gate
+        for name, (_file, gate, _case, _params) in command_definitions().items()
+        if gate
+    }
 
 
 def ui_invoke_object_keys():
@@ -142,12 +177,16 @@ def main():
     emitted = rust_events()
     listened = ui_events()
     events = sorted(emitted | listened)
-    contract = {"version": 1, "commands": built, "events": events}
+    gates = dict(sorted(window_gates().items()))
+    contract = {"version": 1, "commands": built, "events": events, "window_gates": gates}
     if want_write:
         os.makedirs(os.path.dirname(CONTRACT), exist_ok=True)
         with io.open(CONTRACT, "w", encoding="utf-8", newline="") as handle:
             handle.write(json.dumps(contract, indent=2, ensure_ascii=False) + "\n")
-        print("contract written: %d commands, %d events" % (len(built), len(events)))
+        print(
+            "contract written: %d commands, %d events, %d window gates"
+            % (len(built), len(events), len(gates))
+        )
         return 0
     with io.open(CONTRACT, encoding="utf-8") as handle:
         stored = json.load(handle)
@@ -157,6 +196,18 @@ def main():
     errors = []
     stored_commands = set(stored.get("commands", []))
     stored_events = set(stored.get("events", []))
+    stored_gates = stored.get("window_gates", {})
+    for name in sorted(set(gates) ^ set(stored_gates)):
+        errors.append(
+            "window gate out of sync for %s: contract %r, code %r"
+            % (name, stored_gates.get(name), gates.get(name))
+        )
+    for name in sorted(set(gates) & set(stored_gates)):
+        if gates[name] != stored_gates[name]:
+            errors.append(
+                "window gate out of sync for %s: contract %r, code %r"
+                % (name, stored_gates[name], gates[name])
+            )
     for name in built:
         if name not in stored_commands:
             errors.append("command not in contract: %s" % name)
@@ -194,7 +245,10 @@ def main():
             print(error)
         print("run `python3 scripts/check-contract.py --write` after an intentional change")
         return 1
-    print("core/UI contract ok: %d commands, %d events" % (len(built), len(events)))
+    print(
+        "core/UI contract ok: %d commands, %d events, %d window gates"
+        % (len(built), len(events), len(gates))
+    )
     return 0
 
 

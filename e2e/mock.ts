@@ -2,14 +2,21 @@ import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 
 const today = new Date().toISOString().slice(0, 10);
-const CONTRACT_COMMANDS: string[] = (() => {
+const contract = (() => {
   try {
-    const raw = JSON.parse(readFileSync("contract/core-ui.json", "utf-8"));
-    return Array.isArray(raw.commands) ? raw.commands : [];
+    return JSON.parse(readFileSync("contract/core-ui.json", "utf-8"));
   } catch {
-    return [];
+    return { commands: [], window_gates: {} };
   }
 })();
+const CONTRACT_COMMANDS: string[] = Array.isArray(contract.commands) ? contract.commands : [];
+/**
+ * Window gates of the Rust core, mirrored by scripts/check-contract.py: a
+ * command the application rejects from the current window is rejected here
+ * with the same message, so a UI call from the wrong surface fails the test.
+ */
+const CONTRACT_WINDOW_GATES: Record<string, string> =
+  contract.window_gates && typeof contract.window_gates === "object" ? contract.window_gates : {};
 
 /**
  * Minimal IPC fixtures: every command the UI fires on mount, with sane
@@ -368,7 +375,7 @@ export async function installTauriMock(
   overrides: Record<string, unknown> = {},
 ) {
   await page.addInitScript(
-    ({ label, fixtures, knownCommands }) => {
+    ({ label, fixtures, knownCommands, windowGates }) => {
       const callbacks: ((event: { payload: unknown }) => void)[] = [];
       const listeners = new Map<string, Set<number>>();
       window.addEventListener("vd-test-event", (event) => {
@@ -399,6 +406,17 @@ export async function installTauriMock(
             else listeners.delete(event);
             return Promise.resolve();
           }
+          const gate = windowGates[cmd];
+          if (gate === "studio" && label !== "studio") {
+            // The exact text of `require_studio` in the Rust core.
+            return Promise.reject(new Error("this action is only available in the Studio window"));
+          }
+          if (gate === "desktop" && label !== "studio" && label !== "main") {
+            // The exact text of `require_desktop` in the Rust core.
+            return Promise.reject(
+              new Error("this command requires the flyout or Studio window"),
+            );
+          }
           if (cmd in fixtures) {
             return Promise.resolve(structuredClone(fixtures[cmd as string]));
           }
@@ -411,7 +429,12 @@ export async function installTauriMock(
         },
       };
     },
-    { label, fixtures: { ...fixtures, ...overrides }, knownCommands: CONTRACT_COMMANDS },
+    {
+      label,
+      fixtures: { ...fixtures, ...overrides },
+      knownCommands: CONTRACT_COMMANDS,
+      windowGates: CONTRACT_WINDOW_GATES,
+    },
   );
 }
 
