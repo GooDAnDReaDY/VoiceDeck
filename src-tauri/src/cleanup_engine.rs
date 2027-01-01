@@ -291,6 +291,12 @@ fn model_roots() -> Vec<PathBuf> {
     if let Some(resource_dir) = RESOURCE_DIR.get() {
         roots.push(resource_dir.join("cleanup"));
     }
+    // The runtime directory of the user profile holds the model installed on
+    // this machine. A test build must not pick it up: otherwise the result of
+    // `cargo test` depends on what the developer has installed (#737). Tests
+    // that need a real model opt in through VOICEDECK_CLEANUP_MODEL_DIR (see
+    // model_dir_with_prefix).
+    #[cfg(not(test))]
     if let Some(dir) = crate::paths::runtime_dir() {
         roots.push(dir.join("cleanup"));
     }
@@ -1185,6 +1191,20 @@ pub async fn check_cleanup_update(window: tauri::Window) -> Result<Option<String
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_tests_never_pick_up_a_model_from_the_user_profile() {
+        // #737: an ordinary cargo test runs on the rule-based cleanup whatever
+        // model is installed on the machine. A real model is an explicit
+        // opt-in through VOICEDECK_CLEANUP_MODEL_DIR.
+        if std::env::var_os("VOICEDECK_CLEANUP_MODEL_DIR").is_none() {
+            assert!(
+                super::model_dir().is_none(),
+                "tests must not read a cleanup model from the user profile: {:?}",
+                super::model_dir()
+            );
+        }
+    }
+
     #[test]
     fn background_cleanup_check_follows_the_update_switch() {
         // #699: turning off automatic update checks must silence this
