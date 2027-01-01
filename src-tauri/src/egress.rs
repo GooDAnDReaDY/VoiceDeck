@@ -300,7 +300,7 @@ mod tests {
         for target in [
             "https://[::ffff:127.0.0.1]/secret",
             "https://[::ffff:10.0.0.5]/secret",
-            "https://[::ffff:192.168.1.1]/secret",
+            "https://[::ffff:172.16.0.5]/secret",
             "https://localhost./secret",
             "https://a.localhost/secret",
             "https://a.b.localhost./secret",
