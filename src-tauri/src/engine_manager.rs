@@ -123,15 +123,33 @@ fn read_log_tail(path: &std::path::Path, max: u64) -> String {
 
 static SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
-fn spawn_worker_locked(
-    arc: &Arc<Mutex<EngineInner>>,
-    inner: &mut EngineInner,
-) -> Result<(), String> {
+/// Forget the worker process after it died or was killed. The model that was
+/// loaded lived in that process: the next one starts empty, so the model
+/// generation is cleared and the next transcription reloads the model
+/// instead of sending `transcribe` to a worker that answers "no model
+/// loaded" (#655).
+fn discard_worker(inner: &mut EngineInner) {
     inner.io_tx = None;
+    // The translator and language-id components lived in the same process.
+    inner.model_generation = 0;
+    inner.translator_generation = 0;
+    inner.langid_generation = 0;
     if let Some(mut c) = inner.child.take() {
         let _ = c.kill();
         let _ = c.wait();
     }
+}
+
+/// True when the live worker generation has no model loaded yet.
+fn model_needs_reload(g: &EngineInner) -> bool {
+    g.model_generation != g.generation
+}
+
+fn spawn_worker_locked(
+    arc: &Arc<Mutex<EngineInner>>,
+    inner: &mut EngineInner,
+) -> Result<(), String> {
+    discard_worker(inner);
     log::info!("spawning inference worker: current_exe --worker");
     let worker_log = crate::paths::logs_dir().join("engine-worker.log");
     if let Some(parent) = worker_log.parent() {
@@ -306,11 +324,7 @@ fn spawn_worker_locked(
                     )));
                 }
             }
-            g.io_tx = None;
-            if let Some(mut c) = g.child.take() {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
+            discard_worker(&mut g);
         }
     });
     Ok(())
@@ -395,11 +409,7 @@ fn request_value(
                 pending.remove(&id);
             }
             if g.generation == generation {
-                g.io_tx = None;
-                if let Some(mut child) = g.child.take() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
+                discard_worker(&mut g);
             }
         }
         return Err("worker writer thread stopped".into());
@@ -421,11 +431,7 @@ fn request_value(
             // but an old request must never kill a newer generation.
             if let Ok(mut g) = arc.lock() {
                 if g.generation == generation {
-                    g.io_tx = None;
-                    if let Some(mut c) = g.child.take() {
-                        let _ = c.kill();
-                        let _ = c.wait();
-                    }
+                    discard_worker(&mut g);
                     if let Ok(mut pending) = g.pending.lock() {
                         for (_, tx) in pending.drain() {
                             let _ = tx.send(Err("engine worker recycled after a timeout".into()));
@@ -963,6 +969,7 @@ pub(crate) fn transcribe_samples(
     app: &tauri::AppHandle,
     mgr: &EngineManager,
     samples: &[f32],
+    raw_utterance: Option<vd_core::audio::utterance::UtteranceAnalysis>,
     force_postprocess: bool,
     force_translate: bool,
     command_mode: bool,
@@ -999,7 +1006,7 @@ pub(crate) fn transcribe_samples(
     // Short lock: reserve id, maybe schedule a transparent reload.
     let (id, need_reload) = {
         let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
-        let need_reload = g.model_generation != g.generation;
+        let need_reload = model_needs_reload(&g);
         g.next_id += 1;
         (g.next_id, need_reload)
     };
@@ -1044,6 +1051,10 @@ pub(crate) fn transcribe_samples(
     );
     let utterance_policy = settings.utterance_policy();
     let utterance = vd_core::audio::utterance::analyze_utterance(samples, utterance_policy);
+    // The energy of the clip as the microphone delivered it. The clip in
+    // hand was peak-normalized (up to x10 for a quiet mic), so its own
+    // numbers cannot tell speech from room noise (#663).
+    let raw = raw_utterance.unwrap_or(utterance);
     if force_postprocess {
         settings.postprocess_enabled = Some(true);
         settings.ai_processing_enabled = Some(true);
@@ -1990,30 +2001,39 @@ pub(crate) fn transcribe_samples(
             // A long transcript from quiet audio (system loopback or low-gain
             // mic) is real text even if the fixed energy threshold says
             // silence; keep it and mark the entry instead of discarding it.
-            let has_signal = utterance.peak >= utterance_policy.speech_rms * 0.25
-                && utterance.rms >= utterance_policy.speech_rms * 0.1;
+            let has_signal = raw.peak >= utterance_policy.speech_rms * 0.25
+                && raw.rms >= utterance_policy.speech_rms * 0.1;
+            // A filler transcript over quiet audio is a hallucination however
+            // long the clip is: five seconds of room noise recognized as
+            // "Okay." pass the length limit of the phantom check above. The
+            // same word spoken at the speech level is kept (#388).
+            let filler_on_quiet = raw.rms < utterance_policy.speech_rms
+                && (crate::streaming::is_short_hallucination(&out_text, 0)
+                    || crate::streaming::is_common_hallucination(&out_text));
             let keep_low_energy_long = utterance.class
                 == vd_core::audio::utterance::UtteranceClass::Silence
                 && samples.len() > 3 * 16_000
                 && has_signal
                 && !out_text.trim().is_empty()
                 && !crate::streaming::is_common_hallucination(&out_text);
-            let out_text = if !keep_low_energy_long
+            let out_text = if !filler_on_quiet
+                && !keep_low_energy_long
                 && (utterance.class == vd_core::audio::utterance::UtteranceClass::Silence
                     // Keep short utterances with real audio signal (#388):
                     // a single word spoken with adequate RMS is not a phantom.
                     || (phantom
                         && utterance.class
                             == vd_core::audio::utterance::UtteranceClass::ShortSpeech
-                        && !(utterance.rms >= utterance_policy.speech_rms * 0.3
+                        && !(raw.rms >= utterance_policy.speech_rms * 0.3
                             && utterance.active_ms >= 200)))
             {
                 if !out_text.trim().is_empty() {
                     log::info!(
-                        "dropping ASR output on silence/short phantom ({} chars, active={} ms, rms={:.4})",
+                        "dropping ASR output on silence/short phantom ({} chars, active={} ms, rms={:.4}, raw rms={:.4})",
                         out_text.chars().count(),
                         utterance.active_ms,
-                        utterance.rms
+                        utterance.rms,
+                        raw.rms
                     );
                 }
                 String::new()
@@ -3383,6 +3403,17 @@ pub(crate) fn take_last_clip(
     Ok((clip, inner.last_clip_session.take()))
 }
 
+/// The utterance analysis stored with the clip that [`take_last_clip`] just
+/// handed over, measured on the microphone signal before normalization.
+pub(crate) fn take_raw_utterance(
+    am: &crate::audio_manager::AudioManager,
+) -> Option<vd_core::audio::utterance::UtteranceAnalysis> {
+    am.inner
+        .lock()
+        .ok()
+        .and_then(|mut inner| inner.last_clip_utterance.take())
+}
+
 static TRANSCRIBE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// True while a clip is being transcribed/pasted; exit paths wait (bounded)
@@ -3440,6 +3471,7 @@ pub(crate) fn transcribe_last_core(
     let am = app.state::<crate::audio_manager::AudioManager>();
     let mgr = app.state::<EngineManager>();
     let (clip, spool_session) = take_last_clip(&am)?;
+    let raw_utterance = take_raw_utterance(&am);
     if clip.is_empty() {
         return Err("captured clip is empty".into());
     }
@@ -3448,6 +3480,7 @@ pub(crate) fn transcribe_last_core(
         app,
         &mgr,
         &clip,
+        raw_utterance,
         force_postprocess,
         force_translate,
         command_mode,
@@ -3474,11 +3507,7 @@ pub(crate) fn expect_worker_exit() {
 pub(crate) fn kill_worker(mgr: &EngineManager) {
     expect_worker_exit();
     if let Ok(mut guard) = mgr.inner.lock() {
-        guard.io_tx = None;
-        if let Some(mut child) = guard.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        discard_worker(&mut guard);
         // Requests already waiting have no reply coming; failing them now
         // beats sleeping until each individual timeout.
         if let Ok(mut pending) = guard.pending.lock() {
@@ -5126,9 +5155,9 @@ world"
 #[cfg(test)]
 mod model_load_tests {
     use super::{
-        begin_model_load, classify_load_failure, load_attempt_budget, load_retry_pause,
-        run_model_load, EngineInner, EngineManager, LoadFailure, MODEL_LOAD_ATTEMPT_CAP,
-        MODEL_LOAD_CANCELLED, MODEL_LOAD_DEADLINE,
+        begin_model_load, classify_load_failure, discard_worker, load_attempt_budget,
+        load_retry_pause, model_needs_reload, run_model_load, EngineInner, EngineManager,
+        LoadFailure, MODEL_LOAD_ATTEMPT_CAP, MODEL_LOAD_CANCELLED, MODEL_LOAD_DEADLINE,
     };
     use std::cell::Cell;
     use std::time::Duration;
@@ -5478,6 +5507,30 @@ mod model_load_tests {
         if let Some(mut child) = g.child.take() {
             let _ = child.kill();
             let _ = child.wait();
+        }
+    }
+    #[test]
+    fn a_discarded_worker_needs_a_model_reload() {
+        // #655: a dead or killed worker takes its loaded model with it, and
+        // the active model path stays: the next batch transcription must see
+        // that the new worker is empty and reload instead of transcribing.
+        let mgr = EngineManager::default();
+        {
+            let mut g = mgr.inner.lock().unwrap();
+            g.generation = 4;
+            g.model_generation = 4;
+            g.model_path = Some(PATH.into());
+            assert!(!model_needs_reload(&g));
+            discard_worker(&mut g);
+            assert!(g.child.is_none());
+            assert!(g.io_tx.is_none());
+            assert!(g.model_path.is_some(), "the active model is still known");
+            assert!(
+                model_needs_reload(&g),
+                "the next transcription must reload the model"
+            );
+            assert_eq!(g.translator_generation, 0);
+            assert_eq!(g.langid_generation, 0);
         }
     }
 }
