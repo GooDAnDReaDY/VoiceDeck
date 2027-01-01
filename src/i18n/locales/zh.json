@@ -1147,5 +1147,12 @@
     "history_disabled_warning": "设置中已关闭历史记录保存 — 历史记录行将不会被导入。",
     "history_repeated_warning": "此文件中重复的 {{count}} 行将被跳过。",
     "malformed_lines_warning": "已跳过损坏的 JSONL 行：{{lines}}。"
+  },
+  "studio_search": {
+    "placeholder": "搜索设置和功能…",
+    "no_results": "没有匹配的设置",
+    "hint": "点击结果跳转到对应设置",
+    "results": "搜索结果",
+    "clear": "清除搜索"
   }
 }

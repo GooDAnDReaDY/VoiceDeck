@@ -21,6 +21,7 @@ import {
 import { Segmented, Switch, WaveMeter } from "./UiControls";
 import { BilingualText } from "./BilingualText";
 import type { HistoryEntry, HistoryStats, MachineInfo, RecoveryItem, StudioTab } from "../types";
+import { StudioSearch } from "./StudioSearch";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 import { localizeModelDescription } from "../i18n/modelDescriptions";
 import { modelLanguageFromStorage, pickRecommendedModel, scoreModelsForLanguage } from "../lib/modelPick";
@@ -87,9 +88,13 @@ function TranscriptDiffColumn({
 export function OverviewTab({
   deck,
   onNavigate,
+  availableTabs,
+  onSearchNavigate,
 }: {
   deck: DeckState;
   onNavigate: (tab: StudioTab) => void;
+  availableTabs: readonly StudioTab[];
+  onSearchNavigate: (tab: StudioTab, label: string) => void;
 }) {
   const {
     t,
@@ -220,6 +225,7 @@ export function OverviewTab({
 
   return (
     <div className="space-y-4">
+      <StudioSearch availableTabs={availableTabs} onNavigate={onSearchNavigate} />
       {setup && !setup.ready && !setup.onboarded && (
         <div
           className="vd-card p-4 space-y-2"

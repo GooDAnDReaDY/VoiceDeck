@@ -38,7 +38,7 @@ impl Default for LiveCaptionsPrefs {
     fn default() -> Self {
         Self {
             source: "mic".into(),
-            from: "en".into(),
+            from: "auto".into(),
             to: "ru".into(),
             show_original: true,
             font_size: 20,
@@ -133,7 +133,7 @@ pub(crate) fn prefs_from_settings(settings: &crate::settings::Settings) -> LiveC
         .live_captions_from
         .as_deref()
         .and_then(normalize_language_code)
-        .unwrap_or_else(|| "en".into());
+        .unwrap_or_else(|| "auto".into());
     let to = settings
         .live_captions_to
         .as_deref()
@@ -459,6 +459,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     if crate::mic_take::is_active() {
         return Err("a word wizard take is recording".into());
     }
+    crate::mode_setup::prepare(app, "live_captions")?;
     let settings = crate::settings::load(app);
     let model_path = settings
         .active_model

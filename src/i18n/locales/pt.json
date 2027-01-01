@@ -1147,5 +1147,12 @@
     "history_disabled_warning": "Salvar o histórico está desativado nas configurações — as linhas do histórico não serão importadas.",
     "history_repeated_warning": "{{count}} linhas repetidas neste arquivo serão ignoradas.",
     "malformed_lines_warning": "Linhas JSONL danificadas ignoradas: {{lines}}."
+  },
+  "studio_search": {
+    "placeholder": "Pesquisar configurações e recursos…",
+    "no_results": "Nenhuma configuração encontrada",
+    "hint": "Clique em um resultado para ir à configuração",
+    "results": "Resultados da pesquisa",
+    "clear": "Limpar pesquisa"
   }
 }

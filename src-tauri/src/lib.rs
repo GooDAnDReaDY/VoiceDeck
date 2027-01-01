@@ -66,6 +66,7 @@ mod media_pause;
 mod meeting;
 mod meeting_confirm;
 mod mic_take;
+mod mode_setup;
 mod model_registry;
 mod models;
 #[cfg(windows)]

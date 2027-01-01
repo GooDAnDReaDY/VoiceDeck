@@ -46,7 +46,7 @@ const LANGS = [
 
 const defaultPrefs: LivePrefs = {
   source: "mic",
-  from: "en",
+  from: "auto",
   to: "ru",
   show_original: true,
   font_size: 20,

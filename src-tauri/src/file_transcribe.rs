@@ -1119,6 +1119,7 @@ pub async fn transcribe_file(
     path: String,
 ) -> Result<crate::history::HistoryEntry, String> {
     crate::require_desktop(&window)?;
+    crate::mode_setup::prepare(&app, "file_transcription")?;
     if !crate::settings::load(&app)
         .file_transcription_enabled
         .unwrap_or(true)
@@ -1183,6 +1184,7 @@ pub async fn wizard_transcribe_take(
     let take_path = p.clone();
     let cleanup_handle = app.clone();
     let joined = tauri::async_runtime::spawn_blocking(move || {
+        crate::mode_setup::prepare(&handle, "dictation")?;
         let manager = handle.state::<crate::engine_manager::EngineManager>();
         let _worker = manager.hold_worker_shared();
         // The wizard can run long after the last dictation; after an idle

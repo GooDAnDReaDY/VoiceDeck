@@ -1147,5 +1147,12 @@
     "history_disabled_warning": "設定で履歴の保存が無効になっているため、履歴行はインポートされません。",
     "history_repeated_warning": "このファイル内の重複行 {{count}} 件はスキップされます。",
     "malformed_lines_warning": "破損した JSONL 行をスキップしました: {{lines}}。"
+  },
+  "studio_search": {
+    "placeholder": "設定や機能を検索…",
+    "no_results": "一致する設定がありません",
+    "hint": "結果をクリックして設定へ移動",
+    "results": "検索結果",
+    "clear": "検索をクリア"
   }
 }

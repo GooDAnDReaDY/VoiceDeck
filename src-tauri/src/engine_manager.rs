@@ -1027,6 +1027,12 @@ pub(crate) fn transcribe_samples(
         let _ = load_id;
     }
     let mut settings = crate::settings::load(app);
+    if force_translate || settings.translate_to_english.unwrap_or(false) {
+        if let Err(error) = crate::mode_setup::prepare(app, "translation") {
+            log::info!("mode setup before translation: {error}");
+        }
+        settings = crate::settings::load(app);
+    }
     let session_exe = session_app_exe(target_exe, target_window);
     let session_title = crate::app_modes::window_title(target_window);
     let profile_selection = crate::app_modes::apply_overrides_for_window(

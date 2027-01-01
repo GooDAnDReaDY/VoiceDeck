@@ -1020,3 +1020,14 @@ body.result-root { background: transparent; overflow: hidden; }
   color: var(--vd-muted);
 }
 .result-error { font-size: 11px; color: var(--vd-danger); }
+
+@keyframes vd-search-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--vd-accent) 45%, transparent); }
+  100% { box-shadow: 0 0 0 10px transparent; }
+}
+.vd-search-target {
+  outline: 2px solid var(--vd-accent);
+  outline-offset: 3px;
+  border-radius: 10px;
+  animation: vd-search-pulse 1.1s ease-out 2;
+}

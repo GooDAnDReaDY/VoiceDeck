@@ -1147,5 +1147,12 @@
     "history_disabled_warning": "History saving is disabled in settings — history rows will not be imported.",
     "history_repeated_warning": "{{count}} repeated rows inside this file will be skipped.",
     "malformed_lines_warning": "Damaged JSONL lines skipped: {{lines}}."
+  },
+  "studio_search": {
+    "placeholder": "Search settings and features…",
+    "no_results": "No matching settings",
+    "hint": "Click a result to jump to the setting",
+    "results": "Search results",
+    "clear": "Clear search"
   }
 }

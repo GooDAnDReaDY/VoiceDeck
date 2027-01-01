@@ -1147,5 +1147,12 @@
     "history_disabled_warning": "L’enregistrement de l’historique est désactivé — les lignes d’historique ne seront pas importées.",
     "history_repeated_warning": "{{count}} lignes répétées dans ce fichier seront ignorées.",
     "malformed_lines_warning": "Lignes JSONL endommagées ignorées : {{lines}}."
+  },
+  "studio_search": {
+    "placeholder": "Rechercher des réglages et des fonctions…",
+    "no_results": "Aucun réglage trouvé",
+    "hint": "Cliquez sur un résultat pour accéder au réglage",
+    "results": "Résultats de recherche",
+    "clear": "Effacer la recherche"
   }
 }

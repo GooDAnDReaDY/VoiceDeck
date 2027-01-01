@@ -1147,5 +1147,12 @@
     "history_disabled_warning": "حفظ السجل معطّل في الإعدادات — لن يتم استيراد صفوف السجل.",
     "history_repeated_warning": "سيتم تخطي {{count}} صفًا مكررًا داخل هذا الملف.",
     "malformed_lines_warning": "تم تخطي صفوف JSONL التالفة: {{lines}}."
+  },
+  "studio_search": {
+    "placeholder": "ابحث في الإعدادات والميزات…",
+    "no_results": "لا توجد إعدادات مطابقة",
+    "hint": "انقر على نتيجة للانتقال إلى الإعداد",
+    "results": "نتائج البحث",
+    "clear": "مسح البحث"
   }
 }

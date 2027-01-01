@@ -1147,5 +1147,12 @@
     "history_disabled_warning": "Guardar el historial está desactivado en ajustes — las filas del historial no se importarán.",
     "history_repeated_warning": "Se omitirán {{count}} filas repetidas dentro de este archivo.",
     "malformed_lines_warning": "Líneas JSONL dañadas omitidas: {{lines}}."
+  },
+  "studio_search": {
+    "placeholder": "Buscar ajustes y funciones…",
+    "no_results": "No se encontraron ajustes",
+    "hint": "Haz clic en un resultado para ir al ajuste",
+    "results": "Resultados de búsqueda",
+    "clear": "Borrar búsqueda"
   }
 }

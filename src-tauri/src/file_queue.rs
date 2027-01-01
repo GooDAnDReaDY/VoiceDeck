@@ -296,6 +296,7 @@ fn file_error_notice(app: &tauri::AppHandle, code: &str) -> String {
 /// Validate and append a file. The worker is started lazily; validation keeps
 /// unsupported or oversized paths out of the queue entirely.
 pub fn enqueue(app: &tauri::AppHandle, path: PathBuf) -> Result<FileJob, String> {
+    crate::mode_setup::prepare(app, "file_transcription")?;
     if !crate::settings::load(app)
         .file_transcription_enabled
         .unwrap_or(true)

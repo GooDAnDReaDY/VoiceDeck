@@ -1922,6 +1922,17 @@ fn begin(
     };
     // Starting dictation cancels a pending auto-meeting countdown (#422).
     crate::meeting::dictation_started(app);
+    let start_mode = if crate::settings::load(app)
+        .streaming_dictation
+        .unwrap_or(false)
+    {
+        "streaming"
+    } else {
+        "dictation"
+    };
+    if let Err(error) = crate::mode_setup::prepare(app, start_mode) {
+        log::info!("mode setup before {start_mode}: {error}");
+    }
     if let Err(block) = crate::setup::dictation_preflight(app) {
         crate::setup::report_blocked(app, &block);
         return;

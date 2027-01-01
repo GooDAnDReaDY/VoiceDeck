@@ -2190,6 +2190,136 @@ pub(crate) fn activate_model_path(
     Ok(())
 }
 
+/// Pick the best installed speech model for automatic mode setup.
+/// `prefer_streaming` only prefers a streaming-capable model when at least one
+/// is installed; otherwise any installed model is used (streaming dictation
+/// has a phrase fallback).
+fn pick_installed_speech_model(
+    app: &tauri::AppHandle,
+    prefer_streaming: bool,
+    language: Option<&str>,
+) -> Option<PathBuf> {
+    let dir = models_dir(app).ok()?;
+    let settings = crate::settings::load(app);
+    let lang = language
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty() && value != "auto");
+    let mut candidates: Vec<(PathBuf, i64, bool)> = Vec::new();
+    for model in &catalog().models {
+        if model.family == "voxlingua" || !model_files_installed(&dir, model) {
+            continue;
+        }
+        let path = dir.join(model.file.local_name());
+        if !path.is_file() {
+            continue;
+        }
+        let mut score = 0i64;
+        if let Some(lang) = lang.as_deref() {
+            if model
+                .languages
+                .iter()
+                .any(|item| item.eq_ignore_ascii_case(lang))
+            {
+                score += 500;
+            }
+            if model
+                .recommended_for
+                .iter()
+                .any(|item| item.eq_ignore_ascii_case(lang))
+            {
+                score += 200;
+            }
+            if let Some(quality) = model.quality_score.get(lang).and_then(|v| v.as_i64()) {
+                score += quality * 10;
+            }
+        }
+        if let Some(total) = model
+            .quality_score
+            .as_object()
+            .map(|scores| scores.values().filter_map(|v| v.as_i64()).sum::<i64>())
+        {
+            score += total;
+        }
+        candidates.push((path, score, model.capabilities.streaming));
+    }
+    for model in settings.custom_models.clone().unwrap_or_default() {
+        let path = dir.join(&model.filename);
+        if path.is_file() {
+            candidates.push((path, 10, false));
+        }
+    }
+    for path in local_models(app) {
+        if path.is_file() {
+            candidates.push((path, 5, false));
+        }
+    }
+    let streaming_installed = candidates.iter().any(|(_, _, streaming)| *streaming);
+    let require_streaming = prefer_streaming && streaming_installed;
+    candidates.sort_by(|a, b| {
+        let stream_rank = |entry: &(PathBuf, i64, bool)| {
+            if require_streaming && entry.2 {
+                1
+            } else {
+                0
+            }
+        };
+        stream_rank(b)
+            .cmp(&stream_rank(a))
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    candidates.into_iter().next().map(|(path, _, _)| path)
+}
+
+fn persist_model_selection(
+    app: &tauri::AppHandle,
+    mgr: &ModelsManager,
+    path: &std::path::Path,
+) -> Result<String, String> {
+    let path_str = path.to_string_lossy().to_string();
+    if let Ok(mut active) = mgr.active_model.lock() {
+        *active = Some(path_str.clone());
+    }
+    crate::settings::update(app, |settings| {
+        settings.active_model = Some(path_str.clone())
+    })?;
+    let _ = app.emit("models-refresh", ());
+    Ok(path_str)
+}
+
+/// Ensure a working active speech model exists for a mode. If the persisted
+/// model is missing, auto-select the best installed one. For streaming modes a
+/// streaming-capable installed model is preferred (and switches away from a
+/// non-streaming active model when one is available). Loading stays lazy.
+pub(crate) fn ensure_model_selected(
+    app: &tauri::AppHandle,
+    prefer_streaming: bool,
+    language: Option<&str>,
+) -> Result<String, String> {
+    let mgr = app.state::<ModelsManager>();
+    if let Some(path) = crate::settings::load(app).active_model {
+        if std::path::Path::new(&path).is_file() {
+            if prefer_streaming && !crate::engine_manager::model_supports_streaming(&path) {
+                if let Some(streaming) = pick_installed_speech_model(app, true, language) {
+                    if crate::engine_manager::model_supports_streaming(&streaming.to_string_lossy())
+                    {
+                        return persist_model_selection(app, &mgr, &streaming);
+                    }
+                }
+            }
+            return Ok(path);
+        }
+    }
+    let Some(path) = pick_installed_speech_model(app, prefer_streaming, language) else {
+        return Err(crate::overlay::localized_message(
+            app,
+            "Нет установленной модели распознавания — скачайте модель в Studio → Модели",
+            "No installed speech model — download one in Studio → Models",
+        ));
+    };
+    persist_model_selection(app, &mgr, &path)
+}
+
 /// Resolve a model file path by its catalog or custom ID.
 pub fn model_path_by_id(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
     model_path(app, id).map(|(path, _, _)| path.to_string_lossy().to_string())

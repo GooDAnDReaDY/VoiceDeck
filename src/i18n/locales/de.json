@@ -1147,5 +1147,12 @@
     "history_disabled_warning": "Das Speichern des Verlaufs ist deaktiviert — Verlaufszeilen werden nicht importiert.",
     "history_repeated_warning": "{{count}} doppelte Zeilen in dieser Datei werden übersprungen.",
     "malformed_lines_warning": "Beschädigte JSONL-Zeilen übersprungen: {{lines}}."
+  },
+  "studio_search": {
+    "placeholder": "Einstellungen und Funktionen suchen…",
+    "no_results": "Keine passenden Einstellungen",
+    "hint": "Klicken Sie auf ein Ergebnis, um zur Einstellung zu springen",
+    "results": "Suchergebnisse",
+    "clear": "Suche löschen"
   }
 }

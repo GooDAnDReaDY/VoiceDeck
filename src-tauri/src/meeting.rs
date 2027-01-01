@@ -1864,6 +1864,7 @@ fn start_meeting_blocking_with(
             "Finish the word take in Studio before starting a meeting.",
         ));
     }
+    crate::mode_setup::prepare(app, "meeting")?;
     let settings = crate::settings::load(app);
     let has_model = settings
         .active_model

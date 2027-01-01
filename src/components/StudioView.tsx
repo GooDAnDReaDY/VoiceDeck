@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Activity, BookOpen, Cpu, History as HistoryIcon, Languages, LayoutGrid, MessageSquare, Package, Sliders, Sparkles, Users } from "lucide-react";
 import { LogoMark } from "./LogoMark";
@@ -10,6 +10,7 @@ import { MeetingsTab } from "./MeetingsTab";
 import { LocalLlmCard } from "./LocalLlmCard";
 import type { StudioTab } from "../types";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
+import { findStudioSearchTarget } from "../lib/studioSearch";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
@@ -30,6 +31,11 @@ export function StudioView({
   // Hidden until the backend confirms support; an IPC failure keeps the safe
   // default instead of showing a tab that cannot work.
   const [meetingSupported, setMeetingSupported] = useState(false);
+  const [searchTarget, setSearchTarget] = useState<{
+    tab: StudioTab;
+    label: string;
+    nonce: number;
+  } | null>(null);
   useEffect(() => {
     invoke<{ meetings?: boolean }>("platform_caps")
       .then((caps) => setMeetingSupported(caps.meetings === true))
@@ -42,6 +48,25 @@ export function StudioView({
 
   const simple = deck.uiMode !== "expert";
   const simpleTabs = SIMPLE_TABS;
+  const availableTabs = useMemo(
+    () =>
+      (
+        [
+          "overview",
+          "meeting",
+          "history",
+          "chat",
+          "io",
+          "rules",
+          "vocab",
+          "models",
+          "slm",
+          "components",
+          "system",
+        ] as StudioTab[]
+      ).filter((candidate) => candidate !== "meeting" || meetingSupported),
+    [meetingSupported],
+  );
   type NavGroup = {
     label: string;
     items: { id: StudioTab; icon: typeof LayoutGrid; title: string }[];
@@ -120,6 +145,45 @@ export function StudioView({
             : "overview";
     setTab(fallback);
   }, [simple, simpleTabs, setTab, tab, meetingSupported]);
+  useEffect(() => {
+    if (!searchTarget || effectiveTab !== searchTarget.tab) return;
+    let cancelled = false;
+    let tries = 0;
+    let timer = 0;
+    const attempt = () => {
+      if (cancelled) return;
+      const root = document.querySelector(".studio-content");
+      const target = root ? findStudioSearchTarget(root, searchTarget.label) : null;
+      if (target) {
+        const details = target.closest("details");
+        if (details) details.open = true;
+        target.classList.add("vd-search-target");
+        target.scrollIntoView({ block: "center", behavior: "smooth" });
+        timer = window.setTimeout(() => {
+          target.classList.remove("vd-search-target");
+          setSearchTarget(null);
+        }, 2600);
+        return;
+      }
+      if (tries++ < 20) {
+        timer = window.setTimeout(attempt, 100);
+      } else {
+        setSearchTarget(null);
+      }
+    };
+    // Give the newly selected tab one frame to render its cards.
+    timer = window.setTimeout(attempt, 60);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchTarget, effectiveTab]);
+  const navigateFromSearch = (nextTab: StudioTab, label: string) => {
+    if (nextTab === "meeting" && !meetingSupported) return;
+    if (simple && !simpleTabs.includes(nextTab)) deck.setUiMode("expert");
+    setTab(nextTab);
+    setSearchTarget({ tab: nextTab, label, nonce: Date.now() });
+  };
   const meetingActive = deck.meetingState !== "idle";
   return (
     <div className="studio-shell">
@@ -249,7 +313,14 @@ export function StudioView({
             </div>
           )}
           <ErrorBoundary>
-            {effectiveTab === "overview" && <OverviewTab deck={deck} onNavigate={setTab} />}
+            {effectiveTab === "overview" && (
+              <OverviewTab
+                deck={deck}
+                onNavigate={setTab}
+                availableTabs={availableTabs}
+                onSearchNavigate={navigateFromSearch}
+              />
+            )}
             {effectiveTab === "meeting" && <MeetingsTab deck={deck} />}
             {effectiveTab === "history" && <HistoryTab deck={deck} />}
             {effectiveTab === "chat" && <ChatTab deck={deck} />}
