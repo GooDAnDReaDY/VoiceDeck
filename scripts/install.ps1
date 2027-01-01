@@ -7,7 +7,10 @@
 # signature, then runs the per-user silent installer. No administrator rights
 # are required.
 param(
-  [string]$Version = $env:VOICEDECK_VERSION
+  [string]$Version = $env:VOICEDECK_VERSION,
+  # Runs the RFC 8032 / RFC 7693 known-answer vectors for the signature code
+  # below and exits without touching the network (#715).
+  [switch]$SelfTest
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,7 +28,7 @@ function Download([string]$Uri, [string]$OutFile) {
 
 # The installer runs silently below, so it cannot ask: a running VoiceDeck
 # would stop it with nothing changed. Fail here, with a message, instead.
-if (Get-Process -Name "voicedeck" -ErrorAction SilentlyContinue) {
+if (-not $SelfTest -and (Get-Process -Name "voicedeck" -ErrorAction SilentlyContinue)) {
   Fail "VoiceDeck is running. Quit it from its tray icon (Quit) and run this command again."
 }
 
@@ -34,7 +37,7 @@ if (Get-Process -Name "voicedeck" -ErrorAction SilentlyContinue) {
 # key fetched from the release page.
 $updaterPublicKeyLine = "RWRZ430Vkcw/EuaodOUl0XHP9tweR4S0WDammMKEIMCI9/T4/UQIx2+r"
 
-function Assert-UpdaterSignature([string]$FilePath, [string]$SignaturePath, [string]$ExpectedVersion) {
+function Initialize-VoiceDeckMinisign {
   if (-not ('VoiceDeckMinisign' -as [type])) {
     $signatureSource = @'
 using System;
@@ -355,10 +358,64 @@ public static class VoiceDeckMinisign
       Add-Type -TypeDefinition $signatureSource
     }
   }
+}
+
+function Assert-UpdaterSignature([string]$FilePath, [string]$SignaturePath, [string]$ExpectedVersion) {
+  Initialize-VoiceDeckMinisign
   $sigBase64 = (Get-Content -Raw -LiteralPath $SignaturePath).Trim()
   $publicKeyLine = [Convert]::FromBase64String($updaterPublicKeyLine)
   $signatureError = [VoiceDeckMinisign]::VerifyMinisignString($sigBase64, $publicKeyLine, $ExpectedVersion, $FilePath)
   if ($signatureError) { Fail "updater signature check failed: $signatureError" }
+}
+
+function ConvertFrom-Hex([string]$hex) {
+  $bytes = New-Object byte[] ($hex.Length / 2)
+  for ($i = 0; $i -lt $bytes.Length; $i++) {
+    $bytes[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16)
+  }
+  return ,$bytes
+}
+
+function ConvertTo-Hex([byte[]]$bytes) {
+  return (($bytes | ForEach-Object { $_.ToString("x2") }) -join "")
+}
+
+if ($SelfTest) {
+  # Known-answer vectors for the in-script signature code (#715): RFC 8032
+  # section 7.1 (Ed25519 TEST 1, 2, 3) and RFC 7693 BLAKE2b-512.
+  Initialize-VoiceDeckMinisign
+  $failures = New-Object System.Collections.Generic.List[string]
+  function Assert-Vector([string]$name, [bool]$ok) {
+    if (-not $ok) { $script:failures.Add($name) }
+  }
+
+  $v1Pub = ConvertFrom-Hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+  $v1Sig = ConvertFrom-Hex "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+  Assert-Vector "ed25519-test1" ([VoiceDeckMinisign]::VerifyEd25519([byte[]]@(), $v1Sig, $v1Pub))
+  Assert-Vector "ed25519-test1-bad-message" (-not [VoiceDeckMinisign]::VerifyEd25519([byte[]]@(1), $v1Sig, $v1Pub))
+  $badSig = [byte[]]$v1Sig.Clone()
+  $badSig[0] = $badSig[0] -bxor 1
+  Assert-Vector "ed25519-test1-bad-signature" (-not [VoiceDeckMinisign]::VerifyEd25519([byte[]]@(), $badSig, $v1Pub))
+
+  $v2Pub = ConvertFrom-Hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+  $v2Sig = ConvertFrom-Hex "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"
+  Assert-Vector "ed25519-test2" ([VoiceDeckMinisign]::VerifyEd25519([byte[]]@(0x72), $v2Sig, $v2Pub))
+
+  $v3Pub = ConvertFrom-Hex "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"
+  $v3Sig = ConvertFrom-Hex "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"
+  Assert-Vector "ed25519-test3" ([VoiceDeckMinisign]::VerifyEd25519((ConvertFrom-Hex "af82"), $v3Sig, $v3Pub))
+
+  Assert-Vector "blake2b-empty" ((ConvertTo-Hex ([VoiceDeckMinisign]::Blake2b512([byte[]]@()))) -eq "786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce")
+  Assert-Vector "blake2b-abc" ((ConvertTo-Hex ([VoiceDeckMinisign]::Blake2b512([Text.Encoding]::ASCII.GetBytes("abc")))) -eq "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923")
+  $big = New-Object byte[] 257
+  for ($i = 0; $i -lt $big.Length; $i++) { $big[$i] = [byte]($i % 256) }
+  Assert-Vector "blake2b-multi-block" ((ConvertTo-Hex ([VoiceDeckMinisign]::Blake2b512($big))) -eq "d8bfe068de0b4f9fa876a3f8024eb9f7b0029fd5dcf251199e065cee89e1a282c8dbf0442f2ade7294ac1c6be19b388dc990c34d8cb79f5f10c54fa813834fda")
+
+  if ($failures.Count -gt 0) {
+    throw ("signature self-test failed: " + ($failures -join ", "))
+  }
+  Write-Host "signature self-test passed"
+  exit 0
 }
 
 try {
