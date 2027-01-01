@@ -187,7 +187,7 @@ pub(crate) fn punto_switcher_running() -> bool {
 /// clipboard while Punto Switcher is running (#683), because its `SendInput`
 /// keystrokes would be rewritten.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn effective_paste_method<'a>(method: &'a str, punto_running: bool) -> &'a str {
+fn effective_paste_method(method: &str, punto_running: bool) -> &str {
     if method == "direct" && punto_running {
         "clipboard"
     } else {
