@@ -11,15 +11,34 @@ pinned in `package-lock.json`, `src-tauri/Cargo.lock` and
 
 | Component | License | Use |
 |---|---|---|
-| Tauri 2 / Wry / Tao | MIT OR Apache-2.0 | desktop shell |
+| Tauri 2 / Wry / Tauri plugins | Apache-2.0 OR MIT | desktop shell and plugins |
+| Tao | Apache-2.0 | windowing backend |
 | transcribe.cpp / ggml | MIT | ASR engine |
 | TinyASR | Apache-2.0 | lightweight CPU ASR engine (source vendored in `src-tauri/vendor/tinyasr` at pinned revision `c2e03f26442ab2e4b9e14c3919a85eede2f86d84`; embedded in the inference worker; local patch and checksums in `src-tauri/vendor/tinyasr/VENDOR.md`) |
 | CTranslate2 | MIT | local translation worker |
+| ct2rs / ct2rs-sys | MIT | Rust bindings for the CTranslate2 translation worker |
 | ruy | Apache-2.0 | CPU GEMM backend |
 | sentencepiece | Apache-2.0 | MT tokenizers |
+| ort / ONNX Runtime | MIT OR Apache-2.0 (ort bindings), MIT (ONNX Runtime) | text-polish inference; the ONNX Runtime library is downloaded with the polish model |
+| fancy-regex | MIT | rule-based cleanup patterns |
+| cpal | Apache-2.0 | microphone and system-audio capture |
+| symphonia (all sub-crates) | MPL-2.0 | audio-file decoding (MP3, AAC, FLAC, WAV, MP4, OGG/Vorbis); unmodified source at <https://github.com/pdeljanov/Symphonia> |
 | Silero VAD model | MIT (as distributed upstream) | voice activity detection |
 | keyring / aes-gcm / argon2 | MIT OR Apache-2.0 | credential storage and sync encryption |
-| React / Vite / Tailwind / i18next | MIT | UI |
+| ureq / rustls / ring / rustls-webpki | MIT OR Apache-2.0 (ureq), Apache-2.0 OR ISC OR MIT (rustls), Apache-2.0 AND ISC (ring), ISC (rustls-webpki) | HTTPS client and TLS for downloads, updates and LLM requests |
+| webpki-roots / webpki-root-certs | CDLA-Permissive-2.0 | TLS root certificates used by rustls |
+| minisign-verify | MIT | update and cleanup-index signature verification |
+| serde / serde_json / regex / log / url / base64 / sha2 / rand / libc / flate2 / tar / zip / sys-locale | MIT OR Apache-2.0 (zip: MIT) | common Rust utilities |
+| unicode-normalization / unicode-ident | (MIT OR Apache-2.0) AND Unicode-3.0 | Unicode normalization (also requires the Unicode-3.0 notice) |
+| ICU / Unicode data (`icu_*`, `litemap`, `tinystr`, `writeable`, `zerovec`, etc.) | Unicode-3.0 | locale and URL processing (transitive) |
+| libbz2-rs-sys | bzip2-1.0.6 | bzip2 decoding through `zip` (transitive) |
+| windows / windows-registry / x11rb / zbus / alsa / signal-hook | MIT OR Apache-2.0 (zbus: MIT; alsa: Apache-2.0/MIT) | OS integration (Win32, X11, D-Bus, ALSA, signals) |
+| cssparser / cssparser-macros / dtoa-short / selectors / option-ext | MPL-2.0 | transitive through Tauri/Wry HTML parsing and `dirs-sys`; unmodified source at the upstream repositories |
+| React / Vite / Tailwind / i18next / react-i18next | MIT | UI |
+| lucide-react | ISC | UI icons |
+| @tauri-apps/api / @tauri-apps/plugin-dialog / @tauri-apps/plugin-process / @tauri-apps/cli | MIT OR Apache-2.0 | frontend Tauri bindings and build CLI |
+| @playwright/test / TypeScript | Apache-2.0 | tests and type checking (development only) |
+| lightningcss | MPL-2.0 | CSS processing through Tailwind CSS (development/build only; unmodified source at <https://github.com/parcel-bundler/lightningcss>) |
 
 ## Speech and translation models (downloaded on demand)
 
@@ -72,8 +91,9 @@ you ask for it, under the upstream license of its maker:
 | Falcon-3.0 license | Falcon 3 3B; Falcon3 1B Instruct |
 | Falcon H1 license | Falcon-H1 0.5B Instruct |
 
-VoiceDeck's own polish models are not third-party material; they are
-downloaded from the project CDN (`files.voicedeck.dev/cleanup/`).
+VoiceDeck's own polish models are not third-party material; the model files
+and their ONNX Runtime library (MIT) are downloaded from the project CDN
+(`files.voicedeck.dev/cleanup/`) on first dictation.
 
 ## Native runtime components (optional)
 
@@ -97,7 +117,7 @@ unversioned objects stay for older clients):
 |---|---|---|
 | `cuda-backend`, `cuda-runtime` | CUDA backend module and CUDA runtime DLLs | MIT (ggml module) / NVIDIA EULA (runtime) |
 | `vulkan-backend`, `vulkan-loader` | Vulkan backend module and loader | MIT / Apache-2.0 |
-| `mt-worker` | CTranslate2 worker executable (Windows, Linux) | MIT |
+| `mt-worker` | CTranslate2 worker executable (Windows, Linux, macOS) | MIT |
 | `mt-opus-ru-en` | OPUS-MT ru→en model | CC-BY-4.0 |
 | `mt-m2m100` | M2M100 418M int8 model | MIT |
 | `mt-nllb` | NLLB-200 600M int8 model | CC-BY-NC-4.0 |

@@ -356,6 +356,10 @@ pub(crate) fn mouse_button_name(code: u8) -> Option<&'static str> {
 enum HotkeyEvent {
     Key {
         pressed: bool,
+        /// When the OS reported the key, not when the dispatcher got to it:
+        /// starting the capture can take longer than the hold threshold, and
+        /// that time is not part of the user's press (#659).
+        at: Instant,
         force: bool,
         translate: bool,
         command: bool,
@@ -363,10 +367,15 @@ enum HotkeyEvent {
     },
     Button {
         pressed: bool,
+        at: Instant,
     },
     Cancel {
         reason: &'static str,
         mode: &'static str,
+        /// Like [`HotkeyEvent::Stop`]: a timer of one session (the silence
+        /// discard, the capture watchdog) binds its cancel to that session
+        /// and can never end a newer one; a user's cancel is unbound.
+        session: Option<u64>,
     },
     Toggle,
     Start,
@@ -1304,6 +1313,7 @@ pub(crate) fn dispatch_side_hotkey(app: &tauri::AppHandle, role: &str, pressed: 
     }
     let main = |force: bool, translate: bool, command: bool, edit: bool| HotkeyEvent::Key {
         pressed,
+        at: Instant::now(),
         force,
         translate,
         command,
@@ -1316,6 +1326,7 @@ pub(crate) fn dispatch_side_hotkey(app: &tauri::AppHandle, role: &str, pressed: 
             HotkeyEvent::Cancel {
                 reason: "chord",
                 mode: current_cancel_mode().as_str(),
+                session: None,
             },
         ),
         "postprocess" => enqueue(app, main(true, false, false, false)),
@@ -1370,17 +1381,28 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
     match event {
         HotkeyEvent::Key {
             pressed,
+            at,
             force,
             translate,
             command,
             edit,
-        } => handle_main_worker(app, pressed, force, translate, command, edit),
-        HotkeyEvent::Button { pressed } => {
-            handle_main_worker(app, pressed, false, false, false, false)
+        } => handle_main_worker(app, pressed, at, force, translate, command, edit),
+        HotkeyEvent::Button { pressed, at } => {
+            handle_main_worker(app, pressed, at, false, false, false, false)
         }
-        HotkeyEvent::Cancel { reason, mode } => {
+        HotkeyEvent::Cancel {
+            reason,
+            mode,
+            session,
+        } => {
             let hm = app.state::<HotkeyManager>();
-            end_with_reason(app, &hm, EndMode::Cancel { reason, mode }, "cancel");
+            end_with_reason(
+                app,
+                &hm,
+                EndMode::Cancel { reason, mode },
+                "cancel",
+                session,
+            );
         }
         HotkeyEvent::Toggle => {
             let hm = app.state::<HotkeyManager>();
@@ -1419,7 +1441,7 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
                 })
                 .unwrap_or(false);
             if applies {
-                end_with_reason(app, &hm, EndMode::Finish, reason);
+                end_with_reason(app, &hm, EndMode::Finish, reason, None);
             }
         }
     }
@@ -1439,6 +1461,7 @@ fn handle_main(
         app,
         HotkeyEvent::Key {
             pressed: event.state() == ShortcutState::Pressed,
+            at: Instant::now(),
             force: force_postprocess,
             translate: force_translate,
             command,
@@ -1449,7 +1472,13 @@ fn handle_main(
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn handle_button(app: &tauri::AppHandle, pressed: bool) {
-    enqueue(app, HotkeyEvent::Button { pressed });
+    enqueue(
+        app,
+        HotkeyEvent::Button {
+            pressed,
+            at: Instant::now(),
+        },
+    );
 }
 
 /// The audio watchdog lost the stream. Cancel the hotkey session so Escape,
@@ -1469,9 +1498,66 @@ pub(crate) fn abort_session(app: &tauri::AppHandle) -> bool {
         HotkeyEvent::Cancel {
             reason: "discard",
             mode: current_cancel_mode().as_str(),
+            // Unbound on purpose: the capture is gone and whatever is left
+            // of the session (an armed cancel, mute, the overlay) must be
+            // cleaned up even when no session is recording any more.
+            session: None,
         },
     );
     had_session
+}
+
+/// End a dictation that never heard sustained speech: the silence timer ran
+/// out on room noise or the click of the hotkey itself, so there is nothing
+/// worth transcribing and the clip is discarded instead of recognized
+/// (#663). Queued like the watchdog's abort, never run on the level thread.
+/// Like [`finish_from_limit`], it is bound to the session the timer judged:
+/// events are handled in order, and by then that dictation may be over with
+/// a newer one running, which must not be cancelled.
+pub(crate) fn discard_silent_session(app: &tauri::AppHandle, judged: Option<u64>) -> bool {
+    // The session whose audio the silence timer judged: the level thread
+    // remembers it when the recording starts. Reading the current session
+    // here would cancel a dictation that started since then.
+    let Some(session) = judged else {
+        // A direct capture without a hotkey session: the level thread falls
+        // back to the audio-manager cancel.
+        return false;
+    };
+    let hm = app.state::<HotkeyManager>();
+    let current = hm
+        .inner
+        .lock()
+        .map(|inner| (inner.recording || inner.streaming).then_some(inner.session))
+        .unwrap_or(None);
+    if !silence_discard_applies(session, current) {
+        // The judged dictation is over. A newer one that started since then
+        // is left alone, and the audio capture must not be cancelled either.
+        return current.is_some();
+    }
+    enqueue(
+        app,
+        HotkeyEvent::Cancel {
+            reason: SILENT_DISCARD,
+            mode: current_cancel_mode().as_str(),
+            session: Some(session),
+        },
+    );
+    true
+}
+
+/// The hotkey session that is recording or streaming right now, if any.
+pub(crate) fn active_session(app: &tauri::AppHandle) -> Option<u64> {
+    let hm = app.state::<HotkeyManager>();
+    hm.inner
+        .lock()
+        .ok()
+        .and_then(|inner| (inner.recording || inner.streaming).then_some(inner.session))
+}
+
+/// Whether the silence discard of `judged` may cancel the session `current`:
+/// only while that same session is still running.
+fn silence_discard_applies(judged: u64, current: Option<u64>) -> bool {
+    current == Some(judged)
 }
 
 /// Toggle recording from the command line (`voicedeck --toggle`). Wayland
@@ -1530,6 +1616,7 @@ pub(crate) fn cancel_from_cli(app: &tauri::AppHandle) {
         HotkeyEvent::Cancel {
             reason: "cancel",
             mode: current_cancel_mode().as_str(),
+            session: None,
         },
     );
 }
@@ -1551,6 +1638,7 @@ pub(crate) fn portal_action(
             app,
             HotkeyEvent::Key {
                 pressed,
+                at: Instant::now(),
                 force,
                 translate,
                 command,
@@ -1733,6 +1821,7 @@ pub(crate) fn translate_selected_text(
 fn handle_main_worker(
     app: &tauri::AppHandle,
     pressed: bool,
+    at: Instant,
     force_postprocess: bool,
     force_translate: bool,
     command: bool,
@@ -1837,7 +1926,9 @@ fn handle_main_worker(
                         }
                         end_now = true;
                     } else {
-                        inner.press_at = Some(Instant::now());
+                        // The OS time of the press, so the hold measured on
+                        // release excludes the capture start below (#659).
+                        inner.press_at = Some(at);
                         start_now = true;
                     }
                 }
@@ -1869,10 +1960,7 @@ fn handle_main_worker(
                 let mut end_now = false;
                 if let Ok(mut inner) = hm.inner.lock() {
                     if inner.recording {
-                        let held = inner
-                            .press_at
-                            .map(|t| t.elapsed().as_millis() as u64)
-                            .unwrap_or(u64::MAX);
+                        let held = held_ms(inner.press_at, at);
                         if held >= inner.cfg.hold_threshold_ms {
                             end_now = true;
                         } else {
@@ -1891,6 +1979,17 @@ fn handle_main_worker(
             }
         }
     }
+}
+
+/// How long the user physically held the key: from the OS report of the
+/// press to the OS report of the release. The dispatcher may reach the press
+/// long after it happened, and starting the capture may take longer than the
+/// hold threshold; neither delay is part of the hold. Without a recorded
+/// press the release ends the session, as before.
+fn held_ms(press_at: Option<Instant>, released_at: Instant) -> u64 {
+    press_at
+        .map(|pressed| released_at.saturating_duration_since(pressed).as_millis() as u64)
+        .unwrap_or(u64::MAX)
 }
 
 /// Auto-stop is a dictation aid: only microphone sessions may end on a
@@ -2195,6 +2294,7 @@ fn trigger_cancel_from_shortcut(app: &tauri::AppHandle, mode: CancelMode) {
             HotkeyEvent::Cancel {
                 reason: "cancel",
                 mode: mode.as_str(),
+                session: None,
             },
         ),
         CancelMode::Double => {
@@ -2208,6 +2308,7 @@ fn trigger_cancel_from_shortcut(app: &tauri::AppHandle, mode: CancelMode) {
                     HotkeyEvent::Cancel {
                         reason: "cancel",
                         mode: mode.as_str(),
+                        session: None,
                     },
                 ),
                 CancelAction::Armed => {
@@ -2325,8 +2426,38 @@ struct CancelInfo {
     source: String,
 }
 
+/// Cancel reason of a dictation discarded because nothing like speech was
+/// heard (`discard_silent_session`).
+const SILENT_DISCARD: &str = "silence";
+
+/// Whether a cancel ended a dictation that never contained speech. Such a
+/// dictation is not a cancelled one: it is not written to History, and the
+/// user hears why nothing happened (#663).
+fn is_silent_discard(reason: &str) -> bool {
+    reason == SILENT_DISCARD
+}
+
 fn finish_cancelled(app: &tauri::AppHandle, info: CancelInfo) {
     crate::notices::dismiss_code(app, "dictation.cancel_armed");
+    if is_silent_discard(info.reason) {
+        let msg = crate::overlay::localized_message(
+            app,
+            "Речь не распознана — запись сброшена",
+            "No speech detected — the recording was discarded",
+        );
+        crate::notices::publish(
+            app,
+            "dictation.discarded",
+            "info",
+            &msg,
+            serde_json::json!({
+                "reason": info.reason,
+                "duration_ms": info.duration_ms,
+            }),
+            2_500,
+        );
+        return;
+    }
     let msg = crate::overlay::localized_message(app, "Диктовка отменена", "Dictation cancelled");
     crate::notices::publish(
         app,
@@ -2386,7 +2517,7 @@ fn release_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
 }
 
 fn end(app: &tauri::AppHandle, hm: &HotkeyManager, mode: EndMode) {
-    end_with_reason(app, hm, mode, "hotkey");
+    end_with_reason(app, hm, mode, "hotkey", None);
 }
 
 /// Cancel a live-editor recording from the preview window. Going through the
@@ -2402,6 +2533,7 @@ pub(crate) fn cancel_live_editor_session(app: &tauri::AppHandle) {
             mode: "live_editor",
         },
         "cancel",
+        None,
     );
     // If the stop key was already released, `end_with_reason` had no active
     // recording to cancel; still wake the editor/streaming thread.
@@ -2428,11 +2560,16 @@ enum EndPlan {
     Capture(CaptureEnd),
 }
 
+/// End the active session. `bound` is the session a timer armed the event
+/// for (`finish_from_limit`, `discard_silent_session`): once that session is
+/// over the event is a no-op and a newer session keeps running. `None` is a
+/// stop or cancel by the user and ends whatever is active.
 fn end_with_reason(
     app: &tauri::AppHandle,
     hm: &HotkeyManager,
     mode: EndMode,
     reason: &'static str,
+    bound: Option<u64>,
 ) {
     // Transition the session under the lock, then release it before any slow
     // audio stop / worker join / mute restore work. Status heartbeats and the
@@ -2441,6 +2578,19 @@ fn end_with_reason(
         let Ok(mut inner) = hm.inner.lock() else {
             return;
         };
+        if let Some(expected) = bound {
+            if !stop_applies(
+                Some(expected),
+                inner.session,
+                inner.recording || inner.streaming,
+            ) {
+                log::info!(
+                    "hotkey: event for session {expected} arrived late; session {} is running",
+                    inner.session
+                );
+                return;
+            }
+        }
         if !inner.recording {
             release_cancel(app, &mut inner);
             if mode.is_cancel() {
@@ -3027,7 +3177,7 @@ mod translate_selection_tests {
 
 #[cfg(test)]
 mod stop_tests {
-    use super::stop_applies;
+    use super::{is_silent_discard, silence_discard_applies, stop_applies};
 
     #[test]
     fn a_stop_bound_to_a_session_dies_with_it() {
@@ -3044,6 +3194,35 @@ mod stop_tests {
         assert!(stop_applies(None, 5, true));
         assert!(!stop_applies(None, 5, false));
     }
+
+    #[test]
+    fn a_timer_cancel_cannot_end_a_newer_session() {
+        // The silence timer of session 9 is still in the queue when session
+        // 10 starts: it must leave the new dictation alone, while a user's
+        // cancel still ends whatever is active.
+        assert!(!stop_applies(Some(9), 10, true));
+        assert!(stop_applies(Some(10), 10, true));
+        assert!(stop_applies(None, 10, true));
+    }
+
+    #[test]
+    fn a_silence_discard_names_only_the_session_it_judged() {
+        // The level thread judged session 9; by the time the discard runs,
+        // session 10 is recording. Session 10 must not be cancelled.
+        assert!(silence_discard_applies(9, Some(9)));
+        assert!(!silence_discard_applies(9, Some(10)));
+        assert!(!silence_discard_applies(9, None));
+    }
+
+    #[test]
+    fn only_the_silence_discard_is_a_silent_discard() {
+        // A capture failure and a user's cancel are recorded as cancelled
+        // dictations; a recording without speech is not a dictation at all.
+        assert!(is_silent_discard("silence"));
+        for reason in ["cancel", "chord", "discard", "live_editor", ""] {
+            assert!(!is_silent_discard(reason), "{reason}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3057,6 +3236,38 @@ mod tests {
         }
         assert_eq!(mouse_button_code("none"), 0);
         assert_eq!(mouse_button_name(0), None);
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::held_ms;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_tap_stays_a_tap_when_the_capture_start_is_slow() {
+        // #659: the OS reported press and release 100 ms apart; the
+        // dispatcher only reached the press two seconds later and starting
+        // the capture took another 400 ms. The user held the key for 100 ms.
+        let pressed = Instant::now();
+        let released = pressed + Duration::from_millis(100);
+        let handled = pressed + Duration::from_millis(2_400);
+        assert_eq!(held_ms(Some(pressed), released), 100);
+        assert!(handled.duration_since(pressed).as_millis() >= 2_400);
+    }
+
+    #[test]
+    fn a_real_hold_is_measured_from_the_press() {
+        let pressed = Instant::now();
+        assert_eq!(
+            held_ms(Some(pressed), pressed + Duration::from_millis(450)),
+            450
+        );
+    }
+
+    #[test]
+    fn a_release_without_a_press_ends_the_session() {
+        assert_eq!(held_ms(None, Instant::now()), u64::MAX);
     }
 }
 

@@ -422,18 +422,18 @@ fn one_line(text: &str) -> String {
         .join(" ")
 }
 
-/// Short silence/noise tails make small ASR models emit fillers such as
-/// "Ohh." or "Mm-hmm". Drop those segments instead of inserting them.
-pub(crate) fn is_short_hallucination(text: &str, samples: usize) -> bool {
-    if samples > SAMPLE_RATE * 3 / 5 {
-        return false;
-    }
-    let word = text
-        .trim()
+/// The text as one lowercase word without punctuation.
+fn bare_word(text: &str) -> String {
+    text.trim()
         .trim_matches(|c: char| !c.is_alphanumeric())
-        .to_lowercase();
+        .to_lowercase()
+}
+
+/// Fillers that short silence/noise tails make small ASR models emit, such
+/// as "Ohh." or "Mm-hmm".
+fn is_filler_word(word: &str) -> bool {
     matches!(
-        word.as_str(),
+        word,
         "ohh"
             | "oh"
             | "ooh"
@@ -454,6 +454,25 @@ pub(crate) fn is_short_hallucination(text: &str, samples: usize) -> bool {
             | "ага"
             | "угу"
     )
+}
+
+/// A bare acknowledgement is the phantom of a click plus a pause: it was
+/// recognized as "Ок." (#663). It only marks a whole short clip as a phantom:
+/// at the end of a longer transcript the same word is real speech.
+fn is_bare_ack(word: &str) -> bool {
+    matches!(word, "ok" | "okay" | "ок" | "окей")
+}
+
+/// Short silence/noise tails make small ASR models emit fillers such as
+/// "Ohh." or "Mm-hmm", or a bare "ok". Drop those segments instead of
+/// inserting them. This judges a whole clip; it must not trim words off a
+/// longer transcript (#663).
+pub(crate) fn is_short_hallucination(text: &str, samples: usize) -> bool {
+    if samples > SAMPLE_RATE * 3 / 5 {
+        return false;
+    }
+    let word = bare_word(text);
+    is_filler_word(&word) || is_bare_ack(&word)
 }
 
 /// Stock phrases that small ASR models hallucinate on long silence or
@@ -487,17 +506,19 @@ pub(crate) fn is_common_hallucination(text: &str) -> bool {
         .any(|prefix| normalized.starts_with(prefix))
 }
 
+/// Remove a filler the model appended to a native streaming transcript. Only
+/// fillers: a trailing "ок" is a word the user said, not a phantom.
 fn strip_trailing_hallucination(text: &str) -> String {
     let trimmed = text.trim_end();
     let Some(cut) = trimmed.rfind(char::is_whitespace) else {
-        return if is_short_hallucination(trimmed, 0) {
+        return if is_filler_word(&bare_word(trimmed)) {
             String::new()
         } else {
             text.to_string()
         };
     };
     let last = trimmed[cut..].trim();
-    if is_short_hallucination(last, 0) {
+    if is_filler_word(&bare_word(last)) {
         trimmed[..cut].trim_end().to_string()
     } else {
         text.to_string()
@@ -790,15 +811,27 @@ fn finalize_segment(
     append_history_pair(&cleaned, translated.as_deref(), source_all, translation_all);
     match outcome {
         crate::paste::TypeOutcome::Full => true,
-        crate::paste::TypeOutcome::Partial => {
-            log::warn!("streaming: SendInput accepted only {typed} chars of the phrase");
-            false
-        }
-        crate::paste::TypeOutcome::Failed => {
-            log::warn!("streaming: SendInput failed; phrase not inserted (elevated window?)");
+        // A partly written phrase is not a success: the rest is either still
+        // missing or unconfirmed, so it gets the same fallback as a failed
+        // one instead of being reported as inserted (#665).
+        crate::paste::TypeOutcome::Partial | crate::paste::TypeOutcome::Failed => {
+            if outcome == crate::paste::TypeOutcome::Partial {
+                log::warn!(
+                    "streaming: phrase not confirmed by the target ({typed} chars of {})",
+                    out.chars().count() + 1
+                );
+            } else {
+                log::warn!("streaming: SendInput failed; phrase not inserted (elevated window?)");
+            }
             let reason = crate::paste::take_last_type_stop()
                 .map(str::to_string)
-                .unwrap_or_else(|| "send_input_failed".to_string());
+                .unwrap_or_else(|| {
+                    if outcome == crate::paste::TypeOutcome::Partial {
+                        "write_unconfirmed".to_string()
+                    } else {
+                        "send_input_failed".to_string()
+                    }
+                });
             let fallback_text = format!("{out} ");
             match insertion_policy.on_unverifiable {
                 crate::insert_protocol::OnUnverifiable::Panel => {
@@ -964,14 +997,12 @@ fn insert_committed(
                 *typed_chars += part_len;
             }
             (crate::paste::TypeOutcome::Partial, typed) => {
-                // Advance only over what the target accepted; the next feed (or
-                // the final insert) retries the rest instead of silently
-                // dropping it.
+                // The write went in, but the target did not confirm it
+                // (#665). Count what was written so nothing repeats it, then
+                // stop: more text in an unconfirmed field may be duplicated
+                // or cut. The caller applies its fallback policy.
                 *typed_chars += typed;
-                log::warn!(
-                    "streaming: partial SendInput ({typed}/{part_len} chars); retrying the rest"
-                );
-                return Ok(false);
+                return Err(stopped_after_write());
             }
             (crate::paste::TypeOutcome::Failed, _) => {
                 return Err(match crate::paste::take_last_type_stop() {
@@ -985,34 +1016,92 @@ fn insert_committed(
     Ok(true)
 }
 
-/// Retry a phrase suffix after a partial SendInput. Returns the outcome and
-/// the number of characters actually accepted by the target.
+/// The failure of an insertion whose text was written but not confirmed by
+/// the target. Salving such a stop must not type the tail again: the field
+/// already holds the text (#665).
+const STOP_AFTER_WRITE: &str = "insert stopped: write_unconfirmed";
+
+fn stopped_after_write() -> String {
+    match crate::paste::take_last_type_stop() {
+        Some(reason) => format!("insert stopped: {reason}"),
+        None => STOP_AFTER_WRITE.to_string(),
+    }
+}
+
+/// Whether an insertion failed after its text had reached the target, so a
+/// later retry would repeat what is already there.
+fn stopped_after_a_write(failure: &Option<String>) -> bool {
+    failure.as_deref().is_some_and(|e| {
+        e == STOP_AFTER_WRITE
+            || e.strip_prefix("insert stopped: ")
+                == Some(crate::insert_protocol::StopReason::VerifyMismatch.as_str())
+    })
+}
+
+/// Fold the attempts of [`type_phrase_reliable`]: each item is the outcome of
+/// one write on the text that still remained. A complete write after a
+/// partial one is still partial: the earlier part was never confirmed, and
+/// an empty remainder has nothing left to retry (#665).
+fn phrase_outcome(
+    total: usize,
+    attempts: &[(crate::paste::TypeOutcome, usize)],
+) -> (crate::paste::TypeOutcome, usize) {
+    let mut typed_total = 0usize;
+    let mut partial_seen = false;
+    for (outcome, typed) in attempts {
+        match outcome {
+            crate::paste::TypeOutcome::Full => {
+                return if partial_seen {
+                    // The retry wrote the rest of the phrase; the outcome
+                    // stays partial because the first part is unconfirmed.
+                    (crate::paste::TypeOutcome::Partial, typed_total + typed)
+                } else {
+                    (crate::paste::TypeOutcome::Full, total)
+                };
+            }
+            crate::paste::TypeOutcome::Partial => {
+                partial_seen = true;
+                typed_total += typed;
+            }
+            crate::paste::TypeOutcome::Failed => {
+                return (crate::paste::TypeOutcome::Failed, typed_total);
+            }
+        }
+    }
+    (crate::paste::TypeOutcome::Partial, typed_total)
+}
+
+/// Retry a phrase suffix after a partial write. Returns the outcome and the
+/// number of characters the target is known to have accepted.
 fn type_phrase_reliable(
     text: &str,
     policy: &crate::insert_protocol::InsertionPolicy,
     target_window: isize,
 ) -> (crate::paste::TypeOutcome, usize) {
     let total = text.chars().count();
-    let mut typed_total = 0usize;
     let mut remaining = text.to_string();
-    for attempt in 0..3 {
-        match crate::paste::type_stream_text(&remaining, policy, target_window) {
-            (crate::paste::TypeOutcome::Full, _) => {
-                return (crate::paste::TypeOutcome::Full, total);
-            }
-            (crate::paste::TypeOutcome::Partial, typed) => {
-                typed_total += typed;
-                remaining = remaining.chars().skip(typed).collect();
-                if attempt == 2 {
-                    return (crate::paste::TypeOutcome::Partial, typed_total);
-                }
-            }
-            (crate::paste::TypeOutcome::Failed, _) => {
-                return (crate::paste::TypeOutcome::Failed, typed_total);
-            }
+    let mut attempts = Vec::new();
+    for _ in 0..3 {
+        if remaining.is_empty() {
+            break;
+        }
+        let outcome = crate::paste::type_stream_text(&remaining, policy, target_window);
+        if let (crate::paste::TypeOutcome::Partial, typed) = outcome {
+            remaining = remaining.chars().skip(typed).collect();
+        }
+        let stop = matches!(
+            outcome,
+            (crate::paste::TypeOutcome::Full, _) | (crate::paste::TypeOutcome::Failed, _)
+        );
+        attempts.push(outcome);
+        if stop {
+            break;
         }
     }
-    (crate::paste::TypeOutcome::Partial, typed_total)
+    if attempts.is_empty() {
+        return (crate::paste::TypeOutcome::Full, 0);
+    }
+    phrase_outcome(total, &attempts)
 }
 
 fn append_history_audio(
@@ -1132,7 +1221,6 @@ fn run_stream(
     stop: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
     reason: Arc<Mutex<Option<&'static str>>>,
-    session: u64,
     target_window: isize,
     target_exe: &str,
 ) -> Result<(), String> {
@@ -1483,7 +1571,12 @@ fn run_stream(
     }
     let _ = crate::audio_manager::stop_capture(app, &am);
     let mut spool_session = None;
-    if let Ok((tail, session)) = crate::engine_manager::take_last_clip(&am) {
+    if let Ok(crate::engine_manager::LastClip {
+        samples: tail,
+        spool_session: session,
+        ..
+    }) = crate::engine_manager::take_last_clip(&am)
+    {
         spool_session = session;
         if !tail.is_empty() {
             if extend_history_audio(&mut all_samples, &tail, &mut total_samples, &mut truncated) {
@@ -1624,8 +1717,11 @@ fn run_stream(
     // Salvage: if streaming failed but audio was captured, fall back to
     // batch transcription of the whole session. A recovered text only
     // counts when it is actually delivered to the target app; what was
-    // already typed is never repeated (idea #306).
-    if failure.is_some() && !all_samples.is_empty() {
+    // already typed is never repeated (idea #306). An insertion that stopped
+    // because the target did not confirm a write is not salved at all: the
+    // text is in the field, and only the fallback policy may handle it
+    // (#665).
+    if failure.is_some() && !all_samples.is_empty() && !stopped_after_a_write(&failure) {
         let mgr = app.state::<crate::engine_manager::EngineManager>();
         // A crashed/respawned worker starts without a model; reload the
         // persisted active model before sending the salvage transcribe.
@@ -1931,13 +2027,18 @@ fn run_stream(
     } else {
         crate::overlay::set_state(app, "done", Some(text.chars().count() as u64), None);
     }
-    if stop_reason == Some("end_word") {
-        crate::hotkey_manager::finish_streaming_from_worker(app, session);
-    }
     log::info!("streaming: stream stopped, {} chars", text.chars().count());
     Ok(())
 }
 
+/// Where the stream thread hands the session back (#661). The thread ends
+/// the session on its own for more reasons than the end word: a failed feed,
+/// a decoder loop, a stopped insertion, a lost target window, the duration
+/// limit. Every one of them must release the hotkey session, or the next
+/// key press is spent on a ghost, mute stays off and updates stay blocked.
+/// When the hotkey dispatcher asked for the stop it holds the hotkey lock
+/// and finishes the session itself: the session-id check inside makes this
+/// call a no-op then.
 fn run(
     app: AppHandle,
     stop: Arc<AtomicBool>,
@@ -1961,11 +2062,13 @@ fn run(
             Arc::clone(&stop),
             Arc::clone(&cancel),
             Arc::clone(&reason),
-            session,
             target_window,
             &target_exe,
         ) {
-            Ok(()) => return,
+            Ok(()) => {
+                crate::hotkey_manager::finish_streaming_from_worker(&app, session);
+                return;
+            }
             Err(e) => {
                 log::warn!("streaming: native stream failed ({e})");
                 // `run_stream` only returns Err before it owns the audio
@@ -1976,7 +2079,15 @@ fn run(
         }
     }
     log::info!("streaming: phrase fallback path");
-    run_phrases(app, stop, cancel, reason, target_window, &target_exe);
+    run_phrases(
+        app.clone(),
+        stop,
+        cancel,
+        reason,
+        target_window,
+        &target_exe,
+    );
+    crate::hotkey_manager::finish_streaming_from_worker(&app, session);
 }
 
 fn run_phrases(
@@ -2094,7 +2205,12 @@ fn run_phrases(
     }
     let _ = crate::audio_manager::stop_capture(&app, &am);
     let mut spool_session = None;
-    if let Ok((tail, session)) = crate::engine_manager::take_last_clip(&am) {
+    if let Ok(crate::engine_manager::LastClip {
+        samples: tail,
+        spool_session: session,
+        ..
+    }) = crate::engine_manager::take_last_clip(&am)
+    {
         spool_session = session;
         pending.extend_from_slice(&tail);
     }
@@ -2492,6 +2608,62 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_ok_on_a_short_clip_is_a_filler() {
+        // #663: the phantom of a hotkey click. Only a bare word counts, and
+        // the length limit of the phantom check still applies.
+        assert!(is_short_hallucination("Ок.", 7_040));
+        assert!(is_short_hallucination("Okay.", 7_040));
+        assert!(is_short_hallucination(" окей ", 7_040));
+        assert!(is_short_hallucination("OK", 7_040));
+        assert!(!is_short_hallucination("Ок, делаю.", 7_040));
+        assert!(!is_short_hallucination("Окей, давай", 7_040));
+        assert!(!is_short_hallucination("Ок.", SAMPLE_RATE));
+    }
+
+    #[test]
+    fn an_unconfirmed_write_is_never_a_complete_phrase() {
+        // #665: the whole phrase was written but the field did not confirm
+        // it. Retrying an empty remainder used to report Full.
+        use super::phrase_outcome;
+        use crate::paste::TypeOutcome as O;
+        assert_eq!(phrase_outcome(12, &[(O::Partial, 12)]), (O::Partial, 12));
+        // A complete retry after a partial write is still partial: the
+        // earlier part was never confirmed. Every character reached the
+        // field, so the count reports all of them.
+        assert_eq!(
+            phrase_outcome(12, &[(O::Partial, 5), (O::Full, 7)]),
+            (O::Partial, 12)
+        );
+        assert_eq!(phrase_outcome(12, &[(O::Full, 12)]), (O::Full, 12));
+        assert_eq!(
+            phrase_outcome(12, &[(O::Partial, 4), (O::Partial, 4), (O::Partial, 4)]),
+            (O::Partial, 12)
+        );
+        assert_eq!(
+            phrase_outcome(12, &[(O::Partial, 4), (O::Failed, 0)]),
+            (O::Failed, 4)
+        );
+        assert_eq!(phrase_outcome(12, &[]), (O::Partial, 0));
+    }
+
+    #[test]
+    fn only_a_stop_after_a_write_blocks_salvage() {
+        use super::{stopped_after_a_write, STOP_AFTER_WRITE};
+        assert!(stopped_after_a_write(&Some(
+            "insert stopped: verify_mismatch".into()
+        )));
+        assert!(stopped_after_a_write(&Some(STOP_AFTER_WRITE.to_string())));
+        // Nothing was written in these cases: the tail may still be delivered.
+        assert!(!stopped_after_a_write(&Some(
+            "insert stopped: focus_changed".into()
+        )));
+        assert!(!stopped_after_a_write(&Some(
+            "decoder loop detected".into()
+        )));
+        assert!(!stopped_after_a_write(&None));
+    }
+
+    #[test]
     fn long_quiet_hallucinations_are_flagged() {
         assert!(is_common_hallucination("Спасибо за просмотр!"));
         assert!(is_common_hallucination("Продолжение следует..."));
@@ -2510,6 +2682,21 @@ mod tests {
             strip_trailing_hallucination("Обычный текст"),
             "Обычный текст"
         );
+    }
+
+    #[test]
+    fn a_real_trailing_ack_survives_streaming_finalization() {
+        // #663 added "ок"/"окей"/"ok"/"okay" to the short-clip phantom
+        // check. The trailing-word trim shares the list, so it cut a real
+        // word off the end of every native streaming transcript.
+        for text in ["Готово, ок.", "Нажми ОК", "Всё хорошо, okay.", "Ok", "Окей"]
+        {
+            assert_eq!(strip_trailing_hallucination(text), text, "{text}");
+        }
+        // The whole-clip check still treats a bare "ок" on a short clip as
+        // the phantom of a click.
+        assert!(is_short_hallucination("Ок.", 7_040));
+        assert!(is_short_hallucination("Okay.", 7_040));
     }
 
     #[test]

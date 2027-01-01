@@ -123,15 +123,33 @@ fn read_log_tail(path: &std::path::Path, max: u64) -> String {
 
 static SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
-fn spawn_worker_locked(
-    arc: &Arc<Mutex<EngineInner>>,
-    inner: &mut EngineInner,
-) -> Result<(), String> {
+/// Forget the worker process after it died or was killed. The model that was
+/// loaded lived in that process: the next one starts empty, so the model
+/// generation is cleared and the next transcription reloads the model
+/// instead of sending `transcribe` to a worker that answers "no model
+/// loaded" (#655).
+fn discard_worker(inner: &mut EngineInner) {
     inner.io_tx = None;
+    // The translator and language-id components lived in the same process.
+    inner.model_generation = 0;
+    inner.translator_generation = 0;
+    inner.langid_generation = 0;
     if let Some(mut c) = inner.child.take() {
         let _ = c.kill();
         let _ = c.wait();
     }
+}
+
+/// True when the live worker generation has no model loaded yet.
+fn model_needs_reload(g: &EngineInner) -> bool {
+    g.model_generation != g.generation
+}
+
+fn spawn_worker_locked(
+    arc: &Arc<Mutex<EngineInner>>,
+    inner: &mut EngineInner,
+) -> Result<(), String> {
+    discard_worker(inner);
     log::info!("spawning inference worker: current_exe --worker");
     let worker_log = crate::paths::logs_dir().join("engine-worker.log");
     if let Some(parent) = worker_log.parent() {
@@ -306,11 +324,7 @@ fn spawn_worker_locked(
                     )));
                 }
             }
-            g.io_tx = None;
-            if let Some(mut c) = g.child.take() {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
+            discard_worker(&mut g);
         }
     });
     Ok(())
@@ -395,11 +409,7 @@ fn request_value(
                 pending.remove(&id);
             }
             if g.generation == generation {
-                g.io_tx = None;
-                if let Some(mut child) = g.child.take() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
+                discard_worker(&mut g);
             }
         }
         return Err("worker writer thread stopped".into());
@@ -421,11 +431,7 @@ fn request_value(
             // but an old request must never kill a newer generation.
             if let Ok(mut g) = arc.lock() {
                 if g.generation == generation {
-                    g.io_tx = None;
-                    if let Some(mut c) = g.child.take() {
-                        let _ = c.kill();
-                        let _ = c.wait();
-                    }
+                    discard_worker(&mut g);
                     if let Ok(mut pending) = g.pending.lock() {
                         for (_, tx) in pending.drain() {
                             let _ = tx.send(Err("engine worker recycled after a timeout".into()));
@@ -963,6 +969,7 @@ pub(crate) fn transcribe_samples(
     app: &tauri::AppHandle,
     mgr: &EngineManager,
     samples: &[f32],
+    raw_utterance: Option<vd_core::audio::utterance::UtteranceAnalysis>,
     force_postprocess: bool,
     force_translate: bool,
     command_mode: bool,
@@ -999,7 +1006,7 @@ pub(crate) fn transcribe_samples(
     // Short lock: reserve id, maybe schedule a transparent reload.
     let (id, need_reload) = {
         let mut g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
-        let need_reload = g.model_generation != g.generation;
+        let need_reload = model_needs_reload(&g);
         g.next_id += 1;
         (g.next_id, need_reload)
     };
@@ -1044,6 +1051,10 @@ pub(crate) fn transcribe_samples(
     );
     let utterance_policy = settings.utterance_policy();
     let utterance = vd_core::audio::utterance::analyze_utterance(samples, utterance_policy);
+    // The energy of the clip as the microphone delivered it. The clip in
+    // hand was peak-normalized (up to x10 for a quiet mic), so its own
+    // numbers cannot tell speech from room noise (#663).
+    let raw = raw_utterance.unwrap_or(utterance);
     if force_postprocess {
         settings.postprocess_enabled = Some(true);
         settings.ai_processing_enabled = Some(true);
@@ -1983,37 +1994,22 @@ pub(crate) fn transcribe_samples(
                 .and_then(|h| h.source_text.clone())
                 .unwrap_or_else(|| text.clone());
             let out_text = hook.map(|h| h.text).unwrap_or(out_text);
-            // Silence/noise is the only state that may discard the ASR
-            // result as "no speech". A short audible utterance is kept and
-            // marked with a warning instead of being treated as a phantom.
-            let phantom = crate::streaming::is_short_hallucination(&out_text, samples.len());
-            // A long transcript from quiet audio (system loopback or low-gain
-            // mic) is real text even if the fixed energy threshold says
-            // silence; keep it and mark the entry instead of discarding it.
-            let has_signal = utterance.peak >= utterance_policy.speech_rms * 0.25
-                && utterance.rms >= utterance_policy.speech_rms * 0.1;
-            let keep_low_energy_long = utterance.class
-                == vd_core::audio::utterance::UtteranceClass::Silence
-                && samples.len() > 3 * 16_000
-                && has_signal
-                && !out_text.trim().is_empty()
-                && !crate::streaming::is_common_hallucination(&out_text);
-            let out_text = if !keep_low_energy_long
-                && (utterance.class == vd_core::audio::utterance::UtteranceClass::Silence
-                    // Keep short utterances with real audio signal (#388):
-                    // a single word spoken with adequate RMS is not a phantom.
-                    || (phantom
-                        && utterance.class
-                            == vd_core::audio::utterance::UtteranceClass::ShortSpeech
-                        && !(utterance.rms >= utterance_policy.speech_rms * 0.3
-                            && utterance.active_ms >= 200)))
-            {
+            let verdict = transcript_verdict(
+                &out_text,
+                &raw,
+                &utterance,
+                utterance_policy.speech_rms,
+                samples.len(),
+            );
+            let (is_phantom, low_energy_kept) = (verdict.is_phantom, verdict.low_energy_kept);
+            let out_text = if is_phantom {
                 if !out_text.trim().is_empty() {
                     log::info!(
-                        "dropping ASR output on silence/short phantom ({} chars, active={} ms, rms={:.4})",
+                        "dropping ASR output on silence/short phantom ({} chars, active={} ms, rms={:.4}, raw rms={:.4})",
                         out_text.chars().count(),
                         utterance.active_ms,
-                        utterance.rms
+                        utterance.rms,
+                        raw.rms
                     );
                 }
                 String::new()
@@ -2216,7 +2212,7 @@ pub(crate) fn transcribe_samples(
                                     log::warn!("history warning failed: {e}");
                                 }
                             }
-                            if keep_low_energy_long {
+                            if low_energy_kept {
                                 let warning = format!(
                                     "low_energy_transcript: active_ms={} rms={:.4}",
                                     utterance.active_ms, utterance.rms
@@ -3370,17 +3366,29 @@ pub(crate) fn translate_samples(
     res
 }
 
+/// A finished clip together with the recovery session that produced it and
+/// the utterance analysis measured on it.
+pub(crate) struct LastClip {
+    pub(crate) samples: Vec<f32>,
+    pub(crate) spool_session: Option<u64>,
+    pub(crate) utterance: Option<vd_core::audio::utterance::UtteranceAnalysis>,
+}
+
 /// Take the finished clip together with the recovery session that produced
-/// it, so a result never commits or discards another dictation's sealed spool.
-pub(crate) fn take_last_clip(
-    am: &crate::audio_manager::AudioManager,
-) -> Result<(Vec<f32>, Option<u64>), String> {
+/// it and the utterance analysis measured on it, all in one lock: a result
+/// never commits or discards another dictation's sealed spool, and the
+/// analysis always belongs to the clip it is compared with.
+pub(crate) fn take_last_clip(am: &crate::audio_manager::AudioManager) -> Result<LastClip, String> {
     let mut inner = am.inner.lock().map_err(|_| "audio state poisoned")?;
-    let clip = inner
+    let samples = inner
         .last_clip
         .take()
         .ok_or_else(|| "no captured audio - record something first".to_string())?;
-    Ok((clip, inner.last_clip_session.take()))
+    Ok(LastClip {
+        samples,
+        spool_session: inner.last_clip_session.take(),
+        utterance: inner.last_clip_utterance.take(),
+    })
 }
 
 static TRANSCRIBE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -3439,7 +3447,11 @@ pub(crate) fn transcribe_last_core(
     let _guard = TranscribeActiveGuard::new();
     let am = app.state::<crate::audio_manager::AudioManager>();
     let mgr = app.state::<EngineManager>();
-    let (clip, spool_session) = take_last_clip(&am)?;
+    let LastClip {
+        samples: clip,
+        spool_session,
+        utterance: raw_utterance,
+    } = take_last_clip(&am)?;
     if clip.is_empty() {
         return Err("captured clip is empty".into());
     }
@@ -3448,6 +3460,7 @@ pub(crate) fn transcribe_last_core(
         app,
         &mgr,
         &clip,
+        raw_utterance,
         force_postprocess,
         force_translate,
         command_mode,
@@ -3474,11 +3487,7 @@ pub(crate) fn expect_worker_exit() {
 pub(crate) fn kill_worker(mgr: &EngineManager) {
     expect_worker_exit();
     if let Ok(mut guard) = mgr.inner.lock() {
-        guard.io_tx = None;
-        if let Some(mut child) = guard.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        discard_worker(&mut guard);
         // Requests already waiting have no reply coming; failing them now
         // beats sleeping until each individual timeout.
         if let Ok(mut pending) = guard.pending.lock() {
@@ -4864,6 +4873,142 @@ fn replace_ci(hay: &str, needle: &str, to: &str) -> String {
     out
 }
 
+/// Whether the transcript of a finished clip is a phantom to drop.
+///
+/// Silence and noise are the only input that may turn an ASR result into
+/// "no speech"; a short audible utterance is kept and marked instead. The
+/// signal is judged as the microphone delivered it (`raw`): the clip in hand
+/// was peak-normalized, up to ten times for a quiet microphone, so its own
+/// analysis (`utterance`) cannot tell speech from room noise (#663).
+///
+/// - A filler word or a stock hallucination over quiet audio is dropped
+///   however long the clip is: five seconds of room noise recognized as
+///   "Okay." pass the length limit of the short-clip check.
+/// - A word that is audible in the raw signal is real speech, also when it
+///   is a filler (#388).
+/// - A long transcript from quiet audio (system loopback or a low-gain
+///   microphone) is real text and is kept, unless it is a stock
+///   hallucination.
+struct TranscriptVerdict {
+    /// The transcript is a phantom and is dropped.
+    is_phantom: bool,
+    /// The transcript is kept although the energy threshold said
+    /// silence: a long text from quiet audio, to be marked in the entry.
+    low_energy_kept: bool,
+}
+
+fn transcript_verdict(
+    out_text: &str,
+    raw: &vd_core::audio::utterance::UtteranceAnalysis,
+    utterance: &vd_core::audio::utterance::UtteranceAnalysis,
+    speech_rms: f32,
+    sample_count: usize,
+) -> TranscriptVerdict {
+    use vd_core::audio::utterance::UtteranceClass;
+    let phantom = crate::streaming::is_short_hallucination(out_text, sample_count);
+    let has_signal = raw.peak >= speech_rms * 0.25 && raw.rms >= speech_rms * 0.1;
+    let audible_word = raw.rms >= speech_rms * 0.3 && utterance.active_ms >= 200;
+    let filler_on_quiet = !audible_word
+        && raw.rms < speech_rms
+        && (crate::streaming::is_short_hallucination(out_text, 0)
+            || crate::streaming::is_common_hallucination(out_text));
+    let keep_low_energy_long = utterance.class == UtteranceClass::Silence
+        && sample_count > 3 * 16_000
+        && has_signal
+        && !out_text.trim().is_empty()
+        && !crate::streaming::is_common_hallucination(out_text);
+    let is_phantom = filler_on_quiet
+        || (!keep_low_energy_long
+            && (utterance.class == UtteranceClass::Silence
+                // Keep short utterances with real audio signal (#388):
+                // a single word spoken with adequate RMS is not a phantom.
+                || (phantom && utterance.class == UtteranceClass::ShortSpeech && !audible_word)));
+    TranscriptVerdict {
+        is_phantom,
+        low_energy_kept: !is_phantom && keep_low_energy_long,
+    }
+}
+
+#[cfg(test)]
+mod phantom_tests {
+    use super::transcript_verdict;
+    use vd_core::audio::utterance::{UtteranceAnalysis, UtteranceClass};
+
+    fn is_phantom(
+        text: &str,
+        raw: &UtteranceAnalysis,
+        utterance: &UtteranceAnalysis,
+        speech_rms: f32,
+        samples: usize,
+    ) -> bool {
+        transcript_verdict(text, raw, utterance, speech_rms, samples).is_phantom
+    }
+
+    fn analysis(class: UtteranceClass, rms: f32, active_ms: u32) -> UtteranceAnalysis {
+        UtteranceAnalysis {
+            class,
+            active_ms,
+            rms,
+            peak: rms * 4.0,
+        }
+    }
+
+    #[test]
+    fn a_filler_word_over_quiet_audio_is_a_phantom() {
+        // Room noise recognized as a filler, at any clip length. The clip was
+        // normalized, so its own analysis says speech; the microphone signal
+        // was quiet, so the transcript is a hallucination (#663).
+        let raw = analysis(UtteranceClass::Silence, 0.002, 0);
+        let normalized = analysis(UtteranceClass::Speech, 0.05, 4_000);
+        assert!(is_phantom("Okay.", &raw, &normalized, 0.01, 5 * 16_000));
+        assert!(is_phantom("Ок.", &raw, &normalized, 0.01, 16_000));
+        assert!(is_phantom(
+            "Спасибо за просмотр!",
+            &raw,
+            &normalized,
+            0.01,
+            6 * 16_000
+        ));
+    }
+
+    #[test]
+    fn a_filler_word_spoken_at_the_speech_level_is_kept() {
+        // #388: the same word is real speech when it was said aloud.
+        let said = analysis(UtteranceClass::Speech, 0.03, 600);
+        assert!(!is_phantom("Ок.", &said, &said, 0.01, 16_000));
+        assert!(!is_phantom("Ну.", &said, &said, 0.01, 16_000));
+    }
+
+    #[test]
+    fn an_audible_word_from_a_quiet_microphone_is_kept() {
+        // The whole clip is below the speech level, but the word itself is
+        // audible and long enough to be real.
+        let raw = analysis(UtteranceClass::Silence, 0.004, 0);
+        let normalized = analysis(UtteranceClass::ShortSpeech, 0.05, 250);
+        assert!(!is_phantom("ага", &raw, &normalized, 0.01, 16_000));
+    }
+
+    #[test]
+    fn long_real_text_from_quiet_audio_is_kept() {
+        // System loopback or a low-gain microphone: real text is kept.
+        let raw = analysis(UtteranceClass::Silence, 0.004, 0);
+        assert!(!is_phantom(
+            "Проверка связи, один два три",
+            &raw,
+            &raw,
+            0.01,
+            5 * 16_000
+        ));
+    }
+
+    #[test]
+    fn text_without_any_signal_is_dropped() {
+        let raw = analysis(UtteranceClass::Silence, 0.0005, 0);
+        assert!(is_phantom("Привет", &raw, &raw, 0.01, 16_000));
+        assert!(is_phantom("Привет", &raw, &raw, 0.01, 6 * 16_000));
+    }
+}
+
 #[cfg(test)]
 mod replace_tests {
     use super::{apply_voice_commands, apply_voice_commands_with, replace_ci, strip_stop_word};
@@ -5126,9 +5271,9 @@ world"
 #[cfg(test)]
 mod model_load_tests {
     use super::{
-        begin_model_load, classify_load_failure, load_attempt_budget, load_retry_pause,
-        run_model_load, EngineInner, EngineManager, LoadFailure, MODEL_LOAD_ATTEMPT_CAP,
-        MODEL_LOAD_CANCELLED, MODEL_LOAD_DEADLINE,
+        begin_model_load, classify_load_failure, discard_worker, load_attempt_budget,
+        load_retry_pause, model_needs_reload, run_model_load, EngineInner, EngineManager,
+        LoadFailure, MODEL_LOAD_ATTEMPT_CAP, MODEL_LOAD_CANCELLED, MODEL_LOAD_DEADLINE,
     };
     use std::cell::Cell;
     use std::time::Duration;
@@ -5478,6 +5623,30 @@ mod model_load_tests {
         if let Some(mut child) = g.child.take() {
             let _ = child.kill();
             let _ = child.wait();
+        }
+    }
+    #[test]
+    fn a_discarded_worker_needs_a_model_reload() {
+        // #655: a dead or killed worker takes its loaded model with it, and
+        // the active model path stays: the next batch transcription must see
+        // that the new worker is empty and reload instead of transcribing.
+        let mgr = EngineManager::default();
+        {
+            let mut g = mgr.inner.lock().unwrap();
+            g.generation = 4;
+            g.model_generation = 4;
+            g.model_path = Some(PATH.into());
+            assert!(!model_needs_reload(&g));
+            discard_worker(&mut g);
+            assert!(g.child.is_none());
+            assert!(g.io_tx.is_none());
+            assert!(g.model_path.is_some(), "the active model is still known");
+            assert!(
+                model_needs_reload(&g),
+                "the next transcription must reload the model"
+            );
+            assert_eq!(g.translator_generation, 0);
+            assert_eq!(g.langid_generation, 0);
         }
     }
 }

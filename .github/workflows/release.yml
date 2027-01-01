@@ -15,9 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  # SignPath reads uploaded unsigned artifacts back through the Actions API.
-  actions: read
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -26,6 +24,9 @@ env:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    # Creates the draft release.
+    permissions:
+      contents: write
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
@@ -99,6 +100,10 @@ jobs:
   windows:
     needs: prepare
     runs-on: windows-latest
+    permissions:
+      contents: read
+      # SignPath reads uploaded unsigned artifacts back through the Actions API.
+      actions: read
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -310,6 +315,8 @@ jobs:
   linux:
     needs: prepare
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -454,6 +461,9 @@ jobs:
   sign:
     needs: [prepare, windows, linux]
     runs-on: ubuntu-latest
+    # Uploads the signed installers to the release.
+    permissions:
+      contents: write
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -541,6 +551,9 @@ jobs:
     needs: prepare
     if: vars.VD_ENABLE_MACOS == 'true'
     runs-on: macos-15
+    # Uploads the DMG to the release.
+    permissions:
+      contents: write
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -623,6 +636,9 @@ jobs:
       needs.sign.result == 'success' &&
       (needs.macos.result == 'success' || needs.macos.result == 'skipped')
     runs-on: ubuntu-latest
+    # Verifies and updates the published release assets and notes.
+    permissions:
+      contents: write
     environment:
       name: release
       url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.prepare.outputs.tag }}

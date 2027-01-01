@@ -92,6 +92,11 @@ pub(crate) struct Inner {
     /// Recovery session paired with `last_clip`, so transcription commits or
     /// discards only the spool of that dictation (#589).
     pub last_clip_session: Option<u64>,
+    /// Silence/speech analysis of `last_clip` made before the clip was
+    /// normalized. Peak normalization amplifies room noise up to ten times,
+    /// which makes a click or a hum look like speech to the check that
+    /// decides whether a transcript is a phantom (#663).
+    pub last_clip_utterance: Option<vd_core::audio::utterance::UtteranceAnalysis>,
     pub cmd_tx: Option<std::sync::mpsc::Sender<AudioCmd>>,
     /// Set by a stream error callback or the watchdog; the audio thread
     /// rebuilds the input stream on the next available priority device.
@@ -133,6 +138,7 @@ impl Inner {
             device_name: Arc::new(Mutex::new(String::new())),
             last_clip: None,
             last_clip_session: None,
+            last_clip_utterance: None,
             cmd_tx: None,
             lost: Arc::new(AtomicBool::new(false)),
             level_thread_stop: Arc::new(AtomicBool::new(false)),
@@ -586,6 +592,11 @@ fn start_capture_with(
                         move |samples| {
                             if stop_thread.load(Ordering::Relaxed) {
                                 return false;
+                            }
+                            // An idle poll: nothing is playing, so the loopback
+                            // has no data. It must not count as a heartbeat.
+                            if samples.is_empty() {
+                                return true;
                             }
                             cb_stamp.store(now_ms(), Ordering::Relaxed);
                             if let Ok(mut pl) = cb_pipeline.lock() {
@@ -1167,6 +1178,10 @@ fn finish_capture(
     keep_clip: bool,
     announce: bool,
 ) -> Result<usize, String> {
+    // Read before any lock is taken: the settings file is disk I/O and must
+    // never stall the audio lock (audit 0.1.112, L15). The policy is read
+    // only for a kept clip, so it is `Some` exactly when `keep_clip` holds.
+    let utterance_policy = keep_clip.then(|| crate::settings::load(app).utterance_policy());
     let (tail_ms, session) = {
         let mut inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
         if !inner.recording {
@@ -1200,8 +1215,11 @@ fn finish_capture(
         pl.set_muted(false);
         let mut samples = pl.take_store().drain();
         stored = samples.len();
-        if keep_clip {
-            // Quiet mics starve ASR: peak-normalize the finished clip.
+        if let Some(policy) = utterance_policy {
+            // Quiet mics starve ASR: peak-normalize the finished clip. The
+            // utterance check that guards against phantom transcripts must
+            // see the clip as the microphone delivered it, not amplified.
+            let raw_utterance = vd_core::audio::utterance::analyze_utterance(&samples, policy);
             let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
             tune_peak = Some(peak);
             if peak > 0.0005 && peak < 0.7 {
@@ -1213,6 +1231,7 @@ fn finish_capture(
             }
             inner.last_clip = Some(samples);
             inner.last_clip_session = Some(session);
+            inner.last_clip_utterance = Some(raw_utterance);
         }
     }
     inner.recording = false;
@@ -1223,12 +1242,17 @@ fn finish_capture(
     // Joining the spool writer must not run under the audio lock: a slow
     // disk would otherwise block capture_state, pause and the next start.
     // A normal stop seals the recovery spool until History or the delivery
-    // journal publishes the result; cancel discards only this session's
-    // active spool, never sealed spools from earlier dictations (#589).
+    // journal publishes the result; cancel discards this session's spool,
+    // active or already sealed, and never a spool of another session (#589,
+    // #660): a dictation that starts in the cancel window seals the spool of
+    // the cancelled one before its cancel path runs, and that recording must
+    // not stay recoverable. The seal is bound to the session: a newer one may
+    // have started after the capture went idle above and must not be sealed
+    // by this stop (#660).
     if keep_clip {
-        crate::recovery::seal();
+        crate::recovery::seal(session);
     } else {
-        crate::recovery::discard_active(session);
+        crate::recovery::discard_session(session);
     }
     if announce {
         if let Some(peak) = tune_peak {
@@ -1378,15 +1402,134 @@ pub fn capture_state(manager: State<'_, AudioManager>) -> Result<CaptureState, S
     })
 }
 
+/// Below this input level the microphone is considered silent.
+const SILENCE_RMS: f32 = 0.0025;
+/// Cadence of the level thread that drives the silence timer.
+const LEVEL_TICK_MS: u32 = 33;
+/// One run of voice shorter than this is a click of the hotkey or of a key,
+/// not a word; a word is a hundred milliseconds of voicing at least.
+const MIN_VOICE_RUN_MS: u32 = 100;
+/// A microphone so quiet that the voice never crosses the speech level still
+/// counts as speech once its signal stood above the recent floor for this
+/// long; otherwise a quiet speaker would be discarded as noise.
+const MIN_SIGNAL_MS: u32 = 400;
+/// Levels remembered as the recent floor: about one second.
+const FLOOR_TICKS: usize = 30;
+/// At least this many ticks of history before anything can stand out.
+const FLOOR_MIN_TICKS: usize = 5;
+/// A quiet signal must stand this far above the quietest recent level, so
+/// steady room noise does not count as a speaker.
+const SIGNAL_FLOOR_RATIO: f32 = 2.5;
+
+/// How much speech-like input a recording has heard, tick by tick. A single
+/// click of the hotkey or of a key is one or two ticks; it used to arm the
+/// silence timer, which then stopped the dictation five seconds later and a
+/// phantom "Okay." was inserted for the click (#663).
+///
+/// Two things count as speech, and both need more than a click:
+/// - a run of at least [`MIN_VOICE_RUN_MS`] of consecutive voice ticks (the
+///   energy VAD or a level above the speech threshold). One run is one word,
+///   so a short "да" counts while two clicks a moment apart do not;
+/// - [`MIN_SIGNAL_MS`] of signal that stands well above the quietest level of
+///   the last second, for the very quiet microphone. Room noise does not
+///   stand above itself.
+#[derive(Default)]
+struct SpeechMeter {
+    /// Length of the current run of voice ticks; any other tick resets it.
+    voice_run_ms: u32,
+    /// The longest run of voice ticks seen so far.
+    best_voice_run_ms: u32,
+    /// Quiet signal that stood above the recent floor.
+    signal_ms: u32,
+    /// Ring buffer of the last [`FLOOR_TICKS`] levels.
+    history: [f32; FLOOR_TICKS],
+    history_len: usize,
+    history_pos: usize,
+}
+
+impl SpeechMeter {
+    fn observe(&mut self, rms: f32, speech: bool) {
+        let voice = speech || rms > 0.01;
+        self.voice_run_ms = if voice {
+            self.voice_run_ms.saturating_add(LEVEL_TICK_MS)
+        } else {
+            0
+        };
+        self.best_voice_run_ms = self.best_voice_run_ms.max(self.voice_run_ms);
+        // Only the ticks seen so far: the untouched slots of the buffer are
+        // zeros and would make a floor of zero out of nothing.
+        let floor = self.history[..self.history_len]
+            .iter()
+            .copied()
+            .fold(f32::MAX, f32::min);
+        if self.history_len >= FLOOR_MIN_TICKS
+            && rms >= SILENCE_RMS
+            && rms >= floor * SIGNAL_FLOOR_RATIO
+        {
+            self.signal_ms = self.signal_ms.saturating_add(LEVEL_TICK_MS);
+        }
+        self.history[self.history_pos] = rms;
+        self.history_pos = (self.history_pos + 1) % FLOOR_TICKS;
+        self.history_len = (self.history_len + 1).min(FLOOR_TICKS);
+    }
+
+    fn speech_seen(&self) -> bool {
+        self.best_voice_run_ms >= MIN_VOICE_RUN_MS || self.signal_ms >= MIN_SIGNAL_MS
+    }
+}
+
+/// What one level tick means for the silence timer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LevelTick {
+    /// The user paused: the timer restarts and does not count.
+    Muted,
+    /// Speech: the timer restarts.
+    Speech,
+    /// Below the silence floor: the timer runs.
+    Silent,
+    /// Quiet background noise, between the silence floor and the speech
+    /// level. It is neither: the timer keeps whatever state it has, so a
+    /// noisy room still auto-stops instead of resetting on every rustle.
+    Noise,
+}
+
+fn classify_tick(rms: f32, speech: bool, muted: bool) -> LevelTick {
+    if muted {
+        LevelTick::Muted
+    } else if speech || rms > 0.01 {
+        LevelTick::Speech
+    } else if rms < SILENCE_RMS {
+        LevelTick::Silent
+    } else {
+        LevelTick::Noise
+    }
+}
+
+/// The silence timer after one tick. [`LevelTick::Noise`] leaves it alone.
+fn next_silent_since(
+    silent_since: Option<std::time::Instant>,
+    tick: LevelTick,
+    now: std::time::Instant,
+) -> Option<std::time::Instant> {
+    match tick {
+        LevelTick::Muted | LevelTick::Speech => None,
+        LevelTick::Silent => Some(silent_since.unwrap_or(now)),
+        LevelTick::Noise => silent_since,
+    }
+}
+
 fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<AtomicBool>) {
     let app = app.clone();
     std::thread::spawn(move || {
         let mut last: Option<MicLevel> = None;
         let mut ticks = 0usize;
         let mut was_recording = false;
-        let mut speech_seen = false;
+        let mut speech_meter = SpeechMeter::default();
         let mut silent_since: Option<std::time::Instant> = None;
         let mut auto_stop_done = false;
+        // The dictation this recording belongs to: a silence discard names
+        // it, not a newer dictation that started after it was judged.
+        let mut judged_session: Option<u64> = None;
         while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(33));
             let (pipeline, recording, auto_stop_ms) = {
@@ -1456,26 +1599,45 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                 }
             }
             if recording && !was_recording {
-                speech_seen = false;
+                speech_meter = SpeechMeter::default();
                 silent_since = None;
                 auto_stop_done = false;
+                judged_session = crate::hotkey_manager::active_session(&app);
             }
             if recording && auto_stop_ms > 0 && !auto_stop_done {
-                if muted {
-                    // A pause must not count towards the silence timeout.
-                    silent_since = None;
-                } else if level.speech || level.rms > 0.01 {
-                    speech_seen = true;
-                    silent_since = None;
-                } else if level.rms < 0.0025 {
-                    let started = *silent_since.get_or_insert_with(std::time::Instant::now);
-                    if speech_seen && started.elapsed().as_millis() as u32 >= auto_stop_ms {
-                        auto_stop_done = true;
+                let now = std::time::Instant::now();
+                let tick = classify_tick(level.rms, level.speech, muted);
+                if tick != LevelTick::Muted {
+                    speech_meter.observe(level.rms, level.speech);
+                }
+                silent_since = next_silent_since(silent_since, tick, now);
+                let silent_ms = silent_since
+                    .map(|started| now.saturating_duration_since(started).as_millis() as u32);
+                if tick == LevelTick::Silent && silent_ms.is_some_and(|ms| ms >= auto_stop_ms) {
+                    auto_stop_done = true;
+                    if speech_meter.speech_seen() {
                         log::info!("capture: auto-stop after {} ms of silence", auto_stop_ms);
                         let handled = crate::hotkey_manager::finish_from_limit(&app, "vad_silence");
                         if !handled {
                             let am = app.state::<AudioManager>();
                             let _ = stop_capture(&app, &am);
+                            crate::overlay::set_state(&app, "hidden", None, None);
+                            let _ = app.emit("capture-state", "idle");
+                        }
+                    } else {
+                        // Nothing resembling speech was ever heard: the
+                        // timer ran out on room noise or the click of the
+                        // hotkey itself. Transcribing that clip produced
+                        // a phantom "Okay." (#663); discard it instead.
+                        log::info!(
+                            "capture: {} ms of silence without sustained speech; discarding",
+                            auto_stop_ms
+                        );
+                        let handled =
+                            crate::hotkey_manager::discard_silent_session(&app, judged_session);
+                        if !handled {
+                            let am = app.state::<AudioManager>();
+                            let _ = cancel_capture(&app, &am);
                             crate::overlay::set_state(&app, "hidden", None, None);
                             let _ = app.emit("capture-state", "idle");
                         }
@@ -1509,6 +1671,16 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
     });
 }
 
+/// Whether the "no callbacks" watchdog judges the current capture. It only
+/// understands a microphone, which delivers a steady stream while it works.
+/// System audio (a loopback of what the speakers play) legitimately delivers
+/// nothing while nothing plays: a silent meeting or a pause between tracks
+/// is not a stalled device, and aborting the session there threw the whole
+/// recording away (#662).
+fn watchdog_applies(recording: bool, has_pipeline: bool, source: Option<Source>) -> bool {
+    recording && has_pipeline && source == Some(Source::Mic)
+}
+
 fn spawn_watchdog(app: AppHandle, inner: Arc<Mutex<Inner>>, started: Arc<AtomicBool>) {
     if started.swap(true, Ordering::Relaxed) {
         return;
@@ -1522,7 +1694,7 @@ fn spawn_watchdog(app: AppHandle, inner: Arc<Mutex<Inner>>, started: Arc<AtomicB
                     Ok(g) => g,
                     Err(_) => break,
                 };
-                if !guard.recording || guard.pipeline.is_none() {
+                if !watchdog_applies(guard.recording, guard.pipeline.is_some(), guard.source) {
                     stale_ticks = 0;
                     continue;
                 }
@@ -1720,6 +1892,358 @@ mod tests {
         // Close enough: no change. Silence: no change.
         assert_eq!(auto_gain_step(1.0, 0.52), None);
         assert_eq!(auto_gain_step(1.0, 0.0), None);
+    }
+
+    #[test]
+    fn the_stall_watchdog_judges_the_microphone_only() {
+        // #662: a loopback of system audio delivers nothing while nothing
+        // plays; a microphone that delivers nothing is a stalled device.
+        use super::watchdog_applies;
+        use vd_core::audio::Source;
+        assert!(watchdog_applies(true, true, Some(Source::Mic)));
+        assert!(!watchdog_applies(true, true, Some(Source::System)));
+        assert!(!watchdog_applies(false, true, Some(Source::Mic)));
+        assert!(!watchdog_applies(true, false, Some(Source::Mic)));
+        assert!(!watchdog_applies(true, true, None));
+    }
+
+    #[test]
+    fn a_click_does_not_count_as_speech() {
+        // #663: one or two loud ticks are the hotkey or a key click; they
+        // must not arm the silence timer that ends the dictation.
+        use super::SpeechMeter;
+        let mut meter = SpeechMeter::default();
+        meter.observe(0.4, true);
+        meter.observe(0.3, true);
+        for _ in 0..20 {
+            meter.observe(0.0001, false);
+        }
+        assert!(!meter.speech_seen());
+
+        // Two clicks a moment apart are still not a word.
+        let mut meter = SpeechMeter::default();
+        for _ in 0..6 {
+            meter.observe(0.3, false);
+            for _ in 0..4 {
+                meter.observe(0.0001, false);
+            }
+        }
+        assert!(!meter.speech_seen());
+    }
+
+    #[test]
+    fn a_short_word_right_at_the_start_is_speech() {
+        // "Да" is about 200 ms of voicing: a handful of ticks. Asking for a
+        // quarter of a second of speech discarded it as silence and the
+        // word was lost.
+        use super::SpeechMeter;
+        let mut meter = SpeechMeter::default();
+        for _ in 0..5 {
+            meter.observe(0.03, false);
+        }
+        assert!(meter.speech_seen());
+        for _ in 0..20 {
+            meter.observe(0.0001, false);
+        }
+        assert!(meter.speech_seen(), "speech stays seen once heard");
+    }
+
+    #[test]
+    fn a_quiet_voice_over_a_quiet_floor_counts_as_speech() {
+        // A very quiet microphone never reaches the voice level; a signal
+        // that stands above the recent floor for 400 ms is its user speaking.
+        use super::SpeechMeter;
+        let mut meter = SpeechMeter::default();
+        for _ in 0..30 {
+            meter.observe(0.0005, false);
+        }
+        for _ in 0..13 {
+            meter.observe(0.004, false);
+        }
+        assert!(meter.speech_seen(), "about 430 ms of quiet signal");
+    }
+
+    #[test]
+    fn steady_room_noise_is_not_speech() {
+        // Room tone just above the silence floor is what a phantom "Okay."
+        // was made of (#663): it must not arm the silence timer.
+        use super::SpeechMeter;
+        for level in [0.003, 0.004, 0.008] {
+            let mut meter = SpeechMeter::default();
+            for _ in 0..600 {
+                meter.observe(level, false);
+            }
+            assert!(!meter.speech_seen(), "steady {level}");
+        }
+        // Pure silence is not speech either, however long.
+        let mut meter = SpeechMeter::default();
+        for _ in 0..600 {
+            meter.observe(0.0005, false);
+        }
+        assert!(!meter.speech_seen());
+    }
+
+    /// One dictation as the level thread sees it (#662, #663): the real
+    /// pipeline measures the level and the VAD from device callbacks, and
+    /// every 33 ms one tick is classified and observed until the auto-stop.
+    #[derive(Debug)]
+    struct Dictation {
+        /// Speech heard by the time the recording ended.
+        speech_seen: bool,
+        /// Milliseconds of recording before the auto-stop fired.
+        stopped_after_ms: u32,
+        /// Longest run of voice ticks.
+        voice_run_ms: u32,
+        /// Quiet signal that stood above the recent floor.
+        quiet_signal_ms: u32,
+        /// One character per tick: `S` speech, `s` silent, `n` noise.
+        trace: String,
+    }
+
+    const DEVICE_RATE: u32 = 48_000;
+
+    /// Brown noise of the given RMS: the colour of room tone.
+    fn room_tone(samples: usize, seed: u64, rms: f32) -> Vec<f32> {
+        let mut state = seed | 1;
+        let mut brown = 0.0f32;
+        let mut out = Vec::with_capacity(samples);
+        for _ in 0..samples {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let white = ((state >> 33) as f32 / 2147483648.0) - 1.0;
+            brown = 0.995 * brown + white * 0.1;
+            out.push(brown);
+        }
+        let energy = (out.iter().map(|s| s * s).sum::<f32>() / samples.max(1) as f32).sqrt();
+        if energy > 0.0 {
+            for s in &mut out {
+                *s *= rms / energy;
+            }
+        }
+        out
+    }
+
+    /// Resample a 16 kHz mono clip to the device rate (linear interpolation).
+    fn to_device_rate(word: &[f32]) -> Vec<f32> {
+        let ratio = (DEVICE_RATE / 16_000) as usize;
+        let step = 16_000.0 / DEVICE_RATE as f32;
+        (0..word.len() * ratio)
+            .map(|i| {
+                let pos = i as f32 * step;
+                let a = (pos.floor() as usize).min(word.len().saturating_sub(1));
+                let b = (a + 1).min(word.len() - 1);
+                let f = pos - a as f32;
+                word[a] * (1.0 - f) + word[b] * f
+            })
+            .collect()
+    }
+
+    /// Speak `word` (16 kHz mono, scaled by `gain`) into a room with the
+    /// given tone and run what the level thread does with it.
+    fn dictate(
+        word: &[f32],
+        gain: f32,
+        idle_ms: u32,
+        pre_word_ms: u32,
+        room_rms: f32,
+        auto_stop_ms: u32,
+    ) -> Dictation {
+        use super::{classify_tick, next_silent_since, LevelTick, SpeechMeter, LEVEL_TICK_MS};
+        use std::time::{Duration, Instant};
+        use vd_core::audio::{AudioPipeline, CaptureConfig};
+        let per_ms = DEVICE_RATE as usize / 1000;
+        let idle = idle_ms as usize * per_ms;
+        let start = idle + pre_word_ms as usize * per_ms;
+        // A minute is longer than any auto-stop.
+        let mut input = room_tone(60 * DEVICE_RATE as usize, 7, room_rms);
+        let spoken = to_device_rate(word);
+        for (i, s) in spoken.iter().enumerate() {
+            if let Some(slot) = input.get_mut(start + i) {
+                *slot += s * gain;
+            }
+        }
+        let mut pipeline = AudioPipeline::new(&CaptureConfig::default(), DEVICE_RATE, 1);
+        let mut meter = SpeechMeter::default();
+        let mut silent_since = None;
+        let mut trace = String::new();
+        let mut t_ms = 0u32;
+        let mut next_tick = 0u32;
+        for chunk in input.chunks(DEVICE_RATE as usize / 100) {
+            pipeline.push_interleaved(chunk);
+            t_ms += 10;
+            if t_ms < next_tick {
+                continue;
+            }
+            next_tick += LEVEL_TICK_MS;
+            if (t_ms as usize) < idle_ms as usize {
+                continue;
+            }
+            let level = pipeline.last_level();
+            let now = Instant::now() + Duration::from_millis(t_ms as u64);
+            let tick = classify_tick(level.rms, level.speech, false);
+            meter.observe(level.rms, level.speech);
+            silent_since = next_silent_since(silent_since, tick, now);
+            trace.push(match tick {
+                LevelTick::Speech => 'S',
+                LevelTick::Silent => 's',
+                LevelTick::Noise => 'n',
+                LevelTick::Muted => 'm',
+            });
+            let silent_ms = silent_since
+                .map(|since| now.saturating_duration_since(since).as_millis() as u32)
+                .unwrap_or(0);
+            let done = tick == LevelTick::Silent && silent_ms >= auto_stop_ms
+                || trace.len() >= 30_000 / LEVEL_TICK_MS as usize;
+            if done {
+                break;
+            }
+        }
+        Dictation {
+            speech_seen: meter.speech_seen(),
+            stopped_after_ms: t_ms.saturating_sub(idle_ms),
+            voice_run_ms: meter.best_voice_run_ms,
+            quiet_signal_ms: meter.signal_ms,
+            trace,
+        }
+    }
+
+    /// A voicing of the given length with soft edges: the shape of a word.
+    fn voiced(ms: u32, amplitude: f32) -> Vec<f32> {
+        let n = ms as usize * 16;
+        (0..n)
+            .map(|i| {
+                let edge = (i.min(n - 1 - i) as f32 / 160.0).min(1.0);
+                amplitude * edge * (2.0 * std::f32::consts::PI * 190.0 * i as f32 / 16_000.0).sin()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_word_through_the_real_pipeline_is_heard_and_a_room_is_not() {
+        use super::SILENCE_RMS;
+        // A short word right after the hotkey press, in a quiet room. The
+        // VAD holds the speech flag for its hangover after the word, so the
+        // silence timer starts about a third of a second later.
+        let word = dictate(&voiced(180, 0.05), 1.0, 0, 200, 0.001, 5000);
+        assert!(word.speech_seen, "{word:?}");
+        assert!((5300..5900).contains(&word.stopped_after_ms), "{word:?}");
+
+        // The same word from a quiet microphone: three times quieter than
+        // the speech level, with the room tone not far below.
+        let quiet = dictate(&voiced(180, 0.05), 0.2, 1000, 200, 0.001, 5000);
+        assert!(quiet.speech_seen, "{quiet:?}");
+
+        // Room tone alone is not a speaker: the recording is discarded at
+        // the auto-stop. A room above the silence floor defeats the auto-stop
+        // altogether today; that is tracked in #741.
+        for room in [SILENCE_RMS / 2.0, 0.002] {
+            let alone = dictate(&[], 1.0, 0, 0, room, 5000);
+            assert!(!alone.speech_seen, "room {room}: {alone:?}");
+            assert!(
+                (4900..5900).contains(&alone.stopped_after_ms),
+                "room {room}: {alone:?}"
+            );
+        }
+
+        // A click of the hotkey is not a word either.
+        let mut click = vec![0.0; 16 * 8];
+        for (i, s) in click.iter_mut().enumerate() {
+            *s = 0.6 * (1.0 - i as f32 / 128.0);
+        }
+        let click = dictate(&click, 1.0, 0, 200, 0.001, 5000);
+        assert!(!click.speech_seen, "{click:?}");
+    }
+
+    #[test]
+    #[ignore = "needs recorded words: point VD_SPEECH_FIXTURES at a folder of 16-bit mono PCM WAV files"]
+    fn recorded_words_are_heard_through_the_real_pipeline() {
+        use std::time::Instant;
+        let dir = std::env::var("VD_SPEECH_FIXTURES").expect("VD_SPEECH_FIXTURES");
+        let trace = std::env::var("VD_SPEECH_TRACE").is_ok();
+        let mut words: Vec<(std::path::PathBuf, Vec<f32>)> = std::fs::read_dir(&dir)
+            .expect("read fixtures folder")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "wav"))
+            .filter(|p| {
+                !p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("room"))
+            })
+            .map(|p| {
+                let samples = crate::history::read_wav_samples(&p).expect("read wav");
+                (p, samples)
+            })
+            .collect();
+        words.sort_by(|a, b| a.0.file_name().cmp(&b.0.file_name()));
+        assert!(!words.is_empty(), "no word recordings in {dir}");
+        let start = Instant::now();
+        let mut failures = Vec::new();
+        for (path, samples) in &words {
+            let name = path.file_name().unwrap().to_string_lossy();
+            let peak = samples.iter().fold(0.0f32, |p, s| p.max(s.abs()));
+            for (gain, idle_ms, pre_word_ms, room) in [
+                (1.0, 0, 200, 0.001),
+                (1.0, 1000, 200, 0.001),
+                (0.3, 1000, 200, 0.001),
+                (0.1, 1000, 200, 0.001),
+                (0.1, 0, 0, 0.001),
+                (1.0, 1000, 200, 0.004),
+                (0.03, 1000, 200, 0.001),
+            ] {
+                let said = dictate(samples, gain, idle_ms, pre_word_ms, room, 5000);
+                if trace {
+                    eprintln!(
+                        "{name} peak {peak:.3} gain {gain} idle {idle_ms} pre {pre_word_ms}: heard={} run {}ms quiet {}ms stopped {}ms {}",
+                        said.speech_seen, said.voice_run_ms, said.quiet_signal_ms, said.stopped_after_ms, said.trace
+                    );
+                }
+                failures.push(format!(
+                    "{name} x{gain} idle {idle_ms} pre {pre_word_ms}: heard {} run {}ms quiet {}ms stopped {}ms",
+                    said.speech_seen, said.voice_run_ms, said.quiet_signal_ms, said.stopped_after_ms
+                ));
+            }
+        }
+        eprintln!("{} words in {:?}", words.len(), start.elapsed());
+        // A word at a normal or moderately quiet level is heard.
+        for line in &failures {
+            let heard = line.contains("heard true");
+            let very_quiet = line.contains("x0.03");
+            assert!(heard || very_quiet, "{line}");
+        }
+        eprintln!("{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn quiet_noise_neither_starts_nor_restarts_the_silence_timer() {
+        use super::{classify_tick, next_silent_since, LevelTick};
+        use std::time::{Duration, Instant};
+        assert_eq!(classify_tick(0.004, false, false), LevelTick::Noise);
+        assert_eq!(classify_tick(0.001, false, false), LevelTick::Silent);
+        assert_eq!(classify_tick(0.004, true, false), LevelTick::Speech);
+        assert_eq!(classify_tick(0.05, true, true), LevelTick::Muted);
+
+        let start = Instant::now();
+        let later = start + Duration::from_millis(300);
+        assert_eq!(
+            next_silent_since(None, LevelTick::Silent, start),
+            Some(start)
+        );
+        // A rustle above the silence floor keeps the timer running: a noisy
+        // room used to reset it on every tick and never auto-stopped.
+        assert_eq!(
+            next_silent_since(Some(start), LevelTick::Noise, later),
+            Some(start)
+        );
+        assert_eq!(next_silent_since(None, LevelTick::Noise, later), None);
+        // Speech and a pause do restart it.
+        assert_eq!(
+            next_silent_since(Some(start), LevelTick::Speech, later),
+            None
+        );
+        assert_eq!(
+            next_silent_since(Some(start), LevelTick::Muted, later),
+            None
+        );
     }
 
     #[test]

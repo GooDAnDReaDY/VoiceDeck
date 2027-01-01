@@ -1138,10 +1138,20 @@ pub(crate) fn check_update(force: bool) -> Result<Option<String>, String> {
     Ok(Some(model.to_string()))
 }
 
+/// Whether the per-session background check may run: never before a model
+/// exists, and never while the user turned automatic update checks off, so
+/// that switch covers every kind of background request (#699).
+fn background_update_allowed(model_installed: bool, update_checks_enabled: bool) -> bool {
+    model_installed && update_checks_enabled
+}
+
 /// One background check per session, never before a model exists and never
 /// in a way that could block dictation.
-pub(crate) fn background_update_check() {
-    if model_dir().is_none() {
+pub(crate) fn background_update_check(app: &tauri::AppHandle) {
+    let enabled = crate::settings::load(app)
+        .update_checks_enabled
+        .unwrap_or(true);
+    if !background_update_allowed(model_dir().is_some(), enabled) {
         return;
     }
     match check_update(false) {
@@ -1175,6 +1185,15 @@ pub async fn check_cleanup_update(window: tauri::Window) -> Result<Option<String
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn background_cleanup_check_follows_the_update_switch() {
+        // #699: turning off automatic update checks must silence this
+        // request too, and nothing is checked before a model exists.
+        assert!(super::background_update_allowed(true, true));
+        assert!(!super::background_update_allowed(true, false));
+        assert!(!super::background_update_allowed(false, true));
+    }
+
     #[test]
     fn stale_model_cache_is_removed_but_current_kept() {
         let root = std::env::temp_dir().join(format!("vd-cleanup-stale-{}", std::process::id()));

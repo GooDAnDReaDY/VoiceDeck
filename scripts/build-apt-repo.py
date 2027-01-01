@@ -27,6 +27,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Clients reject an expired repository, and the weeks between releases are
+# longer than the old 7-day window, so keep a full year of validity (#658).
+VALID_UNTIL_DAYS = 365
+
 
 def fail(message: str) -> None:
     print(f"build-apt-repo: error: {message}", file=sys.stderr)
@@ -35,6 +39,10 @@ def fail(message: str) -> None:
 
 def run(args: list[str], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(args, check=True, **kwargs)
+
+
+def valid_until(now: datetime.datetime) -> datetime.datetime:
+    return now + datetime.timedelta(days=VALID_UNTIL_DAYS)
 
 
 def hash_file(path: Path) -> dict[str, str]:
@@ -187,7 +195,7 @@ def main() -> int:
         f"Suite: {args.suite}",
         f"Codename: {args.codename or args.suite}",
         f"Date: {email.utils.format_datetime(now, usegmt=True)}",
-        f"Valid-Until: {email.utils.format_datetime(now + datetime.timedelta(days=7), usegmt=True)}",
+        f"Valid-Until: {email.utils.format_datetime(valid_until(now), usegmt=True)}",
         f"Architectures: {architectures}",
         f"Components: {args.component}",
         f"Description: {args.description}",

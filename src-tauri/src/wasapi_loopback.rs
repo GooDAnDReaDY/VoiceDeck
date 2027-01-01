@@ -182,6 +182,15 @@ mod imp {
                         if !keep_going {
                             break;
                         }
+                    } else {
+                        // Nothing is being played: the render endpoint stops
+                        // producing packets, so data never arrives and the
+                        // callback would never see the stop flag. Poll the
+                        // callback with an empty slice so a stop in silence
+                        // still ends the stream (#662).
+                        if !on_samples(&[]) {
+                            break;
+                        }
                     }
                 }
                 let _ = client.Stop();

@@ -60,13 +60,13 @@ Written in Rust, Tauri 2, React, and TypeScript (`transcribe.cpp` / `ggml` + ONN
 | Local recognition on transcribe.cpp (ggml) and TinyASR (CPU SIMD) | Speech and text stay on your computer by default, with no mandatory cloud accounts |
 | Self-trained local text-polishing models (RU & EN, ONNX) | Removes filler words, restores punctuation and casing on CPU in milliseconds without needing a heavy LLM, with optional preview before pasting (`corrected` vs `original`) |
 | Catalog of 95 ASR models + a language-ID detector + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
-| Native live streaming (8 models) + phrase segmentation | Tentative text appears during dictation where the model supports it; other models return finished phrases |
+| Native live streaming (8 models) + phrase segmentation | Tentative text appears during dictation where the model supports it; other models return finished phrases. Only stable words are typed, and a `WordStream` reconciles revised hypotheses word by word, stopping on an ambiguous revision instead of rewriting the field |
 | Meetings mode & on-device speaker diarization | Two-channel microphone + system-audio recording with local Sortformer diarization and MD / SRT / VTT / TXT export |
 | Voice editing (`Ctrl+Alt+E`) & local project context | Edit selected text by voice and extract domain terms from your working folder so technical vocabulary transcribes cleanly |
 | Microphone and system audio capture + media pause and mute | Dictate notes or transcribe audio from a window without clashing with background music or video |
 | Silero VAD and long-form chunking with overlap | Long recordings and audio files split cleanly at pauses without dropping words at boundaries |
 | History (2000 entries / unlimited), ranked search & local chat | Search past dictations, replay WAV audio, re-transcribe variants, chat over your history, and export to MD / JSON / TXT |
-| Local OPUS-MT / M2M100 / NLLB and llama.cpp assistant | Local translation and rewriting run on a loopback server with a bearer token and no web interface |
+| Local OPUS-MT / M2M100 / NLLB and llama.cpp assistant | Local translation runs in an optional CTranslate2 worker process installed from Components; the built-in llama.cpp assistant and rewriting run on a loopback llama.cpp server with a bearer token and no web interface |
 | Local OpenAI-compatible API (`/v1/audio/transcriptions`) & MCP | Connect VoiceDeck's local speech-to-text directly to scripts, editors, and AI coding agents |
 | LLM post-processing (opt-in) + second hotkey + JSON hook | Run text through an LLM preset on a second hotkey, or wire your own post-processing script |
 | PowerToys Run (`vd`), CLI commands, LAN sync (AES-256-GCM) | Fast keyboard control plus encrypted settings transfer between your own machines by pairing code |
@@ -93,16 +93,29 @@ The [interactive demo](https://goodandready.github.io/VoiceDeck/) and signed APT
 
 Download `VoiceDeck_<version>_x64-setup.exe` from the [latest release](https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest), run the per-user installer and launch VoiceDeck from the Start menu. The app lives in `%LOCALAPPDATA%\VoiceDeck`; settings and history live in the Tauri app-data directory. WebView2 is required and is present on current Windows 10/11 systems.
 
+To verify the installer against the release checksums before running it (stop if either check fails):
+
+```powershell
+Invoke-WebRequest -UseBasicParsing https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v<version>/SHA256SUMS -OutFile SHA256SUMS
+$entry = Select-String -Path SHA256SUMS -Pattern '  VoiceDeck_<version>_x64-setup\.exe$' | Select-Object -First 1
+if (-not $entry) { throw "Installer is not listed in SHA256SUMS" }
+$expected = ($entry.Line -split '\s+')[0]
+$actual = (Get-FileHash .\VoiceDeck_<version>_x64-setup.exe -Algorithm SHA256).Hash
+if ($actual.ToLowerInvariant() -ne $expected.ToLowerInvariant()) { throw "SHA-256 mismatch — do not run the installer" }
+```
+
 ### Linux
 
 Debian/Ubuntu — either use the one-command installer above or add the APT repository manually:
+
+If the key checksum check fails, stop — do not install the key.
 
 ```bash
 sudo install -d /usr/share/keyrings
 tmp_key="$(mktemp)"
 curl -fsSL https://goodandready.github.io/VoiceDeck/apt/voicedeck.gpg -o "$tmp_key"
-echo "8c0023ccdc04b4f3ad802f9f503413ac41ff770a92400718aaeb1b67d283d3b7  $tmp_key" | sha256sum -c -
-sudo install -m 0644 "$tmp_key" /usr/share/keyrings/voicedeck-archive-keyring.gpg
+echo "8c0023ccdc04b4f3ad802f9f503413ac41ff770a92400718aaeb1b67d283d3b7  $tmp_key" | sha256sum -c - &&
+sudo install -m 0644 "$tmp_key" /usr/share/keyrings/voicedeck-archive-keyring.gpg &&
 rm -f "$tmp_key"
 echo "deb [signed-by=/usr/share/keyrings/voicedeck-archive-keyring.gpg] https://goodandready.github.io/VoiceDeck/apt stable main" | sudo tee /etc/apt/sources.list.d/voicedeck.list
 sudo apt update && sudo apt install voice-deck
@@ -115,9 +128,12 @@ brew tap GooDAnDReaDY/voicedeck
 brew install voicedeck
 ```
 
-Or install a downloaded package:
+Or install a downloaded package — verify it against the release `SHA256SUMS` first; both checks are chained to the install and stop if either fails:
 
 ```bash
+curl -fsSLO https://github.com/GooDAnDReaDY/VoiceDeck/releases/download/v<version>/SHA256SUMS
+grep -Eq "^[0-9a-f]{64}  VoiceDeck_<version>_amd64\.deb$" SHA256SUMS &&
+sha256sum -c --strict --ignore-missing SHA256SUMS &&
 sudo apt install ./VoiceDeck_<version>_amd64.deb
 ```
 
@@ -159,6 +175,9 @@ VoiceDeck needs Microphone and Accessibility permissions to capture audio and pa
 ## Privacy
 
 - Audio and transcripts stay on the machine by default.
+- Built-in text polishing is on by default, so the first dictation downloads the local polish model from `files.voicedeck.dev` (about 105 MB for Russian or 41 MB for English on Windows, including tokenizer and ONNX Runtime; other platforms differ). No transcript leaves the machine. To skip the download, switch Studio to **Expert**, open **Dictionary & Rules → Output pipeline** and turn off **Cleanup & fillers** before dictating. After the Russian polish model is installed, a background check looks for a newer signed polish model at most once a day.
+- Update checks are on by default: about 10 s after launch and every 3 hours VoiceDeck fetches the signed update manifest from GitHub Releases, falling back to `voicedeck.dev`. Turn them off in **Studio → System & Logs → Application → Check for updates automatically**.
+- Other downloads (speech models, components, local LLM runtime and models) happen only when you click download and come from Hugging Face, GitHub, or `files.voicedeck.dev` (or your mirror/custom URL).
 - Remote post-processing and remote translation are disabled until you configure a provider and opt in.
 - API keys are stored in Windows Credential Manager, Linux Secret Service, or macOS Keychain — not in `settings.json`.
 - LAN sync is opt-in and has no public relay configured by default. The relay receives an opaque lookup id and an AES-256-GCM container, not the pairing code or plaintext settings.
@@ -202,7 +221,7 @@ manifest, scored from JSONL results.
 | --- | ---: | ---: | ---: | ---: |
 | GigaAM v4 Q5_K_M · CPU Linux · FLEURS-ru | 100 | 3.94% | 1.09% | 0.020 |
 | GigaAM v4 Q5_K_M · CPU Windows · FLEURS-ru | 100 | 3.99% | 1.06% | 0.020 |
-| GigaAM v4 Q5_K_M · CUDA Windows · FLEURS-ru | 100 | 4.04% | 1.05% | 0.013 |
+| GigaAM v4 Q5_K_M · CUDA Windows · FLEURS-ru | 100 | 4.04% | 1.05% | 0.012 |
 | GigaAM v4 Q5_K_M · CPU Linux · FLEURS-en | 100 | 5.59% | 2.59% | 0.019 |
 | GigaAM v4 Q5_K_M · CPU Windows · FLEURS-en | 100 | 5.41% | 2.49% | 0.020 |
 | GigaAM v4 Q5_K_M · CUDA Windows · FLEURS-en | 100 | 5.55% | 2.60% | 0.014 |
@@ -258,7 +277,7 @@ Only files built from this repository by its GitHub Actions [release workflow](.
 
 - **Artifacts:** `voicedeck.exe` and the Windows NSIS installer `VoiceDeck_<version>_x64-setup.exe` built by the release workflow (artifact configurations in [.signpath/](.signpath/)). Signing runs only when the SignPath project credentials are configured; releases remain unsigned otherwise.
 - **Committers, reviewers and signing approvers:** [GooDAnDReaDY](https://github.com/GooDAnDReaDY) (Vadim). Pull requests from other contributors are reviewed before merging.
-- **Privacy:** VoiceDeck has no telemetry. It does not transfer information to other networked systems unless requested by the user or the person installing or operating it. See the [privacy policy](PRIVACY.md).
+- **Privacy:** VoiceDeck has no telemetry. Outgoing requests are limited to the downloads, update checks and optional providers listed in the [privacy policy](PRIVACY.md).
 
 Linux packages and release artifacts continue to use the existing minisign signatures; update manifests reference those signed artifacts and bind the signed version, which enforces the downgrade check. Post-quantum ML-DSA-65 signatures for installers are planned next to them.
 

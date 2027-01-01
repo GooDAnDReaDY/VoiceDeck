@@ -19,9 +19,10 @@ permissions:
 
 jobs:
   publish:
-    # Installer releases only: asset channels (cleanup-*, runtime-*) are not
-    # allowed to deploy to this protected environment.
-    if: startsWith(github.event.release.tag_name || inputs.tag, 'v')
+    # Stable installer releases only: prereleases, manually dispatched
+    # prerelease tags and asset channels (cleanup-*, runtime-*) must not
+    # reach the stable SourceForge mirror (#613, #708).
+    if: ${{ !github.event.release.prerelease && startsWith(github.event.release.tag_name || inputs.tag || '', 'v') && !contains(github.event.inputs.tag || '', '-') }}
     runs-on: ubuntu-latest
     environment:
       name: SourceForge
