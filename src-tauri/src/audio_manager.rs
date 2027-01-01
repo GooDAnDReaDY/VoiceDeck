@@ -1242,14 +1242,17 @@ fn finish_capture(
     // Joining the spool writer must not run under the audio lock: a slow
     // disk would otherwise block capture_state, pause and the next start.
     // A normal stop seals the recovery spool until History or the delivery
-    // journal publishes the result; cancel discards only this session's
-    // active spool, never sealed spools from earlier dictations (#589). The
-    // seal is bound to the session: a newer one may have started after the
-    // capture went idle above and must not be sealed by this stop (#660).
+    // journal publishes the result; cancel discards this session's spool,
+    // active or already sealed, and never a spool of another session (#589,
+    // #660): a dictation that starts in the cancel window seals the spool of
+    // the cancelled one before its cancel path runs, and that recording must
+    // not stay recoverable. The seal is bound to the session: a newer one may
+    // have started after the capture went idle above and must not be sealed
+    // by this stop (#660).
     if keep_clip {
         crate::recovery::seal(session);
     } else {
-        crate::recovery::discard_active(session);
+        crate::recovery::discard_session(session);
     }
     if announce {
         if let Some(peak) = tune_peak {

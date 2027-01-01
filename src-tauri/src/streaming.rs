@@ -1571,7 +1571,7 @@ fn run_stream(
     }
     let _ = crate::audio_manager::stop_capture(app, &am);
     let mut spool_session = None;
-    if let Ok((tail, session)) = crate::engine_manager::take_last_clip(&am) {
+    if let Ok((tail, session, _)) = crate::engine_manager::take_last_clip(&am) {
         spool_session = session;
         if !tail.is_empty() {
             if extend_history_audio(&mut all_samples, &tail, &mut total_samples, &mut truncated) {
@@ -2200,7 +2200,7 @@ fn run_phrases(
     }
     let _ = crate::audio_manager::stop_capture(&app, &am);
     let mut spool_session = None;
-    if let Ok((tail, session)) = crate::engine_manager::take_last_clip(&am) {
+    if let Ok((tail, session, _)) = crate::engine_manager::take_last_clip(&am) {
         spool_session = session;
         pending.extend_from_slice(&tail);
     }

@@ -3391,27 +3391,29 @@ pub(crate) fn translate_samples(
 }
 
 /// Take the finished clip together with the recovery session that produced
-/// it, so a result never commits or discards another dictation's sealed spool.
+/// it and the utterance analysis measured on it, all in one lock: a result
+/// never commits or discards another dictation's sealed spool, and the
+/// analysis always belongs to the clip it is compared with.
 pub(crate) fn take_last_clip(
     am: &crate::audio_manager::AudioManager,
-) -> Result<(Vec<f32>, Option<u64>), String> {
+) -> Result<
+    (
+        Vec<f32>,
+        Option<u64>,
+        Option<vd_core::audio::utterance::UtteranceAnalysis>,
+    ),
+    String,
+> {
     let mut inner = am.inner.lock().map_err(|_| "audio state poisoned")?;
     let clip = inner
         .last_clip
         .take()
         .ok_or_else(|| "no captured audio - record something first".to_string())?;
-    Ok((clip, inner.last_clip_session.take()))
-}
-
-/// The utterance analysis stored with the clip that [`take_last_clip`] just
-/// handed over, measured on the microphone signal before normalization.
-pub(crate) fn take_raw_utterance(
-    am: &crate::audio_manager::AudioManager,
-) -> Option<vd_core::audio::utterance::UtteranceAnalysis> {
-    am.inner
-        .lock()
-        .ok()
-        .and_then(|mut inner| inner.last_clip_utterance.take())
+    Ok((
+        clip,
+        inner.last_clip_session.take(),
+        inner.last_clip_utterance.take(),
+    ))
 }
 
 static TRANSCRIBE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -3470,8 +3472,7 @@ pub(crate) fn transcribe_last_core(
     let _guard = TranscribeActiveGuard::new();
     let am = app.state::<crate::audio_manager::AudioManager>();
     let mgr = app.state::<EngineManager>();
-    let (clip, spool_session) = take_last_clip(&am)?;
-    let raw_utterance = take_raw_utterance(&am);
+    let (clip, spool_session, raw_utterance) = take_last_clip(&am)?;
     if clip.is_empty() {
         return Err("captured clip is empty".into());
     }

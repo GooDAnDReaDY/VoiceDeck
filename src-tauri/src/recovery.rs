@@ -356,9 +356,9 @@ pub fn commit(session: u64) {
     remove_sealed_where(|owner| owner == session);
 }
 
-/// Discard the active spool of one cancelled session without touching sealed
-/// spools from other dictations. Used by capture-cancel paths; a graceful
-/// shutdown may have already sealed the same session.
+/// Discard the active spool of one session without touching sealed spools.
+/// A capture-cancel path wants [`discard_session`]: a newer session may have
+/// sealed this session's spool already.
 pub fn discard_active(session: u64) {
     if session == 0 {
         return;
@@ -380,8 +380,11 @@ pub fn discard_active(session: u64) {
     }
 }
 
-/// Discard both active and sealed spools of one specific session (for example
-/// a streaming session cancelled after Stop sealed its spool).
+/// Discard both the active and the sealed spools of one session: a
+/// cancelled dictation must never come back, whether its spool is still
+/// active or a newer session sealed it because it started in the cancel
+/// window (#660). Also used when a streaming session is cancelled after its
+/// Stop sealed the spool.
 pub fn discard_session(session: u64) {
     if session == 0 {
         return;
@@ -960,6 +963,57 @@ mod privacy_tests {
         commit(9_030);
         assert!(files_a.iter().all(|path| !path.exists()));
 
+        let _ = std::fs::remove_dir_all(dir_a.parent().unwrap());
+    }
+
+    #[test]
+    fn a_cancelled_recording_never_comes_back_even_if_a_newer_session_sealed_it() {
+        // Cancel A, then start B quickly: B's begin seals A's still-active
+        // spool before A's own cancel path runs. That path used to remove
+        // the active spool only, so A survived as a sealed spool and was
+        // offered for recovery at the next start as if the app had crashed.
+        let _serial = SERIAL.lock().unwrap();
+        let (dir_a, dir_b) = two_session_dirs("late-cancel");
+
+        begin(9_040, "mic", false);
+        append_to(
+            Some(dir_a.clone()),
+            9_040,
+            "mic",
+            &vec![0.25f32; 32_000],
+            16_000,
+            1,
+        );
+        let files_a = wait_for_spool_files(&dir_a, 2);
+        assert_eq!(files_a.len(), 2);
+
+        begin(9_041, "mic", false);
+        append_to(
+            Some(dir_b.clone()),
+            9_041,
+            "mic",
+            &vec![0.5f32; 32_000],
+            16_000,
+            1,
+        );
+        wait_for_spool_files(&dir_b, 2);
+        assert!(
+            files_a.iter().all(|path| path.is_file()),
+            "B's begin keeps A until A's cancel path runs"
+        );
+
+        discard_session(9_040);
+        assert!(
+            files_a.iter().all(|path| !path.exists()),
+            "a cancelled recording must not stay recoverable"
+        );
+        assert_eq!(
+            spool_files(&dir_b).len(),
+            2,
+            "the newer session is untouched"
+        );
+        seal(9_041);
+        commit(9_041);
         let _ = std::fs::remove_dir_all(dir_a.parent().unwrap());
     }
 
