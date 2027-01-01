@@ -356,6 +356,10 @@ pub(crate) fn mouse_button_name(code: u8) -> Option<&'static str> {
 enum HotkeyEvent {
     Key {
         pressed: bool,
+        /// When the OS reported the key, not when the dispatcher got to it:
+        /// starting the capture can take longer than the hold threshold, and
+        /// that time is not part of the user's press (#659).
+        at: Instant,
         force: bool,
         translate: bool,
         command: bool,
@@ -363,6 +367,7 @@ enum HotkeyEvent {
     },
     Button {
         pressed: bool,
+        at: Instant,
     },
     Cancel {
         reason: &'static str,
@@ -1304,6 +1309,7 @@ pub(crate) fn dispatch_side_hotkey(app: &tauri::AppHandle, role: &str, pressed: 
     }
     let main = |force: bool, translate: bool, command: bool, edit: bool| HotkeyEvent::Key {
         pressed,
+        at: Instant::now(),
         force,
         translate,
         command,
@@ -1370,13 +1376,14 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
     match event {
         HotkeyEvent::Key {
             pressed,
+            at,
             force,
             translate,
             command,
             edit,
-        } => handle_main_worker(app, pressed, force, translate, command, edit),
-        HotkeyEvent::Button { pressed } => {
-            handle_main_worker(app, pressed, false, false, false, false)
+        } => handle_main_worker(app, pressed, at, force, translate, command, edit),
+        HotkeyEvent::Button { pressed, at } => {
+            handle_main_worker(app, pressed, at, false, false, false, false)
         }
         HotkeyEvent::Cancel { reason, mode } => {
             let hm = app.state::<HotkeyManager>();
@@ -1439,6 +1446,7 @@ fn handle_main(
         app,
         HotkeyEvent::Key {
             pressed: event.state() == ShortcutState::Pressed,
+            at: Instant::now(),
             force: force_postprocess,
             translate: force_translate,
             command,
@@ -1449,7 +1457,13 @@ fn handle_main(
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn handle_button(app: &tauri::AppHandle, pressed: bool) {
-    enqueue(app, HotkeyEvent::Button { pressed });
+    enqueue(
+        app,
+        HotkeyEvent::Button {
+            pressed,
+            at: Instant::now(),
+        },
+    );
 }
 
 /// The audio watchdog lost the stream. Cancel the hotkey session so Escape,
@@ -1472,6 +1486,29 @@ pub(crate) fn abort_session(app: &tauri::AppHandle) -> bool {
         },
     );
     had_session
+}
+
+/// End a dictation that never heard sustained speech: the silence timer ran
+/// out on room noise or the click of the hotkey itself, so there is nothing
+/// worth transcribing and the clip is discarded instead of recognized
+/// (#663). Queued like the watchdog's abort, never run on the level thread.
+pub(crate) fn discard_silent_session(app: &tauri::AppHandle) -> bool {
+    let hm = app.state::<HotkeyManager>();
+    let active = hm
+        .inner
+        .lock()
+        .map(|inner| inner.recording || inner.streaming)
+        .unwrap_or(false);
+    if active {
+        enqueue(
+            app,
+            HotkeyEvent::Cancel {
+                reason: "discard",
+                mode: current_cancel_mode().as_str(),
+            },
+        );
+    }
+    active
 }
 
 /// Toggle recording from the command line (`voicedeck --toggle`). Wayland
@@ -1551,6 +1588,7 @@ pub(crate) fn portal_action(
             app,
             HotkeyEvent::Key {
                 pressed,
+                at: Instant::now(),
                 force,
                 translate,
                 command,
@@ -1733,6 +1771,7 @@ pub(crate) fn translate_selected_text(
 fn handle_main_worker(
     app: &tauri::AppHandle,
     pressed: bool,
+    at: Instant,
     force_postprocess: bool,
     force_translate: bool,
     command: bool,
@@ -1837,7 +1876,9 @@ fn handle_main_worker(
                         }
                         end_now = true;
                     } else {
-                        inner.press_at = Some(Instant::now());
+                        // The OS time of the press, so the hold measured on
+                        // release excludes the capture start below (#659).
+                        inner.press_at = Some(at);
                         start_now = true;
                     }
                 }
@@ -1869,10 +1910,7 @@ fn handle_main_worker(
                 let mut end_now = false;
                 if let Ok(mut inner) = hm.inner.lock() {
                     if inner.recording {
-                        let held = inner
-                            .press_at
-                            .map(|t| t.elapsed().as_millis() as u64)
-                            .unwrap_or(u64::MAX);
+                        let held = held_ms(inner.press_at, at);
                         if held >= inner.cfg.hold_threshold_ms {
                             end_now = true;
                         } else {
@@ -1891,6 +1929,17 @@ fn handle_main_worker(
             }
         }
     }
+}
+
+/// How long the user physically held the key: from the OS report of the
+/// press to the OS report of the release. The dispatcher may reach the press
+/// long after it happened, and starting the capture may take longer than the
+/// hold threshold; neither delay is part of the hold. Without a recorded
+/// press the release ends the session, as before.
+fn held_ms(press_at: Option<Instant>, released_at: Instant) -> u64 {
+    press_at
+        .map(|pressed| released_at.saturating_duration_since(pressed).as_millis() as u64)
+        .unwrap_or(u64::MAX)
 }
 
 /// Auto-stop is a dictation aid: only microphone sessions may end on a
@@ -3057,6 +3106,38 @@ mod tests {
         }
         assert_eq!(mouse_button_code("none"), 0);
         assert_eq!(mouse_button_name(0), None);
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::held_ms;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_tap_stays_a_tap_when_the_capture_start_is_slow() {
+        // #659: the OS reported press and release 100 ms apart; the
+        // dispatcher only reached the press two seconds later and starting
+        // the capture took another 400 ms. The user held the key for 100 ms.
+        let pressed = Instant::now();
+        let released = pressed + Duration::from_millis(100);
+        let handled = pressed + Duration::from_millis(2_400);
+        assert_eq!(held_ms(Some(pressed), released), 100);
+        assert!(handled.duration_since(pressed).as_millis() >= 2_400);
+    }
+
+    #[test]
+    fn a_real_hold_is_measured_from_the_press() {
+        let pressed = Instant::now();
+        assert_eq!(
+            held_ms(Some(pressed), pressed + Duration::from_millis(450)),
+            450
+        );
+    }
+
+    #[test]
+    fn a_release_without_a_press_ends_the_session() {
+        assert_eq!(held_ms(None, Instant::now()), u64::MAX);
     }
 }
 
