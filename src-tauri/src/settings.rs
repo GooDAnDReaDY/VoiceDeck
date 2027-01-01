@@ -664,27 +664,34 @@ static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Outcome of reading `settings.json`. `recovered` is `Some` only when the
 /// file was corrupt and the original was moved to that backup: the caller
 /// holds salvaged values that exist in memory alone and must write them back.
+/// `stuck` is set when the corrupt original could not be moved aside: it is
+/// still the file on disk and nothing may be saved over it.
 struct ReadResult {
     settings: Settings,
     recovered: Option<std::path::PathBuf>,
+    stuck: bool,
+}
+
+impl ReadResult {
+    fn plain(settings: Settings) -> Self {
+        Self {
+            settings,
+            recovered: None,
+            stuck: false,
+        }
+    }
 }
 
 fn read_settings_file(p: &std::path::Path) -> Result<ReadResult, String> {
     let raw = match std::fs::read_to_string(p) {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ReadResult {
-                settings: Settings::default(),
-                recovered: None,
-            });
+            return Ok(ReadResult::plain(Settings::default()));
         }
         Err(e) => return Err(format!("read settings: {e}")),
     };
     match serde_json::from_str(&raw) {
-        Ok(settings) => Ok(ReadResult {
-            settings,
-            recovered: None,
-        }),
+        Ok(settings) => Ok(ReadResult::plain(settings)),
         Err(e) => {
             log::error!("settings: parse failed: {e}; preserving corrupt file");
             let backup = p.with_extension(format!(
@@ -695,12 +702,14 @@ fn read_settings_file(p: &std::path::Path) -> Result<ReadResult, String> {
                     .unwrap_or(0)
             ));
             // Until the corrupt original is safely moved aside nothing may
-            // overwrite it: the salvaged values then stay in memory only.
+            // overwrite it, not even a migration: the salvaged values then
+            // stay in memory only.
             if let Err(err) = std::fs::rename(p, &backup) {
                 log::warn!("settings: cannot move the corrupt file aside: {err}");
                 return Ok(ReadResult {
                     settings: salvage_settings(&raw).unwrap_or_default(),
                     recovered: None,
+                    stuck: true,
                 });
             }
             // #267: salvage every field that still deserializes instead
@@ -715,6 +724,7 @@ fn read_settings_file(p: &std::path::Path) -> Result<ReadResult, String> {
             Ok(ReadResult {
                 settings,
                 recovered: Some(backup),
+                stuck: false,
             })
         }
     }
@@ -727,16 +737,28 @@ fn read_unlocked(app: &tauri::AppHandle) -> Result<Settings, String> {
     load_settings_with(
         &p,
         |settings| write_unlocked(app, settings),
-        |backup| {
-            crate::notices::publish(
-                app,
-                "settings.recovered",
-                "warn",
-                "The settings file was damaged — the readable values were restored. \
-                 A copy of the original file was kept next to settings.json.",
-                serde_json::json!({ "backup": backup.to_string_lossy() }),
-                0,
-            );
+        |recovery| {
+            let _ = match recovery {
+                Some(backup) => crate::notices::publish(
+                    app,
+                    "settings.recovered",
+                    "warn",
+                    "The settings file was damaged — the readable values were restored. \
+                     A copy of the original file was kept next to settings.json.",
+                    serde_json::json!({ "backup": backup.to_string_lossy() }),
+                    0,
+                ),
+                None => crate::notices::publish(
+                    app,
+                    "settings.corrupt_stuck",
+                    "warn",
+                    "The settings file was damaged and could not be moved aside. \
+                     The readable values are restored for this session; changes will not be \
+                     saved until the file can be replaced.",
+                    serde_json::json!({ "path": p.to_string_lossy() }),
+                    0,
+                ),
+            };
         },
     )
 }
@@ -744,28 +766,34 @@ fn read_unlocked(app: &tauri::AppHandle) -> Result<Settings, String> {
 /// Read `settings.json` at `p`. A migrated or a salvaged file is written
 /// back through `save` at once: salvaged values used to live in memory only,
 /// and the next reader found no file and fell back to defaults (#657).
-/// `on_recovered` receives the backup of a corrupt original. A transient read
-/// error returns `Err` so the caller never writes defaults over the real file.
+/// `on_recovered` receives the backup of a corrupt original, or `None` when
+/// the original could not be moved aside: then nothing is saved over it. A
+/// transient read error returns `Err` so the caller never writes defaults
+/// over the real file.
 fn load_settings_with(
     p: &std::path::Path,
     save: impl FnOnce(&Settings) -> Result<(), String>,
-    on_recovered: impl FnOnce(std::path::PathBuf),
+    on_recovered: impl FnOnce(Option<std::path::PathBuf>),
 ) -> Result<Settings, String> {
     let ReadResult {
         mut settings,
         recovered,
+        stuck,
     } = read_settings_file(p)?;
-    if migrate_settings(&mut settings) || recovered.is_some() {
+    if !stuck && (migrate_settings(&mut settings) || recovered.is_some()) {
         if let Err(e) = save(&settings) {
             log::warn!("settings: recovery or migration save failed: {e}");
         }
     }
-    if let Some(backup) = recovered {
+    if stuck {
+        log::warn!("settings: file is corrupt and still in place; nothing is saved over it");
+        on_recovered(None);
+    } else if let Some(backup) = recovered {
         log::warn!(
             "settings: file was corrupt; values restored, original kept at {}",
             backup.display()
         );
-        on_recovered(backup);
+        on_recovered(Some(backup));
     }
     Ok(settings)
 }
@@ -1954,14 +1982,68 @@ mod salvage_tests {
             super::Settings::default().model_language
         );
         assert_eq!(reports.len(), 1);
-        assert!(
-            reports[0].exists(),
-            "the backup of the corrupt original exists"
-        );
-        assert!(reports[0]
+        let backup = reports[0]
+            .as_deref()
+            .expect("the backup of the corrupt original");
+        assert!(backup.exists());
+        assert!(backup
             .file_name()
             .map(|name| name.to_string_lossy().contains("settings.json.corrupt-"))
             .unwrap_or(false));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_stuck_corrupt_file_is_reported_without_a_backup() {
+        let path = temp_settings_path("stuck-report");
+        std::fs::write(&path, b"{not json").expect("write corrupt settings");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_secs() as i64;
+        for offset in -2..=2 {
+            std::fs::create_dir(path.with_extension(format!("json.corrupt-{}", now + offset)))
+                .expect("take the backup name with a folder");
+        }
+        let mut reports = 0usize;
+        load_settings_with(&path, |_| Ok(()), |_| reports += 1).expect("salvaged values");
+        assert_eq!(reports, 1, "the user learns why nothing is saved");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_corrupt_file_that_cannot_be_moved_aside_is_never_overwritten() {
+        // The original stays in place when the rename fails (a backup name
+        // that is taken, a permission problem): the salvaged defaults are
+        // returned in memory, but saving them would destroy the only copy
+        // of the user's settings.
+        let path = temp_settings_path("stuck");
+        std::fs::write(&path, b"{not json").expect("write corrupt settings");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_secs() as i64;
+        for offset in -2..=2 {
+            std::fs::create_dir(path.with_extension(format!("json.corrupt-{}", now + offset)))
+                .expect("take the backup name with a folder");
+        }
+        let before = std::fs::read_to_string(&path).expect("read the original");
+        let mut saved = false;
+        let settings = load_settings_with(
+            &path,
+            |settings| {
+                saved = true;
+                write_settings_file(&path, settings)
+            },
+            |_| (),
+        )
+        .expect("the salvaged values are still returned");
+        assert!(!saved, "nothing may be saved over the stuck original");
+        assert_eq!(std::fs::read_to_string(&path).expect("read again"), before);
+        assert_eq!(
+            settings.model_language,
+            super::Settings::default().model_language
+        );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
