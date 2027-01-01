@@ -106,9 +106,11 @@ def ui_invokes():
 
 def command_arguments():
     """Map command -> (argument case, Rust parameter names)."""
+    # Keyed by the command name: the values start with the source file, and a
+    # map keyed by files made the argument check below skip every command.
     return {
         name: (case, params)
-        for name, _gate, case, params in command_definitions().values()
+        for name, (_file, _gate, case, params) in command_definitions().items()
     }
 
 
@@ -228,7 +230,12 @@ def main():
     for name in sorted(ui_invokes() - set(built)):
         errors.append("UI invokes a command missing from the Rust core: %s" % name)
     arg_specs = command_arguments()
-    for name in sorted(ui_invokes()):
+    invoked = ui_invokes()
+    if not set(arg_specs) & invoked:
+        errors.append(
+            "argument check covers no UI command: command_arguments() must be keyed by command name"
+        )
+    for name in sorted(invoked):
         if name not in arg_specs:
             continue
         case, params = arg_specs[name]
