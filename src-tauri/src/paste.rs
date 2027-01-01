@@ -2039,6 +2039,12 @@ mod linux_imp {
     /// Copy the selection and restore the previous clipboard text.
     pub fn copy_selection() -> Result<String, String> {
         let _clipboard_guard = clipboard_guard();
+        // A non-text clipboard (image, file list) cannot be snapshotted by
+        // the text clipboard tools, so copying a selection would destroy it
+        // (#677): refuse before touching the clipboard.
+        if clipboard_has_non_text() {
+            return Err("clipboard holds non-text data; not copying selection".into());
+        }
         let previous = get_clipboard();
         send_keys("ctrl+c")?;
         let mut found = None;
@@ -2414,10 +2420,15 @@ mod macos_imp {
         Ok(super::PasteReport::default())
     }
 
-    /// Copy the selection and restore the previous clipboard text.
+    /// Copy the selection and restore the previous clipboard content.
     pub fn copy_selection() -> Result<String, String> {
         let _guard = clipboard_guard();
-        let previous = get_clipboard();
+        // A full pasteboard snapshot keeps images and files, not only text
+        // (#677). Without one the selection copy would destroy non-text data,
+        // so refuse before touching the clipboard.
+        let Some(snapshot) = crate::macos::pasteboard_snapshot() else {
+            return Err("clipboard snapshot unavailable; not copying selection".into());
+        };
         let before_count = crate::macos::pasteboard_change_count();
         send_cmd(crate::macos::KEY_C, 0);
         let mut found = None;
@@ -2435,9 +2446,10 @@ mod macos_imp {
             }
         }
         if let Some(text) = found.as_deref() {
-            // Compare and restore in one native pasteboard call so a foreign
-            // Copy between the check and the write is never overwritten.
-            let restored = crate::macos::pasteboard_restore_if_matches(text, previous.as_deref());
+            // Compare and restore the whole snapshot in one native pasteboard
+            // call so a foreign Copy between the check and the write is never
+            // overwritten (#677).
+            let restored = crate::macos::pasteboard_restore_snapshot_if_matches(text, &snapshot);
             if !restored {
                 log::debug!("paste: selection clipboard changed before restore; kept foreign copy");
             }
