@@ -1057,6 +1057,7 @@
   "mcp": {
     "approval_title": "MCP tool requests permission",
     "approval_request": "Allow {{tool}} ({{domain}})?",
+    "approval_args": "Arguments: {{args}}",
     "allow_once": "Allow once",
     "allow_session": "Allow this session",
     "allow_always": "Always allow",

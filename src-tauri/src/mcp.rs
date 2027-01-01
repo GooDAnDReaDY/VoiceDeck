@@ -67,6 +67,18 @@ pub fn decide(
     }
 }
 
+/// Whether a domain is allowed without asking. The loopback setting "allow
+/// dictation control" covers dictation only: file processing needs an explicit
+/// grant (always / this session) or a per-call approval (#698).
+pub fn domain_granted(
+    domain: &str,
+    explicit_grant: bool,
+    session_approved: bool,
+    allow_control: bool,
+) -> bool {
+    explicit_grant || session_approved || (allow_control && domain == "dictation.trigger")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TriggerAction {
     Dictate,
@@ -129,6 +141,22 @@ pub fn parse_trigger_url(raw: &str) -> Result<TriggerAction, TriggerError> {
         "toggle" => Ok(TriggerAction::Toggle),
         _ => Err(TriggerError::UnknownAction),
     }
+}
+
+/// A bounded, single-line JSON preview of the tool arguments for the
+/// in-app approval card (#698): the user must see which file or query a
+/// call is about before answering.
+pub fn approval_args_preview(arguments: &Value, max_chars: usize) -> String {
+    if arguments.is_null() {
+        return "{}".to_string();
+    }
+    let compact = serde_json::to_string(arguments).unwrap_or_default();
+    if compact.chars().count() <= max_chars {
+        return compact;
+    }
+    let mut cut: String = compact.chars().take(max_chars.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
 }
 
 pub fn hash_args(args: &Value) -> String {
@@ -328,7 +356,13 @@ pub const APPROVAL_TIMEOUT_MS: u64 = 60_000;
 
 /// Wait for an in-app approval decision. Returns true only for a non-deny
 /// answer; timeout and missing UI are treated as denial.
-pub fn request_approval(app: &tauri::AppHandle, tool: &str, domain: &str, args_hash: &str) -> bool {
+pub fn request_approval(
+    app: &tauri::AppHandle,
+    tool: &str,
+    domain: &str,
+    args_hash: &str,
+    args_preview: &str,
+) -> bool {
     let seq = AUDIT_NEXT.fetch_add(1, Ordering::Relaxed);
     let id = format!("approval-{}-{seq}", now_ms());
     let (tx, rx) = mpsc::channel::<String>();
@@ -348,6 +382,7 @@ pub fn request_approval(app: &tauri::AppHandle, tool: &str, domain: &str, args_h
             "tool": tool,
             "domain": domain,
             "args_hash": args_hash,
+            "args_preview": args_preview,
             "expires_in_ms": APPROVAL_TIMEOUT_MS,
         }),
     );

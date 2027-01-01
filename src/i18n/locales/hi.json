@@ -1057,6 +1057,7 @@
   "mcp": {
     "approval_title": "MCP टूल अनुमति माँग रहा है",
     "approval_request": "क्या {{tool}} ({{domain}}) की अनुमति दें?",
+    "approval_args": "तर्क: {{args}}",
     "allow_once": "एक बार अनुमति दें",
     "allow_session": "इस सत्र के लिए",
     "allow_always": "हमेशा अनुमति दें",
