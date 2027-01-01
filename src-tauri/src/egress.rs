@@ -35,11 +35,28 @@ const UPDATE_HOSTS: &[&str] = &[
     "raw.githubusercontent.com",
 ];
 
+/// RFC 6761: `localhost`, `localhost.` and any name under `.localhost`
+/// (with or without the trailing dot) always mean the local machine (#691).
+fn is_localhost_name(domain: &str) -> bool {
+    let trimmed = domain.strip_suffix('.').unwrap_or(domain);
+    trimmed.eq_ignore_ascii_case("localhost")
+        || trimmed.to_ascii_lowercase().ends_with(".localhost")
+}
+
+/// IPv4-mapped IPv6 (`::ffff:127.0.0.1`) reaches the IPv4 address, so it must
+/// be judged by the IPv4 rules (#691).
+fn ipv4_mapped(ip: &std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    ip.to_ipv4_mapped()
+}
+
 fn is_loopback(host: &Host<&str>) -> bool {
     match host {
-        Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+        Host::Domain(domain) => is_localhost_name(domain),
         Host::Ipv4(ip) => ip.is_loopback(),
-        Host::Ipv6(ip) => ip.is_loopback(),
+        Host::Ipv6(ip) => match ipv4_mapped(ip) {
+            Some(v4) => v4.is_loopback(),
+            None => ip.is_loopback(),
+        },
     }
 }
 
@@ -123,19 +140,24 @@ pub fn check_endpoint(raw: &str, mode: Mode) -> Result<(), String> {
     }
 }
 
+fn is_non_public_v4(ip: &std::net::Ipv4Addr) -> bool {
+    ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
+}
+
 fn is_non_public(host: &Host<&str>) -> bool {
     match host {
-        Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
-        Host::Ipv4(ip) => {
-            ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
-        }
-        Host::Ipv6(ip) => {
-            let segments = ip.segments();
-            ip.is_loopback()
-                || ip.is_unspecified()
-                || (segments[0] & 0xfe00) == 0xfc00
-                || (segments[0] & 0xffc0) == 0xfe80
-        }
+        Host::Domain(domain) => is_localhost_name(domain),
+        Host::Ipv4(ip) => is_non_public_v4(ip),
+        Host::Ipv6(ip) => match ipv4_mapped(ip) {
+            Some(v4) => is_non_public_v4(&v4),
+            None => {
+                let segments = ip.segments();
+                ip.is_loopback()
+                    || ip.is_unspecified()
+                    || (segments[0] & 0xfe00) == 0xfc00
+                    || (segments[0] & 0xffc0) == 0xfe80
+            }
+        },
     }
 }
 
@@ -268,5 +290,47 @@ mod tests {
             redirect_target("https://example.com/a/b", "/c/d.gguf").unwrap(),
             "https://example.com/c/d.gguf"
         );
+    }
+
+    #[test]
+    fn mapped_ipv6_and_localhost_names_are_local() {
+        // #691: an IPv4-mapped IPv6 address or a trailing-dot / subdomain
+        // localhost name must not slip past the redirect guard.
+        use super::{check_endpoint, check_redirect, classify_endpoint, Mode};
+        for target in [
+            "https://[::ffff:127.0.0.1]/secret",
+            "https://[::ffff:10.0.0.5]/secret",
+            "https://[::ffff:192.168.1.1]/secret",
+            "https://localhost./secret",
+            "https://a.localhost/secret",
+            "https://a.b.localhost./secret",
+        ] {
+            let err = check_redirect(
+                "https://huggingface.co/a/model.gguf",
+                target,
+                Mode::ModelDownload,
+            )
+            .expect_err(target);
+            assert!(
+                err.contains("local/private"),
+                "{target}: unexpected error {err}"
+            );
+        }
+        // Plain HTTP to a mapped loopback is rejected as non-HTTPS anyway, but
+        // it still has to be recognised as loopback for local providers.
+        assert!(check_redirect(
+            "https://huggingface.co/a/model.gguf",
+            "http://[::ffff:127.0.0.1]:11434/secret",
+            Mode::ModelDownload
+        )
+        .is_err());
+        // Local endpoints stay usable for local providers and downloads.
+        assert!(classify_endpoint("http://[::ffff:127.0.0.1]:8080/v1", Mode::AiProvider).allow);
+        assert!(classify_endpoint("http://localhost.:8080/v1", Mode::AiProvider).allow);
+        assert!(classify_endpoint("http://a.localhost:8080/v1", Mode::AiProvider).allow);
+        // A localhost name counts as loopback for the update manifest too, so
+        // local update servers keep working; public hosts stay allowlisted.
+        assert!(check_endpoint("https://a.localhost/latest.json", Mode::Update).is_ok());
+        assert!(check_endpoint("https://evil.example/latest.json", Mode::Update).is_err());
     }
 }

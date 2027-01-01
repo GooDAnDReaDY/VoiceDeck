@@ -301,20 +301,41 @@ fn derive_key(code: &str, salt: &[u8]) -> Result<[u8; 32], String> {
         .map_err(|_| "derive key: unexpected output length".to_string())
 }
 
+/// Current envelope version. Version 2 authenticates the header (version
+/// and timestamp) as AEAD associated data, so a tampered `ts` no longer
+/// decrypts (#696).
+const ENVELOPE_VERSION: u8 = 2;
+
+fn envelope_aad(v: u8, ts: u64) -> [u8; 17] {
+    let mut aad = [0u8; 17];
+    aad[..8].copy_from_slice(b"vdsync-v");
+    aad[8] = v;
+    aad[9..].copy_from_slice(&ts.to_be_bytes());
+    aad
+}
+
 fn seal(code: &str, plaintext: &[u8]) -> Result<SyncEnvelope, String> {
     let salt: [u8; 16] = rand::random();
     let nonce: [u8; 12] = rand::random();
     let key = derive_key(code, &salt)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
+    let ts = now_secs();
+    let aad = envelope_aad(ENVELOPE_VERSION, ts);
     let ciphertext = cipher
-        .encrypt(aes_gcm::Nonce::from_slice(&nonce), plaintext)
+        .encrypt(
+            aes_gcm::Nonce::from_slice(&nonce),
+            aes_gcm::aead::Payload {
+                msg: plaintext,
+                aad: &aad,
+            },
+        )
         .map_err(|e| format!("encrypt: {e}"))?;
     Ok(SyncEnvelope {
-        v: 1,
+        v: ENVELOPE_VERSION,
         salt: B64.encode(salt),
         nonce: B64.encode(nonce),
         data: B64.encode(ciphertext),
-        ts: now_secs(),
+        ts,
     })
 }
 
@@ -326,8 +347,10 @@ fn now_secs() -> u64 {
 }
 
 fn open(code: &str, envelope: &SyncEnvelope) -> Result<Vec<u8>, String> {
-    if envelope.v != 1 {
-        return Err("sync: unsupported envelope version".into());
+    if envelope.v != ENVELOPE_VERSION {
+        // Version 1 did not authenticate its timestamp (#696): it is no
+        // longer accepted; both devices need the updated build.
+        return Err("sync: envelope version is not supported; update both devices".into());
     }
     if envelope.ts == 0 {
         return Err("sync: envelope without a timestamp; update both devices".into());
@@ -350,8 +373,15 @@ fn open(code: &str, envelope: &SyncEnvelope) -> Result<Vec<u8>, String> {
     }
     let key = derive_key(code, &salt)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
+    let aad = envelope_aad(envelope.v, envelope.ts);
     cipher
-        .decrypt(aes_gcm::Nonce::from_slice(&nonce), data.as_ref())
+        .decrypt(
+            aes_gcm::Nonce::from_slice(&nonce),
+            aes_gcm::aead::Payload {
+                msg: data.as_ref(),
+                aad: &aad,
+            },
+        )
         .map_err(|_| "sync: authentication failed (wrong code or corrupted payload)".to_string())
 }
 
@@ -442,11 +472,13 @@ fn pull(s: &Settings, code: &str) -> Result<(SyncPayload, u64), String> {
 }
 
 /// A future clock from another device must never poison the stored high-water
-/// mark. Equal timestamps are allowed: two legitimate pushes can land in the
-/// same second, and the AEAD nonce still protects the envelope.
+/// mark. An envelope with the same timestamp as the last accepted one is a
+/// replay and is rejected too (#696): with the timestamp authenticated, a
+/// re-delivered envelope cannot be told apart from a fresh one, so only a
+/// strictly newer timestamp is applied. Two pushes a second apart still sync.
 fn envelope_is_stale(last: Option<u64>, incoming: u64, now: u64) -> bool {
     last.filter(|last| *last <= now)
-        .is_some_and(|last| incoming < last)
+        .is_some_and(|last| incoming <= last)
 }
 
 fn store_envelope_ts(previous: Option<u64>, incoming: u64, now: u64) -> u64 {
@@ -623,7 +655,9 @@ mod tests {
     fn future_and_same_second_envelopes_do_not_lock_sync() {
         let now = 1_000_000;
         assert!(envelope_is_stale(Some(now - 10), now - 20, now));
-        assert!(!envelope_is_stale(Some(now), now, now));
+        // #696: a repeated timestamp is a replay, a strictly newer one is fine.
+        assert!(envelope_is_stale(Some(now), now, now));
+        assert!(!envelope_is_stale(Some(now), now + 1, now + 1));
         assert!(!envelope_is_stale(Some(now + 3600), now, now));
         assert_eq!(store_envelope_ts(Some(now + 3600), now - 5, now), now);
         assert_eq!(store_envelope_ts(None, now + 3600, now), now);
@@ -690,7 +724,7 @@ mod tests {
     #[test]
     fn seal_open_round_trip_rejects_other_codes() {
         let envelope = seal("ABCDEFGHJKLM", b"settings payload").unwrap();
-        assert_eq!(envelope.v, 1);
+        assert_eq!(envelope.v, ENVELOPE_VERSION);
         assert!(envelope.ts > 0);
         assert_eq!(
             open("ABCDEFGHJKLM", &envelope).unwrap(),
@@ -702,6 +736,25 @@ mod tests {
         assert_ne!(envelope.salt, again.salt);
         assert_ne!(envelope.nonce, again.nonce);
         assert_ne!(envelope.data, again.data);
+    }
+
+    #[test]
+    fn tampering_with_the_timestamp_breaks_authentication() {
+        // #696: ts is AEAD associated data, so moving it breaks decryption.
+        let envelope = seal("ABCDEFGHJKLM", b"settings payload").unwrap();
+        let mut moved = SyncEnvelope {
+            v: envelope.v,
+            salt: envelope.salt.clone(),
+            nonce: envelope.nonce.clone(),
+            data: envelope.data.clone(),
+            ts: envelope.ts + 60,
+        };
+        assert!(open("ABCDEFGHJKLM", &moved).is_err());
+        moved.v = 1;
+        assert!(open("ABCDEFGHJKLM", &moved).is_err());
+        let body = serde_json::to_string(&envelope).unwrap();
+        let round: SyncEnvelope = serde_json::from_str(&body).unwrap();
+        assert_eq!(open("ABCDEFGHJKLM", &round).unwrap(), b"settings payload");
     }
 
     #[test]
