@@ -132,6 +132,7 @@ pub(crate) fn expected_pasted_text(
 
 /// Executable names of Punto Switcher (Yandex Punto Switcher and its
 /// successors): the process name starts with "punto".
+#[cfg_attr(not(windows), allow(dead_code))]
 fn is_punto_process_name(exe_name: &str) -> bool {
     let name = exe_name.trim().to_ascii_lowercase();
     matches!(name.as_str(), "punto.exe" | "puntoswitcher.exe")
@@ -185,6 +186,7 @@ pub(crate) fn punto_switcher_running() -> bool {
 /// The insertion method actually used: the typing method goes through the
 /// clipboard while Punto Switcher is running (#683), because its `SendInput`
 /// keystrokes would be rewritten.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn effective_paste_method<'a>(method: &'a str, punto_running: bool) -> &'a str {
     if method == "direct" && punto_running {
         "clipboard"
