@@ -661,17 +661,30 @@ pub(crate) fn path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
 
 static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn read_unlocked(app: &tauri::AppHandle) -> Result<Settings, String> {
-    let Some(p) = path(app) else {
-        return Ok(Settings::default());
-    };
-    let raw = match std::fs::read_to_string(&p) {
+/// Outcome of reading `settings.json`. `recovered` is `Some` only when the
+/// file was corrupt and the original was moved to that backup: the caller
+/// holds salvaged values that exist in memory alone and must write them back.
+struct ReadResult {
+    settings: Settings,
+    recovered: Option<std::path::PathBuf>,
+}
+
+fn read_settings_file(p: &std::path::Path) -> Result<ReadResult, String> {
+    let raw = match std::fs::read_to_string(p) {
         Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Settings::default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ReadResult {
+                settings: Settings::default(),
+                recovered: None,
+            });
+        }
         Err(e) => return Err(format!("read settings: {e}")),
     };
     match serde_json::from_str(&raw) {
-        Ok(s) => Ok(s),
+        Ok(settings) => Ok(ReadResult {
+            settings,
+            recovered: None,
+        }),
         Err(e) => {
             log::error!("settings: parse failed: {e}; preserving corrupt file");
             let backup = p.with_extension(format!(
@@ -681,18 +694,80 @@ fn read_unlocked(app: &tauri::AppHandle) -> Result<Settings, String> {
                     .map(|d| d.as_secs())
                     .unwrap_or(0)
             ));
-            let _ = std::fs::rename(&p, backup);
+            // Until the corrupt original is safely moved aside nothing may
+            // overwrite it: the salvaged values then stay in memory only.
+            if let Err(err) = std::fs::rename(p, &backup) {
+                log::warn!("settings: cannot move the corrupt file aside: {err}");
+                return Ok(ReadResult {
+                    settings: salvage_settings(&raw).unwrap_or_default(),
+                    recovered: None,
+                });
+            }
             // #267: salvage every field that still deserializes instead
             // of resetting the whole configuration.
-            match salvage_settings(&raw) {
+            let settings = match salvage_settings(&raw) {
                 Some(s) => {
                     log::info!("settings: salvaged values from the corrupt file");
-                    Ok(s)
+                    s
                 }
-                None => Ok(Settings::default()),
-            }
+                None => Settings::default(),
+            };
+            Ok(ReadResult {
+                settings,
+                recovered: Some(backup),
+            })
         }
     }
+}
+
+fn read_unlocked(app: &tauri::AppHandle) -> Result<Settings, String> {
+    let Some(p) = path(app) else {
+        return Ok(Settings::default());
+    };
+    load_settings_with(
+        &p,
+        |settings| write_unlocked(app, settings),
+        |backup| {
+            crate::notices::publish(
+                app,
+                "settings.recovered",
+                "warn",
+                "The settings file was damaged — the readable values were restored. \
+                 A copy of the original file was kept next to settings.json.",
+                serde_json::json!({ "backup": backup.to_string_lossy() }),
+                0,
+            );
+        },
+    )
+}
+
+/// Read `settings.json` at `p`. A migrated or a salvaged file is written
+/// back through `save` at once: salvaged values used to live in memory only,
+/// and the next reader found no file and fell back to defaults (#657).
+/// `on_recovered` receives the backup of a corrupt original. A transient read
+/// error returns `Err` so the caller never writes defaults over the real file.
+fn load_settings_with(
+    p: &std::path::Path,
+    save: impl FnOnce(&Settings) -> Result<(), String>,
+    on_recovered: impl FnOnce(std::path::PathBuf),
+) -> Result<Settings, String> {
+    let ReadResult {
+        mut settings,
+        recovered,
+    } = read_settings_file(p)?;
+    if migrate_settings(&mut settings) || recovered.is_some() {
+        if let Err(e) = save(&settings) {
+            log::warn!("settings: recovery or migration save failed: {e}");
+        }
+    }
+    if let Some(backup) = recovered {
+        log::warn!(
+            "settings: file was corrupt; values restored, original kept at {}",
+            backup.display()
+        );
+        on_recovered(backup);
+    }
+    Ok(settings)
 }
 
 const BUNDLE_APP: &str = "voicedeck";
@@ -962,10 +1037,13 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
     // The active model must be a model file inside the app or the
     // Hugging Face cache, like any locally picked model.
     if next.active_model != current.active_model {
+        // `models::is_allowed_local_model` reads settings and deadlocks on
+        // SETTINGS_LOCK held by the caller: the roots come from `current`.
+        let roots = crate::models::trusted_model_roots(app, current.models_dir.as_deref());
         let allowed = next
             .active_model
             .as_deref()
-            .map(|p| crate::models::is_allowed_local_model(app, std::path::Path::new(p)))
+            .map(|p| crate::models::is_allowed_local_model_in(std::path::Path::new(p), &roots))
             .unwrap_or(true);
         if !allowed {
             next.active_model = current.active_model.clone();
@@ -1225,22 +1303,11 @@ fn migrate_settings(settings: &mut Settings) -> bool {
     changed
 }
 
+/// Every read goes through `read_unlocked`, which migrates the schema and
+/// writes back a salvaged file; a transient read error keeps in-memory
+/// defaults and never touches the user's file.
 fn load_unlocked(app: &tauri::AppHandle) -> Settings {
-    let mut settings = match read_unlocked(app) {
-        Ok(s) => s,
-        Err(e) => {
-            // Never migrate or write defaults after a transient read error:
-            // that would overwrite the user's real settings.json.
-            log::error!("settings: {e}; keeping in-memory defaults for this read");
-            return Settings::default();
-        }
-    };
-    if migrate_settings(&mut settings) {
-        if let Err(e) = write_unlocked(app, &settings) {
-            log::warn!("settings: migration save failed: {e}");
-        }
-    }
-    settings
+    read_unlocked(app).unwrap_or_default()
 }
 
 /// Validate a Hugging Face mirror: https, a host, no credentials, query or
@@ -1294,10 +1361,14 @@ pub(crate) fn with_current<T>(
     Ok(f(&current))
 }
 
+fn write_settings_file(p: &std::path::Path, s: &Settings) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(s).map_err(|e| format!("serialize settings: {e}"))?;
+    crate::atomic_file::write_atomic(p, json.as_bytes()).map_err(|e| format!("save settings: {e}"))
+}
+
 fn write_unlocked(app: &tauri::AppHandle, s: &Settings) -> Result<(), String> {
     let p = path(app).ok_or_else(|| "app data dir unavailable".to_string())?;
-    let json = serde_json::to_string_pretty(s).map_err(|e| format!("serialize settings: {e}"))?;
-    crate::atomic_file::write_atomic(&p, json.as_bytes()).map_err(|e| format!("save settings: {e}"))
+    write_settings_file(&p, s)
 }
 
 pub fn try_save(app: &tauri::AppHandle, s: &Settings) -> Result<(), String> {
@@ -1728,7 +1799,29 @@ mod bundle_tests {
 
 #[cfg(test)]
 mod salvage_tests {
-    use super::salvage_settings;
+    use super::{load_settings_with, salvage_settings, write_settings_file, CURRENT_SCHEMA};
+
+    /// The production load path without an app: the same reader, migrator
+    /// and save routine as `read_unlocked`, on a file of the test's choosing.
+    fn load_settings_file(p: &std::path::Path) -> super::Settings {
+        load_settings_with(p, |settings| write_settings_file(p, settings), |_| ()).unwrap()
+    }
+
+    fn temp_settings_path(tag: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("vd-settings-recovery-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir.join("settings.json")
+    }
+
+    fn corrupt_backups(path: &std::path::Path) -> usize {
+        std::fs::read_dir(path.parent().unwrap())
+            .expect("list temp dir")
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().contains("corrupt"))
+            .count()
+    }
 
     #[test]
     fn salvage_keeps_valid_fields_and_drops_broken_ones() {
@@ -1747,6 +1840,136 @@ mod salvage_tests {
     #[test]
     fn salvage_returns_none_for_unparseable_json() {
         assert!(salvage_settings("{not json").is_none());
+    }
+
+    #[test]
+    fn salvaged_settings_are_written_back_and_survive_the_next_load() {
+        // #657: the schema is current, so no migration would ever save the
+        // salvaged values. They used to live in memory only, and the next
+        // reader found no file and fell back to defaults.
+        let path = temp_settings_path("salvage");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"schema_version": {CURRENT_SCHEMA}, "model_language": "ru", "translate_to": 123}}"#
+            ),
+        )
+        .expect("write corrupt settings");
+        let first = load_settings_file(&path);
+        assert_eq!(first.model_language.as_deref(), Some("ru"));
+        assert!(path.exists(), "salvaged values must be written back");
+        assert_eq!(corrupt_backups(&path), 1, "the corrupt original is kept");
+        let second = load_settings_file(&path);
+        assert_eq!(
+            second.model_language.as_deref(),
+            Some("ru"),
+            "the next load must read the restored file"
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn valid_settings_file_is_left_untouched() {
+        let path = temp_settings_path("valid");
+        let raw = format!(r#"{{"schema_version": {CURRENT_SCHEMA}, "model_language": "en"}}"#);
+        std::fs::write(&path, &raw).expect("write settings");
+        let settings = load_settings_file(&path);
+        assert_eq!(settings.model_language.as_deref(), Some("en"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+        assert_eq!(corrupt_backups(&path), 0);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn old_schema_is_migrated_and_saved() {
+        let path = temp_settings_path("migrate");
+        std::fs::write(&path, r#"{"schema_version": 3, "model_language": "de"}"#)
+            .expect("write old settings");
+        let settings = load_settings_file(&path);
+        assert_eq!(settings.schema_version, Some(CURRENT_SCHEMA));
+        assert_eq!(settings.model_language.as_deref(), Some("de"));
+        let saved = std::fs::read_to_string(&path).expect("migrated file is written");
+        assert!(saved.contains(&format!("\"schema_version\": {CURRENT_SCHEMA}")));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn missing_file_yields_defaults_and_is_initialised() {
+        // First start: defaults are migrated to the current schema and saved,
+        // exactly as before the recovery change.
+        let path = temp_settings_path("missing");
+        let settings = load_settings_file(&path);
+        assert_eq!(
+            settings.model_language,
+            super::Settings::default().model_language
+        );
+        assert_eq!(settings.schema_version, Some(CURRENT_SCHEMA));
+        assert!(path.exists());
+        assert_eq!(corrupt_backups(&path), 0);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn recovery_reports_the_backup_once_and_only_for_a_corrupt_file() {
+        let path = temp_settings_path("report");
+        let mut reports = Vec::new();
+        std::fs::write(&path, r#"{"schema_version": 6, "model_language": "ru"}"#)
+            .expect("write valid settings");
+        load_settings_with(&path, |_| Ok(()), |backup| reports.push(backup)).expect("valid file");
+        assert!(reports.is_empty(), "a valid file is not a recovery");
+
+        std::fs::write(&path, r#"{"schema_version": 6, "model_language": 123}"#)
+            .expect("write corrupt settings");
+        let settings = load_settings_with(&path, |_| Ok(()), |backup| reports.push(backup))
+            .expect("salvaged file");
+        assert_eq!(
+            settings.model_language,
+            super::Settings::default().model_language
+        );
+        assert_eq!(reports.len(), 1);
+        assert!(
+            reports[0].exists(),
+            "the backup of the corrupt original exists"
+        );
+        assert!(reports[0]
+            .file_name()
+            .map(|name| name.to_string_lossy().contains("settings.json.corrupt-"))
+            .unwrap_or(false));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn unreadable_file_is_an_error_and_is_never_saved_over() {
+        // A transient read failure must not make the caller write defaults.
+        let path = temp_settings_path("unreadable");
+        std::fs::create_dir(&path).expect("a directory cannot be read as a file");
+        let mut saved = false;
+        let result = load_settings_with(
+            &path,
+            |_| {
+                saved = true;
+                Ok(())
+            },
+            |_| (),
+        );
+        assert!(result.is_err());
+        assert!(!saved);
+        assert!(path.is_dir());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn unparseable_file_is_kept_as_backup_and_defaults_written() {
+        let path = temp_settings_path("garbage");
+        std::fs::write(&path, "{not json").expect("write garbage");
+        let settings = load_settings_file(&path);
+        assert_eq!(
+            settings.model_language,
+            super::Settings::default().model_language
+        );
+        assert!(path.exists());
+        assert_eq!(corrupt_backups(&path), 1);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }
 

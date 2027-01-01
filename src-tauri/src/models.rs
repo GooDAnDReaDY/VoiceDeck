@@ -243,10 +243,15 @@ fn default_models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .map(|dir| dir.join("models"))
 }
 
-/// The custom models folder from settings (#462), if any.
+/// The custom models folder from settings (#462), if any. This reads settings:
+/// code that holds the settings lock must take the folder from its own
+/// snapshot through [`models_dir_with`] instead (#656).
 fn custom_models_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
-    crate::settings::load(app)
-        .models_dir
+    custom_models_dir_from(crate::settings::load(app).models_dir.as_deref())
+}
+
+fn custom_models_dir_from(value: Option<&str>) -> Option<PathBuf> {
+    value
         .filter(|value| !value.trim().is_empty())
         .map(|value| PathBuf::from(value.trim()))
 }
@@ -261,7 +266,16 @@ fn prepare_models_dir(dir: &std::path::Path) -> Result<(), String> {
 /// usable, otherwise the default app data folder (a missing drive or a
 /// permission change must not break startup or dictation).
 pub fn models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    if let Some(custom) = custom_models_dir(app) {
+    models_dir_with(app, custom_models_dir(app))
+}
+
+/// [`models_dir`] with the custom folder supplied by the caller, so a caller
+/// that already loaded settings does not read them a second time.
+pub(crate) fn models_dir_with(
+    app: &tauri::AppHandle,
+    custom: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    if let Some(custom) = custom {
         match prepare_models_dir(&custom) {
             Ok(()) => return Ok(custom),
             Err(e) => log::warn!(
@@ -827,6 +841,30 @@ fn model_extension_ok(path: &std::path::Path) -> bool {
 }
 
 pub(crate) fn is_allowed_local_model(app: &tauri::AppHandle, path: &std::path::Path) -> bool {
+    is_allowed_local_model_in(path, &trusted_model_roots(app, None))
+}
+
+/// Folders a locally picked model may live in: the effective models folder
+/// (`custom_models_dir` comes from the caller's settings snapshot) and the
+/// Hugging Face cache. Never reads settings, so it is safe to call while the
+/// settings lock is held (#656).
+pub(crate) fn trusted_model_roots(
+    app: &tauri::AppHandle,
+    custom_models_dir: Option<&str>,
+) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let custom = custom_models_dir_from(custom_models_dir);
+    if let Ok(dir) = models_dir_with(app, custom) {
+        roots.push(canonical_path(&dir));
+    }
+    if let Some(dir) = hf_cache_dir() {
+        roots.push(canonical_path(&dir));
+    }
+    roots
+}
+
+/// [`is_allowed_local_model`] against roots supplied by the caller.
+pub(crate) fn is_allowed_local_model_in(path: &std::path::Path, roots: &[PathBuf]) -> bool {
     if !model_extension_ok(path) {
         return false;
     }
@@ -847,13 +885,6 @@ pub(crate) fn is_allowed_local_model(app: &tauri::AppHandle, path: &std::path::P
         if !known {
             return false;
         }
-    }
-    let mut roots = Vec::new();
-    if let Ok(dir) = models_dir(app) {
-        roots.push(canonical_path(&dir));
-    }
-    if let Some(dir) = hf_cache_dir() {
-        roots.push(canonical_path(&dir));
     }
     if roots.is_empty() {
         return false;
@@ -3270,8 +3301,38 @@ mod model_path_tests {
 
 #[cfg(test)]
 mod models_dir_tests {
-    use super::{move_and_commit, move_model_files, parse_models_dir_target, rebase_path};
+    use super::{
+        is_allowed_local_model_in, move_and_commit, move_model_files, parse_models_dir_target,
+        rebase_path,
+    };
     use std::path::Path;
+
+    #[test]
+    fn local_model_must_be_inside_the_supplied_roots() {
+        // #656: the settings import validates against roots it passes in,
+        // instead of reading settings while the settings lock is held.
+        let dir = std::env::temp_dir().join(format!("vd-model-roots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let custom = dir.join("custom");
+        std::fs::create_dir_all(&custom).expect("create temp models dir");
+        std::fs::write(custom.join("a.gguf"), b"model").expect("create model file");
+        std::fs::write(custom.join("notes.txt"), b"text").expect("create text file");
+        let roots = vec![std::fs::canonicalize(&custom).expect("canonical root")];
+        assert!(is_allowed_local_model_in(&custom.join("a.gguf"), &roots));
+        assert!(!is_allowed_local_model_in(
+            &dir.join("elsewhere/a.gguf"),
+            &roots
+        ));
+        assert!(!is_allowed_local_model_in(
+            &custom.join("notes.txt"),
+            &roots
+        ));
+        assert!(!is_allowed_local_model_in(
+            &custom.join("a.gguf"),
+            &Vec::new()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn target_folder_must_be_absolute_or_empty() {
