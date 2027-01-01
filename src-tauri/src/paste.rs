@@ -109,6 +109,13 @@ pub(crate) fn sanitize_clipboard_text(text: &str) -> String {
         .collect()
 }
 
+/// Form in which the field text is compared inside a terminal: terminals
+/// keep their own line breaks and wrap long lines, so any whitespace is
+/// dropped on both sides (#676). A real failure still differs by the text.
+fn terminal_comparable(text: &str) -> String {
+    text.split_whitespace().collect()
+}
+
 /// Text that should actually appear in the target field for this paste path.
 /// Direct/terminal typing flattens control characters; clipboard pastes keep
 /// line breaks but drop C0 controls.
@@ -3247,11 +3254,35 @@ fn paste_transcript_with_selection(
                 "insert_unverified".to_string()
             } else {
                 let after = crate::corrections::focused_field_text(expected_window);
+                // A terminal wraps long lines and keeps its own line breaks:
+                // compare without whitespace there, or a successful insert
+                // of a multi-line text is taken for a failure and repeated
+                // (#676).
+                let terminal = crate::result_panel::is_terminal_exe(&target_exe);
+                let before_cmp = before.as_deref().map(|text| {
+                    if terminal {
+                        terminal_comparable(text)
+                    } else {
+                        text.to_string()
+                    }
+                });
+                let after_cmp = after.as_deref().map(|text| {
+                    if terminal {
+                        terminal_comparable(text)
+                    } else {
+                        text.to_string()
+                    }
+                });
+                let wanted_cmp = if terminal {
+                    terminal_comparable(&verify_text)
+                } else {
+                    verify_text.clone()
+                };
                 let decided = decide_paste_insert_outcome(
                     report.confirmed_before_submit,
-                    before.as_deref(),
-                    after.as_deref(),
-                    &verify_text,
+                    before_cmp.as_deref(),
+                    after_cmp.as_deref(),
+                    &wanted_cmp,
                     paste_was_submitted(submit.is_some(), report.submit_skipped, post_insert_sent),
                 );
                 log::info!("paste: verification outcome={}", decided.as_str());
@@ -3262,6 +3293,9 @@ fn paste_transcript_with_selection(
                         "Не удалось подтвердить вставку текста",
                         "Could not confirm the inserted text",
                     );
+                    // The island must not stay on "transcribing" (#673) and
+                    // the failure has to be visible there (#682).
+                    crate::overlay::set_state(app, "error", None, Some(&msg));
                     crate::notices::publish(
                         app,
                         "paste.failed",
@@ -3334,6 +3368,9 @@ fn paste_transcript_with_selection(
         }
         Err(e) => {
             log::error!("paste failed: {e}");
+            // Leave the island (#673) and show the reason there (#682).
+            let shown = crate::overlay::localized_error(app, &e);
+            crate::overlay::set_state(app, "error", None, Some(&shown));
             crate::notices::publish(
                 app,
                 "paste.failed",
@@ -3361,8 +3398,24 @@ fn paste_transcript_with_selection(
 mod tests {
     use super::{
         duplicate_insert_is_suppressed, effective_paste_method, flatten_control_chars,
-        is_punto_process_name, restore_clipboard_for, sanitize_clipboard_text,
+        is_punto_process_name, restore_clipboard_for, sanitize_clipboard_text, terminal_comparable,
     };
+
+    #[test]
+    fn a_terminal_compares_text_without_whitespace() {
+        // #676: a multi-line transcript in a terminal is wrapped at the
+        // window edge and read back with other line breaks; the comparison
+        // must still see the same text.
+        let wanted = flatten_control_chars("первая строка\nвторая строка");
+        let shown = "первая строка\r\nвторая стро\r\nка";
+        assert_ne!(wanted, shown);
+        assert_eq!(terminal_comparable(&wanted), terminal_comparable(shown));
+        // A real failure differs by the text itself.
+        assert_ne!(
+            terminal_comparable(&wanted),
+            terminal_comparable("первая строка")
+        );
+    }
 
     #[test]
     fn punto_switcher_typing_goes_through_the_clipboard() {
