@@ -101,6 +101,21 @@ class WorkflowHardeningTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("ci.yml:7", text)
 
+    def test_the_flag_outside_with_does_not_count(self) -> None:
+        # `persist-credentials` under `env:` is an environment variable, not
+        # the checkout input: the guard must still reject this step.
+        self.write(
+            "ci.yml",
+            f"jobs:\n  build:\n    steps:\n"
+            f"      - uses: actions/checkout@{SHA} # v6.0.3\n"
+            f"        env:\n"
+            f"          persist-credentials: false\n",
+        )
+        with self.patched_root(["--root", str(self.root)]):
+            code, text = self.run_guard()
+        self.assertEqual(code, 1)
+        self.assertIn("persist-credentials: false", text)
+
     def test_explicit_true_is_rejected(self) -> None:
         self.write(
             "ci.yml",

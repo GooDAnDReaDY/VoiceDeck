@@ -5,9 +5,10 @@ Run from the repository root:
     python3 scripts/check-workflow-hardening.py [--root PATH]
 
 For every file in .github/workflows:
-- an `actions/checkout` step sets `persist-credentials: false`, so the
-  repository token is not left in the local git configuration for a later
-  step to read; a job that pushes passes an explicit token instead;
+- an `actions/checkout` step sets `persist-credentials: false` as a direct
+  child of its `with:` input, so the repository token is not left in the
+  local git configuration for a later step to read; a job that pushes
+  passes an explicit token instead;
 - a `taiki-e/install-action` step pins every tool with `tool@version`;
 - every action is pinned to a 40-character commit SHA (a local `./path`
   action has nothing to pin).
@@ -39,7 +40,7 @@ def indent_of(line: str) -> int:
 
 
 def steps(lines: list[str]):
-    """Yield (number, action, block) for every `uses:` line.
+    """Yield (number, action, block, key_indent) for every `uses:` line.
 
     The block holds the lines that belong to the same step: everything that is
     indented at least as far as the `uses` key, up to the next list item or
@@ -56,7 +57,36 @@ def steps(lines: list[str]):
             if stripped and not stripped.startswith("#") and indent_of(follow) < key_indent:
                 break
             block.append(follow)
-        yield number, match.group(3), block
+        yield number, match.group(3), block, key_indent
+
+
+def with_children(block: list[str], key_indent: int) -> list[str]:
+    """Lines of the step's `with:` map: only direct children of `with`.
+
+    A `persist-credentials: false` under `env:` or anywhere else does not
+    configure the checkout input and must not count.
+    """
+    children: list[str] = []
+    in_with = False
+    with_indent = 0
+    for line in block:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = indent_of(line)
+        if not in_with:
+            if indent == key_indent and re.match(r"^\s*with:\s*(#.*)?$", line):
+                in_with = True
+                with_indent = indent
+            continue
+        if indent <= with_indent:
+            in_with = False
+            if indent == key_indent and re.match(r"^\s*with:\s*(#.*)?$", line):
+                in_with = True
+                with_indent = indent
+            continue
+        children.append(line)
+    return children
 
 
 def check_workflow(path: pathlib.Path) -> tuple[int, int]:
@@ -66,7 +96,7 @@ def check_workflow(path: pathlib.Path) -> tuple[int, int]:
         raise Problem(f"{path.name}: tabs are not valid YAML indentation")
     lines = text.split("\n")
     checkouts = tools = 0
-    for number, action, block in steps(lines):
+    for number, action, block, key_indent in steps(lines):
         where = f"{path.name}:{number}"
         if not action.startswith("./"):
             if not SHA.search(action):
@@ -75,7 +105,8 @@ def check_workflow(path: pathlib.Path) -> tuple[int, int]:
                 raise Problem(f"{where}: cannot read the action reference: {action}")
         if action.startswith("actions/checkout@"):
             checkouts += 1
-            flags = [ANY_FLAG.match(b).group(1).lower() for b in block if ANY_FLAG.match(b)]
+            inputs = with_children(block, key_indent)
+            flags = [ANY_FLAG.match(b).group(1).lower() for b in inputs if ANY_FLAG.match(b)]
             if flags != ["false"]:
                 raise Problem(
                     f"{where}: actions/checkout must set `persist-credentials: false` "
