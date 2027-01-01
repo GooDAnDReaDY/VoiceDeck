@@ -1926,7 +1926,7 @@ pub(crate) fn shutdown_cleanup(app: &tauri::AppHandle) {
     crate::engine_manager::expect_worker_exit();
     // Preserve an in-flight dictation spool for next-start recovery; an
     // explicit cancel path below still discards it.
-    crate::recovery::seal();
+    crate::recovery::seal_current();
     if !crate::hotkey_manager::abort_session(app) {
         let am = app.state::<audio_manager::AudioManager>();
         let _ = audio_manager::cancel_capture(app, &am);
@@ -2406,10 +2406,12 @@ pub fn run() {
             file_transcribe::cleanup_stale_stream_files(app.handle());
             mic_take::cleanup_stale_takes(app.handle());
             // One cleanup-model update check per session, well after the
-            // window is up and only when a model is already installed.
-            std::thread::spawn(|| {
+            // window is up, only when a model is already installed and only
+            // while the user keeps automatic update checks on (#699).
+            let cleanup_app = app.handle().clone();
+            std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(25));
-                cleanup_engine::background_update_check();
+                cleanup_engine::background_update_check(&cleanup_app);
             });
             local_llm::autostart(app.handle().clone());
             #[cfg(target_os = "linux")]

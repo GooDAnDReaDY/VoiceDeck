@@ -147,17 +147,28 @@ fn spawn_writer(
     (tx, handle)
 }
 
-/// Arm the spool for one dictation session. Only an unsealed active spool is
-/// discarded: sealed spools from earlier dictations may still be waiting for
-/// transcription/History and must stay recoverable (#589). A private-app
-/// session or a session with history saving off is never armed, so a crash
-/// cannot persist its audio (#488).
+/// Arm the spool for one dictation session. Sealed spools from earlier
+/// dictations may still be waiting for transcription/History and stay
+/// recoverable (#589). So does a still-active spool of an earlier session:
+/// its Stop has set the capture idle but not sealed the spool yet, and a
+/// session that starts in that window must not delete it (#660). A
+/// private-app session or a session with history saving off is never armed,
+/// so a crash cannot persist its audio (#488).
 pub fn begin(session: u64, source: &str, suppress: bool) {
     CURRENT_SESSION.store(0, Ordering::SeqCst);
     if let Some(active) = ACTIVE.lock().ok().and_then(|mut guard| guard.take()) {
-        let _ = active.tx.send(Msg::Discard);
-        drop(active.tx);
-        let _ = active.handle.join();
+        if active.session == 0 {
+            let _ = active.tx.send(Msg::Discard);
+            drop(active.tx);
+            let _ = active.handle.join();
+        } else {
+            log::info!(
+                "recovery: session {} started before session {} was sealed; keeping its spool",
+                session,
+                active.session
+            );
+            seal_into(active);
+        }
     }
     if session == 0 {
         return;
@@ -269,20 +280,54 @@ fn append_to(
 /// A normal Stop seals the spool instead of deleting it immediately: the
 /// audio stays recoverable until History or the delivery journal publishes
 /// the result. Callbacks still in flight see session zero and stop writing.
-pub fn seal() {
-    CURRENT_SESSION.store(0, Ordering::SeqCst);
-    let active = ACTIVE.lock().ok().and_then(|mut guard| guard.take());
-    if let Some(active) = active {
-        let _ = active.tx.send(Msg::Seal);
-        drop(active.tx);
-        let _ = active.handle.join();
-        if let Ok(mut sealed) = SEALED.lock() {
-            sealed.push(Sealed {
-                session: active.session,
-                pcm: active.pcm,
-                meta: active.meta,
-            });
+///
+/// Only the spool of `session` is sealed. A session that started after this
+/// one set the capture idle may already own the active spool: a late Stop
+/// from the earlier dictation must neither seal that newer recording nor
+/// take its write permission away (#660).
+pub fn seal(session: u64) {
+    if CURRENT_SESSION.load(Ordering::SeqCst) == session {
+        CURRENT_SESSION.store(0, Ordering::SeqCst);
+    }
+    let active = ACTIVE.lock().ok().and_then(|mut guard| {
+        if guard.as_ref().map(|active| active.session) == Some(session) {
+            guard.take()
+        } else {
+            None
         }
+    });
+    if let Some(active) = active {
+        seal_into(active);
+    }
+}
+
+/// Seal whatever session is active: process shutdown has no session of its
+/// own and must preserve an in-flight dictation.
+pub fn seal_current() {
+    CURRENT_SESSION.store(0, Ordering::SeqCst);
+    if let Some(active) = ACTIVE.lock().ok().and_then(|mut guard| guard.take()) {
+        seal_into(active);
+    }
+}
+
+fn seal_into(active: Active) {
+    let _ = active.tx.send(Msg::Seal);
+    drop(active.tx);
+    let _ = active.handle.join();
+    if let Ok(mut sealed) = SEALED.lock() {
+        sealed.push(Sealed {
+            session: active.session,
+            pcm: active.pcm,
+            meta: active.meta,
+        });
+    }
+}
+
+/// Remove one spool file; a file that is already gone counts as removed.
+fn remove_spool_file(path: &std::path::Path) -> bool {
+    match std::fs::remove_file(path) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     }
 }
 
@@ -290,10 +335,11 @@ fn remove_sealed_where(matches: impl Fn(u64) -> bool) {
     let mut keep = Vec::new();
     if let Ok(mut sealed) = SEALED.lock() {
         for entry in std::mem::take(&mut *sealed) {
-            if matches(entry.session) {
-                let _ = std::fs::remove_file(entry.pcm);
-                let _ = std::fs::remove_file(entry.meta);
-            } else {
+            // An entry whose files could not be removed stays listed, so the
+            // next commit retries instead of leaving an orphan on disk.
+            if !matches(entry.session)
+                || !(remove_spool_file(&entry.pcm) && remove_spool_file(&entry.meta))
+            {
                 keep.push(entry);
             }
         }
@@ -661,7 +707,7 @@ mod privacy_tests {
             16_000,
             1,
         );
-        seal();
+        seal(9_004);
         let pcm = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
@@ -715,7 +761,7 @@ mod privacy_tests {
             16_000,
             1,
         );
-        seal();
+        seal(9_010);
         let files_a: Vec<_> = std::fs::read_dir(&dir_a)
             .unwrap()
             .flatten()
@@ -735,7 +781,7 @@ mod privacy_tests {
             16_000,
             1,
         );
-        seal();
+        seal(9_011);
         let files_b: Vec<_> = std::fs::read_dir(&dir_b)
             .unwrap()
             .flatten()
@@ -753,6 +799,190 @@ mod privacy_tests {
 
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    fn spool_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// The spool is written off-thread: wait until `dir` holds `count` files.
+    fn wait_for_spool_files(dir: &std::path::Path, count: usize) -> Vec<std::path::PathBuf> {
+        for _ in 0..400 {
+            let files = spool_files(dir);
+            if files.len() >= count {
+                return files;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        spool_files(dir)
+    }
+
+    fn two_session_dirs(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let base =
+            std::env::temp_dir().join(format!("vd-seal-window-{tag}-{}", std::process::id()));
+        let dir_a = base.join("a");
+        let dir_b = base.join("b");
+        for dir in [&dir_a, &dir_b] {
+            let _ = std::fs::remove_dir_all(dir);
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        discard_all();
+        (dir_a, dir_b)
+    }
+
+    #[test]
+    fn a_session_starting_before_the_previous_stop_seals_keeps_both_recordings() {
+        // The owner's scenario from #589/#660: session B starts after Stop of
+        // A set the capture idle but before A's spool is sealed. On the old
+        // code B deleted A's spool and A's late seal then sealed B's.
+        let _serial = SERIAL.lock().unwrap();
+        let (dir_a, dir_b) = two_session_dirs("both");
+
+        begin(9_020, "mic", false);
+        append_to(
+            Some(dir_a.clone()),
+            9_020,
+            "mic",
+            &vec![0.25f32; 32_000],
+            16_000,
+            1,
+        );
+        let files_a = wait_for_spool_files(&dir_a, 2);
+        assert_eq!(files_a.len(), 2);
+
+        begin(9_021, "mic", false);
+        assert!(
+            files_a.iter().all(|path| path.is_file()),
+            "a new session must not delete the unsealed spool of the previous one"
+        );
+        append_to(
+            Some(dir_b.clone()),
+            9_021,
+            "mic",
+            &vec![0.5f32; 32_000],
+            16_000,
+            1,
+        );
+
+        seal(9_020);
+        assert_eq!(
+            CURRENT_SESSION.load(Ordering::SeqCst),
+            9_021,
+            "a late stop of the earlier session must not take the new one's write permission"
+        );
+        let before = wait_for_spool_files(&dir_b, 2);
+        assert_eq!(before.len(), 2, "B's spool is not sealed yet");
+        append_to(
+            Some(dir_b.clone()),
+            9_021,
+            "mic",
+            &vec![0.5f32; 32_000],
+            16_000,
+            1,
+        );
+        seal(9_021);
+
+        let files_b = spool_files(&dir_b);
+        assert_eq!(files_b.len(), 2);
+        let size_b = std::fs::metadata(
+            files_b
+                .iter()
+                .find(|p| p.extension().and_then(|e| e.to_str()) == Some("pcm"))
+                .unwrap(),
+        )
+        .unwrap()
+        .len();
+        assert!(
+            size_b > 64_000,
+            "audio after the late seal was still spooled: {size_b}"
+        );
+        for path in files_a.iter().chain(files_b.iter()) {
+            assert!(
+                path.is_file(),
+                "both recordings are recoverable after the two stops"
+            );
+        }
+
+        commit(9_021);
+        assert!(files_b.iter().all(|path| !path.exists()));
+        assert!(
+            files_a.iter().all(|path| path.is_file()),
+            "committing B keeps A"
+        );
+        commit(9_020);
+        assert!(files_a.iter().all(|path| !path.exists()));
+
+        let _ = std::fs::remove_dir_all(dir_a.parent().unwrap());
+    }
+
+    #[test]
+    fn a_session_cancelled_after_starting_in_the_seal_window_leaves_the_earlier_recording() {
+        let _serial = SERIAL.lock().unwrap();
+        let (dir_a, dir_b) = two_session_dirs("cancel");
+
+        begin(9_030, "mic", false);
+        append_to(
+            Some(dir_a.clone()),
+            9_030,
+            "mic",
+            &vec![0.25f32; 32_000],
+            16_000,
+            1,
+        );
+        let files_a = wait_for_spool_files(&dir_a, 2);
+        assert_eq!(files_a.len(), 2);
+
+        begin(9_031, "mic", false);
+        append_to(
+            Some(dir_b.clone()),
+            9_031,
+            "mic",
+            &vec![0.5f32; 32_000],
+            16_000,
+            1,
+        );
+        wait_for_spool_files(&dir_b, 2);
+        seal(9_030);
+        discard_session(9_031);
+
+        assert!(files_a.iter().all(|path| path.is_file()));
+        assert_eq!(
+            spool_files(&dir_b).len(),
+            0,
+            "a cancelled recording must not come back"
+        );
+        commit(9_030);
+        assert!(files_a.iter().all(|path| !path.exists()));
+
+        let _ = std::fs::remove_dir_all(dir_a.parent().unwrap());
+    }
+
+    #[test]
+    fn shutdown_seals_whatever_session_is_active() {
+        let _serial = SERIAL.lock().unwrap();
+        let (dir_a, _dir_b) = two_session_dirs("shutdown");
+        begin(9_040, "mic", false);
+        append_to(
+            Some(dir_a.clone()),
+            9_040,
+            "mic",
+            &vec![0.25f32; 32_000],
+            16_000,
+            1,
+        );
+        seal_current();
+        assert_eq!(CURRENT_SESSION.load(Ordering::SeqCst), 0);
+        let files_a = spool_files(&dir_a);
+        assert_eq!(files_a.len(), 2);
+        commit(9_040);
+        assert!(files_a.iter().all(|path| !path.exists()));
+        let _ = std::fs::remove_dir_all(dir_a.parent().unwrap());
     }
 }
 

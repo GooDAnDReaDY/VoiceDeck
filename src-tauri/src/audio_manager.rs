@@ -92,6 +92,11 @@ pub(crate) struct Inner {
     /// Recovery session paired with `last_clip`, so transcription commits or
     /// discards only the spool of that dictation (#589).
     pub last_clip_session: Option<u64>,
+    /// Silence/speech analysis of `last_clip` made before the clip was
+    /// normalized. Peak normalization amplifies room noise up to ten times,
+    /// which makes a click or a hum look like speech to the check that
+    /// decides whether a transcript is a phantom (#663).
+    pub last_clip_utterance: Option<vd_core::audio::utterance::UtteranceAnalysis>,
     pub cmd_tx: Option<std::sync::mpsc::Sender<AudioCmd>>,
     /// Set by a stream error callback or the watchdog; the audio thread
     /// rebuilds the input stream on the next available priority device.
@@ -133,6 +138,7 @@ impl Inner {
             device_name: Arc::new(Mutex::new(String::new())),
             last_clip: None,
             last_clip_session: None,
+            last_clip_utterance: None,
             cmd_tx: None,
             lost: Arc::new(AtomicBool::new(false)),
             level_thread_stop: Arc::new(AtomicBool::new(false)),
@@ -586,6 +592,11 @@ fn start_capture_with(
                         move |samples| {
                             if stop_thread.load(Ordering::Relaxed) {
                                 return false;
+                            }
+                            // An idle poll: nothing is playing, so the loopback
+                            // has no data. It must not count as a heartbeat.
+                            if samples.is_empty() {
+                                return true;
                             }
                             cb_stamp.store(now_ms(), Ordering::Relaxed);
                             if let Ok(mut pl) = cb_pipeline.lock() {
@@ -1167,6 +1178,10 @@ fn finish_capture(
     keep_clip: bool,
     announce: bool,
 ) -> Result<usize, String> {
+    // Read before any lock is taken: the settings file is disk I/O and must
+    // never stall the audio lock (audit 0.1.112, L15). The policy is read
+    // only for a kept clip, so it is `Some` exactly when `keep_clip` holds.
+    let utterance_policy = keep_clip.then(|| crate::settings::load(app).utterance_policy());
     let (tail_ms, session) = {
         let mut inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
         if !inner.recording {
@@ -1200,8 +1215,11 @@ fn finish_capture(
         pl.set_muted(false);
         let mut samples = pl.take_store().drain();
         stored = samples.len();
-        if keep_clip {
-            // Quiet mics starve ASR: peak-normalize the finished clip.
+        if let Some(policy) = utterance_policy {
+            // Quiet mics starve ASR: peak-normalize the finished clip. The
+            // utterance check that guards against phantom transcripts must
+            // see the clip as the microphone delivered it, not amplified.
+            let raw_utterance = vd_core::audio::utterance::analyze_utterance(&samples, policy);
             let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
             tune_peak = Some(peak);
             if peak > 0.0005 && peak < 0.7 {
@@ -1213,6 +1231,7 @@ fn finish_capture(
             }
             inner.last_clip = Some(samples);
             inner.last_clip_session = Some(session);
+            inner.last_clip_utterance = Some(raw_utterance);
         }
     }
     inner.recording = false;
@@ -1224,9 +1243,11 @@ fn finish_capture(
     // disk would otherwise block capture_state, pause and the next start.
     // A normal stop seals the recovery spool until History or the delivery
     // journal publishes the result; cancel discards only this session's
-    // active spool, never sealed spools from earlier dictations (#589).
+    // active spool, never sealed spools from earlier dictations (#589). The
+    // seal is bound to the session: a newer one may have started after the
+    // capture went idle above and must not be sealed by this stop (#660).
     if keep_clip {
-        crate::recovery::seal();
+        crate::recovery::seal(session);
     } else {
         crate::recovery::discard_active(session);
     }
@@ -1378,13 +1399,50 @@ pub fn capture_state(manager: State<'_, AudioManager>) -> Result<CaptureState, S
     })
 }
 
+/// Below this input level the microphone is considered silent.
+const SILENCE_RMS: f32 = 0.0025;
+/// Cadence of the level thread that drives the silence timer.
+const LEVEL_TICK_MS: u32 = 33;
+/// Speech-or-loud-input time after which the silence timer may end the
+/// dictation and hand the clip to recognition.
+const MIN_VOICE_MS: u32 = 250;
+/// Any signal above the silence floor for this long also counts: a very
+/// quiet microphone never reaches the voice level, and its speech must not
+/// be discarded as noise.
+const MIN_SIGNAL_MS: u32 = 400;
+
+/// How much speech-like input a recording has heard, tick by tick. A single
+/// click of the hotkey or of a key is one or two ticks; it used to arm the
+/// silence timer, which then stopped the dictation five seconds later and a
+/// phantom "Okay." was inserted for the click (#663).
+#[derive(Default)]
+struct SpeechMeter {
+    voice_ms: u32,
+    signal_ms: u32,
+}
+
+impl SpeechMeter {
+    fn observe(&mut self, rms: f32, speech: bool) {
+        if speech || rms > 0.01 {
+            self.voice_ms = self.voice_ms.saturating_add(LEVEL_TICK_MS);
+        }
+        if rms >= SILENCE_RMS {
+            self.signal_ms = self.signal_ms.saturating_add(LEVEL_TICK_MS);
+        }
+    }
+
+    fn speech_seen(&self) -> bool {
+        self.voice_ms >= MIN_VOICE_MS || self.signal_ms >= MIN_SIGNAL_MS
+    }
+}
+
 fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<AtomicBool>) {
     let app = app.clone();
     std::thread::spawn(move || {
         let mut last: Option<MicLevel> = None;
         let mut ticks = 0usize;
         let mut was_recording = false;
-        let mut speech_seen = false;
+        let mut speech_meter = SpeechMeter::default();
         let mut silent_since: Option<std::time::Instant> = None;
         let mut auto_stop_done = false;
         while !stop.load(Ordering::Relaxed) {
@@ -1456,7 +1514,7 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                 }
             }
             if recording && !was_recording {
-                speech_seen = false;
+                speech_meter = SpeechMeter::default();
                 silent_since = None;
                 auto_stop_done = false;
             }
@@ -1465,21 +1523,46 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                     // A pause must not count towards the silence timeout.
                     silent_since = None;
                 } else if level.speech || level.rms > 0.01 {
-                    speech_seen = true;
+                    speech_meter.observe(level.rms, level.speech);
                     silent_since = None;
-                } else if level.rms < 0.0025 {
+                } else if level.rms < SILENCE_RMS {
+                    speech_meter.observe(level.rms, level.speech);
                     let started = *silent_since.get_or_insert_with(std::time::Instant::now);
-                    if speech_seen && started.elapsed().as_millis() as u32 >= auto_stop_ms {
+                    if started.elapsed().as_millis() as u32 >= auto_stop_ms {
                         auto_stop_done = true;
-                        log::info!("capture: auto-stop after {} ms of silence", auto_stop_ms);
-                        let handled = crate::hotkey_manager::finish_from_limit(&app, "vad_silence");
-                        if !handled {
-                            let am = app.state::<AudioManager>();
-                            let _ = stop_capture(&app, &am);
-                            crate::overlay::set_state(&app, "hidden", None, None);
-                            let _ = app.emit("capture-state", "idle");
+                        if speech_meter.speech_seen() {
+                            log::info!("capture: auto-stop after {} ms of silence", auto_stop_ms);
+                            let handled =
+                                crate::hotkey_manager::finish_from_limit(&app, "vad_silence");
+                            if !handled {
+                                let am = app.state::<AudioManager>();
+                                let _ = stop_capture(&app, &am);
+                                crate::overlay::set_state(&app, "hidden", None, None);
+                                let _ = app.emit("capture-state", "idle");
+                            }
+                        } else {
+                            // Nothing resembling speech was ever heard: the
+                            // timer ran out on room noise or the click of the
+                            // hotkey itself. Transcribing that clip produced
+                            // a phantom "Okay." (#663); discard it instead.
+                            log::info!(
+                                "capture: {} ms of silence without sustained speech; discarding",
+                                auto_stop_ms
+                            );
+                            let handled = crate::hotkey_manager::discard_silent_session(&app);
+                            if !handled {
+                                let am = app.state::<AudioManager>();
+                                let _ = cancel_capture(&app, &am);
+                                crate::overlay::set_state(&app, "hidden", None, None);
+                                let _ = app.emit("capture-state", "idle");
+                            }
                         }
                     }
+                } else {
+                    // Quiet background noise is not silence either: the
+                    // silence timer restarts once it stops.
+                    speech_meter.observe(level.rms, level.speech);
+                    silent_since = None;
                 }
             }
             // ~30 FPS steady while recording; when idle, emit only on
@@ -1509,6 +1592,16 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
     });
 }
 
+/// Whether the "no callbacks" watchdog judges the current capture. It only
+/// understands a microphone, which delivers a steady stream while it works.
+/// System audio (a loopback of what the speakers play) legitimately delivers
+/// nothing while nothing plays: a silent meeting or a pause between tracks
+/// is not a stalled device, and aborting the session there threw the whole
+/// recording away (#662).
+fn watchdog_applies(recording: bool, has_pipeline: bool, source: Option<Source>) -> bool {
+    recording && has_pipeline && source == Some(Source::Mic)
+}
+
 fn spawn_watchdog(app: AppHandle, inner: Arc<Mutex<Inner>>, started: Arc<AtomicBool>) {
     if started.swap(true, Ordering::Relaxed) {
         return;
@@ -1522,7 +1615,7 @@ fn spawn_watchdog(app: AppHandle, inner: Arc<Mutex<Inner>>, started: Arc<AtomicB
                     Ok(g) => g,
                     Err(_) => break,
                 };
-                if !guard.recording || guard.pipeline.is_none() {
+                if !watchdog_applies(guard.recording, guard.pipeline.is_some(), guard.source) {
                     stale_ticks = 0;
                     continue;
                 }
@@ -1720,6 +1813,60 @@ mod tests {
         // Close enough: no change. Silence: no change.
         assert_eq!(auto_gain_step(1.0, 0.52), None);
         assert_eq!(auto_gain_step(1.0, 0.0), None);
+    }
+
+    #[test]
+    fn the_stall_watchdog_judges_the_microphone_only() {
+        // #662: a loopback of system audio delivers nothing while nothing
+        // plays; a microphone that delivers nothing is a stalled device.
+        use super::watchdog_applies;
+        use vd_core::audio::Source;
+        assert!(watchdog_applies(true, true, Some(Source::Mic)));
+        assert!(!watchdog_applies(true, true, Some(Source::System)));
+        assert!(!watchdog_applies(false, true, Some(Source::Mic)));
+        assert!(!watchdog_applies(true, false, Some(Source::Mic)));
+        assert!(!watchdog_applies(true, true, None));
+    }
+
+    #[test]
+    fn a_click_does_not_count_as_speech() {
+        // #663: one or two loud ticks are the hotkey or a key click; they
+        // must not arm the silence timer that ends the dictation.
+        use super::{SpeechMeter, MIN_SIGNAL_MS, MIN_VOICE_MS};
+        let mut meter = SpeechMeter::default();
+        meter.observe(0.4, true);
+        meter.observe(0.3, true);
+        for _ in 0..20 {
+            meter.observe(0.0001, false);
+        }
+        assert!(!meter.speech_seen());
+        assert!(meter.voice_ms < MIN_VOICE_MS);
+        assert!(meter.signal_ms < MIN_SIGNAL_MS);
+    }
+
+    #[test]
+    fn a_word_and_a_quiet_but_audible_voice_count_as_speech() {
+        use super::SpeechMeter;
+        let mut meter = SpeechMeter::default();
+        for _ in 0..10 {
+            meter.observe(0.05, true);
+        }
+        assert!(meter.speech_seen(), "about 330 ms of speech");
+
+        // A very quiet microphone never reaches the voice level; a signal
+        // above the silence floor for 400 ms is still its user speaking.
+        let mut meter = SpeechMeter::default();
+        for _ in 0..13 {
+            meter.observe(0.004, false);
+        }
+        assert!(meter.speech_seen(), "about 430 ms of quiet signal");
+
+        // Pure silence is not speech, however long.
+        let mut meter = SpeechMeter::default();
+        for _ in 0..600 {
+            meter.observe(0.0005, false);
+        }
+        assert!(!meter.speech_seen());
     }
 
     #[test]
