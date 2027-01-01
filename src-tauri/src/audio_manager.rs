@@ -1978,6 +1978,236 @@ mod tests {
         assert!(!meter.speech_seen());
     }
 
+    /// One dictation as the level thread sees it (#662, #663): the real
+    /// pipeline measures the level and the VAD from device callbacks, and
+    /// every 33 ms one tick is classified and observed until the auto-stop.
+    #[derive(Debug)]
+    struct Dictation {
+        /// Speech heard by the time the recording ended.
+        speech_seen: bool,
+        /// Milliseconds of recording before the auto-stop fired.
+        stopped_after_ms: u32,
+        /// Longest run of voice ticks.
+        voice_run_ms: u32,
+        /// Quiet signal that stood above the recent floor.
+        quiet_signal_ms: u32,
+        /// One character per tick: `S` speech, `s` silent, `n` noise.
+        trace: String,
+    }
+
+    const DEVICE_RATE: u32 = 48_000;
+
+    /// Brown noise of the given RMS: the colour of room tone.
+    fn room_tone(samples: usize, seed: u64, rms: f32) -> Vec<f32> {
+        let mut state = seed | 1;
+        let mut brown = 0.0f32;
+        let mut out = Vec::with_capacity(samples);
+        for _ in 0..samples {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let white = ((state >> 33) as f32 / 2147483648.0) - 1.0;
+            brown = 0.995 * brown + white * 0.1;
+            out.push(brown);
+        }
+        let energy = (out.iter().map(|s| s * s).sum::<f32>() / samples.max(1) as f32).sqrt();
+        if energy > 0.0 {
+            for s in &mut out {
+                *s *= rms / energy;
+            }
+        }
+        out
+    }
+
+    /// Resample a 16 kHz mono clip to the device rate (linear interpolation).
+    fn to_device_rate(word: &[f32]) -> Vec<f32> {
+        let ratio = (DEVICE_RATE / 16_000) as usize;
+        let step = 16_000.0 / DEVICE_RATE as f32;
+        (0..word.len() * ratio)
+            .map(|i| {
+                let pos = i as f32 * step;
+                let a = (pos.floor() as usize).min(word.len().saturating_sub(1));
+                let b = (a + 1).min(word.len() - 1);
+                let f = pos - a as f32;
+                word[a] * (1.0 - f) + word[b] * f
+            })
+            .collect()
+    }
+
+    /// Speak `word` (16 kHz mono, scaled by `gain`) into a room with the
+    /// given tone and run what the level thread does with it.
+    fn dictate(
+        word: &[f32],
+        gain: f32,
+        idle_ms: u32,
+        pre_word_ms: u32,
+        room_rms: f32,
+        auto_stop_ms: u32,
+    ) -> Dictation {
+        use super::{classify_tick, next_silent_since, LevelTick, SpeechMeter, LEVEL_TICK_MS};
+        use std::time::{Duration, Instant};
+        use vd_core::audio::{AudioPipeline, CaptureConfig};
+        let per_ms = DEVICE_RATE as usize / 1000;
+        let idle = idle_ms as usize * per_ms;
+        let start = idle + pre_word_ms as usize * per_ms;
+        // A minute is longer than any auto-stop.
+        let mut input = room_tone(60 * DEVICE_RATE as usize, 7, room_rms);
+        let spoken = to_device_rate(word);
+        for (i, s) in spoken.iter().enumerate() {
+            if let Some(slot) = input.get_mut(start + i) {
+                *slot += s * gain;
+            }
+        }
+        let mut pipeline = AudioPipeline::new(&CaptureConfig::default(), DEVICE_RATE, 1);
+        let mut meter = SpeechMeter::default();
+        let mut silent_since = None;
+        let mut trace = String::new();
+        let mut t_ms = 0u32;
+        let mut next_tick = 0u32;
+        for chunk in input.chunks(DEVICE_RATE as usize / 100) {
+            pipeline.push_interleaved(chunk);
+            t_ms += 10;
+            if t_ms < next_tick {
+                continue;
+            }
+            next_tick += LEVEL_TICK_MS;
+            if (t_ms as usize) < idle_ms as usize {
+                continue;
+            }
+            let level = pipeline.last_level();
+            let now = Instant::now() + Duration::from_millis(t_ms as u64);
+            let tick = classify_tick(level.rms, level.speech, false);
+            meter.observe(level.rms, level.speech);
+            silent_since = next_silent_since(silent_since, tick, now);
+            trace.push(match tick {
+                LevelTick::Speech => 'S',
+                LevelTick::Silent => 's',
+                LevelTick::Noise => 'n',
+                LevelTick::Muted => 'm',
+            });
+            let silent_ms = silent_since
+                .map(|since| now.saturating_duration_since(since).as_millis() as u32)
+                .unwrap_or(0);
+            let done = tick == LevelTick::Silent && silent_ms >= auto_stop_ms
+                || trace.len() >= 30_000 / LEVEL_TICK_MS as usize;
+            if done {
+                break;
+            }
+        }
+        Dictation {
+            speech_seen: meter.speech_seen(),
+            stopped_after_ms: t_ms.saturating_sub(idle_ms),
+            voice_run_ms: meter.best_voice_run_ms,
+            quiet_signal_ms: meter.signal_ms,
+            trace,
+        }
+    }
+
+    /// A voicing of the given length with soft edges: the shape of a word.
+    fn voiced(ms: u32, amplitude: f32) -> Vec<f32> {
+        let n = ms as usize * 16;
+        (0..n)
+            .map(|i| {
+                let edge = (i.min(n - 1 - i) as f32 / 160.0).min(1.0);
+                amplitude * edge * (2.0 * std::f32::consts::PI * 190.0 * i as f32 / 16_000.0).sin()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_word_through_the_real_pipeline_is_heard_and_a_room_is_not() {
+        use super::SILENCE_RMS;
+        // A short word right after the hotkey press, in a quiet room. The
+        // VAD holds the speech flag for its hangover after the word, so the
+        // silence timer starts about a third of a second later.
+        let word = dictate(&voiced(180, 0.05), 1.0, 0, 200, 0.001, 5000);
+        assert!(word.speech_seen, "{word:?}");
+        assert!((5300..5900).contains(&word.stopped_after_ms), "{word:?}");
+
+        // The same word from a quiet microphone: three times quieter than
+        // the speech level, with the room tone not far below.
+        let quiet = dictate(&voiced(180, 0.05), 0.2, 1000, 200, 0.001, 5000);
+        assert!(quiet.speech_seen, "{quiet:?}");
+
+        // Room tone alone is not a speaker: the recording is discarded at
+        // the auto-stop. A room above the silence floor defeats the auto-stop
+        // altogether today; that is tracked in #741.
+        for room in [SILENCE_RMS / 2.0, 0.002] {
+            let alone = dictate(&[], 1.0, 0, 0, room, 5000);
+            assert!(!alone.speech_seen, "room {room}: {alone:?}");
+            assert!(
+                (4900..5900).contains(&alone.stopped_after_ms),
+                "room {room}: {alone:?}"
+            );
+        }
+
+        // A click of the hotkey is not a word either.
+        let mut click = vec![0.0; 16 * 8];
+        for (i, s) in click.iter_mut().enumerate() {
+            *s = 0.6 * (1.0 - i as f32 / 128.0);
+        }
+        let click = dictate(&click, 1.0, 0, 200, 0.001, 5000);
+        assert!(!click.speech_seen, "{click:?}");
+    }
+
+    #[test]
+    #[ignore = "needs recorded words: point VD_SPEECH_FIXTURES at a folder of 16-bit mono PCM WAV files"]
+    fn recorded_words_are_heard_through_the_real_pipeline() {
+        use std::time::Instant;
+        let dir = std::env::var("VD_SPEECH_FIXTURES").expect("VD_SPEECH_FIXTURES");
+        let trace = std::env::var("VD_SPEECH_TRACE").is_ok();
+        let mut words: Vec<(std::path::PathBuf, Vec<f32>)> = std::fs::read_dir(&dir)
+            .expect("read fixtures folder")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "wav"))
+            .filter(|p| {
+                !p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("room"))
+            })
+            .map(|p| {
+                let samples = crate::history::read_wav_samples(&p).expect("read wav");
+                (p, samples)
+            })
+            .collect();
+        words.sort_by(|a, b| a.0.file_name().cmp(&b.0.file_name()));
+        assert!(!words.is_empty(), "no word recordings in {dir}");
+        let start = Instant::now();
+        let mut failures = Vec::new();
+        for (path, samples) in &words {
+            let name = path.file_name().unwrap().to_string_lossy();
+            let peak = samples.iter().fold(0.0f32, |p, s| p.max(s.abs()));
+            for (gain, idle_ms, pre_word_ms, room) in [
+                (1.0, 0, 200, 0.001),
+                (1.0, 1000, 200, 0.001),
+                (0.3, 1000, 200, 0.001),
+                (0.1, 1000, 200, 0.001),
+                (0.1, 0, 0, 0.001),
+                (1.0, 1000, 200, 0.004),
+                (0.03, 1000, 200, 0.001),
+            ] {
+                let said = dictate(samples, gain, idle_ms, pre_word_ms, room, 5000);
+                if trace {
+                    eprintln!(
+                        "{name} peak {peak:.3} gain {gain} idle {idle_ms} pre {pre_word_ms}: heard={} run {}ms quiet {}ms stopped {}ms {}",
+                        said.speech_seen, said.voice_run_ms, said.quiet_signal_ms, said.stopped_after_ms, said.trace
+                    );
+                }
+                failures.push(format!(
+                    "{name} x{gain} idle {idle_ms} pre {pre_word_ms}: heard {} run {}ms quiet {}ms stopped {}ms",
+                    said.speech_seen, said.voice_run_ms, said.quiet_signal_ms, said.stopped_after_ms
+                ));
+            }
+        }
+        eprintln!("{} words in {:?}", words.len(), start.elapsed());
+        // A word at a normal or moderately quiet level is heard.
+        for line in &failures {
+            let heard = line.contains("heard true");
+            let very_quiet = line.contains("x0.03");
+            assert!(heard || very_quiet, "{line}");
+        }
+        eprintln!("{}", failures.join("\n"));
+    }
+
     #[test]
     fn quiet_noise_neither_starts_nor_restarts_the_silence_timer() {
         use super::{classify_tick, next_silent_since, LevelTick};
