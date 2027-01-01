@@ -48,15 +48,17 @@ optional and must be tested on hardware that supports them.
   `fix(paste): bound the clipboard text scan (#123)`.
 - Add or update tests for parser, state-machine, resampling and VAD changes.
 - Do not commit API keys, signing keys, installers, recordings or model files.
-- UI strings belong in `src/i18n/locales/*.json`; keep the English and Russian
-  catalogs in sync.
+- UI strings belong in `src/i18n/locales/*.json`; keep every locale catalog in
+  sync with the English source (`scripts/check-locale-keys.py` enforces the
+  same key set and placeholders across all locales).
 - By contributing you agree that your contribution is licensed under the
   project's GPL-3.0-or-later license.
 
 ## Translations
 
-The UI ships EN, RU, DE, ES, FR, ZH and JA. Adding a locale requires a full key
-set and a native-speaker review; partial locales are not merged.
+The UI ships 10 locales: EN, RU, ZH, HI, ES, FR, AR, PT, DE and JA. Adding a
+locale requires a full key set and a native-speaker review; partial locales
+are not merged.
 
 ## Security
 
