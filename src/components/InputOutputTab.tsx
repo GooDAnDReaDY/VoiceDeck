@@ -279,6 +279,11 @@ export function InputOutputTab({
   // Punto Switcher rewrites text typed character by character (#683); the
   // insertion card tells the user when it is running.
   const [puntoSwitcher, setPuntoSwitcher] = useState(false);
+  // Optional shortcuts another program occupies (#681): shown inline in the
+  // hotkeys card instead of a toast at launch.
+  const [optionalUnavailable, setOptionalUnavailable] = useState<
+    { role: string; combo: string }[]
+  >([]);
 
   const formatEndWords = (map: Record<string, string[]>) =>
     Object.entries(map ?? {})
@@ -295,6 +300,18 @@ export function InputOutputTab({
     invoke<boolean>("punto_switcher_detected")
       .then((detected) => setPuntoSwitcher(!!detected))
       .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const load = () =>
+      invoke<{ optional_unavailable?: { role: string; combo: string }[] }>("get_hotkey_status")
+        .then((status) => setOptionalUnavailable(status?.optional_unavailable ?? []))
+        .catch(() => {});
+    load();
+    const un = listen("hotkey-status", load);
+    return () => {
+      void un.then((unlisten) => unlisten());
+    };
   }, []);
 
   useEffect(() => {
@@ -746,6 +763,24 @@ export function InputOutputTab({
                 />
               );
             })}
+
+            {optionalUnavailable.length > 0 && (
+              <p
+                className="text-[11px] m-0 px-1"
+                style={{ color: "var(--vd-danger)" }}
+                role="status"
+                data-testid="hotkey-optional-unavailable"
+              >
+                {t("general.hotkey_optional_unavailable", {
+                  list: optionalUnavailable
+                    .map((item) => {
+                      const row = hotkeyRows.find((r) => r.role === item.role);
+                      return `${row?.label ?? item.role} (${item.combo})`;
+                    })
+                    .join(", "),
+                })}
+              </p>
+            )}
 
             <SettingRow label={t("general.mode")} hint={t("general.hint_mode")}>
               <Segmented

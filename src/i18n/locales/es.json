@@ -94,6 +94,7 @@
     "hint_record": "Atajo global para iniciar y detener el dictado. Haz clic en el atajo y pulsa la nueva combinación.",
     "hint_record_postprocess": "Segundo atajo global: transcribe la grabación y fuerza el posprocesado con LLM en esta toma.",
     "hint_mode": "Mantener: graba mientras se mantiene la tecla. Alternar: pulsa una vez para iniciar y otra para parar. Híbrido acepta ambos.",
+    "hotkey_optional_unavailable": "Estos atajos opcionales están ocupados por otro programa y no funcionan: {{list}}. Asigna otros en Studio → Entrada y salida.",
     "hint_mouse": "Botón adicional del ratón para controlar el dictado. X1/X2 son los laterales; Medio es la rueda.",
     "hint_threshold": "Tiempo que hay que mantener la tecla para iniciar la grabación en modo Mantener. 100–1000 ms.",
     "hint_source": "El micrófono graba tu voz. El audio del sistema graba lo que reproduce el equipo.",

@@ -109,6 +109,13 @@ pub(crate) fn sanitize_clipboard_text(text: &str) -> String {
         .collect()
 }
 
+/// Form in which the field text is compared inside a terminal: terminals
+/// keep their own line breaks and wrap long lines, so any whitespace is
+/// dropped on both sides (#676). A real failure still differs by the text.
+fn terminal_comparable(text: &str) -> String {
+    text.split_whitespace().collect()
+}
+
 /// Text that should actually appear in the target field for this paste path.
 /// Direct/terminal typing flattens control characters; clipboard pastes keep
 /// line breaks but drop C0 controls.
@@ -654,9 +661,35 @@ mod imp {
         }
     }
 
-    /// Handy's send_return_key: Enter or Ctrl+Enter.
-    fn send_submit(key: &str) {
+    /// True while an input method (Japanese, Chinese, Korean) is composing
+    /// in the focused control: Enter and Escape then confirm or cancel the
+    /// composition, not the form (#679).
+    fn ime_composing() -> bool {
+        use windows::Win32::UI::Input::Ime::{
+            ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, GCS_COMPSTR,
+        };
+        let Some((hwnd, _, _)) = focused_control() else {
+            return false;
+        };
+        unsafe {
+            let himc = ImmGetContext(hwnd);
+            if himc.0.is_null() {
+                return false;
+            }
+            let length = ImmGetCompositionStringW(himc, GCS_COMPSTR, None, 0);
+            let _ = ImmReleaseContext(hwnd, himc);
+            length > 0
+        }
+    }
+
+    /// Handy's send_return_key: Enter or Ctrl+Enter. Returns false when the
+    /// key was not sent because an IME composition is active (#679).
+    fn send_submit(key: &str) -> bool {
         use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+        if ime_composing() {
+            log::warn!("paste: IME composition active; '{key}' not sent");
+            return false;
+        }
         let with_ctrl = key == "ctrl_enter";
         let mut inputs: Vec<INPUT> = Vec::new();
         if with_ctrl {
@@ -670,6 +703,7 @@ mod imp {
         unsafe {
             SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
         }
+        true
     }
 
     /// Type text as Unicode code units - layout independent, works where
@@ -1119,8 +1153,7 @@ mod imp {
                     log::warn!(
                         "reliable paste: target window changed before submit; skipping '{key}'"
                     );
-                } else {
-                    send_submit(&key);
+                } else if send_submit(&key) {
                     log::info!("reliable paste: submit key '{key}' sent after receipt");
                 }
             }
@@ -1398,7 +1431,14 @@ mod imp {
                         submit_skipped: true,
                     });
                 }
-                send_submit(key);
+                if !send_submit(key) {
+                    // An active IME composition is confirmed by Enter
+                    // itself; the key was not sent (#679).
+                    return Ok(super::PasteReport {
+                        confirmed_before_submit,
+                        submit_skipped: true,
+                    });
+                }
                 return Ok(super::PasteReport {
                     confirmed_before_submit,
                     submit_skipped: false,
@@ -1451,7 +1491,14 @@ mod imp {
                         submit_skipped: true,
                     });
                 }
-                send_submit(key);
+                if !send_submit(key) {
+                    // An active IME composition is confirmed by Enter
+                    // itself; the key was not sent (#679).
+                    return Ok(super::PasteReport {
+                        confirmed_before_submit,
+                        submit_skipped: true,
+                    });
+                }
                 return Ok(super::PasteReport {
                     confirmed_before_submit,
                     submit_skipped: false,
@@ -1537,8 +1584,9 @@ mod imp {
         if let Some(key) = submit {
             std::thread::sleep(Duration::from_millis(50));
             if target_unchanged(expected_window) {
-                send_submit(key);
-                log::info!("paste: submit key '{key}' sent");
+                if send_submit(key) {
+                    log::info!("paste: submit key '{key}' sent");
+                }
             } else {
                 log::warn!("paste: target window changed before submit; skipping '{key}'");
             }
@@ -3247,11 +3295,35 @@ fn paste_transcript_with_selection(
                 "insert_unverified".to_string()
             } else {
                 let after = crate::corrections::focused_field_text(expected_window);
+                // A terminal wraps long lines and keeps its own line breaks:
+                // compare without whitespace there, or a successful insert
+                // of a multi-line text is taken for a failure and repeated
+                // (#676).
+                let terminal = crate::result_panel::is_terminal_exe(&target_exe);
+                let before_cmp = before.as_deref().map(|text| {
+                    if terminal {
+                        terminal_comparable(text)
+                    } else {
+                        text.to_string()
+                    }
+                });
+                let after_cmp = after.as_deref().map(|text| {
+                    if terminal {
+                        terminal_comparable(text)
+                    } else {
+                        text.to_string()
+                    }
+                });
+                let wanted_cmp = if terminal {
+                    terminal_comparable(&verify_text)
+                } else {
+                    verify_text.clone()
+                };
                 let decided = decide_paste_insert_outcome(
                     report.confirmed_before_submit,
-                    before.as_deref(),
-                    after.as_deref(),
-                    &verify_text,
+                    before_cmp.as_deref(),
+                    after_cmp.as_deref(),
+                    &wanted_cmp,
                     paste_was_submitted(submit.is_some(), report.submit_skipped, post_insert_sent),
                 );
                 log::info!("paste: verification outcome={}", decided.as_str());
@@ -3262,6 +3334,9 @@ fn paste_transcript_with_selection(
                         "Не удалось подтвердить вставку текста",
                         "Could not confirm the inserted text",
                     );
+                    // The island must not stay on "transcribing" (#673) and
+                    // the failure has to be visible there (#682).
+                    crate::overlay::set_state(app, "error", None, Some(&msg));
                     crate::notices::publish(
                         app,
                         "paste.failed",
@@ -3334,6 +3409,9 @@ fn paste_transcript_with_selection(
         }
         Err(e) => {
             log::error!("paste failed: {e}");
+            // Leave the island (#673) and show the reason there (#682).
+            let shown = crate::overlay::localized_error(app, &e);
+            crate::overlay::set_state(app, "error", None, Some(&shown));
             crate::notices::publish(
                 app,
                 "paste.failed",
@@ -3361,8 +3439,24 @@ fn paste_transcript_with_selection(
 mod tests {
     use super::{
         duplicate_insert_is_suppressed, effective_paste_method, flatten_control_chars,
-        is_punto_process_name, restore_clipboard_for, sanitize_clipboard_text,
+        is_punto_process_name, restore_clipboard_for, sanitize_clipboard_text, terminal_comparable,
     };
+
+    #[test]
+    fn a_terminal_compares_text_without_whitespace() {
+        // #676: a multi-line transcript in a terminal is wrapped at the
+        // window edge and read back with other line breaks; the comparison
+        // must still see the same text.
+        let wanted = flatten_control_chars("первая строка\nвторая строка");
+        let shown = "первая строка\r\nвторая стро\r\nка";
+        assert_ne!(wanted, shown);
+        assert_eq!(terminal_comparable(&wanted), terminal_comparable(shown));
+        // A real failure differs by the text itself.
+        assert_ne!(
+            terminal_comparable(&wanted),
+            terminal_comparable("первая строка")
+        );
+    }
 
     #[test]
     fn punto_switcher_typing_goes_through_the_clipboard() {
