@@ -10,6 +10,14 @@ const contract = (() => {
   }
 })();
 const CONTRACT_COMMANDS: string[] = Array.isArray(contract.commands) ? contract.commands : [];
+/** The app reports its own package version (#714); the mock must not drift. */
+const PACKAGE_VERSION = (() => {
+  try {
+    return String(JSON.parse(readFileSync("package.json", "utf-8")).version ?? "0.0.0");
+  } catch {
+    return "0.0.0";
+  }
+})();
 /**
  * Window gates of the Rust core, mirrored by scripts/check-contract.py: a
  * command the application rejects from the current window is rejected here
@@ -25,7 +33,7 @@ const CONTRACT_WINDOW_GATES: Record<string, string> =
  * from the contract fails the test instead of silently looking successful.
  */
 export const fixtures: Record<string, unknown> = {
-  app_info: { version: "0.2.3" },
+  app_info: { version: PACKAGE_VERSION },
   platform_caps: {
     platform: "linux",
     mouse_button: true,
@@ -298,12 +306,12 @@ export const fixtures: Record<string, unknown> = {
   cleanup_model_status: { installed: null, bundled: null, last_check: null, error: null, models: [], neural_supported: true },
   get_onboarding_state: {
     onboarded: true,
-    last_seen_version: "0.2.3",
-    version: "0.2.3",
+    last_seen_version: PACKAGE_VERSION,
+    version: PACKAGE_VERSION,
     show_whats_new: false,
   },
   get_diagnostics: {
-    version: "0.2.3",
+    version: PACKAGE_VERSION,
     logs_dir: "/tmp",
     log_tail: "",
     model: null,
