@@ -661,9 +661,35 @@ mod imp {
         }
     }
 
-    /// Handy's send_return_key: Enter or Ctrl+Enter.
-    fn send_submit(key: &str) {
+    /// True while an input method (Japanese, Chinese, Korean) is composing
+    /// in the focused control: Enter and Escape then confirm or cancel the
+    /// composition, not the form (#679).
+    fn ime_composing() -> bool {
+        use windows::Win32::UI::Input::Ime::{
+            ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, GCS_COMPSTR,
+        };
+        let Some((hwnd, _, _)) = focused_control() else {
+            return false;
+        };
+        unsafe {
+            let himc = ImmGetContext(hwnd);
+            if himc.0.is_null() {
+                return false;
+            }
+            let length = ImmGetCompositionStringW(himc, GCS_COMPSTR, None, 0);
+            let _ = ImmReleaseContext(hwnd, himc);
+            length > 0
+        }
+    }
+
+    /// Handy's send_return_key: Enter or Ctrl+Enter. Returns false when the
+    /// key was not sent because an IME composition is active (#679).
+    fn send_submit(key: &str) -> bool {
         use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+        if ime_composing() {
+            log::warn!("paste: IME composition active; '{key}' not sent");
+            return false;
+        }
         let with_ctrl = key == "ctrl_enter";
         let mut inputs: Vec<INPUT> = Vec::new();
         if with_ctrl {
@@ -677,6 +703,7 @@ mod imp {
         unsafe {
             SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
         }
+        true
     }
 
     /// Type text as Unicode code units - layout independent, works where
@@ -1126,8 +1153,7 @@ mod imp {
                     log::warn!(
                         "reliable paste: target window changed before submit; skipping '{key}'"
                     );
-                } else {
-                    send_submit(&key);
+                } else if send_submit(&key) {
                     log::info!("reliable paste: submit key '{key}' sent after receipt");
                 }
             }
@@ -1405,7 +1431,14 @@ mod imp {
                         submit_skipped: true,
                     });
                 }
-                send_submit(key);
+                if !send_submit(key) {
+                    // An active IME composition is confirmed by Enter
+                    // itself; the key was not sent (#679).
+                    return Ok(super::PasteReport {
+                        confirmed_before_submit,
+                        submit_skipped: true,
+                    });
+                }
                 return Ok(super::PasteReport {
                     confirmed_before_submit,
                     submit_skipped: false,
@@ -1458,7 +1491,14 @@ mod imp {
                         submit_skipped: true,
                     });
                 }
-                send_submit(key);
+                if !send_submit(key) {
+                    // An active IME composition is confirmed by Enter
+                    // itself; the key was not sent (#679).
+                    return Ok(super::PasteReport {
+                        confirmed_before_submit,
+                        submit_skipped: true,
+                    });
+                }
                 return Ok(super::PasteReport {
                     confirmed_before_submit,
                     submit_skipped: false,
@@ -1544,8 +1584,9 @@ mod imp {
         if let Some(key) = submit {
             std::thread::sleep(Duration::from_millis(50));
             if target_unchanged(expected_window) {
-                send_submit(key);
-                log::info!("paste: submit key '{key}' sent");
+                if send_submit(key) {
+                    log::info!("paste: submit key '{key}' sent");
+                }
             } else {
                 log::warn!("paste: target window changed before submit; skipping '{key}'");
             }
