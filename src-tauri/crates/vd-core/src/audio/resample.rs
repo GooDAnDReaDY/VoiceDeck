@@ -235,6 +235,25 @@ mod tests {
     }
 
     #[test]
+    fn a_minute_at_44k_keeps_its_length_without_drift() {
+        // #726: the fractional phase is carried across chunks, so a long
+        // 44.1 kHz stream must not accumulate timing error.
+        let input = vec![0.0f32; 44_100 * 60];
+        let mut out = Vec::new();
+        let mut r = Resampler::new(44_100, 16_000);
+        for chunk in input.chunks(4096) {
+            r.process(chunk, &mut out);
+        }
+        let expected = 16_000 * 60i64;
+        let diff = out.len() as i64 - expected;
+        assert!(
+            diff.abs() <= 2,
+            "len={} expected={expected} diff={diff}",
+            out.len()
+        );
+    }
+
+    #[test]
     fn identity_rate_passes_samples_through() {
         let input: Vec<f32> = (0..100).map(|i| i as f32 * 0.01).collect();
         let mut r = Resampler::new(16_000, 16_000);

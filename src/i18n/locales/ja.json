@@ -1057,6 +1057,7 @@
   "mcp": {
     "approval_title": "MCP ツールが権限を要求しています",
     "approval_request": "{{tool}}（{{domain}}）を許可しますか？",
+    "approval_args": "引数: {{args}}",
     "allow_once": "今回のみ許可",
     "allow_session": "このセッションで許可",
     "allow_always": "常に許可",

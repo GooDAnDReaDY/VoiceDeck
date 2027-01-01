@@ -1415,8 +1415,9 @@ const LEVEL_TICK_MS: u32 = 33;
 const MIN_VOICE_RUN_MS: u32 = 100;
 /// A microphone so quiet that the voice never crosses the speech level still
 /// counts as speech once its signal stood above the recent floor for this
-/// long; otherwise a quiet speaker would be discarded as noise.
-const MIN_SIGNAL_MS: u32 = 400;
+/// long; otherwise a quiet speaker would be discarded as noise. A short
+/// word from a very quiet microphone only lasts 150-250 ms (#742).
+const MIN_SIGNAL_MS: u32 = 200;
 /// Levels remembered as the recent floor: about one second.
 const FLOOR_TICKS: usize = 30;
 /// At least this many ticks of history before anything can stand out.
@@ -1448,6 +1449,12 @@ struct SpeechMeter {
     /// Current run of ticks whose level stood well above the recent floor:
     /// a quiet voice over the room holds the silence timer (#741).
     signal_run_ms: u32,
+    /// Highest level seen during the recording (#742).
+    peak_rms: f32,
+    /// Quietest tick level of the recording (after the warm-up ticks).
+    floor_min: f32,
+    /// Longest run of ticks that stood above the quiet floor.
+    best_signal_run_ms: u32,
     /// Ring buffer of the last [`FLOOR_TICKS`] levels.
     history: [f32; FLOOR_TICKS],
     history_len: usize,
@@ -1456,6 +1463,9 @@ struct SpeechMeter {
 
 impl SpeechMeter {
     fn observe(&mut self, rms: f32, speech: bool) {
+        if rms > self.peak_rms {
+            self.peak_rms = rms;
+        }
         let voice = speech || rms > 0.01;
         self.voice_run_ms = if voice {
             self.voice_run_ms.saturating_add(LEVEL_TICK_MS)
@@ -1469,6 +1479,9 @@ impl SpeechMeter {
             .iter()
             .copied()
             .fold(f32::MAX, f32::min);
+        if self.history_len >= FLOOR_MIN_TICKS {
+            self.floor_min = self.floor_min.min(rms);
+        }
         if self.history_len >= FLOOR_MIN_TICKS
             && rms >= SILENCE_RMS
             && rms >= floor * SIGNAL_FLOOR_RATIO
@@ -1478,6 +1491,7 @@ impl SpeechMeter {
         } else {
             self.signal_run_ms = 0;
         }
+        self.best_signal_run_ms = self.best_signal_run_ms.max(self.signal_run_ms);
         self.history[self.history_pos] = rms;
         self.history_pos = (self.history_pos + 1) % FLOOR_TICKS;
         self.history_len = (self.history_len + 1).min(FLOOR_TICKS);
@@ -1491,6 +1505,20 @@ impl SpeechMeter {
     /// [`MIN_SIGNAL_MS`]: a quiet voice over a noisy room (#741).
     fn quiet_voice_active(&self) -> bool {
         self.signal_run_ms >= MIN_SIGNAL_MS
+    }
+
+    /// True when the recording carried real signal for a couple of ticks
+    /// (#742): the peak rose noticeably above digital silence and above the
+    /// recording's own quietest level, and stayed there for at least two
+    /// ticks. A short word from a very quiet microphone may never reach the
+    /// speech rules, yet it must be transcribed; a single-tick hotkey click
+    /// and a steady room tone stay without signal and are discarded.
+    fn has_signal(&self) -> bool {
+        const MIN_SIGNAL_RUN_MS: u32 = 2 * LEVEL_TICK_MS;
+        self.best_signal_run_ms >= MIN_SIGNAL_RUN_MS
+            && self.peak_rms >= SILENCE_RMS * SIGNAL_FLOOR_RATIO
+            && self.floor_min.is_finite()
+            && self.peak_rms >= self.floor_min * SIGNAL_FLOOR_RATIO
     }
 }
 
@@ -1650,13 +1678,28 @@ fn spawn_level_emitter(app: &AppHandle, inner: Arc<Mutex<Inner>>, stop: Arc<Atom
                             crate::overlay::set_state(&app, "hidden", None, None);
                             let _ = app.emit("capture-state", "idle");
                         }
-                    } else {
-                        // Nothing resembling speech was ever heard: the
-                        // timer ran out on room noise or the click of the
-                        // hotkey itself. Transcribing that clip produced
-                        // a phantom "Okay." (#663); discard it instead.
+                    } else if speech_meter.has_signal() {
+                        // No speech rule fired, but the recording carried real
+                        // signal above digital silence: a short word from a
+                        // very quiet microphone (#742). Transcribe it instead
+                        // of throwing it away.
                         log::info!(
-                            "capture: {} ms of silence without sustained speech; discarding",
+                            "capture: auto-stop after {} ms; quiet signal present, transcribing",
+                            auto_stop_ms
+                        );
+                        let handled = crate::hotkey_manager::finish_from_limit(&app, "vad_silence");
+                        if !handled {
+                            let am = app.state::<AudioManager>();
+                            let _ = stop_capture(&app, &am);
+                            crate::overlay::set_state(&app, "hidden", None, None);
+                            let _ = app.emit("capture-state", "idle");
+                        }
+                    } else {
+                        // Nothing but room noise or the click of the hotkey
+                        // itself: transcribing that clip produced a phantom
+                        // "Okay." (#663); discard it instead.
+                        log::info!(
+                            "capture: {} ms of silence without any signal; discarding",
                             auto_stop_ms
                         );
                         let handled =
@@ -2022,6 +2065,8 @@ mod tests {
         voice_run_ms: u32,
         /// Quiet signal that stood above the recent floor.
         quiet_signal_ms: u32,
+        /// The recording carried signal above digital silence (#742).
+        has_signal: bool,
         /// One character per tick: `S` speech, `s` silent, `n` noise.
         trace: String,
     }
@@ -2131,6 +2176,7 @@ mod tests {
             stopped_after_ms: t_ms.saturating_sub(idle_ms),
             voice_run_ms: meter.best_voice_run_ms,
             quiet_signal_ms: meter.signal_ms,
+            has_signal: meter.has_signal(),
             trace,
         }
     }
@@ -2161,12 +2207,21 @@ mod tests {
         let quiet = dictate(&voiced(180, 0.05), 0.2, 1000, 200, 0.001, 5000);
         assert!(quiet.speech_seen, "{quiet:?}");
 
+        // A very quiet, short word (#742): even when the speech rules are
+        // missed, the clip carries signal above digital silence and is
+        // transcribed instead of being discarded.
+        // Peak about 0.012, rms about 0.009: below the 0.01 speech level
+        // but well above the 0.00625 digital-silence guard.
+        let faint = dictate(&voiced(180, 0.05), 0.25, 1000, 200, 0.001, 5000);
+        assert!(faint.has_signal, "quiet word must carry signal: {faint:?}");
+
         // Room tone alone is not a speaker: the recording is discarded at
         // the auto-stop. A steady room above the silence floor stops at the
         // limit too (#741): its ticks count as silence.
         for room in [SILENCE_RMS / 2.0, 0.002, 0.003, 0.006] {
             let alone = dictate(&[], 1.0, 0, 0, room, 5000);
             assert!(!alone.speech_seen, "room {room}: {alone:?}");
+            assert!(!alone.has_signal, "room {room} has no word: {alone:?}");
             assert!(
                 (4900..5900).contains(&alone.stopped_after_ms),
                 "room {room}: {alone:?}"
@@ -2186,6 +2241,10 @@ mod tests {
         }
         let click = dictate(&click, 1.0, 0, 200, 0.001, 5000);
         assert!(!click.speech_seen, "{click:?}");
+        assert!(
+            !click.has_signal,
+            "the hotkey click is not a word: {click:?}"
+        );
     }
 
     #[test]
@@ -2287,17 +2346,19 @@ mod tests {
             None
         );
 
-        // The meter's own run: 400 ms of a quiet voice over the floor is a
-        // voice, a pause ends it, and a steady room never stands out.
+        // The meter's own run: 200 ms of a quiet voice over the floor is a
+        // voice (#742), a pause ends it, and a steady room never stands out.
         let mut quiet = SpeechMeter::default();
         for _ in 0..30 {
             quiet.observe(0.001, false);
         }
         assert!(!quiet.quiet_voice_active());
-        for _ in 0..13 {
+        for _ in 0..6 {
             quiet.observe(0.004, false);
         }
-        assert!(quiet.quiet_voice_active(), "about 430 ms of a quiet voice");
+        assert!(!quiet.quiet_voice_active(), "198 ms is still short");
+        quiet.observe(0.004, false);
+        assert!(quiet.quiet_voice_active(), "231 ms of a quiet voice");
         quiet.observe(0.001, false);
         assert!(!quiet.quiet_voice_active(), "the voice ended");
         let mut room = SpeechMeter::default();
@@ -2305,6 +2366,33 @@ mod tests {
             room.observe(0.004, false);
         }
         assert!(!room.quiet_voice_active(), "a steady room is not a voice");
+        assert!(!room.has_signal(), "a steady room carries no word");
+    }
+
+    #[test]
+    fn a_short_very_quiet_word_carries_signal_even_without_speech_ticks() {
+        // #742: a 3%-level word peaks around 0.007-0.012 rms; even if it
+        // never satisfies the speech rules, the recording holds real signal
+        // above digital silence and must be transcribed, not discarded.
+        use super::SpeechMeter;
+        let mut word = SpeechMeter::default();
+        for _ in 0..30 {
+            word.observe(0.001, false);
+        }
+        for _ in 0..6 {
+            word.observe(0.008, false);
+        }
+        assert!(!word.speech_seen(), "a short quiet word may miss the rules");
+        assert!(
+            word.has_signal(),
+            "but its level stands above digital silence"
+        );
+        let mut tone = SpeechMeter::default();
+        for _ in 0..60 {
+            tone.observe(0.006, false);
+        }
+        assert!(!tone.speech_seen());
+        assert!(!tone.has_signal(), "plain room tone stays discarded");
     }
 
     #[test]

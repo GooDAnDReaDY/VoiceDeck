@@ -1043,14 +1043,13 @@ fn mcp_handle(app: &tauri::AppHandle, body: &str, control: bool) -> Value {
                 };
                 let settings = crate::settings::load(app);
                 let session = crate::mcp::approved_in_session(domain);
-                let mut granted = session
-                    || settings
-                        .mcp_granted_domains
-                        .as_ref()
-                        .is_some_and(|list| list.iter().any(|item| item == domain));
-                if control && matches!(domain, "dictation.trigger" | "files.trigger") {
-                    granted = true;
-                }
+                let explicit_grant = settings
+                    .mcp_granted_domains
+                    .as_ref()
+                    .is_some_and(|list| list.iter().any(|item| item == domain));
+                // "Allow dictation control" covers dictation only: files.trigger
+                // needs its own grant or a per-call approval (#698).
+                let granted = crate::mcp::domain_granted(domain, explicit_grant, session, control);
                 let mode = crate::mcp::parse_approval_mode(settings.mcp_approval_mode.as_deref());
                 match crate::mcp::decide(domain, granted, mode, session) {
                     crate::mcp::PolicyDecision::Deny => {
@@ -1082,7 +1081,14 @@ fn mcp_handle(app: &tauri::AppHandle, body: &str, control: bool) -> Value {
                                 )
                             }
                         };
-                        if !crate::mcp::request_approval(app, name, domain, &args_hash) {
+                        let args_preview = crate::mcp::approval_args_preview(&arguments, 200);
+                        if !crate::mcp::request_approval(
+                            app,
+                            name,
+                            domain,
+                            &args_hash,
+                            &args_preview,
+                        ) {
                             let _ = crate::mcp::finish_audit(
                                 &path,
                                 &audit_id,
@@ -1258,6 +1264,28 @@ mod tests {
         assert!(mcp_file_tool_requires_control("voicedeck_file_job"));
         assert!(!mcp_file_tool_requires_control("voicedeck_status"));
         assert!(!mcp_file_tool_requires_control("voicedeck_start_dictation"));
+    }
+
+    #[test]
+    fn allow_control_grants_dictation_but_not_file_processing() {
+        // #698: turning on "allow dictation control" must not hand out
+        // files.trigger; a file call is approved or granted on its own.
+        use crate::mcp::domain_granted;
+        assert!(domain_granted("dictation.trigger", false, false, true));
+        assert!(!domain_granted("files.trigger", false, false, true));
+        assert!(domain_granted("files.trigger", true, false, false));
+        assert!(domain_granted("files.trigger", false, true, false));
+        assert!(!domain_granted("files.trigger", false, false, false));
+        let preview = crate::mcp::approval_args_preview(
+            &serde_json::json!({"path": "C:/Users/me/meeting.mp3"}),
+            200,
+        );
+        assert_eq!(preview, r#"{"path":"C:/Users/me/meeting.mp3"}"#);
+        let long =
+            crate::mcp::approval_args_preview(&serde_json::json!({"path": "x".repeat(400)}), 200);
+        assert_eq!(long.chars().count(), 200);
+        assert!(long.ends_with('…'));
+        assert_eq!(crate::mcp::approval_args_preview(&Value::Null, 200), "{}");
     }
 
     #[test]

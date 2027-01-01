@@ -253,6 +253,8 @@ jobs:
           makensis -V2 -DVERSION=0.0.0-ci \
             -DBINARY=/tmp/vd-ci/voicedeck.exe \
             -DDLL_DIR=/tmp/vd-ci/dll voicedeck.nsi
+      - name: Installer signature self-test (RFC 8032 / RFC 7693 vectors)
+        run: pwsh -NoProfile -File scripts/install.ps1 -SelfTest
       - name: Installer smoke (build, install and uninstall under Wine)
         run: |
           sudo apt-get update

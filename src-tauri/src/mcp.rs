@@ -67,6 +67,18 @@ pub fn decide(
     }
 }
 
+/// Whether a domain is allowed without asking. The loopback setting "allow
+/// dictation control" covers dictation only: file processing needs an explicit
+/// grant (always / this session) or a per-call approval (#698).
+pub fn domain_granted(
+    domain: &str,
+    explicit_grant: bool,
+    session_approved: bool,
+    allow_control: bool,
+) -> bool {
+    explicit_grant || session_approved || (allow_control && domain == "dictation.trigger")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TriggerAction {
     Dictate,
@@ -129,6 +141,22 @@ pub fn parse_trigger_url(raw: &str) -> Result<TriggerAction, TriggerError> {
         "toggle" => Ok(TriggerAction::Toggle),
         _ => Err(TriggerError::UnknownAction),
     }
+}
+
+/// A bounded, single-line JSON preview of the tool arguments for the
+/// in-app approval card (#698): the user must see which file or query a
+/// call is about before answering.
+pub fn approval_args_preview(arguments: &Value, max_chars: usize) -> String {
+    if arguments.is_null() {
+        return "{}".to_string();
+    }
+    let compact = serde_json::to_string(arguments).unwrap_or_default();
+    if compact.chars().count() <= max_chars {
+        return compact;
+    }
+    let mut cut: String = compact.chars().take(max_chars.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
 }
 
 pub fn hash_args(args: &Value) -> String {
@@ -328,7 +356,13 @@ pub const APPROVAL_TIMEOUT_MS: u64 = 60_000;
 
 /// Wait for an in-app approval decision. Returns true only for a non-deny
 /// answer; timeout and missing UI are treated as denial.
-pub fn request_approval(app: &tauri::AppHandle, tool: &str, domain: &str, args_hash: &str) -> bool {
+pub fn request_approval(
+    app: &tauri::AppHandle,
+    tool: &str,
+    domain: &str,
+    args_hash: &str,
+    args_preview: &str,
+) -> bool {
     let seq = AUDIT_NEXT.fetch_add(1, Ordering::Relaxed);
     let id = format!("approval-{}-{seq}", now_ms());
     let (tx, rx) = mpsc::channel::<String>();
@@ -348,6 +382,7 @@ pub fn request_approval(app: &tauri::AppHandle, tool: &str, domain: &str, args_h
             "tool": tool,
             "domain": domain,
             "args_hash": args_hash,
+            "args_preview": args_preview,
             "expires_in_ms": APPROVAL_TIMEOUT_MS,
         }),
     );
@@ -396,26 +431,40 @@ pub fn mcp_approval_decision(
     Ok(true)
 }
 
+/// Resolve the running app's MCP endpoint from the owner-only
+/// `local-api.json` discovery file the app writes after it bound its port
+/// (#722). Reading the port and token from the same file means an unrelated
+/// local process that grabbed the configured port first never receives the
+/// bearer token: the app would have failed to bind and written no file.
+fn bridge_endpoint_from_discovery(raw: &str) -> Option<(String, String)> {
+    let value: Value = serde_json::from_str(raw).ok()?;
+    if value.get("apiVersion").and_then(Value::as_str) != Some(crate::loopback_api::API_VERSION) {
+        return None;
+    }
+    let base = value.get("baseUrl").and_then(Value::as_str)?;
+    let token = value.get("token").and_then(Value::as_str)?;
+    if !base.starts_with("http://127.0.0.1:") || token.is_empty() {
+        return None;
+    }
+    Some((format!("{base}/mcp"), token.to_string()))
+}
+
 /// MCP stdio bridge for desktop clients: reads newline-delimited JSON-RPC
 /// from stdin, forwards each line to the running app's authenticated `/mcp`
 /// endpoint and prints the response. Works on Windows and Unix without a
 /// separate socket transport.
 pub fn run_stdio_bridge() -> Result<(), String> {
     use std::io::{BufRead, Write};
-    let settings_path = crate::paths::app_data_dir()
+    let discovery = crate::paths::app_data_dir()
         .ok_or_else(|| "app data directory is unavailable".to_string())?
-        .join("settings.json");
-    let settings: crate::settings::Settings = std::fs::read_to_string(&settings_path)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
-    let port = settings
-        .loopback_api_port
-        .unwrap_or(crate::loopback_api::DEFAULT_PORT);
-    let token = crate::secrets::loopback_token().ok_or_else(|| {
-        "loopback API token is missing; enable the loopback API in VoiceDeck first".to_string()
+        .join("local-api.json");
+    let raw = std::fs::read_to_string(&discovery).map_err(|_| {
+        "VoiceDeck loopback API is not running: start VoiceDeck with the loopback API enabled"
+            .to_string()
     })?;
-    let url = format!("http://127.0.0.1:{port}/mcp");
+    let (url, token) = bridge_endpoint_from_discovery(&raw).ok_or_else(|| {
+        "VoiceDeck loopback API discovery file is invalid; restart VoiceDeck".to_string()
+    })?;
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .max_redirects(0)
@@ -660,6 +709,25 @@ mod tests {
             ),
             ("ok", 3)
         );
+    }
+
+    #[test]
+    fn bridge_uses_the_discovery_file_not_a_fixed_port() {
+        // #722: a plausible discovery file gives base URL and token; a wrong
+        // version, a non-loopback base or a missing token is refused.
+        let good =
+            r#"{"apiVersion":"1","baseUrl":"http://127.0.0.1:51234","port":51234,"token":"abc"}"#;
+        assert_eq!(
+            super::bridge_endpoint_from_discovery(good),
+            Some(("http://127.0.0.1:51234/mcp".to_string(), "abc".to_string()))
+        );
+        let wrong_version =
+            r#"{"apiVersion":"2","baseUrl":"http://127.0.0.1:51234","token":"abc"}"#;
+        assert!(super::bridge_endpoint_from_discovery(wrong_version).is_none());
+        let remote = r#"{"apiVersion":"1","baseUrl":"http://example.invalid:51234","token":"abc"}"#;
+        assert!(super::bridge_endpoint_from_discovery(remote).is_none());
+        let no_token = r#"{"apiVersion":"1","baseUrl":"http://127.0.0.1:51234"}"#;
+        assert!(super::bridge_endpoint_from_discovery(no_token).is_none());
     }
 
     #[test]

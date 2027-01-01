@@ -1057,6 +1057,7 @@
   "mcp": {
     "approval_title": "MCP-инструмент запрашивает доступ",
     "approval_request": "Разрешить {{tool}} ({{domain}})?",
+    "approval_args": "Аргументы: {{args}}",
     "allow_once": "Разрешить один раз",
     "allow_session": "Разрешить на сессию",
     "allow_always": "Разрешить всегда",

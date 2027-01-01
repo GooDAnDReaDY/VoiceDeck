@@ -57,6 +57,9 @@ const defaultPrefs: LivePrefs = {
 export function LiveCaptionsCard({ simple = false }: { simple?: boolean }) {
   const { t } = useTranslation();
   const [prefs, setPrefs] = useState<LivePrefs>(defaultPrefs);
+  // True once the stored preferences arrived: before that, a blur or keyup
+  // would save the defaults over them (#688).
+  const [loaded, setLoaded] = useState(false);
   const [active, setActive] = useState(false);
   const [activeSource, setActiveSource] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -67,7 +70,10 @@ export function LiveCaptionsCard({ simple = false }: { simple?: boolean }) {
     const loadPrefs = () =>
       invoke<LivePrefs>("get_live_captions_prefs")
         .then((next) => {
-          if (alive && next) setPrefs(next);
+          if (alive && next) {
+            setPrefs(next);
+            setLoaded(true);
+          }
         })
         .catch(() => {});
     const loadState = () =>
@@ -99,6 +105,7 @@ export function LiveCaptionsCard({ simple = false }: { simple?: boolean }) {
   }, []);
 
   const save = (patch: Partial<LivePrefs>) => {
+    if (!loaded) return;
     const next = { ...prefs, ...patch };
     setPrefs(next);
     setError("");

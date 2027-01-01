@@ -8,6 +8,7 @@ interface ApprovalRequest {
   tool: string;
   domain: string;
   args_hash: string;
+  args_preview?: string;
   expires_in_ms?: number;
 }
 
@@ -118,6 +119,15 @@ export function McpApprovalPanel() {
           style={{ borderColor: "var(--vd-border)" }}
         >
           <div>{t("mcp.approval_request", { tool: request.tool, domain: request.domain })}</div>
+          {request.args_preview && (
+            <div
+              className="mono text-[10px] break-all"
+              data-testid="mcp-approval-args"
+              style={{ color: "var(--vd-text)" }}
+            >
+              {t("mcp.approval_args", { args: request.args_preview })}
+            </div>
+          )}
           <div className="mono text-[10px] break-all" style={{ color: "var(--vd-muted)" }}>
             {request.args_hash}
           </div>

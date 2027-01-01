@@ -596,6 +596,40 @@ fn purge_spools(dir: &std::path::Path) -> usize {
     removed
 }
 
+/// Remove `.pcm` files without a matching `.json` once they are older than
+/// `min_age` (#718): a crash between creating the pcm and writing its meta
+/// leaves a file nothing can recover. A live session creates the pcm a
+/// moment before its json, so recently written files are left alone.
+fn cleanup_orphan_pcm(dir: &std::path::Path, min_age: std::time::Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("pcm") {
+            continue;
+        }
+        if path.with_extension("json").exists() {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .map(|modified| now.duration_since(modified).unwrap_or_default() >= min_age)
+            .unwrap_or(false);
+        if old && remove_spool_file(&path) {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Orphan `.pcm` files younger than this are kept: a live session may be
+/// between creating its pcm and writing the json.
+const ORPHAN_PCM_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(300);
+
 /// Turn leftover spools into History entries. Runs once at startup.
 pub fn recover_on_startup(app: &tauri::AppHandle) {
     let Some(dir) = dir(app) else {
@@ -662,6 +696,10 @@ pub fn recover_on_startup(app: &tauri::AppHandle) {
             }
             Err(e) => log::warn!("recovery: could not record the recovered audio: {e}"),
         }
+    }
+    let orphans = cleanup_orphan_pcm(&dir, ORPHAN_PCM_MIN_AGE);
+    if orphans > 0 {
+        log::info!("recovery: removed {orphans} orphan .pcm spool file(s)");
     }
     if recovered > 0 {
         let _ = app.emit("history-updated", ());
@@ -1248,6 +1286,37 @@ mod tests {
         let restored = decode_spool(&path, &meta).expect("decode pcm");
         assert!(!restored.is_empty());
         assert!(restored.iter().any(|sample| sample.abs() > 0.3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_orphan_pcm_is_removed_and_a_fresh_one_is_kept() {
+        // #718: a pcm without its json cannot be recovered; an old one is
+        // removed at startup, a fresh one may belong to a live session.
+        let dir = std::env::temp_dir().join(format!("vd-recovery-orphan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let orphan = dir.join("old.pcm");
+        let paired = dir.join("paired.pcm");
+        let fresh = dir.join("fresh.pcm");
+        std::fs::write(&orphan, b"pcm").unwrap();
+        std::fs::write(&paired, b"pcm").unwrap();
+        std::fs::write(dir.join("paired.json"), b"{}").unwrap();
+        std::fs::write(&fresh, b"pcm").unwrap();
+        // Freshly written orphans are never old enough for the startup age.
+        assert_eq!(
+            cleanup_orphan_pcm(&dir, std::time::Duration::from_secs(300)),
+            0
+        );
+        assert!(orphan.exists());
+        assert!(paired.exists());
+        assert!(fresh.exists());
+        // A zero threshold stands in for the age: the unpaired pcms go, the
+        // paired one stays.
+        assert_eq!(cleanup_orphan_pcm(&dir, std::time::Duration::ZERO), 2);
+        assert!(!orphan.exists());
+        assert!(!fresh.exists());
+        assert!(paired.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1057,6 +1057,7 @@
   "mcp": {
     "approval_title": "MCP 工具请求权限",
     "approval_request": "允许 {{tool}}（{{domain}}）？",
+    "approval_args": "参数：{{args}}",
     "allow_once": "仅允许一次",
     "allow_session": "本次会话允许",
     "allow_always": "始终允许",

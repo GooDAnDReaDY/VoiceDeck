@@ -791,6 +791,34 @@ fn progress(app: &tauri::AppHandle, id: &str, done: u64, total: u64) {
     );
 }
 
+/// Parse `Content-Range: bytes <start>-<end>/<total|*>` and check that a
+/// resume starts exactly at `start` and matches the pinned size (#733).
+fn content_range_matches(header: &str, start: u64, expected_total: u64) -> bool {
+    let header = header.trim();
+    let Some(rest) = header.strip_prefix("bytes ") else {
+        return false;
+    };
+    let Some((range, total)) = rest.trim().split_once('/') else {
+        return false;
+    };
+    let Some((first, last)) = range.split_once('-') else {
+        return false;
+    };
+    let (Ok(first), Ok(last)) = (first.trim().parse::<u64>(), last.trim().parse::<u64>()) else {
+        return false;
+    };
+    if first != start || last < first {
+        return false;
+    }
+    match total.trim() {
+        "*" => true,
+        total => total
+            .parse::<u64>()
+            .map(|total| total == expected_total)
+            .unwrap_or(false),
+    }
+}
+
 fn download_file(
     app: &tauri::AppHandle,
     id: &str,
@@ -852,75 +880,147 @@ fn download_file(
             .build(),
     );
     let urls = package_urls(base_url, id, spec.name, spec.sha256);
-    let mut last_error = String::new();
     let mut response = None;
-    for (index, url) in urls.iter().enumerate() {
-        let resp = match crate::egress::request_with_safe_redirects(
-            &agent,
-            url,
-            crate::egress::Mode::ModelDownload,
-            false,
-            Some(start),
-        ) {
-            Ok((resp, _)) => resp,
-            Err(e) => return Err(format!("request {}: {e}", spec.name)),
-        };
-        let status = resp.status().as_u16();
-        if status == 200 || status == 206 {
-            response = Some(resp);
+    let mut complete_on_disk = false;
+    for attempt in 0..=1 {
+        let mut last_error = String::new();
+        let mut restart_from_zero = false;
+        for (index, url) in urls.iter().enumerate() {
+            let resp = match crate::egress::request_with_safe_redirects(
+                &agent,
+                url,
+                crate::egress::Mode::ModelDownload,
+                false,
+                Some(start),
+            ) {
+                Ok((resp, _)) => resp,
+                Err(e) => return Err(format!("request {}: {e}", spec.name)),
+            };
+            let status = resp.status().as_u16();
+            if status == 416 {
+                // The server cannot serve from `start`: if the partial file
+                // already holds the whole pinned file it is complete, else
+                // start over from zero (#733).
+                let current = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+                if current == spec.size {
+                    complete_on_disk = true;
+                    break;
+                }
+                let _ = std::fs::remove_file(&partial);
+                restart_from_zero = true;
+                break;
+            }
+            if status == 200 || status == 206 {
+                if status == 206 && start > 0 {
+                    let header = resp
+                        .headers()
+                        .get("content-range")
+                        .and_then(|value| value.to_str().ok())
+                        .unwrap_or("");
+                    if !content_range_matches(header, start, spec.size) {
+                        log::warn!(
+                            "runtime package {}: unexpected Content-Range '{header}' for offset {start}; restarting",
+                            spec.name
+                        );
+                        let _ = std::fs::remove_file(&partial);
+                        restart_from_zero = true;
+                        break;
+                    }
+                } else if status == 200 {
+                    start = 0;
+                }
+                if let Some(length) = resp
+                    .headers()
+                    .get("content-length")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.parse::<u64>().ok())
+                {
+                    let expected = if status == 206 {
+                        start.saturating_add(length)
+                    } else {
+                        length
+                    };
+                    if expected > spec.size {
+                        let _ = std::fs::remove_file(&partial);
+                        return Err(format!(
+                            "{}: server reports {expected} bytes, pinned size is {}",
+                            spec.name, spec.size
+                        ));
+                    }
+                }
+                response = Some(resp);
+                break;
+            }
+            last_error = format!("{}: HTTP {status}", spec.name);
+            if (status == 404 || status == 403) && index + 1 < urls.len() {
+                log::info!(
+                    "runtime package {}: {} is unavailable; trying the verified compatibility URL",
+                    spec.name,
+                    url
+                );
+                continue;
+            }
+            return Err(last_error);
+        }
+        if complete_on_disk || response.is_some() {
             break;
         }
-        last_error = format!("{}: HTTP {status}", spec.name);
-        if (status == 404 || status == 403) && index + 1 < urls.len() {
-            log::info!(
-                "runtime package {}: {} is unavailable; trying the verified compatibility URL",
-                spec.name,
-                url
-            );
+        if restart_from_zero && attempt == 0 {
+            start = 0;
             continue;
         }
-        return Err(last_error);
+        return Err(if last_error.is_empty() {
+            format!("{}: download failed", spec.name)
+        } else {
+            last_error
+        });
     }
-    let resp = response.ok_or(last_error)?;
-    let status = resp.status().as_u16();
-    if start > 0 && status == 200 {
-        start = 0;
+    if !complete_on_disk {
+        let resp = response.ok_or_else(|| format!("{}: download failed", spec.name))?;
+        use std::io::Read as _;
+        let mut reader = resp.into_body().into_reader();
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(start == 0)
+            .open(&partial)
+            .map_err(|e| format!("open partial: {e}"))?;
+        if start > 0 {
+            file.seek(std::io::SeekFrom::Start(start))
+                .map_err(|e| format!("seek: {e}"))?;
+        }
+        let mut buf = [0u8; 64 * 1024];
+        let mut written = start;
+        let mut next_emit = written.saturating_add(2_000_000);
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("cancelled".into());
+            }
+            let n = reader.read(&mut buf).map_err(|e| format!("read: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            if written.saturating_add(n as u64) > spec.size {
+                drop(file);
+                let _ = std::fs::remove_file(&partial);
+                return Err(format!(
+                    "{}: download exceeds the pinned size of {} bytes",
+                    spec.name, spec.size
+                ));
+            }
+            file.write_all(&buf[..n])
+                .map_err(|e| format!("write: {e}"))?;
+            written += n as u64;
+            if let Some(limit) = throttle.as_mut() {
+                limit.throttle(n as u64);
+            }
+            if written >= next_emit {
+                next_emit = written.saturating_add(2_000_000);
+                progress(app, id, base_done + written, total);
+            }
+        }
+        drop(file);
     }
-    use std::io::Read as _;
-    let mut reader = resp.into_body().into_reader();
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(start == 0)
-        .open(&partial)
-        .map_err(|e| format!("open partial: {e}"))?;
-    if start > 0 {
-        file.seek(std::io::SeekFrom::Start(start))
-            .map_err(|e| format!("seek: {e}"))?;
-    }
-    let mut buf = [0u8; 64 * 1024];
-    let mut written = start;
-    let mut next_emit = written.saturating_add(2_000_000);
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".into());
-        }
-        let n = reader.read(&mut buf).map_err(|e| format!("read: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        file.write_all(&buf[..n])
-            .map_err(|e| format!("write: {e}"))?;
-        written += n as u64;
-        if let Some(limit) = throttle.as_mut() {
-            limit.throttle(n as u64);
-        }
-        if written >= next_emit {
-            next_emit = written.saturating_add(2_000_000);
-            progress(app, id, base_done + written, total);
-        }
-    }
-    drop(file);
     let actual = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
     if actual != spec.size {
         return Err(format!(
@@ -1087,6 +1187,39 @@ pub fn remove_runtime_package(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn content_range_must_match_the_resume_offset_and_total() {
+        // #733: a resume only appends when the server confirms the offset
+        // and the pinned total; anything else restarts from zero.
+        assert!(super::content_range_matches(
+            "bytes 100-199/1000",
+            100,
+            1000
+        ));
+        assert!(super::content_range_matches("bytes 0-9/*", 0, 1000));
+        assert!(!super::content_range_matches(
+            "bytes 50-199/1000",
+            100,
+            1000
+        ));
+        assert!(!super::content_range_matches(
+            "bytes 100-199/999",
+            100,
+            1000
+        ));
+        assert!(!super::content_range_matches(
+            "bytes 100-99/1000",
+            100,
+            1000
+        ));
+        assert!(!super::content_range_matches(
+            "items 100-199/1000",
+            100,
+            1000
+        ));
+        assert!(!super::content_range_matches("", 100, 1000));
+    }
+
     use super::{
         package_url, package_urls, platform_packages, release_asset_name, translate_worker_sha256,
         COMPONENTS_BASE, DIARIZATION_BASE, DIARIZATION_FILES,

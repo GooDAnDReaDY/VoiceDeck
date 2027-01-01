@@ -1057,6 +1057,7 @@
   "mcp": {
     "approval_title": "أداة MCP تطلب الإذن",
     "approval_request": "هل تسمح لـ {{tool}} ({{domain}})؟",
+    "approval_args": "المعاملات: {{args}}",
     "allow_once": "السماح مرة واحدة",
     "allow_session": "السماح لهذه الجلسة",
     "allow_always": "السماح دائمًا",

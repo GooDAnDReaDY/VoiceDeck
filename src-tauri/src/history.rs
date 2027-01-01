@@ -313,6 +313,44 @@ fn read_entries_checked(path: &std::path::Path) -> Result<Vec<HistoryEntry>, Str
     Ok(entries)
 }
 
+/// Entries from the tail of the history index within a byte budget, read
+/// with the same tolerance as [`read_entries_checked`]: a malformed line or
+/// an invalid UTF-8 byte skips only itself and never hides the valid rows
+/// (#720). With a non-zero skip the first, cut-off line of the window is
+/// dropped.
+pub(crate) fn read_recent_entries(path: &std::path::Path, budget: u64) -> Vec<HistoryEntry> {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let skip = len.saturating_sub(budget);
+    if skip > 0 && file.seek(SeekFrom::Start(skip)).is_err() {
+        return Vec::new();
+    }
+    let mut bytes = Vec::new();
+    if file.read_to_end(&mut bytes).is_err() {
+        return Vec::new();
+    }
+    let mut lines = bytes.split(|byte| *byte == b'\n');
+    if skip > 0 {
+        lines.next();
+    }
+    let mut entries = Vec::new();
+    for line in lines {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.iter().all(|byte| byte.is_ascii_whitespace()) {
+            continue;
+        }
+        if let Ok(text) = std::str::from_utf8(line) {
+            if let Ok(entry) = serde_json::from_str::<HistoryEntry>(text) {
+                entries.push(entry);
+            }
+        }
+    }
+    entries
+}
+
 fn read_entries(path: &std::path::Path) -> Vec<HistoryEntry> {
     match read_entries_checked(path) {
         Ok(entries) => entries,
@@ -884,8 +922,13 @@ pub fn record_from_wav_with(
     if let Err(e) = write_entries(&path, &entries) {
         if let Some(target) = final_path.as_deref() {
             // Put the source WAV back where the caller expects it; only a
-            // failed rollback would leave the moved file behind.
-            let _ = std::fs::rename(target, wav_path);
+            // failed rollback would leave the moved file behind (#687).
+            if let Err(rollback) = std::fs::rename(target, wav_path) {
+                log::warn!(
+                    "history: failed to put {} back after a write failure: {rollback}",
+                    wav_path.display()
+                );
+            }
         }
         return Err(e);
     }
@@ -4932,5 +4975,46 @@ mod clip_tests {
         assert_eq!(data_len % 4, 0);
         let mut bad = Cursor::new(b"not a wav".to_vec());
         assert!(clip_wav(&mut bad, 0, 100).is_err());
+    }
+}
+
+#[cfg(test)]
+mod recent_entries_tests {
+    use super::read_recent_entries;
+
+    #[test]
+    fn a_broken_tail_line_does_not_hide_the_valid_entries() {
+        // #720: the vocabulary suggestions read the history tail; a malformed
+        // line or invalid UTF-8 in it must skip only itself.
+        let dir = std::env::temp_dir().join(format!("vd-history-tail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("history.jsonl");
+        let good = |id: &str, text: &str| {
+            format!(
+                r#"{{"id":"{id}","created_at":"2027-01-01T10:00:00","duration_ms":1,"text":"{text}","model":"m","source":"mic","audio_file":""}}"#
+            )
+        };
+        let mut bytes: Vec<u8> = Vec::new();
+        bytes.extend_from_slice(good("a", "первая запись").as_bytes());
+        bytes.push(b'\n');
+        bytes.extend_from_slice(b"{\"id\":\"broken\",");
+        bytes.push(b'\n');
+        bytes.extend_from_slice(&[0xff, 0xfe, b'\n']);
+        bytes.extend_from_slice(good("b", "вторая запись").as_bytes());
+        bytes.push(b'\n');
+        std::fs::write(&path, &bytes).expect("write history");
+
+        let all = read_recent_entries(&path, 1024 * 1024);
+        assert_eq!(all.len(), 2, "two valid entries survive the broken lines");
+        assert_eq!(all[0].text, "первая запись");
+        assert_eq!(all[1].text, "вторая запись");
+
+        // A window that starts mid-line drops the cut-off first line.
+        let tail = read_recent_entries(&path, 40);
+        assert!(tail.iter().all(|entry| entry.id == "b" || entry.id == "a"));
+        assert!(!tail.iter().any(|entry| entry.id == "broken"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
