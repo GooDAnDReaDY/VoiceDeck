@@ -2734,6 +2734,23 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
         <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
           {t("crash.hint")}
         </p>
+        <div className="space-y-1">
+          <div className="flex justify-between items-center gap-2">
+            <span>{t("crash.include_log_tail")}</span>
+            <Switch
+              checked={appBehavior?.crash_report_log_tail ?? false}
+              label={t("crash.include_log_tail")}
+              onToggle={() =>
+                saveAppBehavior({
+                  crash_report_log_tail: !(appBehavior?.crash_report_log_tail ?? false),
+                })
+              }
+            />
+          </div>
+          <div className="text-[10px] leading-snug" style={{ color: "var(--vd-muted)" }}>
+            {t("crash.hint_include_log_tail")}
+          </div>
+        </div>
         {crashReports.length === 0 && (
           <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
             {t("crash.empty")}

@@ -1120,7 +1120,7 @@ mod tests {
             DIARIZATION_BASE,
             "diarization-sortformer",
             DIARIZATION_FILES[0].name,
-            &DIARIZATION_FILES[0].sha256,
+            DIARIZATION_FILES[0].sha256,
         );
         assert!(diarization.starts_with("https://huggingface.co/handy-computer/"));
         assert!(diarization.ends_with("/diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf"));
@@ -1150,7 +1150,7 @@ mod tests {
                 DIARIZATION_BASE,
                 "diarization-sortformer",
                 DIARIZATION_FILES[0].name,
-                &DIARIZATION_FILES[0].sha256,
+                DIARIZATION_FILES[0].sha256,
             )
             .len(),
             1

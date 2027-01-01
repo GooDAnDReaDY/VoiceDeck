@@ -745,7 +745,9 @@
     "issue": "Abrir issue",
     "delete": "Excluir",
     "copy": "Copiar relatório",
-    "close": "Fechar"
+    "close": "Fechar",
+    "include_log_tail": "Incluir final do log nos relatórios de falha",
+    "hint_include_log_tail": "Desativado por padrão. Quando ativado, as últimas linhas do log do aplicativo são limpas (caminhos, URLs, e-mail, tokens) e adicionadas ao relatório; nada é enviado automaticamente."
   },
   "setup": {
     "title": "Pronto para ditar?",

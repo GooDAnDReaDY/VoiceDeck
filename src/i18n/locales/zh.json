@@ -745,7 +745,9 @@
     "issue": "打开 issue",
     "delete": "删除",
     "copy": "复制报告",
-    "close": "关闭"
+    "close": "关闭",
+    "include_log_tail": "在崩溃报告中包含日志末尾",
+    "hint_include_log_tail": "默认关闭。启用后会清理应用日志最后几行中的路径、URL、邮箱和令牌，并附加到报告中；不会自动发送任何内容。"
   },
   "setup": {
     "title": "准备开始听写？",

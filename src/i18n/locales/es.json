@@ -745,7 +745,9 @@
     "issue": "Abrir issue",
     "delete": "Eliminar",
     "copy": "Copiar informe",
-    "close": "Cerrar"
+    "close": "Cerrar",
+    "include_log_tail": "Incluir el final del registro en los informes de error",
+    "hint_include_log_tail": "Desactivado por defecto. Si se activa, las últimas líneas del registro de la app se sanean (rutas, URL, correo, tokens) y se añaden al informe; nada se envía automáticamente."
   },
   "setup": {
     "title": "¿Listo para dictar?",

@@ -745,7 +745,9 @@
     "issue": "Open issue",
     "delete": "Delete",
     "copy": "Copy report",
-    "close": "Close"
+    "close": "Close",
+    "include_log_tail": "Include log tail in crash reports",
+    "hint_include_log_tail": "Off by default. When enabled, the latest lines of the app log are sanitized (paths, URLs, e-mail, tokens) and added to the report; nothing is sent automatically."
   },
   "setup": {
     "title": "Ready to dictate?",

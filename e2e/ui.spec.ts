@@ -713,6 +713,7 @@ test("experimental diarization toggle reaches the backend and shows model state"
       stream_preview: false,
       update_checks_enabled: true,
       show_whats_new_on_update: false,
+      crash_report_log_tail: false,
     },
     list_runtime_packages: [
       {

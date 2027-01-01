@@ -328,6 +328,7 @@ const fixtures: Dict = {
     stream_preview: true,
     update_checks_enabled: true,
     show_whats_new_on_update: false,
+    crash_report_log_tail: false,
   },
   get_app_modes: [
     { match: "Telegram", translate_to_english: false, paste_method: "clipboard" },

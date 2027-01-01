@@ -294,6 +294,7 @@ pub struct AppBehaviorPrefs {
     pub stream_preview: bool,
     pub update_checks_enabled: bool,
     pub show_whats_new_on_update: bool,
+    pub crash_report_log_tail: bool,
     pub download_limit_kbps: u32,
 }
 
@@ -356,6 +357,7 @@ pub fn get_app_behavior(app: tauri::AppHandle) -> AppBehaviorPrefs {
         stream_preview: s.stream_preview.unwrap_or(false),
         update_checks_enabled: s.update_checks_enabled.unwrap_or(true),
         show_whats_new_on_update: s.show_whats_new_on_update.unwrap_or(true),
+        crash_report_log_tail: s.crash_report_log_tail.unwrap_or(false),
         download_limit_kbps,
     }
 }
@@ -378,6 +380,7 @@ pub fn set_app_behavior(
     stream_preview: bool,
     update_checks_enabled: bool,
     show_whats_new_on_update: bool,
+    crash_report_log_tail: bool,
     download_limit_kbps: Option<u32>,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
@@ -411,11 +414,13 @@ pub fn set_app_behavior(
         s.stream_preview = Some(stream_preview);
         s.update_checks_enabled = Some(update_checks_enabled);
         s.show_whats_new_on_update = Some(show_whats_new_on_update);
+        s.crash_report_log_tail = Some(crash_report_log_tail);
         if let Some(limit) = download_limit_kbps {
             s.download_limit_kbps = Some(crate::settings::normalize_download_limit(Some(limit)));
         }
     })?;
     apply_log_level(&level);
+    crate::crash::set_log_tail_enabled(crash_report_log_tail);
     crate::tray::apply_visibility(&app);
     if status_file != previous {
         crate::status_file::retire(&app, &previous);

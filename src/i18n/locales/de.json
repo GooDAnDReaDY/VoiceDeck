@@ -745,7 +745,9 @@
     "issue": "Issue öffnen",
     "delete": "Löschen",
     "copy": "Bericht kopieren",
-    "close": "Schließen"
+    "close": "Schließen",
+    "include_log_tail": "Log-Ende in Absturzberichte aufnehmen",
+    "hint_include_log_tail": "Standardmäßig aus. Wenn aktiviert, werden die letzten Zeilen des App-Logs bereinigt (Pfade, URLs, E-Mail, Tokens) und dem Bericht hinzugefügt; nichts wird automatisch gesendet."
   },
   "setup": {
     "title": "Bereit zum Diktieren?",

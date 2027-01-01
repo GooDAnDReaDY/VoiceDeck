@@ -469,6 +469,7 @@ export interface AppBehaviorPrefs {
   stream_preview: boolean;
   update_checks_enabled: boolean;
   show_whats_new_on_update: boolean;
+  crash_report_log_tail: boolean;
   download_limit_kbps: number;
 }
 

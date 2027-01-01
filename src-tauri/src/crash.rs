@@ -2,7 +2,8 @@
 //! the app data dir. The user previews it in Studio and decides: copy it,
 //! open a prefilled GitHub issue, or delete it. Nothing is sent silently.
 
-use std::path::PathBuf;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
@@ -10,6 +11,15 @@ use tauri::Manager;
 const MAX_REPORTS: usize = 20;
 const MAX_BODY: usize = 16 * 1024;
 const ISSUE_BODY_LIMIT: usize = 5_000;
+const LOG_TAIL_BYTES: u64 = 8 * 1024;
+const LOG_TAIL_CHARS: usize = 4_000;
+/// Cached opt-in so the panic hook never takes the settings mutex while a
+/// panic may have happened while that mutex was held.
+static LOG_TAIL_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_log_tail_enabled(enabled: bool) {
+    LOG_TAIL_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct StoredReport {
@@ -42,20 +52,49 @@ fn valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Remove the user's home path, e-mail addresses and long tokens from any
-/// text that is about to leave the machine.
+/// Remove URLs completely: query strings, tokens in paths and host names are
+/// not useful in a crash preview and may identify the user or a service.
+fn redact_urls(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    loop {
+        let next = [rest.find("http://"), rest.find("https://")]
+            .into_iter()
+            .flatten()
+            .min();
+        let Some(start) = next else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..start]);
+        let after = &rest[start..];
+        let end = after.find(char::is_whitespace).unwrap_or(after.len());
+        out.push_str("<url>");
+        rest = &after[end..];
+    }
+    out
+}
+
+/// Remove user paths, URLs, e-mail addresses and long tokens from any text
+/// that is about to leave the machine.
 pub(crate) fn sanitize(text: &str) -> String {
+    let mut roots: Vec<String> = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|value| value.to_string_lossy().into_owned())
+        .filter(|value| value.len() > 3)
+        .collect();
+    roots.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    roots.dedup();
     let mut out = String::with_capacity(text.len());
     for line in text.lines() {
         let mut line = line.to_string();
-        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-            let home = home.to_string_lossy().to_string();
-            if home.len() > 3 {
-                line = line.replace(&home, "~");
-                let slashed = home.replace('\\', "/");
-                line = line.replace(&slashed, "~");
-            }
+        for root in &roots {
+            line = line.replace(root, "~");
+            let slashed = root.replace('\\', "/");
+            line = line.replace(&slashed, "~");
         }
+        line = redact_urls(&line);
         let chars: Vec<char> = line.chars().collect();
         let mut redacted = String::with_capacity(line.len());
         let mut index = 0usize;
@@ -113,6 +152,40 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn read_log_tail(path: &Path, max_bytes: u64) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(max_bytes)))
+        .ok()?;
+    let mut raw = Vec::new();
+    file.read_to_end(&mut raw).ok()?;
+    let text = String::from_utf8_lossy(&raw);
+    let tail = text.trim_end();
+    if tail.is_empty() {
+        None
+    } else {
+        Some(tail.to_string())
+    }
+}
+
+fn configured_log_tail(_app: &tauri::AppHandle) -> Option<String> {
+    if !LOG_TAIL_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let dir = crate::paths::logs_dir();
+    let mut sections = Vec::new();
+    for name in ["voice.log", "engine-worker.log"] {
+        if let Some(tail) = read_log_tail(&dir.join(name), LOG_TAIL_BYTES) {
+            sections.push(format!("--- {name} ---\n{tail}"));
+        }
+    }
+    if sections.is_empty() {
+        None
+    } else {
+        Some(take_chars(&sections.join("\n"), LOG_TAIL_CHARS))
+    }
+}
+
 fn build_body(app: &tauri::AppHandle, message: &str, location: &str) -> String {
     let mut body = String::new();
     body.push_str("VoiceDeck crash report\n");
@@ -124,7 +197,15 @@ fn build_body(app: &tauri::AppHandle, message: &str, location: &str) -> String {
     ));
     body.push_str(&format!("panic: {message}\n"));
     body.push_str(&format!("location: {location}\n\n"));
-    body.push_str("The local log file is attached manually: it can contain paths and user text.\n");
+    if let Some(tail) = configured_log_tail(app) {
+        body.push_str("--- log tail (opt-in) ---\n");
+        body.push_str(&tail);
+        body.push('\n');
+    } else {
+        body.push_str(
+            "The local log file is attached manually: it can contain paths and user text.\n",
+        );
+    }
     let body = sanitize(&body);
     take_chars(&body, MAX_BODY)
 }
@@ -179,6 +260,11 @@ fn prune_reports(dir: &std::path::Path) {
 static PANIC_HOOK_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn install(app: &tauri::AppHandle) {
+    set_log_tail_enabled(
+        crate::settings::load(app)
+            .crash_report_log_tail
+            .unwrap_or(false),
+    );
     let handle = app.clone();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -427,5 +513,27 @@ mod tests {
         assert!(valid_id("1760000000000-1234"));
         assert!(!valid_id("../etc/passwd"));
         assert!(!valid_id(""));
+    }
+
+    #[test]
+    fn urls_are_redacted_from_reports() {
+        let sanitized = sanitize("get https://example.com/a?token=secret failed");
+        assert!(sanitized.contains("<url>"));
+        assert!(!sanitized.contains("example.com"));
+        assert!(!sanitized.contains("secret"));
+    }
+
+    #[test]
+    fn log_tail_is_read_from_the_end_and_bounded() {
+        let dir = std::env::temp_dir().join(format!("vd-crash-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("voice.log");
+        std::fs::write(&path, "old line\n\nlatest line\n").unwrap();
+        let tail = read_log_tail(&path, 16).unwrap();
+        assert!(tail.contains("latest line"));
+        assert!(!tail.contains("old line"));
+        let clipped = take_chars(&"x".repeat(LOG_TAIL_CHARS + 10), LOG_TAIL_CHARS);
+        assert_eq!(clipped.chars().count(), LOG_TAIL_CHARS);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

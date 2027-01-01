@@ -158,6 +158,9 @@ pub struct Settings {
     pub download_limit_kbps: Option<u32>,
     /// Show the What's New card after an update (#141).
     pub show_whats_new_on_update: Option<bool>,
+    /// Include a sanitized tail of the latest app log in crash reports (#350).
+    /// Off by default: logs can contain paths and user text.
+    pub crash_report_log_tail: Option<bool>,
     /// Launch app at login (autostart).
     pub autostart: Option<bool>,
     /// How transcripts are inserted: "clipboard" (Ctrl+V) or "direct" (typing).
@@ -809,6 +812,8 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     // Launching an executable on a failed paste is a local action: a bundle
     // must never point it at an arbitrary program (#473).
     "paste_fallback_app",
+    // Crash reports can contain log paths/text; a bundle cannot opt in.
+    "crash_report_log_tail",
 ];
 
 /// Names of the executable settings a bundle tries to set.

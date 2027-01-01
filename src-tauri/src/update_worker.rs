@@ -1,4 +1,22 @@
 //! Background update checks and staged installs.
+//!
+//! Update safety (#575):
+//! - Manifests and packages are verified by `tauri-plugin-updater` with the
+//!   pinned minisign Ed25519 public key (`requireSignedVersion: true`), and
+//!   VoiceDeck verifies downloaded bytes again before handing them to an
+//!   installer. Empty or invalid packages are rejected before any shutdown or
+//!   install work.
+//! - VoiceDeck does not extract update archives itself: Windows uses the
+//!   quiet NSIS installer (which waits for the running app to exit before
+//!   replacing files), Linux uses the Tauri updater package and macOS verifies
+//!   the DMG SHA-256 from the release `SHA256SUMS` before opening it. Archive
+//!   path traversal/size checks, file replacement and rollback on installer
+//!   failure are therefore delegated to the platform plugin/installer, not to
+//!   a custom ZIP/replace helper; VoiceDeck only rejects empty packages and
+//!   re-checks the Ed25519 signature.
+//! - Installs/restarts are postponed while dictation, recognition, streaming
+//!   or the live editor is active; an install error returns to the caller and
+//!   leaves the current version running.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -503,6 +521,18 @@ fn write_pending(
     Ok(())
 }
 
+/// Reject an empty package or a package whose Ed25519 signature did not
+/// verify before the app shuts down or hands bytes to the installer (#575).
+fn validate_update_package(bytes: &[u8], signature_ok: bool) -> Result<(), String> {
+    if bytes.is_empty() {
+        return Err("update package is empty".into());
+    }
+    if !signature_ok {
+        return Err("update signature verification failed".into());
+    }
+    Ok(())
+}
+
 /// Installs verified package bytes only while the selected channel and its
 /// generation still match the check that produced them. Holding the settings
 /// lock across the install call linearizes the final check with channel
@@ -515,6 +545,8 @@ fn install_verified_bytes(
     checked_channel: &str,
     checked_generation: u64,
 ) -> Result<(), String> {
+    let signature_ok = update.verify(bytes).is_ok();
+    validate_update_package(bytes, signature_ok)?;
     let Ok(_guard) = STAGING_LOCK.lock() else {
         return Err("updater state is locked; try again".into());
     };
@@ -566,7 +598,9 @@ fn install_staged(app: &AppHandle) -> Result<bool, String> {
         let _ = std::fs::remove_file(&pkg_path);
         return Ok(false);
     };
-    if update.version != meta.version || update.verify(&bytes).is_err() {
+    if update.version != meta.version
+        || validate_update_package(&bytes, update.verify(&bytes).is_ok()).is_err()
+    {
         let _ = std::fs::remove_file(&meta_path);
         let _ = std::fs::remove_file(&pkg_path);
         return Ok(false);
@@ -642,13 +676,16 @@ fn install_remote_now(app: &AppHandle) -> Result<(), String> {
         }
     };
     log::info!("update install: downloading {}", update.version);
-    // Windows exits inside the install step; clean up children and audio state
-    // before that can terminate the process.
-    crate::shutdown_cleanup(app);
     let bytes = tauri::async_runtime::block_on(
         update.download(|_chunk: usize, _total: Option<u64>| {}, || {}),
     )
     .map_err(|e| format!("download: {e}"))?;
+    // Validate before stopping workers: a corrupt or unsigned download must
+    // leave the running app fully usable (#575).
+    validate_update_package(&bytes, update.verify(&bytes).is_ok())?;
+    // Windows exits inside the install step; clean up children and audio state
+    // before that can terminate the process.
+    crate::shutdown_cleanup(app);
     // A manual install without a staged package must re-check the channel
     // after the download, before handing bytes to the installer (#493).
     install_verified_bytes(app, &update, &bytes, &checked_channel, checked_generation)?;
@@ -1517,6 +1554,40 @@ mod tests {
     fn update_install_is_postponed_while_dictating() {
         assert!(ensure_not_dictating(false).is_ok());
         assert!(ensure_not_dictating(true).is_err());
+    }
+
+    #[test]
+    fn update_package_requires_bytes_and_a_valid_signature() {
+        assert!(validate_update_package(b"package", true).is_ok());
+        assert!(validate_update_package(b"", true).is_err());
+        assert!(validate_update_package(b"corrupt", false).is_err());
+    }
+
+    #[test]
+    fn updater_config_requires_signed_versions_without_downgrades() {
+        for config in [
+            include_str!("../tauri.conf.json"),
+            include_str!("../tauri.public.conf.json"),
+        ] {
+            let config: serde_json::Value = serde_json::from_str(config).expect("valid JSON");
+            let updater = config.pointer("/plugins/updater").expect("updater config");
+            assert_eq!(
+                updater.get("requireSignedVersion"),
+                Some(&serde_json::Value::Bool(true))
+            );
+            assert_eq!(
+                updater.get("allowDowngrades"),
+                Some(&serde_json::Value::Bool(false))
+            );
+        }
+        let base: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("valid JSON");
+        assert!(
+            base.pointer("/plugins/updater/pubkey")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|key| !key.is_empty()),
+            "base updater public key must be pinned"
+        );
     }
 
     #[test]

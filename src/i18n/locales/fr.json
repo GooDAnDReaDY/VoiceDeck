@@ -745,7 +745,9 @@
     "issue": "Ouvrir une issue",
     "delete": "Supprimer",
     "copy": "Copier le rapport",
-    "close": "Fermer"
+    "close": "Fermer",
+    "include_log_tail": "Inclure la fin du journal dans les rapports de crash",
+    "hint_include_log_tail": "Désactivé par défaut. Lorsque cette option est activée, les dernières lignes du journal de l'application sont nettoyées (chemins, URL, e-mail, jetons) et ajoutées au rapport ; rien n'est envoyé automatiquement."
   },
   "setup": {
     "title": "Prêt à dicter ?",
