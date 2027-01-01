@@ -243,46 +243,84 @@ fn new_id() -> (String, String) {
     (format!("{}-{:04}", now.as_millis(), seq), format!("{secs}"))
 }
 
-fn read_entries(path: &std::path::Path) -> Vec<HistoryEntry> {
-    let Ok(content) = std::fs::read_to_string(path) else {
-        return Vec::new();
+/// Read history line by line from raw bytes. One invalid UTF-8 byte or a
+/// malformed JSON line is quarantined without hiding the other valid rows.
+/// Missing index is an empty history; other I/O or backup failures are errors
+/// so mutating callers never overwrite the original file (#585).
+fn read_entries_checked(path: &std::path::Path) -> Result<Vec<HistoryEntry>, String> {
+    use std::io::{BufRead, BufReader};
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("read {}: {error}", path.display())),
     };
+    let mut reader = BufReader::new(file);
     let mut entries = Vec::new();
-    let mut corrupt = String::new();
-    for line in content.lines() {
-        if line.trim().is_empty() {
+    let mut corrupt: Vec<u8> = Vec::new();
+    let mut corrupt_lines = 0usize;
+    loop {
+        let mut raw = Vec::new();
+        let read = reader
+            .read_until(b'\n', &mut raw)
+            .map_err(|error| format!("read {}: {error}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        let mut line = raw.as_slice();
+        if let Some(stripped) = line.strip_suffix(b"\n") {
+            line = stripped;
+        }
+        if let Some(stripped) = line.strip_suffix(b"\r") {
+            line = stripped;
+        }
+        if line.iter().all(|byte| byte.is_ascii_whitespace()) {
             continue;
         }
-        match serde_json::from_str::<HistoryEntry>(line) {
-            Ok(entry) => entries.push(entry),
-            Err(_) => {
-                corrupt.push_str(line);
-                corrupt.push('\n');
+        let parsed = std::str::from_utf8(line)
+            .ok()
+            .and_then(|text| serde_json::from_str::<HistoryEntry>(text).ok());
+        match parsed {
+            Some(entry) => entries.push(entry),
+            None => {
+                corrupt.extend_from_slice(&raw);
+                corrupt_lines += 1;
             }
         }
     }
     if !corrupt.is_empty() {
-        // Keep malformed lines before any later rewrite drops them from the
-        // index. The deterministic name avoids creating a new copy per read.
+        // Keep malformed and invalid-UTF-8 lines before any later rewrite
+        // drops them from the index. The deterministic name avoids creating a
+        // new copy per read.
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         corrupt.hash(&mut hasher);
         let backup = path.with_extension(format!("jsonl.corrupt-{:016x}", hasher.finish()));
         if !backup.exists() {
-            match crate::atomic_file::write_atomic(&backup, corrupt.as_bytes()) {
+            match crate::atomic_file::write_atomic(&backup, &corrupt) {
                 Ok(()) => log::warn!(
-                    "history: quarantined {} malformed line(s) to {}",
-                    corrupt.lines().count(),
+                    "history: quarantined {corrupt_lines} malformed line(s) to {}",
                     backup.display()
                 ),
-                Err(e) => log::warn!(
-                    "history: cannot save corrupt-line backup {}: {e}",
-                    backup.display()
-                ),
+                Err(error) => {
+                    return Err(format!(
+                        "cannot save corrupt-line backup {}: {error}",
+                        backup.display()
+                    ))
+                }
             }
         }
     }
-    entries
+    Ok(entries)
+}
+
+fn read_entries(path: &std::path::Path) -> Vec<HistoryEntry> {
+    match read_entries_checked(path) {
+        Ok(entries) => entries,
+        Err(error) => {
+            log::warn!("history: cannot read index {}: {error}", path.display());
+            Vec::new()
+        }
+    }
 }
 
 /// Replace the JSONL index atomically: a complete temp file is renamed over
@@ -506,7 +544,12 @@ pub fn prune(app: &tauri::AppHandle, limit: Option<u32>, retention_days: Option<
         return;
     };
     let path = dir.join("history.jsonl");
-    let mut entries = read_entries(&path);
+    let Ok(mut entries) = read_entries_checked(&path).map_err(|error| {
+        log::warn!("history prune: cannot read index; skipping: {error}");
+        error
+    }) else {
+        return;
+    };
     let mut plan = plan_prune(&mut entries, limit, retention_days);
     let settings = crate::settings::load(app);
     if let Some(limit_bytes) = settings.audio_storage_limit_bytes() {
@@ -688,7 +731,7 @@ pub fn record_with_duration(
             return Err(error);
         }
     };
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     entries.push(entry.clone());
     let mut plan = plan_prune(
         &mut entries,
@@ -837,7 +880,7 @@ pub fn record_from_wav_with(
             return Err(error);
         }
     };
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     entries.push(entry.clone());
     let mut plan = plan_prune(
         &mut entries,
@@ -1010,7 +1053,7 @@ pub fn recent_entries(app: &tauri::AppHandle, limit: usize) -> Vec<HistoryEntry>
 pub fn set_raw_text(app: &tauri::AppHandle, id: &str, raw: &str) -> Result<(), String> {
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -1029,7 +1072,7 @@ pub fn set_cleanup_meta(
 ) -> Result<(), String> {
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -1043,7 +1086,7 @@ pub fn set_cleanup_meta(
 pub fn add_warning(app: &tauri::AppHandle, id: &str, warning: &str) -> Result<(), String> {
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -1064,7 +1107,7 @@ pub fn set_meeting_data(
 ) -> Result<HistoryEntry, String> {
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let entry = entries
         .iter_mut()
         .find(|entry| entry.id == id)
@@ -1086,7 +1129,7 @@ pub fn set_words(
 ) -> Result<(), String> {
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let entry = entries
         .iter_mut()
         .find(|entry| entry.id == id)
@@ -1107,7 +1150,7 @@ pub fn set_meeting_summary(
 ) -> Result<HistoryEntry, String> {
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let entry = entries
         .iter_mut()
         .find(|entry| entry.id == id)
@@ -1122,7 +1165,7 @@ pub fn set_meeting_summary(
 pub fn set_stop_reason(app: &tauri::AppHandle, id: &str, reason: &str) -> Result<(), String> {
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -1139,7 +1182,7 @@ pub fn set_language_decision(
 ) -> Result<(), String> {
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -1152,7 +1195,7 @@ pub fn set_language_decision(
 pub fn set_device_id(app: &tauri::AppHandle, id: &str, device: &str) -> Result<(), String> {
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -1168,7 +1211,7 @@ pub fn set_app(app_handle: &tauri::AppHandle, id: &str, target_app: &str) -> Res
     }
     let path = index_path(app_handle)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -1187,7 +1230,7 @@ pub fn set_applied_steps(
     }
     let path = index_path(app_handle)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -1259,7 +1302,7 @@ pub fn set_meeting_meta(
 ) -> Result<(), String> {
     let path = index_path(app_handle)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -1342,7 +1385,7 @@ pub fn record_meeting_cancelled(
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let (id, created_at) = new_id();
     let entry = meeting_event_entry(&id, &created_at, trigger, "cancelled", "cancelled");
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     entries.push(entry);
     write_entries(&path, &entries)?;
     Ok(id)
@@ -1427,7 +1470,7 @@ pub fn record_dictation_cancelled(
     let (id, created_at) = new_id();
     let entry =
         dictation_cancelled_entry(&id, &created_at, source, model, duration_ms, reason, mode);
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     entries.push(entry);
     write_entries(&path, &entries)?;
     Ok(id)
@@ -1514,7 +1557,7 @@ pub fn record_file_failed(
         })
         .unwrap_or_default();
     let entry = file_failed_entry(&id, &created_at, original_filename, &model, error_code);
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     entries.push(entry);
     write_entries(&path, &entries)?;
     Ok(id)
@@ -1529,7 +1572,7 @@ pub fn set_profile_context(
 ) -> Result<(), String> {
     let path = index_path(app_handle)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -1545,7 +1588,7 @@ pub fn set_dictionary_meta(
 ) -> Result<(), String> {
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -1563,7 +1606,7 @@ pub fn set_post_insert(
 ) -> Result<(), String> {
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -1578,7 +1621,7 @@ pub fn set_delivery(app: &tauri::AppHandle, id: &str, delivery: &str) -> Result<
     }
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -1909,7 +1952,7 @@ pub fn record_imported(
         return Ok((0, inputs.len()));
     }
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let mut by_id: std::collections::HashSet<(String, String)> = entries
         .iter()
         .filter_map(
@@ -2053,7 +2096,7 @@ pub fn set_insert_status(app: &tauri::AppHandle, id: &str, status: &str) -> Resu
     }
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -2069,7 +2112,7 @@ pub fn set_insert_reason(app: &tauri::AppHandle, id: &str, reason: &str) -> Resu
     }
     let path = index_path(app)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Err("history entry not found".into());
     };
@@ -2099,15 +2142,19 @@ pub fn recent_texts(app: &tauri::AppHandle, limit: usize) -> Vec<String> {
 
 pub fn latest_text(app: &tauri::AppHandle) -> Option<String> {
     let path = index_path(app).ok()?;
-    let content = std::fs::read_to_string(path).ok()?;
-    let entry: HistoryEntry = serde_json::from_str(content.lines().last()?).ok()?;
-    if let Some(translation) = entry.translation.filter(|t| !t.trim().is_empty()) {
-        return Some(translation);
+    let entries = read_entries_checked(&path).ok()?;
+    let entry = entries.last()?;
+    if let Some(translation) = entry
+        .translation
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
+        return Some(translation.to_string());
     }
     if entry.text.trim().is_empty() {
         None
     } else {
-        Some(entry.text)
+        Some(entry.text.clone())
     }
 }
 
@@ -2116,12 +2163,12 @@ pub fn latest_text(app: &tauri::AppHandle) -> Option<String> {
 /// translation when the result is saved later.
 pub fn latest_source_entry(app: &tauri::AppHandle) -> Option<(String, String)> {
     let path = index_path(app).ok()?;
-    let content = std::fs::read_to_string(path).ok()?;
-    let entry: HistoryEntry = serde_json::from_str(content.lines().last()?).ok()?;
+    let entries = read_entries_checked(&path).ok()?;
+    let entry = entries.last()?;
     if entry.text.trim().is_empty() {
         None
     } else {
-        Some((entry.id.clone(), entry.text))
+        Some((entry.id.clone(), entry.text.clone()))
     }
 }
 
@@ -2142,7 +2189,7 @@ fn set_translation_in(
 pub fn set_translation(app: &tauri::AppHandle, id: &str, translation: &str) -> Result<(), String> {
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let path = index_path(app)?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     set_translation_in(&mut entries, id, translation)?;
     write_entries(&path, &entries)
 }
@@ -2220,13 +2267,9 @@ pub async fn list_meeting_history(
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let path = index_path(&app2)?;
-        let Ok(content) = std::fs::read_to_string(path) else {
-            return Ok(Vec::new());
-        };
-        let mut entries: Vec<HistoryEntry> = content
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .filter(|entry: &HistoryEntry| entry.source == "meeting")
+        let mut entries: Vec<HistoryEntry> = read_entries_checked(&path)?
+            .into_iter()
+            .filter(|entry| entry.source == "meeting")
             .collect();
         entries.reverse();
         Ok(entries
@@ -2245,13 +2288,7 @@ fn list_history_impl(
     offset: usize,
 ) -> Result<Vec<HistoryEntry>, String> {
     let path = index_path(&app)?;
-    let Ok(content) = std::fs::read_to_string(path) else {
-        return Ok(Vec::new());
-    };
-    let mut entries: Vec<HistoryEntry> = content
-        .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect();
+    let mut entries = read_entries_checked(&path)?;
     entries.reverse();
     Ok(entries
         .into_iter()
@@ -2275,7 +2312,7 @@ pub async fn delete_history(
 fn delete_history_impl(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let path = index_path(&app)?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let mut removed_file: Option<String> = None;
     entries.retain(|e| {
         if e.id == id {
@@ -2380,7 +2417,7 @@ fn set_history_favorite_impl(
 ) -> Result<(), String> {
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let path = index_path(&app)?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let mut found = false;
     for entry in entries.iter_mut() {
         if entry.id == id {
@@ -2409,10 +2446,8 @@ fn get_history_audio_impl(
     id: String,
 ) -> Result<tauri::ipc::Response, String> {
     let path = index_path(&app)?;
-    let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let entry = content
-        .lines()
-        .filter_map(|l| serde_json::from_str::<HistoryEntry>(l).ok())
+    let entry = read_entries_checked(&path)?
+        .into_iter()
         .find(|e| e.id == id)
         .ok_or("entry not found")?;
     if entry.audio_file.is_empty() {
@@ -2888,7 +2923,7 @@ async fn retranscribe_history_inner(
     let entry = {
         let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
         let path = index_path(&app)?;
-        read_entries(&path)
+        read_entries_checked(&path)?
             .into_iter()
             .find(|e| e.id == id)
             .ok_or("entry not found")?
@@ -2989,7 +3024,7 @@ async fn retranscribe_history_inner(
     }
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let path = index_path(&app)?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(updated) = entries.iter_mut().find(|e| e.id == id) else {
         return Err("entry was deleted during retranscription".into());
     };
@@ -3069,7 +3104,7 @@ pub(crate) fn activate_history_variant(
 ) -> Result<HistoryEntry, String> {
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let path = index_path(app)?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let Some(updated) = entries.iter_mut().find(|e| e.id == id) else {
         return Err("entry not found".into());
     };
@@ -3111,13 +3146,7 @@ fn search_history_impl(
     limit: usize,
 ) -> Result<Vec<HistoryEntry>, String> {
     let path = index_path(&app)?;
-    let Ok(content) = std::fs::read_to_string(path) else {
-        return Ok(Vec::new());
-    };
-    let entries: Vec<HistoryEntry> = content
-        .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect();
+    let entries = read_entries_checked(&path)?;
     Ok(crate::history_search::search_ranked(
         &entries, &query, limit,
     ))
@@ -3129,24 +3158,21 @@ pub(crate) fn tag_failed(app: &tauri::AppHandle, id: &str) {
     let Ok(_guard) = HISTORY_LOCK.lock() else {
         return;
     };
-    let Ok(content) = std::fs::read_to_string(&path) else {
+    let Ok(mut entries) = read_entries_checked(&path) else {
         return;
     };
-    let mut lines: Vec<String> = Vec::new();
-    for line in content.lines() {
-        let updated = match serde_json::from_str::<HistoryEntry>(line) {
-            Ok(mut entry) if entry.id == id => {
-                if !entry.tags.iter().any(|t| t == "failed") {
-                    entry.tags.push("failed".into());
-                }
-                serde_json::to_string(&entry).unwrap_or_else(|_| line.to_string())
-            }
-            _ => line.to_string(),
-        };
-        lines.push(updated);
+    let mut changed = false;
+    for entry in entries.iter_mut() {
+        if entry.id == id && !entry.tags.iter().any(|tag| tag == "failed") {
+            entry.tags.push("failed".into());
+            changed = true;
+        }
     }
-    let body = format!("{}\n", lines.join("\n"));
-    let _ = crate::atomic_file::write_atomic(&path, body.as_bytes());
+    if changed {
+        if let Err(error) = write_entries(&path, &entries) {
+            log::warn!("history: failed to tag entry as failed: {error}");
+        }
+    }
 }
 
 #[tauri::command]
@@ -3167,7 +3193,7 @@ fn set_history_tags_impl(
 ) -> Result<(), String> {
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let path = index_path(&app)?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let cleaned: Vec<String> = tags
         .into_iter()
         .map(|t| t.trim().to_string())
@@ -3235,11 +3261,7 @@ pub fn export_history(
 ) -> Result<usize, String> {
     crate::require_studio(&window)?;
     let idx = index_path(&app)?;
-    let content = std::fs::read_to_string(idx).map_err(|e| e.to_string())?;
-    let entries: Vec<HistoryEntry> = content
-        .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect();
+    let entries = read_entries_checked(&idx)?;
     let voice = voice_label
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "Voice".into());
@@ -3592,7 +3614,7 @@ pub(crate) fn apply_assistant_text(
 ) -> Result<(), String> {
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let path = index_path(app)?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let mut found = false;
     for entry in entries.iter_mut() {
         if entry.id == id {
@@ -3681,7 +3703,7 @@ pub fn update_history_text(
     };
     let guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let path = index_path(&app)?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let mut found = false;
     for item in entries.iter_mut() {
         if item.id == id {
@@ -3724,7 +3746,7 @@ pub async fn restore_history_text(
 fn restore_history_text_impl(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let path = index_path(&app)?;
-    let mut entries = read_entries(&path);
+    let mut entries = read_entries_checked(&path)?;
     let mut found = false;
     for entry in entries.iter_mut() {
         if entry.id == id {
@@ -4695,7 +4717,10 @@ mod wav_reader_tests {
 
 #[cfg(test)]
 mod batch4_history_tests {
-    use super::{history_stats_json_at, plan_orphan_recordings, read_entries, HistoryEntry};
+    use super::{
+        history_stats_json_at, plan_orphan_recordings, read_entries, read_entries_checked,
+        write_entries, HistoryEntry,
+    };
     use std::collections::HashSet;
 
     fn entry(created: u64, app: Option<&str>) -> HistoryEntry {
@@ -4799,6 +4824,65 @@ mod batch4_history_tests {
             .filter(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"))
             .count();
         assert_eq!(backups, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_utf8_line_does_not_erase_valid_history_on_next_write() {
+        let dir = std::env::temp_dir().join(format!(
+            "vd-hist-invalid-utf8-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("history.jsonl");
+        let first = entry(1_700_000_000, Some("code"));
+        let second = entry(1_700_000_001, None);
+        let mut raw = Vec::new();
+        raw.extend_from_slice(serde_json::to_string(&first).unwrap().as_bytes());
+        raw.push(b'\n');
+        let corrupt_line = b"\xff\xfe{bad utf8\n";
+        raw.extend_from_slice(corrupt_line);
+        raw.extend_from_slice(serde_json::to_string(&second).unwrap().as_bytes());
+        raw.push(b'\n');
+        std::fs::write(&path, &raw).expect("write");
+
+        let mut entries = read_entries_checked(&path).expect("read");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].id, first.id);
+        assert_eq!(entries[1].id, second.id);
+        let backup = std::fs::read_dir(&dir)
+            .expect("dir")
+            .flatten()
+            .map(|item| item.path())
+            .find(|candidate| candidate.to_string_lossy().contains(".corrupt-"))
+            .expect("backup");
+        let backup_bytes = std::fs::read(&backup).expect("backup bytes");
+        assert!(backup_bytes
+            .windows(corrupt_line.len())
+            .any(|window| window == corrupt_line));
+
+        let third = entry(1_700_000_002, None);
+        entries.push(third.clone());
+        write_entries(&path, &entries).expect("rewrite");
+        let reread = read_entries_checked(&path).expect("reread");
+        assert_eq!(reread.len(), 3);
+        assert!(reread.iter().any(|item| item.id == first.id));
+        assert!(reread.iter().any(|item| item.id == second.id));
+        assert!(reread.iter().any(|item| item.id == third.id));
+        assert_eq!(first.audio_file, "vd-1700000000.wav");
+        assert!(backup.is_file(), "quarantine stays after a rewrite");
+
+        assert!(read_entries_checked(&dir.join("missing.jsonl"))
+            .expect("missing file is empty")
+            .is_empty());
+        assert!(
+            read_entries_checked(&dir).is_err(),
+            "a directory is a read error"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

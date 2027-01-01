@@ -26,6 +26,7 @@ import { localizeModelDescription } from "../i18n/modelDescriptions";
 import { modelLanguageFromStorage, pickRecommendedModel, scoreModelsForLanguage } from "../lib/modelPick";
 import { diffTranscripts, type DiffToken } from "../lib/textDiff";
 import { localizeDateFilters } from "../lib/searchQuery";
+import { writeClipboardText } from "../lib/clipboard";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
@@ -122,6 +123,7 @@ export function OverviewTab({
     models,
   } = deck;
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [machineInfo, setMachineInfo] = useState<MachineInfo | null>(null);
   useEffect(() => {
     invoke<MachineInfo>("machine_info").then(setMachineInfo).catch(() => {});
@@ -170,9 +172,14 @@ export function OverviewTab({
     invoke("check_updates_now", { force: false }).catch(() => {});
   }, []);
 
-  const copyLast = () => {
+  const copyLast = async () => {
     if (!transcript) return;
-    navigator.clipboard?.writeText(transcript).catch(() => {});
+    setCopyFailed(false);
+    if (!(await writeClipboardText(transcript))) {
+      setCopied(false);
+      setCopyFailed(true);
+      return;
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
   };
@@ -513,9 +520,20 @@ export function OverviewTab({
               {t("overview.last_transcript")}
             </span>
             <div className="flex gap-1.5">
-              <button type="button" className="vd-btn" disabled={!transcript} onClick={copyLast}>
+              <button
+                type="button"
+                className="vd-btn"
+                disabled={!transcript}
+                onClick={() => void copyLast()}
+              >
                 {copied ? <Check size={12} /> : <Copy size={12} />}
-                <span>{copied ? t("history.copied") : t("history.copy")}</span>
+                <span>
+                  {copied
+                    ? t("history.copied")
+                    : copyFailed
+                      ? t("history.copy_failed")
+                      : t("history.copy")}
+                </span>
               </button>
               <button type="button" className="vd-btn" onClick={() => onNavigate("history")}>
                 {t("nav.history")}
@@ -810,6 +828,17 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
   const [assistantAction, setAssistantAction] = useState("");
   const [assistantForId, setAssistantForId] = useState<string | null>(null);
   const [assistantError, setAssistantError] = useState("");
+  const copyHistoryText = useCallback(async (id: string, text: string) => {
+    setCopyErrorId(null);
+    if (!(await writeClipboardText(text))) {
+      setCopiedId(null);
+      setCopyErrorId(id);
+      return false;
+    }
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1200);
+    return true;
+  }, []);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const assistantSeq = useRef(0);
   const activeEntryRef = useRef<HistoryEntry | null>(null);
@@ -835,6 +864,7 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
     return () => window.removeEventListener("vd-history-focus", listener);
   }, []);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyErrorId, setCopyErrorId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [editBusy, setEditBusy] = useState(false);
@@ -1552,9 +1582,13 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                   <button
                     type="button"
                     className="vd-btn text-[10px]"
-                    onClick={() => navigator.clipboard?.writeText(item.text).catch(() => {})}
+                    onClick={() => void copyHistoryText(item.id, item.text)}
                   >
-                    {t("history.copy")}
+                    {copyErrorId === item.id
+                      ? t("history.copy_failed")
+                      : copiedId === item.id
+                        ? t("history.copied")
+                        : t("history.copy")}
                   </button>
                 )}
                 <button
@@ -2312,7 +2346,11 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                           <button
                             type="button"
                             className="vd-btn"
-                            onClick={() => navigator.clipboard?.writeText(assistantResults[assistantIndex]).catch(() => {})}
+                            onClick={() => {
+                              void writeClipboardText(assistantResults[assistantIndex]).then((ok) => {
+                                setAssistantError(ok ? "" : t("history.copy_failed"));
+                              });
+                            }}
                           >
                             {t("assistant.copy")}
                           </button>
@@ -2430,15 +2468,17 @@ export function HistoryTab({ deck }: { deck: DeckState }) {
                     )}
                     <button
                       type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(activeEntry.text).catch(() => {});
-                        setCopiedId(activeEntry.id);
-                        setTimeout(() => setCopiedId(null), 1200);
-                      }}
+                      onClick={() => void copyHistoryText(activeEntry.id, activeEntry.text)}
                       className="vd-btn-cta"
                     >
                       {copiedId === activeEntry.id ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedId === activeEntry.id ? t("history.copied") : t("history.copy")}</span>
+                      <span>
+                        {copyErrorId === activeEntry.id
+                          ? t("history.copy_failed")
+                          : copiedId === activeEntry.id
+                            ? t("history.copied")
+                            : t("history.copy")}
+                      </span>
                     </button>
                     {(activeEntry.segments && activeEntry.segments.length > 0
                       ? (["md", "srt", "vtt"] as const)

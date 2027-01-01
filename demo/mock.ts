@@ -418,6 +418,7 @@ const fixtures: Dict = {
   get_pending_update: null,
   get_available_update: null,
   get_theme: "dark",
+  get_ui_mode: "expert",
   get_ui_language: "en",
   get_translation_display: null,
   get_local_llm_status: null,

@@ -124,6 +124,12 @@ Section "Install" SEC_INSTALL
   Delete "$INSTDIR\voicedeck-install.ini"
   File "${BINARY}"
   !insertmacro RECORD_INSTALLED "voicedeck.exe"
+  ; Project license and third-party attribution travel with every installer
+  ; and are recorded in the uninstall manifest (#596).
+  File "..\..\LICENSE"
+  !insertmacro RECORD_INSTALLED "LICENSE"
+  File "..\..\THIRD_PARTY.md"
+  !insertmacro RECORD_INSTALLED "THIRD_PARTY.md"
 !ifdef DLL_DIR
   ; Dynamic-backend base: transcribe/ggml + CPU modules only. CUDA and
   ; Vulkan backend modules are installed on demand from Runtime components.

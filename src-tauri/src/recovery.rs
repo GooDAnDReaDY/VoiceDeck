@@ -37,6 +37,7 @@ struct Meta {
 enum Msg {
     Samples(Vec<i16>),
     Discard,
+    Seal,
 }
 
 struct Active {
@@ -45,11 +46,17 @@ struct Active {
     channels: u16,
     tx: SyncSender<Msg>,
     handle: std::thread::JoinHandle<()>,
+    pcm: PathBuf,
+    meta: PathBuf,
     full_logged: AtomicBool,
     format_logged: AtomicBool,
 }
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
+/// Spools sealed at Stop and kept recoverable until History/journal accepts
+/// the result. `commit()` removes them; `discard()` removes active and sealed
+/// spools on cancel / history-off.
+static SEALED: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
 /// The session that may write to the spool. Zero means no session: callbacks
 /// that outlive a stop (keep-alive, lazy close) must not create a new file.
 static CURRENT_SESSION: AtomicU64 = AtomicU64::new(0);
@@ -126,6 +133,7 @@ fn spawn_writer(
                     let _ = std::fs::remove_file(&meta);
                     return;
                 }
+                Msg::Seal => return,
             }
         }
     });
@@ -202,13 +210,20 @@ fn append_to(
             started_at: now_ms(),
         })
         .unwrap_or_default();
-        let (tx, handle) = spawn_writer(pcm, meta, meta_bytes, spool_cap(rate, channels));
+        let (tx, handle) = spawn_writer(
+            pcm.clone(),
+            meta.clone(),
+            meta_bytes,
+            spool_cap(rate, channels),
+        );
         *guard = Some(Active {
             session,
             rate,
             channels,
             tx,
             handle,
+            pcm,
+            meta,
             full_logged: AtomicBool::new(false),
             format_logged: AtomicBool::new(false),
         });
@@ -239,14 +254,53 @@ fn append_to(
     }
 }
 
-/// A clean stop or a cancel discards the spool: nothing to recover. Callbacks
-/// still in flight see session zero and stop writing.
+/// A normal Stop seals the spool instead of deleting it immediately: the
+/// audio stays recoverable until History or the delivery journal publishes
+/// the result. Callbacks still in flight see session zero and stop writing.
+pub fn seal() {
+    CURRENT_SESSION.store(0, Ordering::SeqCst);
+    let active = ACTIVE.lock().ok().and_then(|mut guard| guard.take());
+    if let Some(active) = active {
+        let _ = active.tx.send(Msg::Seal);
+        drop(active.tx);
+        let _ = active.handle.join();
+        if let Ok(mut sealed) = SEALED.lock() {
+            sealed.push((active.pcm, active.meta));
+        }
+    }
+}
+
+/// Remove sealed spools after the transcript is durably recorded.
+pub fn commit() {
+    let sealed = SEALED
+        .lock()
+        .ok()
+        .map(|mut guarded| std::mem::take(&mut *guarded))
+        .unwrap_or_default();
+    for (pcm, meta) in sealed {
+        let _ = std::fs::remove_file(pcm);
+        let _ = std::fs::remove_file(meta);
+    }
+}
+
+/// A cancel, history-off or clean startup replacement discards active and
+/// sealed spools: nothing to recover. Callbacks still in flight see session
+/// zero and stop writing.
 pub fn discard() {
     CURRENT_SESSION.store(0, Ordering::SeqCst);
     if let Some(active) = ACTIVE.lock().ok().and_then(|mut guard| guard.take()) {
         let _ = active.tx.send(Msg::Discard);
         drop(active.tx);
         let _ = active.handle.join();
+    }
+    let sealed = SEALED
+        .lock()
+        .ok()
+        .map(|mut guarded| std::mem::take(&mut *guarded))
+        .unwrap_or_default();
+    for (pcm, meta) in sealed {
+        let _ = std::fs::remove_file(pcm);
+        let _ = std::fs::remove_file(meta);
     }
 }
 
@@ -525,6 +579,56 @@ mod privacy_tests {
             0,
             "append after discard must not write a new spool"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sealed_spool_survives_until_commit_and_cancel_still_discards() {
+        let _serial = SERIAL.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("vd-sealed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        discard();
+        begin(9_004, "mic", false);
+        append_to(
+            Some(dir.clone()),
+            9_004,
+            "mic",
+            &vec![0.25f32; 32_000],
+            16_000,
+            1,
+        );
+        seal();
+        let pcm = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.extension().and_then(|e| e.to_str()) == Some("pcm"))
+            .expect("sealed pcm exists");
+        let meta_path = pcm.with_extension("json");
+        assert!(meta_path.is_file());
+        assert_eq!(std::fs::metadata(&pcm).unwrap().len(), 64_000);
+        let meta: Meta = serde_json::from_slice(&std::fs::read(&meta_path).unwrap()).unwrap();
+        let restored = decode_spool(&pcm, &meta).expect("sealed spool decodes");
+        assert!(
+            restored.len() >= 31_000,
+            "sealed audio is recoverable: {}",
+            restored.len()
+        );
+        commit();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+
+        begin(9_005, "mic", false);
+        append_to(
+            Some(dir.clone()),
+            9_005,
+            "mic",
+            &vec![0.25f32; 3_200],
+            16_000,
+            1,
+        );
+        discard();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

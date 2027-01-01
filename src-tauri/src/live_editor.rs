@@ -6,6 +6,7 @@
 //! final edited text when the user confirms. Ambiguous ASR revisions switch
 //! to a review prompt instead of overwriting the user's text.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -15,9 +16,13 @@ use tauri::{AppHandle, Emitter, LogicalSize, Manager};
 
 use crate::reconcile::Manuscript;
 
-const WAIT_TIMEOUT: Duration = Duration::from_secs(120);
+/// Poll interval while waiting for the user to insert or cancel. There is no
+/// automatic insert timeout: a detached streaming thread must never paste into
+/// a target window without an explicit confirmation.
+const FINISH_POLL: Duration = Duration::from_millis(200);
 const EDITOR_WIDTH: f64 = 620.0;
 const EDITOR_HEIGHT: f64 = 360.0;
+static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct LiveEditorPayload {
@@ -35,6 +40,7 @@ enum LiveEditorAction {
 }
 
 struct Buffer {
+    id: u64,
     text: String,
     pending_edit: Option<String>,
     final_text: Option<String>,
@@ -66,6 +72,7 @@ fn publish_show(app: &AppHandle, payload: LiveEditorPayload) {
 
 fn publish_update(
     app: &AppHandle,
+    session_id: u64,
     text: String,
     status: &str,
     review: bool,
@@ -79,6 +86,9 @@ fn publish_update(
         let Some(buffer) = guard.as_mut() else {
             return false;
         };
+        if buffer.id != session_id {
+            return false;
+        }
         // A user edit that arrived while we were computing must win; it will
         // be reconciled on the next loop iteration instead of being clobbered.
         if buffer.pending_edit.is_some() {
@@ -115,15 +125,40 @@ pub(crate) fn cancel_active(app: &AppHandle) {
     }
 }
 
-/// Hidden/cleared editor window on abort or after delivery.
-pub(crate) fn close(app: &AppHandle) {
+/// True while a live editor draft is open (recording or waiting for
+/// Insert/Cancel). Blocks new dictation and update installation.
+pub(crate) fn is_active(app: &AppHandle) -> bool {
     let state = app.state::<LiveEditorState>();
+    state
+        .buffer
+        .lock()
+        .map(|guard| guard.is_some())
+        .unwrap_or(false)
+}
+
+fn preview_visible(app: &AppHandle) -> bool {
+    app.get_webview_window("preview")
+        .and_then(|win| win.is_visible().ok())
+        .unwrap_or(false)
+}
+
+/// Hidden/cleared editor window on abort or after delivery. Only the session
+/// that owns the buffer may clear it, so a detached old streaming thread can
+/// never close a newer editor panel.
+fn close_session(app: &AppHandle, session_id: u64) {
+    let state = app.state::<LiveEditorState>();
+    let mut cleared = false;
     if let Ok(mut guard) = state.buffer.lock() {
-        *guard = None;
+        if guard.as_ref().is_some_and(|buffer| buffer.id == session_id) {
+            *guard = None;
+            cleared = true;
+        }
     }
-    if let Some(win) = app.get_webview_window("preview") {
-        let _ = win.hide();
-        let _ = win.set_size(LogicalSize::new(520.0, 260.0));
+    if cleared {
+        if let Some(win) = app.get_webview_window("preview") {
+            let _ = win.hide();
+            let _ = win.set_size(LogicalSize::new(520.0, 260.0));
+        }
     }
 }
 
@@ -131,21 +166,28 @@ pub(crate) fn close(app: &AppHandle) {
 /// UI sends edits through the shared `LiveEditorState`.
 pub(crate) struct EditorSession {
     app: AppHandle,
+    id: u64,
     manuscript: Manuscript,
     rx: Receiver<LiveEditorAction>,
+    pending_action: Option<LiveEditorAction>,
     active: bool,
 }
 
 impl EditorSession {
     pub(crate) fn start(app: &AppHandle, tail_words: usize) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
+        let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
         let state = app.state::<LiveEditorState>();
         {
             let mut guard = state
                 .buffer
                 .lock()
                 .map_err(|_| "live editor state poisoned".to_string())?;
+            if guard.is_some() {
+                return Err("live editor session already active".into());
+            }
             *guard = Some(Buffer {
+                id,
                 text: String::new(),
                 pending_edit: None,
                 final_text: None,
@@ -166,10 +208,21 @@ impl EditorSession {
         );
         Ok(Self {
             app: app.clone(),
+            id,
             manuscript: Manuscript::with_tail_words(tail_words),
             rx,
+            pending_action: None,
             active: true,
         })
+    }
+
+    fn is_current(&self, app: &AppHandle) -> bool {
+        let state = app.state::<LiveEditorState>();
+        state
+            .buffer
+            .lock()
+            .map(|guard| guard.as_ref().is_some_and(|buffer| buffer.id == self.id))
+            .unwrap_or(false)
     }
 
     fn sync_pending_edit(&mut self, app: &AppHandle) {
@@ -178,10 +231,28 @@ impl EditorSession {
             let Ok(mut guard) = state.buffer.lock() else {
                 return;
             };
-            guard.as_mut().and_then(|buffer| buffer.pending_edit.take())
+            guard
+                .as_mut()
+                .filter(|buffer| buffer.id == self.id)
+                .and_then(|buffer| buffer.pending_edit.take())
         };
         if let Some(edit) = pending {
             self.manuscript.edit(&edit);
+        }
+    }
+
+    /// A X/Escape cancel during recording must stop the stream immediately,
+    /// not wait until `finish` is called after the stop hotkey.
+    pub(crate) fn cancel_requested(&mut self) -> bool {
+        loop {
+            match self.rx.try_recv() {
+                Ok(LiveEditorAction::Cancel) => return true,
+                Ok(LiveEditorAction::Insert) => {
+                    self.pending_action = Some(LiveEditorAction::Insert);
+                }
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(mpsc::TryRecvError::Disconnected) => return true,
+            }
         }
     }
 
@@ -192,7 +263,24 @@ impl EditorSession {
         let display = self.manuscript.accept(raw);
         let review = self.manuscript.review();
         let suggestion = review.then(|| self.manuscript.raw().to_string());
-        publish_update(app, display, "recording", review, suggestion);
+        publish_update(app, self.id, display, "recording", review, suggestion);
+    }
+
+    fn wait_for_action(&mut self) -> LiveEditorAction {
+        if let Some(action) = self.pending_action.take() {
+            return action;
+        }
+        loop {
+            match self.rx.recv_timeout(FINISH_POLL) {
+                Ok(action) => return action,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return LiveEditorAction::Cancel,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if !preview_visible(&self.app) {
+                        return LiveEditorAction::Cancel;
+                    }
+                }
+            }
+        }
     }
 
     /// Show the final draft and wait for Insert/Cancel from the panel.
@@ -200,47 +288,52 @@ impl EditorSession {
     /// window is hidden before this returns so focus can return to the target.
     pub(crate) fn finish(&mut self, app: &AppHandle, raw_final: &str) -> Option<String> {
         loop {
+            if !self.is_current(app) {
+                self.active = false;
+                return None;
+            }
             self.sync_pending_edit(app);
             let display = self.manuscript.accept(raw_final);
             let review = self.manuscript.review();
             let suggestion = review.then(|| self.manuscript.raw().to_string());
-            if publish_update(app, display, "done", review, suggestion) {
+            if publish_update(app, self.id, display, "done", review, suggestion) {
                 break;
             }
+            if !self.is_current(app) {
+                self.active = false;
+                return None;
+            }
+            // A user edit arrived while the final draft was computed; apply it
+            // on the next iteration instead of spinning at full CPU.
+            std::thread::sleep(Duration::from_millis(10));
         }
-        let action = self
-            .rx
-            .recv_timeout(WAIT_TIMEOUT)
-            .unwrap_or(LiveEditorAction::Insert);
+        let action = self.wait_for_action();
         let result = match action {
             LiveEditorAction::Insert => {
                 let state = app.state::<LiveEditorState>();
-                let text = state
-                    .buffer
-                    .lock()
-                    .ok()
-                    .and_then(|guard| {
-                        guard.as_ref().map(|buffer| {
+                state.buffer.lock().ok().and_then(|guard| {
+                    guard
+                        .as_ref()
+                        .filter(|buffer| buffer.id == self.id)
+                        .map(|buffer| {
                             buffer
                                 .final_text
                                 .clone()
                                 .or_else(|| buffer.pending_edit.clone())
                                 .unwrap_or_else(|| buffer.text.clone())
                         })
-                    })
-                    .unwrap_or_default();
-                Some(text)
+                })
             }
             LiveEditorAction::Cancel => None,
         };
         self.active = false;
-        close(app);
+        close_session(app, self.id);
         result
     }
 
     pub(crate) fn abort(&mut self, app: &AppHandle) {
         self.active = false;
-        close(app);
+        close_session(app, self.id);
     }
 }
 
@@ -249,7 +342,7 @@ impl Drop for EditorSession {
         if self.active {
             // Panic/early return in the streaming worker: never leave the
             // editable window on screen without an owner.
-            close(&self.app);
+            close_session(&self.app, self.id);
         }
     }
 }
@@ -276,6 +369,7 @@ pub fn live_editor_edit(
 #[tauri::command]
 pub fn live_editor_finish(
     window: tauri::Window,
+    app: tauri::AppHandle,
     state: tauri::State<'_, LiveEditorState>,
     action: String,
     text: Option<String>,
@@ -288,7 +382,7 @@ pub fn live_editor_finish(
         "cancel" => LiveEditorAction::Cancel,
         other => return Err(format!("unknown live editor action: {other}")),
     };
-    let sender = {
+    let (sender, recording) = {
         let mut guard = state
             .buffer
             .lock()
@@ -299,10 +393,21 @@ pub fn live_editor_finish(
         if let Some(text) = text {
             buffer.final_text = Some(text);
         }
-        buffer.tx.clone()
+        (buffer.tx.clone(), buffer.status == "recording")
     };
     if let Some(tx) = sender {
         let _ = tx.send(action);
+    }
+    if action == LiveEditorAction::Cancel {
+        // During recording the stream thread may be blocked in a model call;
+        // request the existing cancel path instead of waiting for finish().
+        // A detached stop no longer holds the streaming session, so also
+        // break a blocked model call here.
+        if recording {
+            let em = app.state::<crate::engine_manager::EngineManager>();
+            crate::engine_manager::kill_worker(&em);
+        }
+        crate::streaming::cancel(&app);
     }
     Ok(())
 }

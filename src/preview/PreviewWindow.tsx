@@ -138,7 +138,14 @@ export default function PreviewWindow() {
       action === "insert"
         ? { action, text: editorText }
         : { action };
-    invoke("live_editor_finish", payload).catch(() => setEditorBusy(false));
+    invoke("live_editor_finish", payload)
+      .then(() => {
+        // Cancel is acknowledged immediately; Insert keeps busy until the
+        // window hides on delivery. A recording cancel must not leave the
+        // controls permanently disabled if the stream takes a moment to close.
+        if (action === "cancel") setEditorBusy(false);
+      })
+      .catch(() => setEditorBusy(false));
   };
 
   useEffect(() => {
@@ -153,8 +160,15 @@ export default function PreviewWindow() {
         }
         return;
       }
-      if (event.key === "Escape") choose("cancel");
+      if (event.key === "Escape") {
+        event.preventDefault();
+        choose("cancel");
+      }
       if (event.key === "Enter") {
+        // Let focused buttons (Insert original / Cancel) activate natively
+        // with their own choice; Enter outside buttons keeps the default.
+        const target = event.target as HTMLElement | null;
+        if (target?.closest("button")) return;
         event.preventDefault();
         choose("corrected");
       }

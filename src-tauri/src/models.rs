@@ -369,9 +369,12 @@ fn move_one(src: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()
 /// Move every top-level file from `from` to `to`. Refuses to overwrite an
 /// existing file; renames when possible, otherwise copies then removes.
 /// On failure the files already moved are put back.
-fn move_model_files(from: &std::path::Path, to: &std::path::Path) -> Result<usize, String> {
+fn move_model_files_tracked(
+    from: &std::path::Path,
+    to: &std::path::Path,
+) -> Result<Vec<(PathBuf, PathBuf)>, String> {
     if same_dir(from, to) {
-        return Ok(0);
+        return Ok(Vec::new());
     }
     if to.starts_with(from) || from.starts_with(to) {
         return Err("choose a folder outside the current models folder".into());
@@ -413,7 +416,51 @@ fn move_model_files(from: &std::path::Path, to: &std::path::Path) -> Result<usiz
             }
         }
     }
+    Ok(moved)
+}
+
+#[cfg(test)]
+fn move_model_files(from: &std::path::Path, to: &std::path::Path) -> Result<usize, String> {
+    move_model_files_tracked(from, to).map(|moved| moved.len())
+}
+
+/// Move files and persist the new folder. If persistence fails after the
+/// physical move, every moved file is returned to the old folder (#590).
+fn move_and_commit(
+    from: &std::path::Path,
+    to: &std::path::Path,
+    persist: impl FnOnce() -> Result<(), String>,
+) -> Result<usize, String> {
+    let moved = move_model_files_tracked(from, to)?;
+    if let Err(error) = persist() {
+        for (src, dest) in moved.iter().rev() {
+            if let Err(rollback) = move_one(dest, src) {
+                log::error!(
+                    "models folder: rollback {} after settings failure: {rollback}",
+                    src.display()
+                );
+            }
+        }
+        return Err(error);
+    }
     Ok(moved.len())
+}
+
+fn reload_restored_active_model(
+    app: &tauri::AppHandle,
+    em: &crate::engine_manager::EngineManager,
+    mgr: &ModelsManager,
+    active: Option<&str>,
+) {
+    let Some(active) = active.filter(|path| std::path::Path::new(path).is_file()) else {
+        return;
+    };
+    if let Ok(mut current) = mgr.active_model.lock() {
+        *current = Some(active.to_string());
+    }
+    if let Err(error) = crate::engine_manager::ensure_model(app, em, active.to_string()) {
+        log::warn!("models folder: could not reload the restored active model: {error}");
+    }
 }
 
 #[tauri::command]
@@ -456,27 +503,34 @@ fn set_models_dir_impl(
             .and_then(|g| g.clone())
             .or_else(|| crate::settings::load(&app).active_model.clone());
         crate::engine_manager::unload_model(&em);
-        let moved = move_model_files(&current, &target)?;
+        let new_active = was_active
+            .as_deref()
+            .and_then(|active| rebase_path(active, &current, &target));
+        let moved = match move_and_commit(&current, &target, || {
+            crate::settings::update(&app, |s| {
+                s.models_dir = if is_default {
+                    None
+                } else {
+                    Some(target.to_string_lossy().into_owned())
+                };
+                if let Some(active) = new_active.as_ref() {
+                    if s.active_model.as_deref() == was_active.as_deref() {
+                        s.active_model = Some(active.clone());
+                    }
+                }
+            })
+        }) {
+            Ok(moved) => moved,
+            Err(error) => {
+                reload_restored_active_model(&app, &em, &mgr, was_active.as_deref());
+                return Err(error);
+            }
+        };
         log::info!(
             "models folder: moved {moved} files from {} to {}",
             current.display(),
             target.display()
         );
-        let new_active = was_active
-            .as_deref()
-            .and_then(|active| rebase_path(active, &current, &target));
-        crate::settings::update(&app, |s| {
-            s.models_dir = if is_default {
-                None
-            } else {
-                Some(target.to_string_lossy().into_owned())
-            };
-            if let Some(active) = new_active.as_ref() {
-                if s.active_model.as_deref() == was_active.as_deref() {
-                    s.active_model = Some(active.clone());
-                }
-            }
-        })?;
         if let Some(active) = new_active {
             if let Ok(mut a) = mgr.active_model.lock() {
                 *a = Some(active.clone());
@@ -3044,7 +3098,7 @@ mod model_path_tests {
 
 #[cfg(test)]
 mod models_dir_tests {
-    use super::{move_model_files, parse_models_dir_target, rebase_path};
+    use super::{move_and_commit, move_model_files, parse_models_dir_target, rebase_path};
     use std::path::Path;
 
     #[test]
@@ -3097,6 +3151,27 @@ mod models_dir_tests {
         assert!(move_model_files(&from2, &to2).is_err());
         assert_eq!(std::fs::read(from2.join("same.gguf")).unwrap(), b"new");
         assert_eq!(std::fs::read(to2.join("same.gguf")).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn settings_failure_rolls_moved_models_back() {
+        let root = std::env::temp_dir().join(format!("vd-models-rollback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("from");
+        let to = root.join("to");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("a.gguf"), b"alpha").unwrap();
+        std::fs::write(from.join("b.bin"), b"beta").unwrap();
+        std::fs::write(to.join("keep.txt"), b"keep").unwrap();
+        let result = move_and_commit(&from, &to, || Err("save settings: denied".into()));
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(from.join("a.gguf")).unwrap(), b"alpha");
+        assert_eq!(std::fs::read(from.join("b.bin")).unwrap(), b"beta");
+        assert!(!to.join("a.gguf").exists());
+        assert!(!to.join("b.bin").exists());
+        assert_eq!(std::fs::read(to.join("keep.txt")).unwrap(), b"keep");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

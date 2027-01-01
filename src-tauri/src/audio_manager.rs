@@ -1203,7 +1203,13 @@ fn finish_capture(
     drop(inner);
     // Joining the spool writer must not run under the audio lock: a slow
     // disk would otherwise block capture_state, pause and the next start.
-    crate::recovery::discard();
+    // A normal stop seals the recovery spool until History or the delivery
+    // journal publishes the result; cancel discards it immediately (#589).
+    if keep_clip {
+        crate::recovery::seal();
+    } else {
+        crate::recovery::discard();
+    }
     if announce {
         if let Some(peak) = tune_peak {
             maybe_tune_input_gain(app, peak);

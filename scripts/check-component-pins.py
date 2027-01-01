@@ -4,9 +4,10 @@
 Usage:
     python3 scripts/check-component-pins.py <artifacts-dir> [os]
 
-The workflow uploads files named `<package>__<file>`; the Rust table holds the
-size and SHA-256 that the app verifies after download. A drift means the
-published asset would be rejected by every client, so CI fails loudly.
+The workflow uploads immutable content-addressed files named
+`<package>__<file>__<sha256>`; the Rust table holds the size and SHA-256 that
+the app verifies after download. A drift means the published asset would be
+rejected by every client, so CI fails loudly.
 """
 from __future__ import annotations
 
@@ -58,16 +59,17 @@ def main() -> int:
     }
     failed = False
     for name, (size, sha) in expected_files.items():
-        path = artifacts / name
+        artifact_name = f"{name}__{sha}"
+        path = artifacts / artifact_name
         if not path.is_file():
-            print(f"MISSING {name}")
+            print(f"MISSING {artifact_name}")
             failed = True
             continue
         actual_size = path.stat().st_size
         actual_sha = hashlib.sha256(path.read_bytes()).hexdigest()
         ok = actual_size == size and actual_sha == sha
         print(
-            f"{'OK ' if ok else 'BAD'} {name}: size {actual_size} (pin {size}), sha {actual_sha} (pin {sha})"
+            f"{'OK ' if ok else 'BAD'} {artifact_name}: size {actual_size} (pin {size}), sha {actual_sha} (pin {sha})"
         )
         failed |= not ok
     return 1 if failed else 0

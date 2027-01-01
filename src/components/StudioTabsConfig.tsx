@@ -7,6 +7,7 @@ import { Segmented, Switch } from "./UiControls";
 import { StyleOptions } from "./StyleOptions";
 import { ImportHubCard } from "./ImportHubCard";
 import { BUILTIN_STYLES } from "../lib/styles";
+import { writeClipboardText } from "../lib/clipboard";
 import { HintLabel } from "./SettingsPrimitives";
 import { LearningCard, WordWizard } from "./WordWizard";
 import { OutputPipelineCard } from "./OutputPipelineCard";
@@ -2698,8 +2699,9 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             className="vd-btn text-[11px]"
             onClick={() => {
               if (!loopback?.token) return;
-              navigator.clipboard.writeText(loopback.token).catch(() => {});
-              setLoopbackStatus(t("loopback.copied"));
+              void writeClipboardText(loopback.token).then((ok) => {
+                setLoopbackStatus(ok ? t("loopback.copied") : t("history.copy_failed"));
+              });
             }}
           >
             {t("loopback.copy")}

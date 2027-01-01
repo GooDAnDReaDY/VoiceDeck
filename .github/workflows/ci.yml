@@ -190,6 +190,10 @@ jobs:
           key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      - name: Build and test interactive demo
+        run: |
+          npm run build:demo
+          npm run test:e2e:demo
 
   rustsec:
     runs-on: ubuntu-latest

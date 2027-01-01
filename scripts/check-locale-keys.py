@@ -42,6 +42,31 @@ def main():
         print("locales: en.json is missing", file=sys.stderr)
         return 1
     errors = []
+    source_keys = set(source)
+    # A key stored as "onboarding.recommended" inside the "onboarding" object
+    # resolves as "onboarding.onboarding.recommended" in i18next, so callers
+    # asking for "onboarding.recommended" silently render the raw key (#579).
+    for language in LANGUAGES:
+        data = load(language)
+        if data is None:
+            continue
+        for key in sorted(data):
+            parts = key.split(".")
+            if any(parts[i] == parts[i - 1] for i in range(1, len(parts))):
+                errors.append(f"{language}:{key}: repeated namespace prefix")
+    # Verify literal t("key") calls used by the UI exist in the English source.
+    t_call = re.compile(r"\bt\(\s*[\"']([^\"']+)[\"']")
+    for path in sorted((ROOT / "src").rglob("*")):
+        if path.suffix not in {".ts", ".tsx"}:
+            continue
+        for match in t_call.finditer(path.read_text(encoding="utf-8")):
+            key = match.group(1)
+            if key in source_keys or any(
+                candidate.startswith(key + ".") or candidate.startswith(key + "[")
+                for candidate in source_keys
+            ):
+                continue
+            errors.append(f"{path.relative_to(ROOT)}: unknown locale key {key!r}")
     for language in LANGUAGES[1:]:
         data = load(language)
         if data is None:

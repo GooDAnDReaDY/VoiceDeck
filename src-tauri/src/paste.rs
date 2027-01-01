@@ -414,15 +414,17 @@ mod imp {
             }
         }
         // A foreign write during the wait must survive: restore only while
-        // the clipboard still holds what our own Ctrl+C produced.
-        let current = unsafe { GetClipboardSequenceNumber() };
-        let ours = match copied_sequence {
-            Some(sequence) => current == sequence,
-            None => current == sequence,
-        };
-        if ours {
-            unsafe {
-                if OpenClipboard(None).is_ok() {
+        // the clipboard still holds what our own Ctrl+C produced. Check the
+        // sequence number while our window owns the open clipboard so no
+        // foreign write can slip between the check and EmptyClipboard.
+        unsafe {
+            if OpenClipboard(Some(GetDesktopWindow())).is_ok() {
+                let current = GetClipboardSequenceNumber();
+                let ours = match copied_sequence {
+                    Some(sequence) => current == sequence,
+                    None => current == sequence,
+                };
+                if ours {
                     let _ = EmptyClipboard();
                     if let Some(text) = previous_text.as_deref() {
                         let mut utf16: Vec<u16> = text.encode_utf16().collect();
@@ -431,8 +433,8 @@ mod imp {
                         let _ = clipboard_set_handle(CF_UNICODETEXT, &bytes);
                     }
                     clipboard_apply_formats(&keep);
-                    let _ = CloseClipboard();
                 }
+                let _ = CloseClipboard();
             }
         }
         found
@@ -1898,6 +1900,9 @@ mod linux_imp {
                 }
             }
         }
+        // X11 has no atomic compare-and-swap for a selection owned by another
+        // client; this path stays best-effort. The result-panel path uses the
+        // in-process X11 owner for atomic restore (#524).
         if get_clipboard() == found {
             match previous.as_deref() {
                 Some(prev) => {
@@ -2278,14 +2283,12 @@ mod macos_imp {
                 }
             }
         }
-        if get_clipboard() == found {
-            match previous.as_deref() {
-                Some(prev) => {
-                    let _ = set_clipboard(prev);
-                }
-                None => {
-                    let _ = crate::macos::pasteboard_clear();
-                }
+        if let Some(text) = found.as_deref() {
+            // Compare and restore in one native pasteboard call so a foreign
+            // Copy between the check and the write is never overwritten.
+            let restored = crate::macos::pasteboard_restore_if_matches(text, previous.as_deref());
+            if !restored {
+                log::debug!("paste: selection clipboard changed before restore; kept foreign copy");
             }
         }
         found

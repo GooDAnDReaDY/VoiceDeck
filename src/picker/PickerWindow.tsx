@@ -15,7 +15,11 @@ interface PickerEntry {
 }
 
 function formatTime(createdAt: string): string {
-  const date = new Date(createdAt);
+  const raw = createdAt.trim();
+  if (!raw) return createdAt;
+  // Native VoiceDeck history stores Unix seconds as a string; imported
+  // entries use ISO dates. Treat pure digits as seconds, not as a date string.
+  const date = /^\d+$/.test(raw) ? new Date(Number(raw) * 1000) : new Date(raw);
   if (Number.isNaN(date.getTime())) return createdAt;
   return date.toLocaleString();
 }
@@ -134,21 +138,47 @@ export default function PickerWindow() {
     }
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setSelected((index) => Math.min(entries.length - 1, index + 1));
+      const next = Math.min(entries.length - 1, selected + 1);
+      setSelected(next);
+      if ((event.target as HTMLElement | null)?.closest("[data-picker-row]")) {
+        window.requestAnimationFrame(() => {
+          listRef.current
+            ?.querySelector<HTMLElement>(`[data-index="${next}"]`)
+            ?.focus();
+        });
+      }
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      setSelected((index) => Math.max(0, index - 1));
+      const next = Math.max(0, selected - 1);
+      setSelected(next);
+      if ((event.target as HTMLElement | null)?.closest("[data-picker-row]")) {
+        window.requestAnimationFrame(() => {
+          listRef.current
+            ?.querySelector<HTMLElement>(`[data-index="${next}"]`)
+            ?.focus();
+        });
+      }
       return;
     }
     if (event.key === "Enter") {
       // #518: let a focused action button (Copy, Insert, Close, mode toggle)
-      // perform its own native activation. Rows and the search field still
-      // run the default insert action.
+      // perform its own native activation. A focused row chooses itself even
+      // when Tab moved focus without changing the arrow-key selection (#578).
       const target = event.target as HTMLElement | null;
+      const row = target?.closest<HTMLElement>("button[data-picker-row]");
+      if (row) {
+        const index = Number(row.dataset.index);
+        if (Number.isInteger(index) && entries[index]) {
+          event.preventDefault();
+          setSelected(index);
+          choose(entries[index], "insert");
+        }
+        return;
+      }
       const button = target?.closest("button");
-      if (button && !button.hasAttribute("data-picker-row")) return;
+      if (button) return;
       event.preventDefault();
       choose(entries[selected], "insert");
     }
@@ -217,6 +247,7 @@ export default function PickerWindow() {
               aria-selected={index === selected}
               data-index={index}
               className={`picker-row${index === selected ? " is-selected" : ""}`}
+              onFocus={() => setSelected(index)}
               onMouseEnter={() => setSelected(index)}
               onClick={() => setSelected(index)}
               onDoubleClick={() => choose(entry, "insert")}

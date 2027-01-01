@@ -572,6 +572,7 @@
     "emptyHint": "{{hotkey}} दबाए रखें और बोलें, या यहाँ ऑडियो फ़ाइल छोड़ें।",
     "copy": "कॉपी",
     "copied": "कॉपी हुआ",
+    "copy_failed": "कॉपी नहीं हो सका",
     "delete": "हटाएँ",
     "delete_confirm": "यह प्रविष्टि और इसकी रिकॉर्डिंग हटाएँ?",
     "recovery_delete_confirm": "यह रिकवरी आइटम छोड़ दें? इसका ऑडियो शायद एकमात्र कॉपी है।",
@@ -850,8 +851,8 @@
     "chars": "अक्षर"
   },
   "onboarding": {
-    "onboarding.recommended": "अनुशंसित",
-    "onboarding.download_start": "डाउनलोड करें और शुरू करें",
+    "recommended": "अनुशंसित",
+    "download_start": "डाउनलोड करें और शुरू करें",
     "title": "VoiceDeck में स्वागत है",
     "body": "1. STT मॉडल में मॉडल डाउनलोड करें (रूसी के लिए GigaAM, अंग्रेज़ी के लिए Whisper)।\n2. इनपुट और आउटपुट में अपना माइक्रोफ़ोन जाँचें।\n3. Ctrl+Space दबाए रखें और बोलें — टेक्स्ट सीधे कर्सर पर आ जाता है।",
     "done": "समझ गया"
@@ -1054,7 +1055,8 @@
     "allow_once": "एक बार अनुमति दें",
     "allow_session": "इस सत्र के लिए",
     "allow_always": "हमेशा अनुमति दें",
-    "deny": "अस्वीकार करें"
+    "deny": "अस्वीकार करें",
+    "approval_save_failed": "निर्णय सहेजा नहीं जा सका: {{error}}"
   },
   "pipeline": {
     "title": "Output pipeline",

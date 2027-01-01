@@ -64,6 +64,31 @@ def check_configs() -> None:
         fail("public config still enables dangerousInsecureTransportProtocol")
     if public.get("bundle", {}).get("createUpdaterArtifacts") is not False:
         fail("public config must build unsigned; release signing is a separate step")
+    bundle = base.get("bundle") or {}
+    if bundle.get("licenseFile") != "../LICENSE":
+        fail("tauri.conf.json: bundle.licenseFile must point at ../LICENSE")
+    resources = bundle.get("resources")
+    if (
+        not isinstance(resources, dict)
+        or resources.get("../LICENSE") != "LICENSE"
+        or resources.get("../THIRD_PARTY.md") != "THIRD_PARTY.md"
+    ):
+        fail("tauri.conf.json: bundle.resources must ship LICENSE and THIRD_PARTY.md")
+    linux_conf = load(ROOT / "src-tauri" / "tauri.linux.conf.json")
+    linux_resources = linux_conf.get("bundle", {}).get("resources")
+    if (
+        not isinstance(linux_resources, dict)
+        or linux_resources.get("../LICENSE") != "LICENSE"
+        or linux_resources.get("../THIRD_PARTY.md") != "THIRD_PARTY.md"
+    ):
+        fail("tauri.linux.conf.json: bundle.resources must keep LICENSE and THIRD_PARTY.md")
+    deb_files = (
+        linux_conf.get("bundle", {}).get("linux", {}).get("deb", {}).get("files") or {}
+    )
+    if deb_files.get("/usr/share/doc/voice-deck/copyright") != "../LICENSE":
+        fail("tauri.linux.conf.json: Debian copyright file mapping is missing")
+    if deb_files.get("/usr/share/doc/voice-deck/THIRD_PARTY.md") != "../THIRD_PARTY.md":
+        fail("tauri.linux.conf.json: Debian THIRD_PARTY.md mapping is missing")
 
 
 def check_installer_keys() -> None:
@@ -102,6 +127,13 @@ def check_installer_keys() -> None:
     nsi = (ROOT / "src-tauri" / "installer" / "voicedeck.nsi").read_text(encoding="utf-8")
     if '!if /FileExists "${DLL_DIR}\\${NAME}"' not in nsi:
         fail("voicedeck.nsi CPU module check must use backslash paths or Windows makensis drops ggml-cpu modules")
+    for expected in (
+        'File "..\\..\\LICENSE"',
+        'RECORD_INSTALLED "LICENSE"',
+        'RECORD_INSTALLED "THIRD_PARTY.md"',
+    ):
+        if expected not in nsi:
+            fail(f"voicedeck.nsi does not bundle or record license files: {expected}")
 
 
 def check_workflow() -> None:
@@ -120,12 +152,29 @@ def check_workflow() -> None:
         fail("Windows updater manifest entry is missing")
     if "Verify installer payload includes CPU backends" not in text:
         fail("release workflow does not verify CPU backends inside the Windows installer")
+    for marker in (
+        "LICENSE",
+        "THIRD_PARTY.md",
+        "usr/share/doc/voice-deck/copyright",
+        "Contents/Resources/LICENSE",
+    ):
+        if marker not in text:
+            fail(f"release workflow does not verify bundled license artifact: {marker}")
     if "ggml-cpu-sse42.dll" not in text:
         fail("release workflow CPU payload guard does not name ggml-cpu-sse42.dll")
     if "linux-x86_64-appimage" not in text or "linux-x86_64-deb" not in text:
         fail("Linux updater manifest entries are missing")
     if ".deb.sig" not in text:
         fail("release workflow does not collect the Debian signature")
+    pages = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+    for marker in (
+        "preflight:",
+        "test:e2e:demo",
+        "verify-apt-pages.py",
+        "needs.preflight.outputs.deploy == 'true'",
+    ):
+        if marker not in pages:
+            fail(f"pages workflow is missing required release check: {marker}")
     for match in re.finditer(r"uses:\s+([^\s#]+)", text):
         ref = match.group(1)
         if ref.startswith("./"):

@@ -30,6 +30,10 @@ for (const [width, height, lang] of [
     await expect(screen.locator(".vd-nav-btn.active")).toHaveText(
       lang === "ru" ? /модели/i : /STT Models/i,
     );
+    await page.locator(".shortcuts button").nth(2).click();
+    await expect(screen.locator(".vd-nav-btn.active")).toHaveText(
+      lang === "ru" ? /словарь и правила/i : /Dictionary & Rules/i,
+    );
     expect(errors).toEqual([]);
   });
 }

@@ -114,6 +114,8 @@ const SYNC_MAX_SNIPPETS: usize = 200;
 const SYNC_MAX_FILLERS: usize = 500;
 const SYNC_MAX_MODES: usize = 200;
 const SYNC_MAX_TEXT: usize = 4096;
+/// Wire limit for one sealed envelope, shared by push and pull (#584).
+const SYNC_MAX_ENVELOPE_BYTES: usize = 2 * 1024 * 1024;
 
 fn cap_text(mut value: String, max: usize) -> String {
     if value.chars().count() > max {
@@ -126,7 +128,15 @@ fn payload_from(s: &Settings) -> SyncPayload {
     SyncPayload {
         custom_words: s.custom_words.clone().unwrap_or_default(),
         snippets: s.snippets.clone().unwrap_or_default(),
-        app_modes: s.app_modes.clone().unwrap_or_default(),
+        // Site profiles are local by contract: never send their fields on the
+        // wire (including a device's own snapshot) (#597).
+        app_modes: s
+            .app_modes
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|mode| !mode.is_domain())
+            .collect(),
         remove_fillers: s.remove_fillers.unwrap_or(true),
         custom_filler_words: s.custom_filler_words.clone().unwrap_or_default(),
         word_correction_threshold: Some(
@@ -196,7 +206,16 @@ fn merge(s: &mut Settings, p: SyncPayload) {
     }
     s.snippets = Some(snippets);
 
-    let mut synced_modes = Vec::new();
+    // Keep pre-existing local site profiles unchanged; only ordinary app
+    // rules are replaced by the synced set (so removed peer rules are still
+    // pruned) and incoming domain profiles are ignored (#597).
+    let mut synced_modes: Vec<AppMode> = s
+        .app_modes
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|mode| mode.is_domain())
+        .collect();
     for mode in p.app_modes.into_iter().take(SYNC_MAX_MODES) {
         // Site profiles are local for now (sync of site rules is out of scope).
         if mode.is_domain() {
@@ -336,15 +355,31 @@ fn open(code: &str, envelope: &SyncEnvelope) -> Result<Vec<u8>, String> {
         .map_err(|_| "sync: authentication failed (wrong code or corrupted payload)".to_string())
 }
 
+fn validate_sync_envelope_size(len: usize) -> Result<(), String> {
+    if len > SYNC_MAX_ENVELOPE_BYTES {
+        Err(format!(
+            "sync payload is too large: {len} bytes (limit {SYNC_MAX_ENVELOPE_BYTES} bytes)"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn build_envelope_body(payload: &SyncPayload, code: &str) -> Result<String, String> {
+    let plaintext = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+    let envelope = seal(code, &plaintext)?;
+    let body = serde_json::to_string(&envelope).map_err(|e| e.to_string())?;
+    validate_sync_envelope_size(body.len())?;
+    Ok(body)
+}
+
 fn push(s: &Settings, code: &str) -> Result<(), String> {
     let code = normalize_code(code).ok_or("sync: invalid pairing code")?;
     let relay = relay(s);
     if relay.is_empty() {
         return Err("relay не настроен: укажите адрес sync-сервера".into());
     }
-    let plaintext = serde_json::to_vec(&payload_from(s)).map_err(|e| e.to_string())?;
-    let envelope = seal(&code, &plaintext)?;
-    let body = serde_json::to_string(&envelope).map_err(|e| e.to_string())?;
+    let body = build_envelope_body(&payload_from(s), &code)?;
     let url = format!("{relay}{}", sync_path(&code));
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
@@ -381,9 +416,19 @@ fn pull(s: &Settings, code: &str) -> Result<(SyncPayload, u64), String> {
     let raw = resp
         .body_mut()
         .with_config()
-        .limit(256 * 1024)
+        .limit(SYNC_MAX_ENVELOPE_BYTES as u64)
         .read_to_string()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            let message = e.to_string();
+            let lower = message.to_ascii_lowercase();
+            if lower.contains("limit") || lower.contains("too large") {
+                format!(
+                    "sync payload is too large (limit {SYNC_MAX_ENVELOPE_BYTES} bytes): {message}"
+                )
+            } else {
+                message
+            }
+        })?;
     let envelope: SyncEnvelope = serde_json::from_str(&raw).map_err(|_| {
         "sync: legacy plaintext payload is not accepted; update both devices".to_string()
     })?;
@@ -458,15 +503,31 @@ pub fn set_sync_relay(
     settings::update(&app, |st| st.sync_relay_url = Some(url))
 }
 
+/// Publish a newly generated code first, then persist code and timestamp in
+/// one settings write. A relay failure leaves the previous pairing untouched;
+/// a later local save failure also leaves the old code in settings (#583).
+fn generate_sync_code(
+    s: &Settings,
+    push_fn: impl FnOnce(&Settings, &str) -> Result<(), String>,
+    persist: impl FnOnce(&str, &str) -> Result<(), String>,
+) -> Result<String, String> {
+    let code = generate_code();
+    push_fn(s, &code)?;
+    let stamp = now_stamp();
+    persist(&code, &stamp)?;
+    Ok(format_code(&code))
+}
+
 #[tauri::command]
 pub fn sync_generate(app: tauri::AppHandle, window: tauri::Window) -> Result<String, String> {
     crate::require_studio(&window)?;
-    let code = generate_code();
-    settings::update(&app, |s| s.sync_code = Some(code.clone()))?;
     let s = settings::load(&app);
-    push(&s, &code)?;
-    settings::update(&app, |st| st.sync_last_at = Some(now_stamp()))?;
-    Ok(format_code(&code))
+    generate_sync_code(&s, push, |code, stamp| {
+        settings::update(&app, |st| {
+            st.sync_code = Some(code.to_string());
+            st.sync_last_at = Some(stamp.to_string());
+        })
+    })
 }
 
 #[tauri::command]
@@ -612,6 +673,141 @@ mod tests {
         assert_eq!(
             sync_path("ABCDEFGHJKLM"),
             format!("/sync/{}", lookup_id("ABCDEFGHJKLM"))
+        );
+    }
+
+    #[test]
+    fn generated_code_is_persisted_only_after_relay_and_save() {
+        let mut s = Settings::default();
+        s.sync_code = Some("OLDCODE".into());
+        s.sync_last_at = Some("old-stamp".into());
+        let mut pushed = None;
+        let mut persisted = None;
+        let failed = generate_sync_code(
+            &s,
+            |_, code| {
+                pushed = Some(code.to_string());
+                Err("relay 503".into())
+            },
+            |code, stamp| {
+                persisted = Some((code.to_string(), stamp.to_string()));
+                Ok(())
+            },
+        );
+        assert!(failed.is_err());
+        assert!(pushed.is_some());
+        assert!(persisted.is_none());
+        assert_eq!(s.sync_code.as_deref(), Some("OLDCODE"));
+        assert_eq!(s.sync_last_at.as_deref(), Some("old-stamp"));
+
+        pushed = None;
+        persisted = None;
+        let published = generate_sync_code(
+            &s,
+            |_, code| {
+                pushed = Some(code.to_string());
+                Ok(())
+            },
+            |code, stamp| {
+                persisted = Some((code.to_string(), stamp.to_string()));
+                Ok(())
+            },
+        )
+        .expect("generate");
+        let (saved_code, saved_stamp) = persisted.expect("persisted");
+        assert_eq!(pushed.as_deref(), Some(saved_code.as_str()));
+        assert_eq!(format_code(&saved_code), published);
+        assert!(!saved_stamp.is_empty());
+        assert_ne!(saved_code, "OLDCODE");
+        assert!(generate_sync_code(&s, |_, _| Ok(()), |_, _| Err("save failed".into())).is_err());
+    }
+
+    #[test]
+    fn envelope_limit_is_checked_at_the_wire_boundary() {
+        assert!(validate_sync_envelope_size(SYNC_MAX_ENVELOPE_BYTES - 1).is_ok());
+        assert!(validate_sync_envelope_size(SYNC_MAX_ENVELOPE_BYTES).is_ok());
+        assert!(validate_sync_envelope_size(SYNC_MAX_ENVELOPE_BYTES + 1).is_err());
+
+        let mut s = Settings::default();
+        s.custom_words = Some(
+            (0..1500)
+                .map(|i| format!("слово{i:04}{}", "я".repeat(70)))
+                .collect(),
+        );
+        let payload = payload_from(&s);
+        let body = build_envelope_body(&payload, "ABCDEFGHJKLM").expect("supported dictionary");
+        assert!(body.len() <= SYNC_MAX_ENVELOPE_BYTES);
+        let envelope: SyncEnvelope = serde_json::from_str(&body).expect("envelope");
+        let plaintext = open("ABCDEFGHJKLM", &envelope).expect("open");
+        let round: SyncPayload = serde_json::from_slice(&plaintext).expect("payload");
+        assert_eq!(round.custom_words.len(), 1500);
+
+        let mut huge = Settings::default();
+        huge.custom_words = Some(vec!["я".repeat(500); 20_000]);
+        let error = build_envelope_body(&payload_from(&huge), "ABCDEFGHJKLM").unwrap_err();
+        assert!(error.contains("too large"), "{error}");
+    }
+
+    #[test]
+    fn local_site_profiles_are_neither_sent_nor_erased() {
+        let local = AppMode {
+            id: Some("local-site".into()),
+            match_type: Some("domain".into()),
+            host_patterns: vec!["local.example".into()],
+            style: Some("local-style".into()),
+            ..Default::default()
+        };
+        let old_app = AppMode {
+            id: Some("old-app".into()),
+            match_: "old.exe".into(),
+            ..Default::default()
+        };
+        let mut settings = Settings::default();
+        settings.app_modes = Some(vec![local.clone(), old_app]);
+
+        let outgoing = payload_from(&settings);
+        assert_eq!(outgoing.app_modes.len(), 1);
+        assert!(!outgoing.app_modes.iter().any(AppMode::is_domain));
+        assert_eq!(outgoing.app_modes[0].id.as_deref(), Some("old-app"));
+
+        let incoming = SyncPayload {
+            app_modes: vec![
+                AppMode {
+                    id: Some("new-app".into()),
+                    match_: "new.exe".into(),
+                    ..Default::default()
+                },
+                AppMode {
+                    id: Some("remote-site".into()),
+                    match_type: Some("domain".into()),
+                    host_patterns: vec!["remote.example".into()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        merge(&mut settings, incoming);
+        let modes = settings.app_modes.unwrap_or_default();
+        let locals: Vec<&AppMode> = modes.iter().filter(|m| m.is_domain()).collect();
+        assert_eq!(locals.len(), 1);
+        assert_eq!(locals[0].id.as_deref(), Some("local-site"));
+        assert_eq!(locals[0].host_patterns, vec!["local.example".to_string()]);
+        assert_eq!(locals[0].style.as_deref(), Some("local-style"));
+        assert!(modes.iter().any(|m| m.id.as_deref() == Some("new-app")));
+        assert!(!modes.iter().any(|m| m.id.as_deref() == Some("old-app")));
+        assert!(!modes.iter().any(|m| m.id.as_deref() == Some("remote-site")));
+
+        // Pulling the device's own snapshot must also keep the local rule.
+        let mut own = Settings::default();
+        own.app_modes = Some(vec![local]);
+        let snapshot = payload_from(&own);
+        merge(&mut own, snapshot);
+        let own_modes = own.app_modes.unwrap_or_default();
+        assert_eq!(own_modes.len(), 1);
+        assert_eq!(own_modes[0].id.as_deref(), Some("local-site"));
+        assert_eq!(
+            own_modes[0].host_patterns,
+            vec!["local.example".to_string()]
         );
     }
 

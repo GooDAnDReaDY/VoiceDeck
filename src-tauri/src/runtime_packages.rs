@@ -58,20 +58,22 @@ struct PackageDef {
     installed: fn() -> bool,
 }
 
-/// Runtime components are served from the project CDN under a flat object
-/// name: `<package-id>__<file-name>`. All packages share this base URL.
+/// Runtime components are served from the project CDN under a flat,
+/// content-addressed object name: `<package-id>__<file-name>__<sha256>`.
+/// All packages share this base URL; the digest keeps older releases pinned
+/// to their own immutable bytes even after a component is rebuilt (#594).
 const COMPONENTS_BASE: &str = "https://files.voicedeck.dev/components-v1";
 
-fn release_asset_name(package_id: &str, file_name: &str) -> String {
-    format!("{package_id}__{file_name}")
+fn release_asset_name(package_id: &str, file_name: &str, sha256: &str) -> String {
+    format!("{package_id}__{file_name}__{sha256}")
 }
 
-/// Downloads use the flattened component name for the CDN-hosted packages,
-/// and the plain file name for packages pinned to an external URL such as
-/// the HuggingFace diarization GGUF (#402).
-fn package_url(base_url: &str, package_id: &str, file_name: &str) -> String {
+/// Downloads use the immutable content-addressed name for CDN-hosted
+/// packages, and the plain file name for packages pinned to an external URL
+/// such as the HuggingFace diarization GGUF (#402).
+fn package_url(base_url: &str, package_id: &str, file_name: &str, sha256: &str) -> String {
     let name = if base_url == COMPONENTS_BASE {
-        release_asset_name(package_id, file_name)
+        release_asset_name(package_id, file_name, sha256)
     } else {
         file_name.to_string()
     };
@@ -821,7 +823,7 @@ fn download_file(
         std::fs::remove_file(&partial).ok();
         start = 0;
     }
-    let url = package_url(base_url, id, spec.name);
+    let url = package_url(base_url, id, spec.name, spec.sha256);
     let mut throttle =
         crate::download_throttle::Throttle::from_settings(&crate::settings::load(app));
     crate::egress::check_endpoint(&url, crate::egress::Mode::ModelDownload)?;
@@ -1053,15 +1055,35 @@ mod tests {
 
     #[test]
     fn package_urls_respect_external_and_components_bases() {
-        let components = package_url(COMPONENTS_BASE, "silero-vad", "silero-vad-v6.2-F32.gguf");
+        let sha = "a".repeat(64);
+        let components = package_url(
+            COMPONENTS_BASE,
+            "silero-vad",
+            "silero-vad-v6.2-F32.gguf",
+            &sha,
+        );
         assert_eq!(
             components,
-            "https://files.voicedeck.dev/components-v1/silero-vad__silero-vad-v6.2-F32.gguf"
+            format!(
+                "https://files.voicedeck.dev/components-v1/silero-vad__silero-vad-v6.2-F32.gguf__{sha}"
+            )
+        );
+        let other_sha = "b".repeat(64);
+        assert_ne!(
+            components,
+            package_url(
+                COMPONENTS_BASE,
+                "silero-vad",
+                "silero-vad-v6.2-F32.gguf",
+                &other_sha
+            ),
+            "different bytes must publish a different immutable URL"
         );
         let diarization = package_url(
             DIARIZATION_BASE,
             "diarization-sortformer",
             DIARIZATION_FILES[0].name,
+            &DIARIZATION_FILES[0].sha256,
         );
         assert!(diarization.starts_with("https://huggingface.co/handy-computer/"));
         assert!(diarization.ends_with("/diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf"));
@@ -1083,13 +1105,18 @@ mod tests {
 
     #[test]
     fn release_asset_names_are_flat_and_unique() {
+        let sha = "c".repeat(64);
         assert_eq!(
-            release_asset_name("mt-worker", "translate-worker"),
-            "mt-worker__translate-worker"
+            release_asset_name("mt-worker", "translate-worker", &sha),
+            format!("mt-worker__translate-worker__{sha}")
         );
         assert_eq!(
-            release_asset_name("vulkan-backend", "libggml-vulkan.so"),
-            "vulkan-backend__libggml-vulkan.so"
+            release_asset_name("vulkan-backend", "libggml-vulkan.so", &sha),
+            format!("vulkan-backend__libggml-vulkan.so__{sha}")
+        );
+        assert_ne!(
+            release_asset_name("mt-worker", "translate-worker", &sha),
+            release_asset_name("mt-worker", "translate-worker", &"d".repeat(64))
         );
     }
 

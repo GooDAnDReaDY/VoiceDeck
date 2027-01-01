@@ -52,6 +52,8 @@ const APP_COMMANDS: &[&str] = &[
     "import_hub_apply",
     "get_preview_display",
     "preview_choose",
+    "live_editor_edit",
+    "live_editor_finish",
     "mt_translate",
     "overlay_hide",
     "get_audio_prefs",

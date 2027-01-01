@@ -2,7 +2,7 @@
 //! optionally translated, and typed into the focused field immediately.
 //! Never sends Enter; auto-submit is intentionally disabled in this mode.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,29 @@ const SILENCE_SAMPLES: usize = SAMPLE_RATE * 35 / 100; // 350 ms
 /// History WAV is capped at 10 minutes so a forgotten streaming session
 /// cannot grow RAM without bound.
 const MAX_SESSION_SAMPLES: usize = SAMPLE_RATE * 600;
+
+/// Number of live streaming worker threads, including a thread detached after
+/// `stop_with_reason` while the live editor waits for user confirmation.
+static ACTIVE_STREAMS: AtomicUsize = AtomicUsize::new(0);
+
+struct ActiveStreamGuard;
+
+impl ActiveStreamGuard {
+    fn new() -> Self {
+        ACTIVE_STREAMS.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+
+impl Drop for ActiveStreamGuard {
+    fn drop(&mut self) {
+        ACTIVE_STREAMS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+pub(crate) fn has_active_thread() -> bool {
+    ACTIVE_STREAMS.load(Ordering::Acquire) > 0
+}
 
 struct Session {
     stop: Arc<AtomicBool>,
@@ -55,6 +78,7 @@ pub fn start(
     let reason2 = Arc::clone(&reason);
     let target_exe = target_exe.to_string();
     let join = std::thread::spawn(move || {
+        let _active = ActiveStreamGuard::new();
         run(
             app2,
             stop2,
@@ -116,6 +140,17 @@ pub fn stop_with_reason(app: &AppHandle, reason: &'static str) {
             }
         }
         session.stop.store(true, Ordering::Relaxed);
+        if crate::live_editor::is_active(app) {
+            // The live editor keeps the stream thread waiting for Insert or
+            // Cancel after the transcript is final. Do not kill the worker or
+            // detach-join here; the thread will finish and release the shared
+            // worker guard once the user confirms. A session id prevents it
+            // from touching a newer editor, and busy guards block updates and
+            // new dictation while it is open.
+            log::info!("streaming: live editor active; leaving finalization thread to its editor");
+            drop(session.join);
+            return;
+        }
         join_with_deadline(app, session, Duration::from_secs(5));
     }
 }
@@ -318,6 +353,56 @@ fn apply_stream_final(
         WordUpdate::Unchanged => Ok(()),
         WordUpdate::Ambiguous => Err("stream revision could not be anchored".into()),
     }
+}
+
+fn take_editor_cancel(editor: &mut Option<crate::live_editor::EditorSession>) -> bool {
+    editor
+        .as_mut()
+        .is_some_and(|session| session.cancel_requested())
+}
+
+/// Join the finalized text and the tentative TinyASR suffix for the live
+/// editor. Both TinyASR parts are trimmed by `render_words`, while legacy
+/// streams already carry a leading space in `pending`.
+fn live_editor_display(committed: &str, pending: &str) -> String {
+    if committed.is_empty() {
+        return pending.to_string();
+    }
+    if pending.is_empty() {
+        return committed.to_string();
+    }
+    let left_space = committed.chars().last().is_some_and(char::is_whitespace);
+    let right_space = pending.chars().next().is_some_and(char::is_whitespace);
+    if left_space || right_space {
+        format!("{committed}{pending}")
+    } else {
+        format!("{committed} {pending}")
+    }
+}
+
+struct LiveEditorDelivery {
+    raw_final: String,
+    edited: String,
+    outcome: crate::paste::PasteOutcome,
+}
+
+fn finish_live_editor_delivery(
+    app: &AppHandle,
+    editor: &mut crate::live_editor::EditorSession,
+    raw_final: &str,
+    target_window: isize,
+) -> Option<LiveEditorDelivery> {
+    let edited = editor.finish(app, raw_final)?;
+    if target_window != 0 {
+        let _ = crate::paste::focus_window(target_window);
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    let outcome = crate::paste::paste_transcript_ex(app, &edited, target_window);
+    Some(LiveEditorDelivery {
+        raw_final: raw_final.to_string(),
+        edited,
+        outcome,
+    })
 }
 
 pub(crate) fn normalize_segment(samples: &mut [f32]) {
@@ -954,6 +1039,44 @@ fn end_word_triggered(
     true
 }
 
+#[allow(clippy::too_many_arguments)]
+fn apply_recovered_feed(
+    app: &AppHandle,
+    editor_session: &mut Option<crate::live_editor::EditorSession>,
+    commit_only: bool,
+    word_stream: &mut WordStream,
+    committed: &mut String,
+    typed_chars: &mut usize,
+    target_window: isize,
+    cancel: &AtomicBool,
+    insertion_policy: &crate::insert_protocol::InsertionPolicy,
+    text: &str,
+    tentative: &str,
+) -> Result<(), String> {
+    let pending = update_stream_text(commit_only, word_stream, text, tentative, committed);
+    let _ = app.emit("stream-preview", &pending);
+    if crate::engine_manager::is_stream_decoder_loop(committed) {
+        return Err("decoder loop detected".into());
+    }
+    if cancel.load(Ordering::Relaxed) || take_editor_cancel(editor_session) {
+        cancel.store(true, Ordering::Relaxed);
+        return Ok(());
+    }
+    if let Some(editor) = editor_session.as_mut() {
+        let raw_display = live_editor_display(committed, &pending);
+        editor.update(app, &raw_display);
+    } else {
+        insert_committed(
+            committed,
+            typed_chars,
+            target_window,
+            cancel,
+            insertion_policy,
+        )?;
+    }
+    Ok(())
+}
+
 fn run_stream(
     app: &AppHandle,
     stop: Arc<AtomicBool>,
@@ -1016,6 +1139,8 @@ fn run_stream(
     // Only a stream_feed error can be retried transparently. Loop, insert
     // and capture failures need batch salvage instead of a fresh stream.
     let mut recover_stream = false;
+    let mut retry_samples: Option<Vec<f32>> = None;
+    let mut recovery_tail: Vec<f32> = Vec::new();
     let mut stream_ended_ok = false;
     let mut stop_reason: Option<&'static str> = None;
     let end_words =
@@ -1032,6 +1157,10 @@ fn run_stream(
             log::warn!("streaming: session reached the 30-minute limit");
             stop_reason = Some("limit");
             stop.store(true, Ordering::Relaxed);
+            break;
+        }
+        if take_editor_cancel(&mut editor_session) {
+            cancel.store(true, Ordering::Relaxed);
             break;
         }
         match crate::audio_manager::drain_stream(&am) {
@@ -1065,7 +1194,7 @@ fn run_stream(
                                 break;
                             }
                             if let Some(editor) = editor_session.as_mut() {
-                                let raw_display = format!("{committed}{pending}");
+                                let raw_display = live_editor_display(&committed, &pending);
                                 editor.update(app, &raw_display);
                             } else if let Err(e) = insert_committed(
                                 &committed,
@@ -1091,6 +1220,12 @@ fn run_stream(
                             }
                         }
                         Err(e) => {
+                            if cancel.load(Ordering::Relaxed)
+                                || take_editor_cancel(&mut editor_session)
+                            {
+                                cancel.store(true, Ordering::Relaxed);
+                                break;
+                            }
                             if commit_only {
                                 // A restarted commit-only stream would start
                                 // from an empty prefix that cannot be
@@ -1102,11 +1237,13 @@ fn run_stream(
                             // A respawned worker starts without a model.
                             // One transparent reload attempt keeps the
                             // rest of the dictation from being lost.
+                            retry_samples = Some(samples.clone());
                             if reload_stream_model(app, &em, &vocabulary, language.as_deref())
                                 .is_ok()
                             {
                                 match crate::engine_manager::stream_feed(&em, &samples) {
                                     Ok((text, tentative)) => {
+                                        retry_samples = None;
                                         let pending = update_stream_text(
                                             commit_only,
                                             &mut word_stream,
@@ -1120,11 +1257,15 @@ fn run_stream(
                                             failure = Some("decoder loop detected".into());
                                             break;
                                         }
-                                        if cancel.load(Ordering::Relaxed) {
+                                        if cancel.load(Ordering::Relaxed)
+                                            || take_editor_cancel(&mut editor_session)
+                                        {
+                                            cancel.store(true, Ordering::Relaxed);
                                             break;
                                         }
                                         if let Some(editor) = editor_session.as_mut() {
-                                            let raw_display = format!("{committed}{pending}");
+                                            let raw_display =
+                                                live_editor_display(&committed, &pending);
                                             editor.update(app, &raw_display);
                                         } else if let Err(e2) = insert_committed(
                                             &committed,
@@ -1150,6 +1291,12 @@ fn run_stream(
                                         }
                                     }
                                     Err(e2) => {
+                                        if cancel.load(Ordering::Relaxed)
+                                            || take_editor_cancel(&mut editor_session)
+                                        {
+                                            cancel.store(true, Ordering::Relaxed);
+                                            break;
+                                        }
                                         failure = Some(e2);
                                         recover_stream = true;
                                         break;
@@ -1181,6 +1328,9 @@ fn run_stream(
                 .unwrap_or("hotkey"),
         );
     }
+    if take_editor_cancel(&mut editor_session) {
+        cancel.store(true, Ordering::Relaxed);
+    }
     if cancel.load(Ordering::Relaxed) {
         if let Some(editor) = editor_session.as_mut() {
             editor.abort(app);
@@ -1207,15 +1357,61 @@ fn run_stream(
                 if let Ok((text, _)) = crate::engine_manager::stream_feed(&em, &samples) {
                     committed = text;
                 }
+            } else if recover_stream && !commit_only {
+                recovery_tail.extend_from_slice(&samples);
             }
         }
     }
     if failure.is_some() && recover_stream && !commit_only {
-        // One transparent recovery shot before the final flush. Only a
-        // stream_feed failure is retried this way; loop/insert/capture
-        // failures keep their error and use batch salvage below.
-        if reload_stream_model(app, &em, &vocabulary, language.as_deref()).is_ok() {
-            failure = None;
+        // Retry the chunk that failed once after a model reload. Clearing
+        // `failure` without re-feeding the audio lost the failed chunk; keep
+        // the error for batch salvage unless the retry actually succeeded.
+        if let Some(samples) = retry_samples.take() {
+            if reload_stream_model(app, &em, &vocabulary, language.as_deref()).is_ok() {
+                match crate::engine_manager::stream_feed(&em, &samples) {
+                    Ok((text, tentative)) => match apply_recovered_feed(
+                        app,
+                        &mut editor_session,
+                        commit_only,
+                        &mut word_stream,
+                        &mut committed,
+                        &mut typed_chars,
+                        target_window,
+                        &cancel,
+                        &insertion_policy,
+                        &text,
+                        &tentative,
+                    ) {
+                        Ok(()) => failure = None,
+                        Err(error) => failure = Some(error),
+                    },
+                    Err(error) => failure = Some(error),
+                }
+            }
+        }
+        // Audio that arrived after the failed feed was drained while the
+        // worker was being reloaded; feed it too when the retry succeeded.
+        if failure.is_none() && !cancel.load(Ordering::Relaxed) && !recovery_tail.is_empty() {
+            let tail = std::mem::take(&mut recovery_tail);
+            match crate::engine_manager::stream_feed(&em, &tail) {
+                Ok((text, tentative)) => match apply_recovered_feed(
+                    app,
+                    &mut editor_session,
+                    commit_only,
+                    &mut word_stream,
+                    &mut committed,
+                    &mut typed_chars,
+                    target_window,
+                    &cancel,
+                    &insertion_policy,
+                    &text,
+                    &tentative,
+                ) {
+                    Ok(()) => failure = None,
+                    Err(error) => failure = Some(error),
+                },
+                Err(error) => failure = Some(error),
+            }
         }
     }
     let _ = crate::audio_manager::stop_capture(app, &am);
@@ -1229,6 +1425,8 @@ fn run_stream(
                 if let Ok((text, _)) = crate::engine_manager::stream_feed(&em, &tail) {
                     committed = text;
                 }
+            } else if recover_stream && !commit_only {
+                recovery_tail.extend_from_slice(&tail);
             }
         }
     }
@@ -1250,11 +1448,15 @@ fn run_stream(
             Err(e) => failure = Some(e),
         }
     }
+    if take_editor_cancel(&mut editor_session) {
+        cancel.store(true, Ordering::Relaxed);
+    }
     if cancel.load(Ordering::Relaxed) {
         if let Some(editor) = editor_session.as_mut() {
             editor.abort(app);
         }
         crate::engine_manager::stream_cancel(&em);
+        crate::recovery::discard();
         crate::overlay::set_state(app, "hidden", None, None);
         log::info!("streaming: stream cancelled before final insert");
         return Ok(());
@@ -1268,24 +1470,22 @@ fn run_stream(
     if failure.is_none() && !cancel.load(Ordering::Relaxed) {
         if let Some(editor) = editor_session.as_mut() {
             let raw_final = strip_trailing_hallucination(committed.trim()).to_string();
-            if let Some(edited) = editor.finish(app, &raw_final) {
-                if target_window != 0 {
-                    let _ = crate::paste::focus_window(target_window);
-                }
-                std::thread::sleep(Duration::from_millis(150));
-                let delivered = crate::paste::paste_transcript_ex(app, &edited, target_window);
-                raw_final_override = Some(raw_final);
-                final_text_override = Some(edited);
-                paste_status_override = delivered.insert_status.clone();
-                if delivered.inserted {
+            if let Some(delivery) =
+                finish_live_editor_delivery(app, editor, &raw_final, target_window)
+            {
+                raw_final_override = Some(delivery.raw_final);
+                final_text_override = Some(delivery.edited);
+                paste_status_override = delivery.outcome.insert_status.clone();
+                if delivery.outcome.inserted {
                     insert_state = InsertState::Full;
                 } else {
                     insert_state = InsertState::Failed;
                     delivery_failed = true;
-                    paste_reason_override = delivered.insert_reason;
+                    paste_reason_override = delivery.outcome.insert_reason;
                 }
             } else {
                 crate::overlay::set_state(app, "hidden", None, None);
+                crate::recovery::discard();
                 log::info!("streaming: live editor cancelled");
                 return Ok(());
             }
@@ -1315,6 +1515,7 @@ fn run_stream(
             editor.abort(app);
         }
         crate::engine_manager::stream_cancel(&em);
+        crate::recovery::discard();
         crate::overlay::set_state(app, "hidden", None, None);
         log::info!("streaming: stream cancelled during final insertion");
         return Ok(());
@@ -1407,9 +1608,37 @@ fn run_stream(
             editor.abort(app);
         }
         crate::engine_manager::stream_cancel(&em);
+        crate::recovery::discard();
         crate::overlay::set_state(app, "hidden", None, None);
         log::info!("streaming: stream cancelled during salvage");
         return Ok(());
+    }
+    // A live editor opened before salvage was skipped by the normal delivery
+    // block above. Now that batch recovery has text, finish and deliver it
+    // through the editor instead of closing the panel with nothing inserted.
+    if failure.is_none() && final_text_override.is_none() {
+        if let Some(editor) = editor_session.as_mut() {
+            let raw_final = strip_trailing_hallucination(committed.trim()).to_string();
+            if let Some(delivery) =
+                finish_live_editor_delivery(app, editor, &raw_final, target_window)
+            {
+                raw_final_override = Some(delivery.raw_final);
+                final_text_override = Some(delivery.edited);
+                paste_status_override = delivery.outcome.insert_status.clone();
+                if delivery.outcome.inserted {
+                    insert_state = InsertState::Full;
+                } else {
+                    insert_state = InsertState::Failed;
+                    delivery_failed = true;
+                    paste_reason_override = delivery.outcome.insert_reason;
+                }
+            } else {
+                crate::overlay::set_state(app, "hidden", None, None);
+                crate::recovery::discard();
+                log::info!("streaming: live editor cancelled after salvage");
+                return Ok(());
+            }
+        }
     }
     if failure.is_some() {
         if let Some(editor) = editor_session.as_mut() {
@@ -1470,6 +1699,7 @@ fn run_stream(
                 &tags,
             ) {
                 Ok(entry) => {
+                    crate::recovery::commit();
                     if history_text != raw_history_text {
                         if let Err(e) =
                             crate::history::set_raw_text(app, &entry.id, &raw_history_text)
@@ -1703,6 +1933,10 @@ fn run_phrases(
     let mut live_insert_reason: Option<String> = None;
 
     while !stop.load(Ordering::Relaxed) {
+        if take_editor_cancel(&mut editor) {
+            cancel.store(true, Ordering::Relaxed);
+            break;
+        }
         match crate::audio_manager::drain_stream(&am) {
             Ok((samples, speech)) => {
                 if !samples.is_empty() {
@@ -1794,6 +2028,7 @@ fn run_phrases(
             live_final_text = Some(edited);
         } else {
             crate::overlay::set_state(&app, "hidden", None, None);
+            crate::recovery::discard();
             log::info!("streaming: live editor cancelled (phrases)");
             return;
         }
@@ -1838,6 +2073,7 @@ fn run_phrases(
                 &tags,
             ) {
                 Ok(entry) => {
+                    crate::recovery::commit();
                     let stop_reason = reason
                         .lock()
                         .ok()
@@ -1893,7 +2129,7 @@ fn run_phrases(
         .count();
     if live_delivery_failed {
         // paste_transcript_ex already published the error/fallback notice.
-    } else if insertion_failed {
+    } else if insertion_failed && live_final_text.is_none() {
         crate::overlay::set_state(
             &app,
             "error",
@@ -1912,7 +2148,19 @@ fn run_phrases(
 
 #[cfg(test)]
 mod word_stream_tests {
-    use super::{WordStream, WordUpdate};
+    use super::{live_editor_display, WordStream, WordUpdate};
+
+    #[test]
+    fn live_editor_display_keeps_word_boundaries_for_tinyasr() {
+        // TinyASR's committed and tentative parts are both trimmed.
+        assert_eq!(live_editor_display("hello", "world"), "hello world");
+        assert_eq!(live_editor_display("Привет", "мир."), "Привет мир.");
+        // Legacy streams already carry the separator in the pending suffix.
+        assert_eq!(live_editor_display("hello", " world"), "hello world");
+        assert_eq!(live_editor_display("hello ", "world"), "hello world");
+        assert_eq!(live_editor_display("", "hello"), "hello");
+        assert_eq!(live_editor_display("hello", ""), "hello");
+    }
 
     #[test]
     fn types_only_stable_words_and_finishes_the_last_word() {

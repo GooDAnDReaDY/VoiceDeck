@@ -182,6 +182,12 @@ and TCC permissions can reset after replacing the app. macOS 11–12 support
 basic dictation; system audio, Meetings and the cleanup/translation runtime
 need macOS 13+ (arm64).
 
+CUDA packages have hardware requirements and are checked before download:
+the CUDA 13 runtime needs compute capability 7.5 or newer (Turing+) and
+NVIDIA driver R580 or newer; the Windows CUDA backend package (`ggml-cuda.dll`)
+is built for Ada Lovelace (sm_89, e.g. RTX 40 series). VoiceDeck shows the
+reason and refuses to download an incompatible package.
+
 ## Benchmarks
 
 Quality and speed are measured with the harness in
@@ -211,7 +217,7 @@ manifest, scored from JSONL results.
 | Whisper Tiny Q5_K_M · CUDA Windows · FLEURS-en | 100 | 15.42% | 7.05% | 0.006 |
 
 Linux rows: Ubuntu 26.04 VM, 4 vCPU, CPU backend. Windows rows: Windows PC,
-CPU backend and NVIDIA CUDA backend on RTX 4070 Ti 16 GB. Each row uses 100
+CPU backend and NVIDIA CUDA backend on RTX 4070 Ti SUPER 16 GB. Each row uses 100
 FLEURS test utterances per language (pinned corpus and runner in
 [`benchmarks/README.md`](benchmarks/README.md)).
 

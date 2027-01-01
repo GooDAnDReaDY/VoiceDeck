@@ -38,6 +38,8 @@ modules:
       - npm run build
       - cargo build --release --offline --manifest-path src-tauri/Cargo.toml --features custom-protocol
       - install -Dm755 src-tauri/target/release/voicedeck /app/bin/voicedeck
+      - install -Dm644 LICENSE /app/share/licenses/dev.voicedeck.VoiceDeck/LICENSE
+      - install -Dm644 THIRD_PARTY.md /app/share/licenses/dev.voicedeck.VoiceDeck/THIRD_PARTY.md
       - install -Dm644 dev.voicedeck.VoiceDeck.desktop /app/share/applications/dev.voicedeck.VoiceDeck.desktop
       - install -Dm644 dev.voicedeck.VoiceDeck.metainfo.xml /app/share/metainfo/dev.voicedeck.VoiceDeck.metainfo.xml
       - install -Dm644 dev.voicedeck.VoiceDeck.png /app/share/icons/hicolor/512x512/apps/dev.voicedeck.VoiceDeck.png

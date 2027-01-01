@@ -69,6 +69,7 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   );
   const [meetingState, setMeetingState] = useState<string>("idle");
   const uiModeTouched = useRef(false);
+  const historyRefreshSeq = useRef(0);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [fileEnqueueing, setFileEnqueueing] = useState(false);
@@ -161,8 +162,13 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
   }, []);
 
   const refreshHistory = useCallback(() => {
+    // Several history-updated events can overlap; only the newest refresh may
+    // replace rows, pagination and stats (an older response must not erase a
+    // transcript that just arrived).
+    const seq = ++historyRefreshSeq.current;
     invoke<HistoryEntry[]>("list_history", { limit: 100, offset: 0 })
       .then((list) => {
+        if (seq !== historyRefreshSeq.current) return;
         const rows = Array.isArray(list) ? list : [];
         setHistory(rows);
         setHistoryHasMore(rows.length === 100);
@@ -170,10 +176,12 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
           setTranscript((prev) => prev || rows[0].text);
         }
       })
-      .catch((e) => setError(String(e)));
+      .catch((e) => {
+        if (seq === historyRefreshSeq.current) setError(String(e));
+      });
     invoke<HistoryStats>("get_history_stats")
       .then((next) => {
-        if (next) setStats(next);
+        if (seq === historyRefreshSeq.current && next) setStats(next);
       })
       .catch(() => {});
   }, []);
@@ -193,9 +201,11 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
 
   const loadMoreHistory = useCallback(() => {
     if (historyLoadingMore || !historyHasMore) return;
+    const seq = historyRefreshSeq.current;
     setHistoryLoadingMore(true);
     invoke<HistoryEntry[]>("list_history", { limit: 100, offset: history.length })
       .then((more) => {
+        if (seq !== historyRefreshSeq.current) return;
         const rows = Array.isArray(more) ? more : [];
         setHistory((prev) => {
           const seen = new Set(prev.map((entry) => entry.id));

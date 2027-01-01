@@ -5,7 +5,7 @@
 
 use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::probe::Hint;
@@ -640,7 +640,11 @@ fn diarize_file(
     path: &std::path::Path,
     chunks: &[RawChunk],
     sample_count: u64,
+    cancel: Option<&AtomicBool>,
 ) -> Option<Vec<crate::history::TranscriptSegment>> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return None;
+    }
     if chunks.is_empty() || !within_diarize_limit(sample_count) {
         if !chunks.is_empty() {
             log::info!("diarization: skipped, {sample_count} samples outside the 60-minute limit");
@@ -664,7 +668,13 @@ fn diarize_file(
         session.run(&pcm, &options).map_err(|e| e.to_string())
     }));
     match result {
-        Ok(Ok(turns)) => attribute_speakers(chunks, &turns),
+        Ok(Ok(turns)) => {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                None
+            } else {
+                attribute_speakers(chunks, &turns)
+            }
+        }
         Ok(Err(error)) => {
             log::warn!("diarization unavailable: {error}; keeping plain transcript");
             None
@@ -674,6 +684,33 @@ fn diarize_file(
             None
         }
     }
+}
+
+/// Re-check cancellation after diarization and atomically enter the commit
+/// phase before writing History. A cancel accepted before this point wins; a
+/// late cancel after the gate is refused by `file_queue::cancel` (#595).
+fn finalize_cancellation(
+    cancelled: bool,
+    cancel: Option<&AtomicBool>,
+    commit_gate: Option<&AtomicU8>,
+) -> bool {
+    let mut cancelled = cancelled || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+    if !cancelled {
+        if let Some(gate) = commit_gate {
+            if gate
+                .compare_exchange(
+                    crate::file_queue::GATE_RUNNING,
+                    crate::file_queue::GATE_COMMITTING,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_err()
+            {
+                cancelled = true;
+            }
+        }
+    }
+    cancelled
 }
 
 fn model_name(app: &tauri::AppHandle) -> String {
@@ -707,6 +744,7 @@ fn transcribe_stream(
     prompt: Option<&str>,
     temperature: Option<f32>,
     model_label: Option<&str>,
+    commit_gate: Option<&AtomicU8>,
 ) -> Result<FileJobOutcome, FileError> {
     let ProbedStream {
         mut format,
@@ -906,7 +944,6 @@ fn transcribe_stream(
         tags.push("decode-warning".to_string());
         let _ = app.emit("file-transcribe-warning", decoder_loops);
     }
-    let status = if cancelled { "cancelled" } else { "done" };
     let recorded_model = match model_label {
         Some(label) if !label.trim().is_empty() => label.to_string(),
         _ => model_name(app),
@@ -918,10 +955,18 @@ fn transcribe_stream(
     let diarization_too_long =
         diarization_enabled && !chunks.is_empty() && !within_diarize_limit(samples);
     let diarized = if diarization_enabled && !cancelled {
-        diarize_file(&path, &chunks, samples)
+        let segments = diarize_file(&path, &chunks, samples, cancel);
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            cancelled = true;
+            None
+        } else {
+            segments
+        }
     } else {
         None
     };
+    cancelled = finalize_cancellation(cancelled, cancel, commit_gate);
+    let status = if cancelled { "cancelled" } else { "done" };
     let history = match crate::history::record_from_wav_with(
         app,
         &path,
@@ -1029,6 +1074,7 @@ pub fn transcribe_job(
     path: &Path,
     original_filename: &str,
     cancel: &AtomicBool,
+    commit_gate: &AtomicU8,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<FileJobOutcome, FileError> {
     validate_audio_path(path)?;
@@ -1051,6 +1097,7 @@ pub fn transcribe_job(
         None,
         None,
         None,
+        Some(commit_gate),
     )?;
     if !outcome.cancelled && !outcome.text.is_empty() {
         outcome.txt_path = deliver_file_text(app, path, original_filename, &outcome.text);
@@ -1103,6 +1150,7 @@ pub async fn transcribe_file(
             None,
             None,
             None,
+            None,
         )?;
         if !outcome.cancelled && !outcome.text.is_empty() {
             outcome.txt_path = deliver_file_text(&handle, &p, &original_filename, &outcome.text);
@@ -1151,6 +1199,7 @@ pub async fn wizard_transcribe_take(
             false,
             "wizard",
             false,
+            None,
             None,
             None,
             None,
@@ -1225,6 +1274,7 @@ pub async fn transcribe_file_bytes(
             false,
             "file",
             true,
+            None,
             None,
             None,
             None,
@@ -1382,6 +1432,7 @@ pub fn transcribe_api_request(
             prompt.as_deref(),
             temperature,
             Some(&actual_name),
+            None,
         )
         .map_err(map_api_file_error)
     };
@@ -1674,5 +1725,38 @@ mod tests {
         assert!(!super::within_diarize_limit(3600 * 16_000 + 1));
         assert!(!super::within_diarize_limit(2 * 3600 * 16_000));
         assert!(!super::within_diarize_limit(0));
+    }
+
+    #[test]
+    fn cancellation_after_diarization_and_commit_gate_are_respected() {
+        use crate::file_queue::{GATE_CANCELLING, GATE_COMMITTING, GATE_RUNNING};
+        use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+        assert!(super::finalize_cancellation(true, None, None));
+        let cancel = AtomicBool::new(true);
+        let gate = AtomicU8::new(GATE_RUNNING);
+        assert!(super::finalize_cancellation(
+            false,
+            Some(&cancel),
+            Some(&gate)
+        ));
+        assert_eq!(gate.load(Ordering::Acquire), GATE_RUNNING);
+
+        let cancel = AtomicBool::new(false);
+        let gate = AtomicU8::new(GATE_CANCELLING);
+        assert!(super::finalize_cancellation(
+            false,
+            Some(&cancel),
+            Some(&gate)
+        ));
+
+        let cancel = AtomicBool::new(false);
+        let gate = AtomicU8::new(GATE_RUNNING);
+        assert!(!super::finalize_cancellation(
+            false,
+            Some(&cancel),
+            Some(&gate)
+        ));
+        assert_eq!(gate.load(Ordering::Acquire), GATE_COMMITTING);
     }
 }

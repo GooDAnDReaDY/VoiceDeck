@@ -572,6 +572,7 @@
     "emptyHint": "{{hotkey}} を押したまま話すか、音声ファイルをここにドロップしてください。",
     "copy": "コピー",
     "copied": "コピーしました",
+    "copy_failed": "コピーできませんでした",
     "delete": "削除",
     "delete_confirm": "この項目と録音を削除しますか？",
     "recovery_delete_confirm": "この復旧項目を破棄しますか？音声は唯一のコピーの可能性があります。",
@@ -850,8 +851,8 @@
     "chars": "文字"
   },
   "onboarding": {
-    "onboarding.recommended": "おすすめ",
-    "onboarding.download_start": "ダウンロードして開始",
+    "recommended": "おすすめ",
+    "download_start": "ダウンロードして開始",
     "title": "VoiceDeck へようこそ",
     "body": "1. STTモデルでモデルをダウンロードします（ロシア語は GigaAM、英語は Whisper）。\n2. 入出力でマイクを確認します。\n3. Ctrl+Space を押したまま話すと、テキストがカーソル位置に直接入力されます。",
     "done": "了解"
@@ -1054,7 +1055,8 @@
     "allow_once": "今回のみ許可",
     "allow_session": "このセッションで許可",
     "allow_always": "常に許可",
-    "deny": "拒否"
+    "deny": "拒否",
+    "approval_save_failed": "決定を保存できませんでした: {{error}}"
   },
   "pipeline": {
     "title": "Output pipeline",

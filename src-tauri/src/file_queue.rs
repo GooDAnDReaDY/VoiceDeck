@@ -4,8 +4,13 @@
 //! ASR worker is process-wide too.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+
+/// A running file job is cancellable until it enters the atomic commit phase.
+pub(crate) const GATE_RUNNING: u8 = 0;
+pub(crate) const GATE_CANCELLING: u8 = 1;
+pub(crate) const GATE_COMMITTING: u8 = 2;
 
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
@@ -38,6 +43,7 @@ struct Entry {
     job: FileJob,
     path: PathBuf,
     cancel: Arc<AtomicBool>,
+    gate: Arc<AtomicU8>,
 }
 
 static QUEUE: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
@@ -132,7 +138,7 @@ fn ensure_worker(app: &tauri::AppHandle) -> bool {
 
 fn worker_loop(app: tauri::AppHandle) {
     loop {
-        let (id, path, filename, cancel) = {
+        let (id, path, filename, cancel, gate) = {
             let mut queue = lock_queue();
             loop {
                 if let Some(entry) = queue.iter_mut().find(|entry| entry.job.status == "queued") {
@@ -145,6 +151,7 @@ fn worker_loop(app: tauri::AppHandle) {
                         entry.path.clone(),
                         entry.job.original_filename.clone(),
                         entry.cancel.clone(),
+                        entry.gate.clone(),
                     );
                 }
                 queue = WAKE
@@ -160,6 +167,7 @@ fn worker_loop(app: tauri::AppHandle) {
                 &path,
                 &filename,
                 &cancel,
+                &gate,
                 &mut |processed_ms, total_ms| {
                     let pct = progress_pct(processed_ms, total_ms);
                     if set_progress(id, pct) {
@@ -325,6 +333,7 @@ pub fn enqueue(app: &tauri::AppHandle, path: PathBuf) -> Result<FileJob, String>
             job: job.clone(),
             path: path.clone(),
             cancel: Arc::new(AtomicBool::new(false)),
+            gate: Arc::new(AtomicU8::new(GATE_RUNNING)),
         });
         prune(&mut queue);
     }
@@ -374,11 +383,24 @@ pub fn cancel(app: &tauri::AppHandle, id: u64) -> Result<FileJob, String> {
             if let Some(next) = transition(&entry.job.status, "cancel") {
                 entry.job.status = next.to_string();
             }
+            entry.gate.store(GATE_CANCELLING, Ordering::Release);
             entry.cancel.store(true, Ordering::Relaxed);
         } else if entry.job.status == "running" {
-            entry.cancel.store(true, Ordering::Relaxed);
+            // Accepted only while the worker is still in a cancellable phase.
+            // Once it acquired the commit gate, return the running state
+            // instead of claiming a cancellation that can no longer happen.
+            match entry.gate.compare_exchange(
+                GATE_RUNNING,
+                GATE_CANCELLING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) | Err(GATE_CANCELLING) => entry.cancel.store(true, Ordering::Relaxed),
+                Err(_) => {}
+            }
         }
-        entry.job.cancel_requested = entry.cancel.load(Ordering::Relaxed);
+        entry.job.cancel_requested = entry.gate.load(Ordering::Acquire) != GATE_COMMITTING
+            && entry.cancel.load(Ordering::Relaxed);
         entry.job.clone()
     };
     emit_job(app, &job);

@@ -1376,6 +1376,7 @@ pub(crate) fn transcribe_samples(
             if command_mode && crate::command_mode::run(app, &text)? {
                 crate::overlay::set_state(app, "hidden", None, None);
                 let _ = app.emit("capture-state", "idle");
+                crate::recovery::discard();
                 return Ok(String::new());
             }
 
@@ -2044,6 +2045,7 @@ pub(crate) fn transcribe_samples(
                     );
                     crate::overlay::set_state(app, "no_speech", Some(0), Some(&msg));
                 }
+                crate::recovery::discard();
                 return Ok(String::new());
             }
             if cleanup_skipped {
@@ -2097,6 +2099,7 @@ pub(crate) fn transcribe_samples(
                             "Insertion cancelled",
                         );
                         crate::overlay::set_state(app, "done", Some(0), Some(&msg));
+                        crate::recovery::discard();
                         return Ok(String::new());
                     }
                 }
@@ -2151,6 +2154,9 @@ pub(crate) fn transcribe_samples(
                     ) {
                         Ok(entry) => {
                             history_id = Some(entry.id.clone());
+                            // History owns the audio and text now; the sealed
+                            // crash spool is no longer needed (#589).
+                            crate::recovery::commit();
                             if !assistant_applied && !chunk_words.is_empty() {
                                 let aligned = crate::timestamps::align_words(
                                     &hist_text,
@@ -2510,6 +2516,7 @@ pub(crate) fn transcribe_samples(
                 match crate::history::record(app, samples, "", None, &source, &path) {
                     Ok(entry) => {
                         crate::history::tag_failed(app, &entry.id);
+                        crate::recovery::commit();
                         let _ = app.emit("history-updated", ());
                         log::info!("dictation failed: audio kept for retry ({})", entry.id);
                     }

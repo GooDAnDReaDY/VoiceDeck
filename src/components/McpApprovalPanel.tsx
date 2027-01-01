@@ -21,6 +21,8 @@ const DEFAULT_APPROVAL_TTL_MS = 60_000;
 export function McpApprovalPanel() {
   const { t } = useTranslation();
   const [requests, setRequests] = useState<QueuedApproval[]>([]);
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let disposed = false;
@@ -65,9 +67,32 @@ export function McpApprovalPanel() {
 
   if (requests.length === 0) return null;
 
-  const decide = (id: string, decision: "once" | "session" | "always" | "deny") => {
-    setRequests((previous) => previous.filter((item) => item.id !== id));
-    invoke("mcp_approval_decision", { id, decision }).catch(() => {});
+  const decide = async (
+    id: string,
+    decision: "once" | "session" | "always" | "deny",
+  ) => {
+    if (busyIds.has(id)) return;
+    setBusyIds((previous) => new Set(previous).add(id));
+    setErrors((previous) => {
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+    try {
+      // Keep the card until the backend actually accepted the decision
+      // (including writing settings for "always"): an IPC error must leave
+      // retry and deny available instead of leaving the caller waiting.
+      await invoke("mcp_approval_decision", { id, decision });
+      setRequests((previous) => previous.filter((item) => item.id !== id));
+    } catch (reason) {
+      setErrors((previous) => ({ ...previous, [id]: String(reason) }));
+    } finally {
+      setBusyIds((previous) => {
+        const next = new Set(previous);
+        next.delete(id);
+        return next;
+      });
+    }
   };
 
   return (
@@ -96,32 +121,41 @@ export function McpApprovalPanel() {
           <div className="mono text-[10px] break-all" style={{ color: "var(--vd-muted)" }}>
             {request.args_hash}
           </div>
+          {errors[request.id] && (
+            <div role="alert" className="text-[11px]" style={{ color: "var(--vd-danger)" }}>
+              {t("mcp.approval_save_failed", { error: errors[request.id] })}
+            </div>
+          )}
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               className="vd-btn-cta text-[11px]"
-              onClick={() => decide(request.id, "once")}
+              disabled={busyIds.has(request.id)}
+              onClick={() => void decide(request.id, "once")}
             >
               {t("mcp.allow_once")}
             </button>
             <button
               type="button"
               className="vd-btn text-[11px]"
-              onClick={() => decide(request.id, "session")}
+              disabled={busyIds.has(request.id)}
+              onClick={() => void decide(request.id, "session")}
             >
               {t("mcp.allow_session")}
             </button>
             <button
               type="button"
               className="vd-btn text-[11px]"
-              onClick={() => decide(request.id, "always")}
+              disabled={busyIds.has(request.id)}
+              onClick={() => void decide(request.id, "always")}
             >
               {t("mcp.allow_always")}
             </button>
             <button
               type="button"
               className="vd-btn-danger text-[11px]"
-              onClick={() => decide(request.id, "deny")}
+              disabled={busyIds.has(request.id)}
+              onClick={() => void decide(request.id, "deny")}
             >
               {t("mcp.deny")}
             </button>

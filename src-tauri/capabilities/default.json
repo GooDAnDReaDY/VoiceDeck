@@ -45,6 +45,8 @@
     "allow-get-translation-display",
     "allow-get-preview-display",
     "allow-preview-choose",
+    "allow-live-editor-edit",
+    "allow-live-editor-finish",
     "allow-mt-translate",
     "allow-overlay-hide",
     "allow-get-audio-prefs",

@@ -58,13 +58,22 @@ jobs:
             '
           cp /tmp/vd-vulkan-build/bin/libggml-vulkan.so \
             artifacts/vulkan-backend__libggml-vulkan.so
+      - name: Name artifacts with content hashes
+        run: |
+          set -euo pipefail
+          for old in artifacts/mt-worker__translate-worker artifacts/vulkan-backend__libggml-vulkan.so; do
+            sha=$(sha256sum "$old" | cut -d' ' -f1)
+            mv "$old" "${old}__${sha}"
+          done
       - name: Verify artifacts
         run: |
           set -euo pipefail
-          test -x artifacts/mt-worker__translate-worker
-          test -f artifacts/vulkan-backend__libggml-vulkan.so
+          worker=(artifacts/mt-worker__translate-worker__*)
+          vulkan=(artifacts/vulkan-backend__libggml-vulkan.so__*)
+          test -x "${worker[0]}"
+          test -f "${vulkan[0]}"
           sha256sum artifacts/*
-          objdump -T artifacts/vulkan-backend__libggml-vulkan.so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -5
+          objdump -T "${vulkan[0]}" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -5
       - name: Verify pinned component hashes
         run: python3 scripts/check-component-pins.py artifacts linux
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -94,14 +103,21 @@ jobs:
           mkdir -p artifacts
           install -m755 src-tauri/translate-worker/target/release/translate-worker \
             artifacts/mt-worker__translate-worker-macos
+      - name: Name artifacts with content hashes
+        run: |
+          set -euo pipefail
+          old=artifacts/mt-worker__translate-worker-macos
+          sha=$(sha256sum "$old" | cut -d' ' -f1)
+          mv "$old" "${old}__${sha}"
       - name: Verify artifacts
         run: |
           set -euo pipefail
-          test -x artifacts/mt-worker__translate-worker-macos
-          file artifacts/mt-worker__translate-worker-macos
+          worker=(artifacts/mt-worker__translate-worker-macos__*)
+          test -x "${worker[0]}"
+          file "${worker[0]}"
           sha256sum artifacts/*
           set +e
-          artifacts/mt-worker__translate-worker-macos >/dev/null 2>&1
+          "${worker[0]}" >/dev/null 2>&1
           code=$?
           set -e
           echo "exit=$code"

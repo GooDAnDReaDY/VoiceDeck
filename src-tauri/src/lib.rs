@@ -1732,10 +1732,18 @@ pub(crate) fn logs_dir() -> std::path::PathBuf {
 }
 
 fn arg_value(argv: &[String], flag: &str) -> Option<String> {
-    let pos = argv.iter().position(|arg| arg == flag)?;
-    argv.get(pos + 1)
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
+    if let Some(pos) = argv.iter().position(|arg| arg == flag) {
+        return argv
+            .get(pos + 1)
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+    }
+    let prefix = format!("{flag}=");
+    argv.iter()
+        .find_map(|arg| arg.strip_prefix(&prefix))
+        .map(str::trim)
+        .map(str::to_string)
+        .filter(|value| !value.is_empty())
 }
 
 /// Flags that consume the next argument, so file association arguments are
@@ -1754,6 +1762,85 @@ fn push_supported_file(files: &mut Vec<String>, raw: &str) {
             files.push(value);
         }
     }
+}
+
+fn resolve_cli_path(raw: &str, cwd: &std::path::Path) -> String {
+    let value = raw.trim();
+    if value.is_empty() || std::path::Path::new(value).is_absolute() {
+        return raw.to_string();
+    }
+    cwd.join(value).to_string_lossy().into_owned()
+}
+
+/// Resolve file/model arguments from a secondary launch against the caller's
+/// working directory (#586). Value flags such as `--add-word` are untouched;
+/// positional entries are rewritten only when the relative path exists under
+/// `cwd`, so commands like `doctor` keep their meaning.
+fn resolve_cli_paths(argv: &[String], cwd: &std::path::Path) -> Vec<String> {
+    let mut resolved = Vec::with_capacity(argv.len());
+    let mut skip_next = false;
+    for (index, raw) in argv.iter().enumerate() {
+        if index == 0 {
+            resolved.push(raw.clone());
+            continue;
+        }
+        if skip_next {
+            // The previous branch already pushed the (possibly rewritten)
+            // value for this flag.
+            skip_next = false;
+            continue;
+        }
+        let arg = raw.trim();
+        if let Some(value) = arg.strip_prefix("--set-model=") {
+            resolved.push(format!("--set-model={}", resolve_cli_path(value, cwd)));
+            continue;
+        }
+        if arg == "--set-model" {
+            resolved.push(raw.clone());
+            if let Some(value) = argv.get(index + 1) {
+                resolved.push(resolve_cli_path(value, cwd));
+                skip_next = true;
+            }
+            continue;
+        }
+        if let Some(value) = arg
+            .strip_prefix("--open-file=")
+            .or_else(|| arg.strip_prefix("--file-open="))
+        {
+            let flag = if arg.starts_with("--open-file=") {
+                "--open-file"
+            } else {
+                "--file-open"
+            };
+            resolved.push(format!("{flag}={}", resolve_cli_path(value, cwd)));
+            continue;
+        }
+        if arg == "--open-file" || arg == "--file-open" {
+            resolved.push(raw.clone());
+            if let Some(value) = argv.get(index + 1) {
+                resolved.push(resolve_cli_path(value, cwd));
+                skip_next = true;
+            }
+            continue;
+        }
+        if VALUE_FLAGS.contains(&arg) {
+            resolved.push(raw.clone());
+            if let Some(value) = argv.get(index + 1) {
+                resolved.push(value.clone());
+                skip_next = true;
+            }
+            continue;
+        }
+        if !arg.starts_with('-')
+            && std::path::Path::new(arg).is_relative()
+            && cwd.join(arg).is_file()
+        {
+            resolved.push(resolve_cli_path(arg, cwd));
+        } else {
+            resolved.push(raw.clone());
+        }
+    }
+    resolved
 }
 
 /// Files passed on the command line (file association double-click, files
@@ -1836,7 +1923,9 @@ fn print_cli_help() {
 pub(crate) fn shutdown_cleanup(app: &tauri::AppHandle) {
     crate::live_captions::shutdown(app);
     crate::engine_manager::expect_worker_exit();
-    crate::recovery::discard();
+    // Preserve an in-flight dictation spool for next-start recovery; an
+    // explicit cancel path below still discards it.
+    crate::recovery::seal();
     if !crate::hotkey_manager::abort_session(app) {
         let am = app.state::<audio_manager::AudioManager>();
         let _ = audio_manager::cancel_capture(app, &am);
@@ -1984,7 +2073,8 @@ pub fn run() {
     );
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            let argv = resolve_cli_paths(&argv, std::path::Path::new(&cwd));
             if argv
                 .iter()
                 .any(|arg| arg == "--toggle" || arg == "--toggle-transcription")
@@ -2460,7 +2550,11 @@ pub fn run() {
                 let app = app.handle().clone();
                 std::thread::spawn(move || hotkey_manager::stop_from_cli(&app));
             }
-            let startup_args: Vec<String> = std::env::args().collect();
+            let raw_startup_args: Vec<String> = std::env::args().collect();
+            let startup_args = match std::env::current_dir() {
+                Ok(cwd) => resolve_cli_paths(&raw_startup_args, &cwd),
+                Err(_) => raw_startup_args,
+            };
             if startup_args.iter().any(|arg| arg == "--studio") {
                 tray::show_studio(app.handle(), Some("system".into()));
             }
@@ -2582,7 +2676,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod cli_tests {
-    use super::is_doctor_command;
+    use super::{collect_open_files, is_doctor_command, resolve_cli_paths};
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| item.to_string()).collect()
@@ -2611,6 +2705,55 @@ mod cli_tests {
             "--set-model",
             "doctor"
         ])));
+    }
+
+    #[test]
+    fn secondary_cli_paths_resolve_against_callers_cwd() {
+        let root = std::env::temp_dir().join(format!(
+            "vd-cli-cwd-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        let sender = root.join("sender");
+        let receiver = root.join("receiver");
+        std::fs::create_dir_all(&sender).unwrap();
+        std::fs::create_dir_all(&receiver).unwrap();
+        let wav = sender.join("sample space.wav");
+        let model = sender.join("model.gguf");
+        let receiver_wav = receiver.join("sample space.wav");
+        for path in [&wav, &model, &receiver_wav] {
+            std::fs::write(path, b"test").unwrap();
+        }
+        let argv = vec![
+            "voicedeck".to_string(),
+            "--start-hidden".to_string(),
+            "sample space.wav".to_string(),
+            "--set-model".to_string(),
+            "model.gguf".to_string(),
+            "--open-file".to_string(),
+            "sample space.wav".to_string(),
+            "--add-word".to_string(),
+            "sample space.wav".to_string(),
+        ];
+        let resolved = resolve_cli_paths(&argv, &sender);
+        assert_eq!(resolved[2], wav.to_string_lossy());
+        assert_eq!(resolved[4], model.to_string_lossy());
+        assert_eq!(resolved[6], wav.to_string_lossy());
+        assert_eq!(resolved[8], "sample space.wav");
+        let files = collect_open_files(&resolved);
+        assert_eq!(files, vec![wav.to_string_lossy().to_string()]);
+
+        let receiver_resolved = resolve_cli_paths(&argv, &receiver);
+        assert_eq!(receiver_resolved[2], receiver_wav.to_string_lossy());
+        let equals = resolve_cli_paths(&args(&["voicedeck", "--set-model=model.gguf"]), &sender);
+        assert_eq!(
+            super::arg_value(&equals, "--set-model"),
+            Some(model.to_string_lossy().to_string())
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

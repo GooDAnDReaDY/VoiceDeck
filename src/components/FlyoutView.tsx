@@ -8,12 +8,14 @@ import { StyleOptions } from "./StyleOptions";
 import type { useVoiceDeck } from "../hooks/useVoiceDeck";
 import type { HistoryEntry } from "../types";
 import { localizeDateFilters } from "../lib/searchQuery";
+import { writeClipboardText } from "../lib/clipboard";
 
 type DeckState = ReturnType<typeof useVoiceDeck>;
 
 export function FlyoutView({ deck }: { deck: DeckState }) {
   const { t, phase, recording, transcribing, fileBusy, fileEnqueueing, level, audio, saveAudio, postprocess, hotkey, output, saveOutput, writing, saveWriting, activeModel, history, stats, error, pickAudioFile, transcript, availableUpdate, updateInstalling, updateError, installAvailableUpdate, refreshSettings } = deck;
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState("");
   const [assistantBusy, setAssistantBusy] = useState<string | null>(null);
   const [assistantResults, setAssistantResults] = useState<string[]>([]);
   const [assistantIndex, setAssistantIndex] = useState(0);
@@ -114,8 +116,13 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
       .finally(() => setAssistantBusy(null));
   };
 
-  const copyItem = (id: string, text: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
+  const copyItem = async (id: string, text: string) => {
+    setCopyError("");
+    if (!(await writeClipboardText(text))) {
+      setCopiedId(null);
+      setCopyError(t("history.copy_failed"));
+      return;
+    }
     setCopiedId(id);
     setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1200);
   };
@@ -322,7 +329,15 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
                   <button type="button" className="vd-btn text-[11px]" disabled={assistantBusy !== null} onClick={() => runAssistant(assistantAction, assistantResults.length)}>
                     {t("assistant.more")}
                   </button>
-                  <button type="button" className="vd-btn text-[11px]" onClick={() => navigator.clipboard?.writeText(assistantResults[assistantIndex]).catch(() => {})}>
+                  <button
+                    type="button"
+                    className="vd-btn text-[11px]"
+                    onClick={() => {
+                      void writeClipboardText(assistantResults[assistantIndex]).then((ok) => {
+                        setAssistantError(ok ? "" : t("history.copy_failed"));
+                      });
+                    }}
+                  >
                     {t("assistant.copy")}
                   </button>
                   <button type="button" className="vd-btn-cta text-[11px]" onClick={() => invoke("assistant_insert", { text: assistantResults[assistantIndex] }).catch((e) => setAssistantError(String(e)))}>
@@ -351,6 +366,11 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
             }}
           />
         </div>
+        {copyError && (
+          <div role="alert" className="text-[11px]" style={{ color: "var(--vd-danger)" }}>
+            {copyError}
+          </div>
+        )}
 
         {/* Recent Dictations */}
         <div className="space-y-1.5">
@@ -400,8 +420,14 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => copyItem(item.id, item.text)}
+                        onClick={() => void copyItem(item.id, item.text)}
                         className="vd-btn px-2 py-0.5 text-[11px]"
+                        aria-label={
+                          copiedId === item.id ? t("history.copied") : t("history.copy")
+                        }
+                        title={
+                          copiedId === item.id ? t("history.copied") : t("history.copy")
+                        }
                       >
                         {copiedId === item.id ? <Check size={11} /> : <Copy size={11} />}
                       </button>
@@ -436,7 +462,7 @@ export function FlyoutView({ deck }: { deck: DeckState }) {
                   </span>
                   <button
                     type="button"
-                    onClick={() => copyItem(item.id, item.text)}
+                    onClick={() => void copyItem(item.id, item.text)}
                     className="vd-btn px-2 py-0.5 text-[11px]"
                   >
                     {copiedId === item.id ? <Check size={11} /> : <Copy size={11} />}

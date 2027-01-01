@@ -572,6 +572,7 @@
     "emptyHint": "Hold {{hotkey}} and speak, or drop an audio file here.",
     "copy": "Copy",
     "copied": "Copied",
+    "copy_failed": "Could not copy",
     "delete": "Delete",
     "delete_confirm": "Delete this entry and its recording?",
     "recovery_delete_confirm": "Discard this recovery item? Its audio may be the only copy.",
@@ -850,8 +851,8 @@
     "chars": "chars"
   },
   "onboarding": {
-    "onboarding.recommended": "Recommended",
-    "onboarding.download_start": "Download and start",
+    "recommended": "Recommended",
+    "download_start": "Download and start",
     "title": "Welcome to VoiceDeck",
     "body": "1. Download a model in STT Models (GigaAM for Russian, Whisper for English).\n2. Check your microphone in Input & Output.\n3. Hold Ctrl+Space and speak — text lands directly at the cursor.",
     "done": "Got it"
@@ -1054,7 +1055,8 @@
     "allow_once": "Allow once",
     "allow_session": "Allow this session",
     "allow_always": "Always allow",
-    "deny": "Deny"
+    "deny": "Deny",
+    "approval_save_failed": "Could not save the decision: {{error}}"
   },
   "pipeline": {
     "title": "Output pipeline",

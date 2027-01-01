@@ -183,6 +183,12 @@ macOS-сборка arm64 экспериментальная: подписана 
 работает базовая диктовка; системный звук, «Совещания» и runtime очистки/перевода
 требуют macOS 13+ (arm64).
 
+У пакетов CUDA есть требования к железу, которые проверяются до скачивания:
+runtime CUDA 13 требует compute capability 7.5 или новее (Turing+) и драйвер
+NVIDIA R580 или новее; Windows-бэкенд CUDA (`ggml-cuda.dll`) собран под Ada
+Lovelace (sm_89, например RTX 40). VoiceDeck показывает причину и не даёт
+скачать неподходящий пакет.
+
 ## Бенчмарки
 
 Качество и скорость измеряются харнессом в
@@ -211,7 +217,7 @@ macOS-сборка arm64 экспериментальная: подписана 
 | Whisper Tiny Q5_K_M · CPU Windows · FLEURS-en | 100 | 15.10% | 6.80% | 0.013 |
 | Whisper Tiny Q5_K_M · CUDA Windows · FLEURS-en | 100 | 15.42% | 7.05% | 0.006 |
 
-Строки Linux: виртуальная машина Ubuntu 26.04, 4 vCPU, CPU-бэкенд. Строки Windows: ПК на Windows, CPU-бэкенд и NVIDIA CUDA на RTX 4070 Ti 16 GB. В каждой строке — 100 тестовых фраз FLEURS на язык (зафиксированный корпус и раннер в [`benchmarks/README.md`](benchmarks/README.md)).
+Строки Linux: виртуальная машина Ubuntu 26.04, 4 vCPU, CPU-бэкенд. Строки Windows: ПК на Windows, CPU-бэкенд и NVIDIA CUDA на RTX 4070 Ti SUPER 16 GB. В каждой строке — 100 тестовых фраз FLEURS на язык (зафиксированный корпус и раннер в [`benchmarks/README.md`](benchmarks/README.md)).
 
 ## Лицензии моделей
 

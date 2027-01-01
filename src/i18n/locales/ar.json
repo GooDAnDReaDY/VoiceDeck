@@ -572,6 +572,7 @@
     "emptyHint": "اضغط مع الاستمرار على {{hotkey}} وتحدّث، أو أفلت ملف صوت هنا.",
     "copy": "نسخ",
     "copied": "تم النسخ",
+    "copy_failed": "تعذر النسخ",
     "delete": "حذف",
     "delete_confirm": "حذف هذا الإدخال وتسجيله؟",
     "recovery_delete_confirm": "تجاهل عنصر الاسترداد هذا؟ قد يكون صوته النسخة الوحيدة.",
@@ -850,8 +851,8 @@
     "chars": "حرفًا"
   },
   "onboarding": {
-    "onboarding.recommended": "موصى به",
-    "onboarding.download_start": "تنزيل والبدء",
+    "recommended": "موصى به",
+    "download_start": "تنزيل والبدء",
     "title": "مرحبًا بك في VoiceDeck",
     "body": "1. نزّل نموذجًا في نماذج STT (GigaAM للروسية، Whisper للإنجليزية).\n2. تحقق من ميكروفونك في الإدخال والإخراج.\n3. اضغط مع الاستمرار على Ctrl+Space وتحدّث — يظهر النص مباشرة عند المؤشر.",
     "done": "فهمت"
@@ -1054,7 +1055,8 @@
     "allow_once": "السماح مرة واحدة",
     "allow_session": "السماح لهذه الجلسة",
     "allow_always": "السماح دائمًا",
-    "deny": "رفض"
+    "deny": "رفض",
+    "approval_save_failed": "تعذر حفظ القرار: {{error}}"
   },
   "pipeline": {
     "title": "Output pipeline",

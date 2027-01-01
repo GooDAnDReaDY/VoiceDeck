@@ -572,6 +572,7 @@
     "emptyHint": "Mantén {{hotkey}} y habla, o suelta un archivo de audio aquí.",
     "copy": "Copiar",
     "copied": "Copiado",
+    "copy_failed": "No se pudo copiar",
     "delete": "Eliminar",
     "delete_confirm": "¿Eliminar esta entrada y su grabación?",
     "recovery_delete_confirm": "¿Descartar este elemento de recuperación? Su audio puede ser la única copia.",
@@ -850,8 +851,8 @@
     "chars": "caracteres"
   },
   "onboarding": {
-    "onboarding.recommended": "Recomendado",
-    "onboarding.download_start": "Descargar y empezar",
+    "recommended": "Recomendado",
+    "download_start": "Descargar y empezar",
     "title": "Bienvenido a VoiceDeck",
     "body": "1. Descarga un modelo en Modelos STT (GigaAM para ruso, Whisper para inglés).\n2. Comprueba el micrófono en Entrada y salida.\n3. Mantén Ctrl+Espacio y habla — el texto aparece directamente en el cursor.",
     "done": "Entendido"
@@ -1054,7 +1055,8 @@
     "allow_once": "Permitir una vez",
     "allow_session": "Permitir esta sesión",
     "allow_always": "Permitir siempre",
-    "deny": "Denegar"
+    "deny": "Denegar",
+    "approval_save_failed": "No se pudo guardar la decisión: {{error}}"
   },
   "pipeline": {
     "title": "Output pipeline",

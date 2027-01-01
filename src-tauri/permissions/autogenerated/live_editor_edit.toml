@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-live-editor-edit"
+description = "Enables the live_editor_edit command without any pre-configured scope."
+commands.allow = ["live_editor_edit"]
+
+[[permission]]
+identifier = "deny-live-editor-edit"
+description = "Denies the live_editor_edit command without any pre-configured scope."
+commands.deny = ["live_editor_edit"]

@@ -845,6 +845,10 @@ fn cleanup_files(paths: &[PathBuf]) {
     }
 }
 
+fn cleanup_cancelled_session(mic_path: &Path, sys_path: &Path) {
+    cleanup_files(&[mic_path.to_path_buf(), sys_path.to_path_buf()]);
+}
+
 fn unique_recovery_target(dir: &Path, base: &str) -> PathBuf {
     let mut target = dir.join(base);
     let mut suffix = 1u32;
@@ -2364,19 +2368,13 @@ pub async fn meeting_cancel(
             }
         };
         if let Some(handle) = handle {
-            let tmp_dir = handle.tmp_dir.clone();
+            // Delete only this session's two tracks. Other files in
+            // meeting-tmp can belong to an earlier unfinished meeting that
+            // startup recovery still has to read (#588).
+            let mic_path = handle.mic_path.clone();
+            let sys_path = handle.sys_path.clone();
             let _ = (*handle).stop_and_finish();
-            if let Ok(entries) = std::fs::read_dir(&tmp_dir) {
-                for entry in entries.flatten() {
-                    if entry
-                        .file_type()
-                        .map(|kind| kind.is_file())
-                        .unwrap_or(false)
-                    {
-                        let _ = std::fs::remove_file(entry.path());
-                    }
-                }
-            }
+            cleanup_cancelled_session(&mic_path, &sys_path);
         }
         if let Ok(mut inner) = manager.inner.lock() {
             if matches!(inner.phase, MeetingPhase::Cancelling) {
@@ -2875,6 +2873,39 @@ mod tests {
         assert_eq!(deferred, None);
         assert_eq!(now, vec![(0, len - 1)]);
         assert_eq!(defer_tail_chunk(Vec::new(), len, true), (Vec::new(), None));
+    }
+
+    #[test]
+    fn cancelling_a_new_meeting_keeps_old_recovery_tracks() {
+        let dir = std::env::temp_dir().join(format!(
+            "vd-meeting-cancel-{}-{}",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let old_mic = dir.join("mic-100.wav");
+        let old_sys = dir.join("system-100.wav");
+        let old_stereo = dir.join("meeting-100.wav");
+        let new_mic = dir.join("mic-200.wav");
+        let new_sys = dir.join("system-200.wav");
+        for path in [&old_mic, &old_sys, &old_stereo, &new_mic, &new_sys] {
+            std::fs::write(path, b"wav").expect("track");
+        }
+        cleanup_cancelled_session(&new_mic, &new_sys);
+        assert!(!new_mic.exists());
+        assert!(!new_sys.exists());
+        assert!(old_mic.exists());
+        assert!(old_sys.exists());
+        assert!(old_stereo.exists());
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .expect("read dir")
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+        let sessions = group_abandoned(&names);
+        assert!(sessions.contains_key(&100));
+        assert!(!sessions.contains_key(&200));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -572,6 +572,7 @@
     "emptyHint": "按住 {{hotkey}} 说话，或将音频文件拖到这里。",
     "copy": "复制",
     "copied": "已复制",
+    "copy_failed": "复制失败",
     "delete": "删除",
     "delete_confirm": "删除此条目及其录音？",
     "recovery_delete_confirm": "丢弃这条恢复项？它的音频可能是唯一副本。",
@@ -850,8 +851,8 @@
     "chars": "字符"
   },
   "onboarding": {
-    "onboarding.recommended": "推荐",
-    "onboarding.download_start": "下载并开始",
+    "recommended": "推荐",
+    "download_start": "下载并开始",
     "title": "欢迎使用 VoiceDeck",
     "body": "1. 在语音模型中选择并下载模型（俄语用 GigaAM，英语用 Whisper）。\n2. 在输入与输出中检查麦克风。\n3. 按住 Ctrl+Space 说话 — 文本会直接出现在光标处。",
     "done": "明白了"
@@ -1054,7 +1055,8 @@
     "allow_once": "仅允许一次",
     "allow_session": "本次会话允许",
     "allow_always": "始终允许",
-    "deny": "拒绝"
+    "deny": "拒绝",
+    "approval_save_failed": "无法保存决定：{{error}}"
   },
   "pipeline": {
     "title": "Output pipeline",

@@ -4,11 +4,17 @@
       "deb",
       "appimage"
     ],
-    "resources": [
-      "linux-libs/"
-    ],
+    "resources": {
+      "linux-libs/": "linux-libs/",
+      "../LICENSE": "LICENSE",
+      "../THIRD_PARTY.md": "THIRD_PARTY.md"
+    },
     "linux": {
       "deb": {
+        "files": {
+          "/usr/share/doc/voice-deck/copyright": "../LICENSE",
+          "/usr/share/doc/voice-deck/THIRD_PARTY.md": "../THIRD_PARTY.md"
+        },
         "depends": [
           "libasound2",
           "libwebkit2gtk-4.1-0",

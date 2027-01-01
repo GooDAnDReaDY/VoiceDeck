@@ -46,7 +46,11 @@ pub(crate) fn begin_dictation_processing() -> DictationProcessingGuard {
 /// True while recording, streaming or recognizing a dictation: the updater
 /// must postpone install/restart until it finishes (#575).
 pub(crate) fn dictation_busy(app: &tauri::AppHandle) -> bool {
-    if crate::audio_manager::capture_active() || PROCESSING_DICTATIONS.load(Ordering::Acquire) > 0 {
+    if crate::audio_manager::capture_active()
+        || PROCESSING_DICTATIONS.load(Ordering::Acquire) > 0
+        || crate::streaming::has_active_thread()
+        || crate::live_editor::is_active(app)
+    {
         return true;
     }
     let hm = app.state::<HotkeyManager>();
@@ -1936,6 +1940,24 @@ fn begin(
             app,
             "Идёт запись слова — закончите мастер в разделе «Словарь»",
             "A word take is recording — finish the wizard in Vocabulary",
+        );
+        crate::overlay::set_state(app, "error", None, Some(&msg));
+        return;
+    }
+    if crate::live_editor::is_active(app) {
+        let msg = crate::overlay::localized_message(
+            app,
+            "Живой редактор открыт — вставьте или отмените черновик",
+            "Live editor is open — insert or cancel the draft",
+        );
+        crate::overlay::set_state(app, "error", None, Some(&msg));
+        return;
+    }
+    if crate::streaming::has_active_thread() {
+        let msg = crate::overlay::localized_message(
+            app,
+            "Предыдущая диктовка ещё завершается — подождите",
+            "Previous dictation is still finishing — please wait",
         );
         crate::overlay::set_state(app, "error", None, Some(&msg));
         return;

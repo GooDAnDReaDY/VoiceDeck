@@ -90,7 +90,8 @@ downloaded from the project CDN (`files.voicedeck.dev/cleanup/`).
 The generated SBOM covers the source checkout. Assets downloaded at runtime are
 listed here so the public release documentation covers them as well. They are
 served from the project CDN (`files.voicedeck.dev/components-v1/`), named
-`<package>__<file>`:
+`<package>__<file>__<sha256>` so every release pins immutable bytes (legacy
+unversioned objects stay for older clients):
 
 | Package | Contents | License |
 |---|---|---|
