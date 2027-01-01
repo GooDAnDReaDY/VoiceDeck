@@ -2717,6 +2717,7 @@ fn end_with_reason(
                         cap.target_window,
                         &cap.target_exe,
                         cap.edit_selection,
+                        reason,
                     )
                 }));
                 match outcome {
