@@ -3390,30 +3390,29 @@ pub(crate) fn translate_samples(
     res
 }
 
+/// A finished clip together with the recovery session that produced it and
+/// the utterance analysis measured on it.
+pub(crate) struct LastClip {
+    pub(crate) samples: Vec<f32>,
+    pub(crate) spool_session: Option<u64>,
+    pub(crate) utterance: Option<vd_core::audio::utterance::UtteranceAnalysis>,
+}
+
 /// Take the finished clip together with the recovery session that produced
 /// it and the utterance analysis measured on it, all in one lock: a result
 /// never commits or discards another dictation's sealed spool, and the
 /// analysis always belongs to the clip it is compared with.
-pub(crate) fn take_last_clip(
-    am: &crate::audio_manager::AudioManager,
-) -> Result<
-    (
-        Vec<f32>,
-        Option<u64>,
-        Option<vd_core::audio::utterance::UtteranceAnalysis>,
-    ),
-    String,
-> {
+pub(crate) fn take_last_clip(am: &crate::audio_manager::AudioManager) -> Result<LastClip, String> {
     let mut inner = am.inner.lock().map_err(|_| "audio state poisoned")?;
-    let clip = inner
+    let samples = inner
         .last_clip
         .take()
         .ok_or_else(|| "no captured audio - record something first".to_string())?;
-    Ok((
-        clip,
-        inner.last_clip_session.take(),
-        inner.last_clip_utterance.take(),
-    ))
+    Ok(LastClip {
+        samples,
+        spool_session: inner.last_clip_session.take(),
+        utterance: inner.last_clip_utterance.take(),
+    })
 }
 
 static TRANSCRIBE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -3472,7 +3471,11 @@ pub(crate) fn transcribe_last_core(
     let _guard = TranscribeActiveGuard::new();
     let am = app.state::<crate::audio_manager::AudioManager>();
     let mgr = app.state::<EngineManager>();
-    let (clip, spool_session, raw_utterance) = take_last_clip(&am)?;
+    let LastClip {
+        samples: clip,
+        spool_session,
+        utterance: raw_utterance,
+    } = take_last_clip(&am)?;
     if clip.is_empty() {
         return Err("captured clip is empty".into());
     }
