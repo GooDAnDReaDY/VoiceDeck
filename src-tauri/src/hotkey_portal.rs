@@ -11,7 +11,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use zbus::export::futures_core::Stream as _;
 use zbus::{
     Connection, MatchRule, MessageStream, ObjectPath, OwnedObjectPath, OwnedVariant, Proxy, Variant,
@@ -316,6 +316,29 @@ async fn bind_and_listen(
         "handle_token".into(),
         Variant::from(format!("{token}_bind")),
     );
+    // The system portal dialog asks the user to confirm the shortcuts (#730):
+    // say so in a notice and bring Studio forward when it is behind other
+    // windows, otherwise the dialog appears with no explanation.
+    let message = crate::overlay::localized_message(
+        app,
+        "Подтвердите сочетания клавиш в системном окне",
+        "Confirm the shortcut keys in the system dialog",
+    );
+    crate::notices::publish(
+        app,
+        "hotkey.portal_confirm",
+        "info",
+        &message,
+        serde_json::json!({}),
+        30_000,
+    );
+    let raise = app
+        .get_webview_window("studio")
+        .map(|window| !window.is_focused().unwrap_or(false))
+        .unwrap_or(false);
+    if raise {
+        crate::tray::show_studio(app, Some("io".to_string()));
+    }
     let bind_request: OwnedObjectPath = portal
         .call(
             "BindShortcuts",
