@@ -14,6 +14,12 @@ const SILENCE_SAMPLES: usize = SAMPLE_RATE * 35 / 100; // 350 ms
 /// History WAV is capped at 10 minutes so a forgotten streaming session
 /// cannot grow RAM without bound.
 const MAX_SESSION_SAMPLES: usize = SAMPLE_RATE * 600;
+/// Longest a live or phrase streaming session may run (#725).
+const STREAM_SESSION_LIMIT: Duration = Duration::from_secs(30 * 60);
+
+fn session_over_limit(elapsed: Duration) -> bool {
+    elapsed > STREAM_SESSION_LIMIT
+}
 
 /// Number of live streaming worker threads, including a thread detached after
 /// `stop_with_reason` while the live editor waits for user confirmation.
@@ -1291,7 +1297,7 @@ fn run_stream(
         .filter(|value| !value.is_empty() && value != "auto");
     let session_started = Instant::now();
     while !stop.load(Ordering::Relaxed) {
-        if session_started.elapsed() > Duration::from_secs(30 * 60) {
+        if session_over_limit(session_started.elapsed()) {
             log::warn!("streaming: session reached the 30-minute limit");
             stop_reason = Some("limit");
             stop.store(true, Ordering::Relaxed);
@@ -2142,8 +2148,21 @@ fn run_phrases(
     let mut live_insert_reason: Option<String> = None;
     let mut phrase_insert_status: Option<String> = None;
     let mut phrase_insert_reason: Option<String> = None;
+    let session_started = Instant::now();
 
     while !stop.load(Ordering::Relaxed) {
+        // The same 30-minute cap as the live stream (#725): a forgotten
+        // session must not run forever and fill the history buffer.
+        if session_over_limit(session_started.elapsed()) {
+            log::warn!("streaming: phrase session reached the 30-minute limit");
+            if let Ok(mut current) = reason.lock() {
+                if current.is_none() {
+                    *current = Some("limit");
+                }
+            }
+            stop.store(true, Ordering::Relaxed);
+            break;
+        }
         if take_editor_cancel(&mut editor) {
             cancel.store(true, Ordering::Relaxed);
             break;
@@ -2544,6 +2563,16 @@ mod salvage_plan_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_streaming_session_stops_at_the_30_minute_limit() {
+        // #725: the live stream and the phrase stream share one limit.
+        use super::session_over_limit;
+        assert!(!session_over_limit(Duration::from_secs(30 * 60)));
+        assert!(session_over_limit(
+            Duration::from_secs(30 * 60) + Duration::from_millis(1)
+        ));
+    }
 
     #[test]
     fn commit_only_stream_never_types_tentative_words() {

@@ -39,7 +39,21 @@ cargo check --locked --manifest-path src-tauri/Cargo.toml
 
 CI also runs `cargo audit` for both Rust lockfiles, a secret scan, and a
 sanitized-public-export check. GPU builds (`vulkan`/`cuda` features) are
-optional and must be tested on hardware that supports them.
+optional and must be tested on hardware that supports them. `clippy` and
+`cargo fmt` run on Linux and Windows.
+
+The unit tests run on the rule-based cleanup whatever model is installed on
+the machine. A real cleanup model is an explicit opt-in through environment
+variables:
+
+```bash
+# neural cleanup model for the pipeline tests
+VOICEDECK_CLEANUP_MODEL_DIR=/path/to/ru-v38 \
+  cargo test --locked --manifest-path src-tauri/Cargo.toml -p voicedeck --lib cleanup
+# end-to-end cleanup evaluation: cases.jsonl holds {"id", "raw"} objects
+VD_EVAL_MODEL_DIR=/path/to/ru-v38 VD_EVAL_CASES=cases.jsonl VD_EVAL_OUT=out.jsonl \
+  cargo test --locked --manifest-path src-tauri/Cargo.toml -p voicedeck --lib pipeline_regression_run -- --ignored
+```
 
 ## Pull requests
 

@@ -617,6 +617,7 @@ pub(crate) fn set_capture_suspended(app: &tauri::AppHandle, active: bool) -> Res
 }
 
 /// Registration result reported asynchronously by the Wayland portal thread.
+#[cfg(target_os = "linux")]
 pub(crate) fn record_portal_registration(app: &tauri::AppHandle, result: &Result<(), String>) {
     record_registration(app, result);
 }
@@ -1624,6 +1625,7 @@ pub(crate) fn cancel_from_cli(app: &tauri::AppHandle) {
 /// Dispatch an action triggered by the Wayland GlobalShortcuts portal.
 /// `has_release` tells whether the portal sends Deactivated; version 1 portals
 /// only deliver press, so the main shortcut behaves as a toggle there.
+#[cfg(target_os = "linux")]
 pub(crate) fn portal_action(
     app: &tauri::AppHandle,
     action: &str,

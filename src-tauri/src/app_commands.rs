@@ -1795,6 +1795,10 @@ pub async fn restart_engine(app: tauri::AppHandle, window: tauri::Window) -> Res
             .active_model
             .clone()
             .ok_or("no active model")?;
+        // The engine restart reloads the model: a swap of the worker's model
+        // takes the exclusive gate so it cannot happen under a dictation
+        // (#669).
+        let _exclusive = em.take_worker_exclusive()?;
         crate::engine_manager::restart_worker(&em)?;
         crate::engine_manager::ensure_model(&app, &em, path)
     })

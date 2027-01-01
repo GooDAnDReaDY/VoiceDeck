@@ -30,32 +30,6 @@ pub fn set_mute(mute: bool) -> Option<bool> {
 }
 
 #[cfg(windows)]
-pub fn get_volume() -> Option<f32> {
-    use windows::Win32::Foundation::S_OK;
-    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-    use windows::Win32::Media::Audio::{
-        eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
-    };
-    use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
-    };
-    unsafe {
-        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let result = (|| {
-            let enumerator: IMMDeviceEnumerator =
-                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-            let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-            let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
-            volume.GetMasterVolumeLevelScalar().ok()
-        })();
-        if hr == S_OK {
-            CoUninitialize();
-        }
-        result
-    }
-}
-
-#[cfg(windows)]
 pub fn set_volume(level: f32) -> Option<f32> {
     use windows::Win32::Foundation::S_OK;
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;

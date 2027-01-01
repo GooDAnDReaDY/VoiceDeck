@@ -347,6 +347,10 @@ fn capture_candidates(explicit: Option<&str>, priority: &[String]) -> (Vec<Optio
     (mic_candidates(None, priority), false)
 }
 
+/// True when the candidate list is one explicitly chosen device: a strict
+/// binding must never fall back to another microphone (#357). Used on Linux
+/// by the fallback over ALSA capture hints and by the tests on every platform.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn strict_capture_candidates(candidates: &[Option<String>]) -> bool {
     candidates.len() == 1 && candidates[0].is_some()
 }

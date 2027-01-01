@@ -2937,6 +2937,49 @@ fn decide_paste_insert_outcome(
     }
 }
 
+/// Longest gap between two inserts of the same transcript that still
+/// counts as one delivery being retried (#680). A word dictated again on
+/// purpose takes a hotkey press, the words and a transcription, far more
+/// than this.
+const DUPLICATE_SUPPRESS_WINDOW: std::time::Duration = std::time::Duration::from_millis(1200);
+
+/// Transcript and time of the last insert, so an immediate retry of the same
+/// delivery is recognised as a duplicate (#496, #680).
+static LAST_TRANSCRIPT_INSERT: std::sync::Mutex<Option<(String, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
+
+fn note_transcript_inserted(text: &str) {
+    if let Ok(mut last) = LAST_TRANSCRIPT_INSERT.lock() {
+        *last = Some((text.trim().to_string(), std::time::Instant::now()));
+    }
+}
+
+fn last_same_transcript_insert_age(wanted: &str) -> Option<std::time::Duration> {
+    let last = LAST_TRANSCRIPT_INSERT.lock().ok()?;
+    let (text, at) = last.as_ref()?;
+    (text == wanted.trim()).then(|| at.elapsed())
+}
+
+/// Whether the target field already showing the transcript is a duplicate of
+/// the insert that just happened, or simply the words the user dictated
+/// before (#680). The recovery replay of the delivery journal has its own
+/// duplicate decision (`decide_recovery`); this one only covers a retry
+/// within the same delivery.
+fn duplicate_insert_is_suppressed(
+    field_before: Option<&str>,
+    wanted: &str,
+    last_same_insert_age: Option<std::time::Duration>,
+) -> bool {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return false;
+    }
+    let shows_it = field_before.is_some_and(|value| {
+        value.trim() == wanted || (wanted.chars().count() >= 12 && value.contains(wanted))
+    });
+    shows_it && last_same_insert_age.is_some_and(|age| age <= DUPLICATE_SUPPRESS_WINDOW)
+}
+
 /// Paste the finished transcript according to the persisted output prefs.
 pub fn paste_transcript(app: &tauri::AppHandle, text: &str, expected_window: isize) -> bool {
     paste_transcript_ex(app, text, expected_window).inserted
@@ -3008,15 +3051,19 @@ fn paste_transcript_with_selection(
     } else {
         None
     };
-    let duplicate = before.as_deref().is_some_and(|value| {
-        let wanted = verify_text.trim();
-        if wanted.is_empty() {
-            return false;
-        }
-        value.trim() == wanted || (wanted.chars().count() >= 12 && value.contains(wanted))
-    });
-    if read_supported && duplicate {
-        log::info!("paste: target already contains the transcript; suppressing duplicate");
+    let duplicate = read_supported
+        && duplicate_insert_is_suppressed(
+            before.as_deref(),
+            &verify_text,
+            last_same_transcript_insert_age(&verify_text),
+        );
+    if duplicate {
+        log::info!(
+            "paste: the same transcript was just inserted into the target; suppressing duplicate"
+        );
+        // A retry of the same delivery keeps the window open for its next
+        // attempt; the user's next dictation is far beyond it (#680).
+        note_transcript_inserted(&verify_text);
         return PasteOutcome {
             inserted: true,
             post_insert_action: None,
@@ -3045,6 +3092,7 @@ fn paste_transcript_with_selection(
         Ok(report) => {
             log::info!("paste: ok via {method}");
             note_insert(expected_window);
+            note_transcript_inserted(&verify_text);
             let _ = app.emit("paste-done", ());
             let mut outcome = PasteOutcome {
                 inserted: true,
@@ -3215,7 +3263,55 @@ fn paste_transcript_with_selection(
 
 #[cfg(test)]
 mod tests {
-    use super::{flatten_control_chars, restore_clipboard_for, sanitize_clipboard_text};
+    use super::{
+        duplicate_insert_is_suppressed, flatten_control_chars, restore_clipboard_for,
+        sanitize_clipboard_text,
+    };
+
+    #[test]
+    fn a_retry_of_the_same_insert_is_a_duplicate_and_a_repeat_is_not() {
+        use std::time::Duration;
+        // A retry of the same delivery right after the insert: the field
+        // already shows the transcript and the insert just happened (#606).
+        assert!(duplicate_insert_is_suppressed(
+            Some("Привет"),
+            "Привет",
+            Some(Duration::from_millis(120))
+        ));
+        // The user dictated the same word again on purpose: it comes later
+        // and must be inserted (#680).
+        assert!(!duplicate_insert_is_suppressed(
+            Some("Привет"),
+            "Привет",
+            Some(Duration::from_secs(5))
+        ));
+        // Nothing was inserted by this delivery (fresh process, or the field
+        // text came from somewhere else): not a duplicate.
+        assert!(!duplicate_insert_is_suppressed(
+            Some("Привет"),
+            "Привет",
+            None
+        ));
+        // Another field content is not it.
+        assert!(!duplicate_insert_is_suppressed(
+            Some("Другое"),
+            "Привет",
+            Some(Duration::from_millis(50))
+        ));
+        // Long transcripts are still suppressed inside a longer field, within
+        // the window only.
+        let long = "Проверка связи один два три";
+        assert!(duplicate_insert_is_suppressed(
+            Some("начало Проверка связи один два три"),
+            long,
+            Some(Duration::from_millis(200))
+        ));
+        assert!(!duplicate_insert_is_suppressed(
+            Some("начало Проверка связи один два три"),
+            long,
+            Some(Duration::from_secs(3))
+        ));
+    }
 
     #[test]
     fn clipboard_handling_defaults_to_restore() {

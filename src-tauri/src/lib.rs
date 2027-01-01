@@ -1923,7 +1923,9 @@ fn print_cli_help() {
 /// Cancel an active session and release paused media before a process exit.
 pub(crate) fn shutdown_cleanup(app: &tauri::AppHandle) {
     crate::live_captions::shutdown(app);
-    crate::engine_manager::expect_worker_exit();
+    if let Some(mgr) = app.try_state::<engine_manager::EngineManager>() {
+        crate::engine_manager::expect_worker_exit(&mgr);
+    }
     // Preserve an in-flight dictation spool for next-start recovery; an
     // explicit cancel path below still discards it.
     crate::recovery::seal_current();
