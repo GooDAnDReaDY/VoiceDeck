@@ -109,8 +109,10 @@ pub(crate) fn focused_field_text(expected_window: isize) -> Option<String> {
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
+    use windows::Win32::System::Variant::VT_BOOL;
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_TextPatternId,
+        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_IsPasswordPropertyId,
+        UIA_TextPatternId,
     };
     use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
     unsafe {
@@ -119,6 +121,19 @@ pub(crate) fn focused_field_text(expected_window: isize) -> Option<String> {
         let automation: IUIAutomation =
             CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
         let element = automation.GetFocusedElement().ok()?;
+        // A password field is never read, even when its provider would hand
+        // out the text: the verification and the learning harvest both go
+        // through this reader (#678).
+        let is_password = element
+            .GetCurrentPropertyValue(UIA_IsPasswordPropertyId)
+            .map(|value| {
+                value.Anonymous.Anonymous.vt == VT_BOOL
+                    && value.Anonymous.Anonymous.Anonymous.boolVal.0 != 0
+            })
+            .unwrap_or(false);
+        if is_password {
+            return None;
+        }
         let window = element.CurrentNativeWindowHandle().ok()?;
         let root = GetAncestor(window, GA_ROOT);
         if root.0 as isize != expected_window {
