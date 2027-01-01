@@ -236,7 +236,7 @@ pub fn catalog() -> &'static Catalog {
     })
 }
 
-fn default_models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn default_models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
         .map_err(|e| format!("app data dir: {e}"))
@@ -840,27 +840,42 @@ fn model_extension_ok(path: &std::path::Path) -> bool {
     allowed(path) || allowed(&canonical_path(path))
 }
 
+/// A local model path must lie in the folders of the current settings. This
+/// reads settings, so it must not be called while the settings lock is held;
+/// the bundle import uses [`is_allowed_local_model_for`] with its own
+/// snapshot instead (#656).
 pub(crate) fn is_allowed_local_model(app: &tauri::AppHandle, path: &std::path::Path) -> bool {
-    is_allowed_local_model_in(path, &trusted_model_roots(app, None))
+    is_allowed_local_model_for(&crate::settings::load(app), default_models_dir(app), path)
 }
 
-/// Folders a locally picked model may live in: the effective models folder
-/// (`custom_models_dir` comes from the caller's settings snapshot) and the
-/// Hugging Face cache. Never reads settings, so it is safe to call while the
-/// settings lock is held (#656).
-pub(crate) fn trusted_model_roots(
-    app: &tauri::AppHandle,
-    custom_models_dir: Option<&str>,
-) -> Vec<PathBuf> {
+/// [`is_allowed_local_model_in`] with the roots that follow a settings
+/// snapshot: the models folder the user configured (#462) when it exists,
+/// otherwise the default app data folder, plus the Hugging Face cache.
+/// Deciding whether a path is trusted never reads settings and never creates
+/// a directory, so the settings import may call it under its own lock (#656).
+pub(crate) fn is_allowed_local_model_for(
+    current: &crate::settings::Settings,
+    default_dir: Result<PathBuf, String>,
+    path: &std::path::Path,
+) -> bool {
     let mut roots = Vec::new();
-    let custom = custom_models_dir_from(custom_models_dir);
-    if let Ok(dir) = models_dir_with(app, custom) {
+    if let Some(dir) = effective_models_dir(default_dir, current.models_dir.as_deref()) {
         roots.push(canonical_path(&dir));
     }
     if let Some(dir) = hf_cache_dir() {
         roots.push(canonical_path(&dir));
     }
-    roots
+    is_allowed_local_model_in(path, &roots)
+}
+
+/// The folder local models live in: the configured one, else the default one.
+fn effective_models_dir(
+    default_dir: Result<PathBuf, String>,
+    custom: Option<&str>,
+) -> Option<PathBuf> {
+    custom_models_dir_from(custom)
+        .filter(|dir| dir.is_dir())
+        .or_else(|| default_dir.ok())
 }
 
 /// [`is_allowed_local_model`] against roots supplied by the caller.
@@ -3302,10 +3317,67 @@ mod model_path_tests {
 #[cfg(test)]
 mod models_dir_tests {
     use super::{
-        is_allowed_local_model_in, move_and_commit, move_model_files, parse_models_dir_target,
-        rebase_path,
+        is_allowed_local_model_for, is_allowed_local_model_in, move_and_commit, move_model_files,
+        parse_models_dir_target, rebase_path,
     };
     use std::path::Path;
+
+    #[test]
+    fn the_configured_models_folder_is_the_trusted_root() {
+        // #656 follow-up: the import fix ignored the folder the user
+        // configured (#462), so no model from it could be activated any more.
+        let dir = std::env::temp_dir().join(format!("vd-model-effective-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let default = dir.join("default");
+        let custom = dir.join("custom");
+        std::fs::create_dir_all(&default).expect("create default dir");
+        std::fs::create_dir_all(&custom).expect("create custom dir");
+        std::fs::write(custom.join("custom.gguf"), b"model").expect("create model file");
+        std::fs::write(default.join("default.gguf"), b"model").expect("create model file");
+        let default_dir = || Ok::<std::path::PathBuf, String>(default.clone());
+
+        let with_custom = crate::settings::Settings {
+            models_dir: Some(custom.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        assert!(is_allowed_local_model_for(
+            &with_custom,
+            default_dir(),
+            &custom.join("custom.gguf")
+        ));
+        assert!(!is_allowed_local_model_for(
+            &with_custom,
+            default_dir(),
+            &default.join("default.gguf")
+        ));
+
+        let plain = crate::settings::Settings::default();
+        assert!(is_allowed_local_model_for(
+            &plain,
+            default_dir(),
+            &default.join("default.gguf")
+        ));
+        assert!(!is_allowed_local_model_for(
+            &plain,
+            default_dir(),
+            &custom.join("custom.gguf")
+        ));
+
+        // A configured folder that does not exist falls back to the default
+        // one, and nothing is created while deciding.
+        let missing_dir = dir.join("missing");
+        let missing = crate::settings::Settings {
+            models_dir: Some(missing_dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        assert!(is_allowed_local_model_for(
+            &missing,
+            default_dir(),
+            &default.join("default.gguf")
+        ));
+        assert!(!missing_dir.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn local_model_must_be_inside_the_supplied_roots() {

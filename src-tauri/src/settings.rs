@@ -869,6 +869,10 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     "hf_endpoint",
     // Project roots are local paths; a bundle must not import them.
     "context_roots",
+    // The models folder is a device-local path too: a bundle must not point
+    // the app at an arbitrary or remote directory whose model files it would
+    // then load.
+    "models_dir",
     // Login autostart registers with the OS immediately on import; that must
     // stay a deliberate Studio action, never a side effect of opening a file.
     "autostart",
@@ -1034,16 +1038,22 @@ fn sanitize_imported(app: &tauri::AppHandle, next: &mut Settings, current: &Sett
         }
     }
 
-    // The active model must be a model file inside the app or the
-    // Hugging Face cache, like any locally picked model.
+    // The active model must be a model file inside the models folder of
+    // this device or the Hugging Face cache, like any locally picked model.
+    // `models::is_allowed_local_model` reads settings and would deadlock on
+    // SETTINGS_LOCK held by the caller: the roots follow `current`, and a
+    // bundle cannot bring a folder of its own (`models_dir` is blocked).
     if next.active_model != current.active_model {
-        // `models::is_allowed_local_model` reads settings and deadlocks on
-        // SETTINGS_LOCK held by the caller: the roots come from `current`.
-        let roots = crate::models::trusted_model_roots(app, current.models_dir.as_deref());
         let allowed = next
             .active_model
             .as_deref()
-            .map(|p| crate::models::is_allowed_local_model_in(std::path::Path::new(p), &roots))
+            .map(|p| {
+                crate::models::is_allowed_local_model_for(
+                    current,
+                    crate::models::default_models_dir(app),
+                    std::path::Path::new(p),
+                )
+            })
             .unwrap_or(true);
         if !allowed {
             next.active_model = current.active_model.clone();
@@ -1714,6 +1724,23 @@ mod bundle_tests {
             blocked_bundle_keys(&imported),
             vec!["paste_fallback_app".to_string()]
         );
+    }
+
+    #[test]
+    fn a_bundle_cannot_bring_its_own_models_folder() {
+        for value in [
+            "D:\\models",
+            "\\\\server\\share\\models",
+            "/home/someone/models",
+        ] {
+            let imported = serde_json::json!({ "theme": "light", "models_dir": value });
+            let imported = imported.as_object().expect("object").clone();
+            assert_eq!(
+                blocked_bundle_keys(&imported),
+                vec!["models_dir".to_string()],
+                "{value}"
+            );
+        }
     }
 
     #[test]
