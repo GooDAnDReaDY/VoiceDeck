@@ -1282,7 +1282,9 @@ mod tests {
             ),
             Turn::Ready
         );
-        assert!(started.elapsed() < Duration::from_millis(200));
+        // Well below the 3 s TTL, but wide enough for a loaded CI runner:
+        // the point is that the new ticket does not wait for the TTL.
+        assert!(started.elapsed() < Duration::from_millis(1500));
         queue.finish(new_seq, "delivered");
         let _ = std::fs::remove_file(path);
     }
