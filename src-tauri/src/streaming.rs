@@ -1415,7 +1415,9 @@ fn run_stream(
         }
     }
     let _ = crate::audio_manager::stop_capture(app, &am);
-    if let Ok(tail) = crate::engine_manager::take_last_clip(&am) {
+    let mut spool_session = None;
+    if let Ok((tail, session)) = crate::engine_manager::take_last_clip(&am) {
+        spool_session = session;
         if !tail.is_empty() {
             if extend_history_audio(&mut all_samples, &tail, &mut total_samples, &mut truncated) {
                 log::warn!("streaming: history audio capped at 10 minutes");
@@ -1456,7 +1458,9 @@ fn run_stream(
             editor.abort(app);
         }
         crate::engine_manager::stream_cancel(&em);
-        crate::recovery::discard();
+        if let Some(session) = spool_session {
+            crate::recovery::discard_session(session);
+        }
         crate::overlay::set_state(app, "hidden", None, None);
         log::info!("streaming: stream cancelled before final insert");
         return Ok(());
@@ -1485,7 +1489,9 @@ fn run_stream(
                 }
             } else {
                 crate::overlay::set_state(app, "hidden", None, None);
-                crate::recovery::discard();
+                if let Some(session) = spool_session {
+                    crate::recovery::discard_session(session);
+                }
                 log::info!("streaming: live editor cancelled");
                 return Ok(());
             }
@@ -1515,7 +1521,9 @@ fn run_stream(
             editor.abort(app);
         }
         crate::engine_manager::stream_cancel(&em);
-        crate::recovery::discard();
+        if let Some(session) = spool_session {
+            crate::recovery::discard_session(session);
+        }
         crate::overlay::set_state(app, "hidden", None, None);
         log::info!("streaming: stream cancelled during final insertion");
         return Ok(());
@@ -1608,7 +1616,9 @@ fn run_stream(
             editor.abort(app);
         }
         crate::engine_manager::stream_cancel(&em);
-        crate::recovery::discard();
+        if let Some(session) = spool_session {
+            crate::recovery::discard_session(session);
+        }
         crate::overlay::set_state(app, "hidden", None, None);
         log::info!("streaming: stream cancelled during salvage");
         return Ok(());
@@ -1634,7 +1644,9 @@ fn run_stream(
                 }
             } else {
                 crate::overlay::set_state(app, "hidden", None, None);
-                crate::recovery::discard();
+                if let Some(session) = spool_session {
+                    crate::recovery::discard_session(session);
+                }
                 log::info!("streaming: live editor cancelled after salvage");
                 return Ok(());
             }
@@ -1699,7 +1711,9 @@ fn run_stream(
                 &tags,
             ) {
                 Ok(entry) => {
-                    crate::recovery::commit();
+                    if let Some(session) = spool_session {
+                        crate::recovery::commit(session);
+                    }
                     if history_text != raw_history_text {
                         if let Err(e) =
                             crate::history::set_raw_text(app, &entry.id, &raw_history_text)
@@ -1991,7 +2005,9 @@ fn run_phrases(
         return;
     }
     let _ = crate::audio_manager::stop_capture(&app, &am);
-    if let Ok(tail) = crate::engine_manager::take_last_clip(&am) {
+    let mut spool_session = None;
+    if let Ok((tail, session)) = crate::engine_manager::take_last_clip(&am) {
+        spool_session = session;
         pending.extend_from_slice(&tail);
     }
     insertion_failed |= !finalize_segment(
@@ -2028,7 +2044,9 @@ fn run_phrases(
             live_final_text = Some(edited);
         } else {
             crate::overlay::set_state(&app, "hidden", None, None);
-            crate::recovery::discard();
+            if let Some(session) = spool_session {
+                crate::recovery::discard_session(session);
+            }
             log::info!("streaming: live editor cancelled (phrases)");
             return;
         }
@@ -2073,7 +2091,9 @@ fn run_phrases(
                 &tags,
             ) {
                 Ok(entry) => {
-                    crate::recovery::commit();
+                    if let Some(session) = spool_session {
+                        crate::recovery::commit(session);
+                    }
                     let stop_reason = reason
                         .lock()
                         .ok()

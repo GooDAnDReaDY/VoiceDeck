@@ -162,6 +162,13 @@ def check_workflow() -> None:
             fail(f"release workflow does not verify bundled license artifact: {marker}")
     if "ggml-cpu-sse42.dll" not in text:
         fail("release workflow CPU payload guard does not name ggml-cpu-sse42.dll")
+    for marker in (
+        "VersionInfo.ProductVersion",
+        "dpkg-deb -f",
+        "CFBundleShortVersionString",
+    ):
+        if marker not in text:
+            fail(f"release workflow does not verify packaged artifact version: {marker}")
     if "linux-x86_64-appimage" not in text or "linux-x86_64-deb" not in text:
         fail("Linux updater manifest entries are missing")
     if ".deb.sig" not in text:
@@ -175,6 +182,14 @@ def check_workflow() -> None:
     ):
         if marker not in pages:
             fail(f"pages workflow is missing required release check: {marker}")
+    deploy_at = pages.find("\n  deploy:")
+    if deploy_at < 0:
+        fail("pages workflow is missing the deploy job")
+    deploy_job = pages[deploy_at:]
+    if "actions/checkout@" not in deploy_job:
+        fail("pages deploy job does not check out the verification script and APT keyring")
+    if "packaging/apt/voicedeck.gpg" not in deploy_job:
+        fail("pages deploy job does not pass the APT keyring to the verifier")
     for match in re.finditer(r"uses:\s+([^\s#]+)", text):
         ref = match.group(1)
         if ref.startswith("./"):

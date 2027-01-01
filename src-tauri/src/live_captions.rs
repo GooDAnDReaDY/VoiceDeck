@@ -37,7 +37,7 @@ pub struct LiveCaptionsPrefs {
 impl Default for LiveCaptionsPrefs {
     fn default() -> Self {
         Self {
-            source: "system".into(),
+            source: "mic".into(),
             from: "en".into(),
             to: "ru".into(),
             show_original: true,
@@ -123,9 +123,11 @@ pub(crate) fn normalize_language_code(raw: &str) -> Option<String> {
 }
 
 pub(crate) fn prefs_from_settings(settings: &crate::settings::Settings) -> LiveCaptionsPrefs {
+    // Default to the microphone: users who say "live captions don't work"
+    // after speaking are otherwise listening to an empty system-audio loop.
     let source = match settings.live_captions_source.as_deref() {
-        Some("mic") => "mic",
-        _ => "system",
+        Some("system") => "system",
+        _ => "mic",
     };
     let from = settings
         .live_captions_from
@@ -1047,6 +1049,12 @@ mod tests {
     fn prefs_defaults_and_clamps_follow_settings() {
         let prefs = prefs_from_settings(&crate::settings::Settings::default());
         assert_eq!(prefs, LiveCaptionsPrefs::default());
+        assert_eq!(prefs.source, "mic");
+        let system = prefs_from_settings(&crate::settings::Settings {
+            live_captions_source: Some("system".into()),
+            ..Default::default()
+        });
+        assert_eq!(system.source, "system");
         let settings = crate::settings::Settings {
             live_captions_source: Some("mic".into()),
             live_captions_from: Some("auto".into()),

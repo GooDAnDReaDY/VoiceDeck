@@ -70,14 +70,32 @@ fn release_asset_name(package_id: &str, file_name: &str, sha256: &str) -> String
 
 /// Downloads use the immutable content-addressed name for CDN-hosted
 /// packages, and the plain file name for packages pinned to an external URL
-/// such as the HuggingFace diarization GGUF (#402).
-fn package_url(base_url: &str, package_id: &str, file_name: &str, sha256: &str) -> String {
-    let name = if base_url == COMPONENTS_BASE {
-        release_asset_name(package_id, file_name, sha256)
+/// such as the HuggingFace diarization GGUF (#402). Existing unversioned CDN
+/// objects remain as a verified fallback while the immutable object is being
+/// published; the SHA-256 check still rejects bytes from the wrong release.
+fn package_urls(base_url: &str, package_id: &str, file_name: &str, sha256: &str) -> Vec<String> {
+    if base_url == COMPONENTS_BASE {
+        let immutable = format!(
+            "{base_url}/{}",
+            release_asset_name(package_id, file_name, sha256)
+        );
+        let legacy = format!("{base_url}/{package_id}__{file_name}");
+        if immutable == legacy {
+            vec![immutable]
+        } else {
+            vec![immutable, legacy]
+        }
     } else {
-        file_name.to_string()
-    };
-    format!("{base_url}/{name}")
+        vec![format!("{base_url}/{file_name}")]
+    }
+}
+
+#[cfg(test)]
+fn package_url(base_url: &str, package_id: &str, file_name: &str, sha256: &str) -> String {
+    package_urls(base_url, package_id, file_name, sha256)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
 }
 
 const CUDA_BACKEND_FILES: &[FileSpec] = &[FileSpec {
@@ -823,27 +841,46 @@ fn download_file(
         std::fs::remove_file(&partial).ok();
         start = 0;
     }
-    let url = package_url(base_url, id, spec.name, spec.sha256);
     let mut throttle =
         crate::download_throttle::Throttle::from_settings(&crate::settings::load(app));
-    crate::egress::check_endpoint(&url, crate::egress::Mode::ModelDownload)?;
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(30)))
             .timeout_per_read(Some(Duration::from_secs(60)))
             .build(),
     );
-    let mut req = agent.get(&url);
-    if start > 0 {
-        req = req.header("Range", &format!("bytes={start}-"));
+    let urls = package_urls(base_url, id, spec.name, spec.sha256);
+    let mut last_error = String::new();
+    let mut response = None;
+    for (index, url) in urls.iter().enumerate() {
+        crate::egress::check_endpoint(url, crate::egress::Mode::ModelDownload)?;
+        let mut req = agent.get(url);
+        if start > 0 {
+            req = req.header("Range", &format!("bytes={start}-"));
+        }
+        let resp = match req.call() {
+            Ok(resp) => resp,
+            Err(e) => return Err(format!("request {}: {e}", spec.name)),
+        };
+        let status = resp.status().as_u16();
+        if status == 200 || status == 206 {
+            response = Some(resp);
+            break;
+        }
+        last_error = format!("{}: HTTP {status}", spec.name);
+        if (status == 404 || status == 403) && index + 1 < urls.len() {
+            log::info!(
+                "runtime package {}: {} is unavailable; trying the verified compatibility URL",
+                spec.name,
+                url
+            );
+            continue;
+        }
+        return Err(last_error);
     }
-    let resp = req
-        .call()
-        .map_err(|e| format!("request {}: {e}", spec.name))?;
+    let resp = response.ok_or(last_error)?;
     let status = resp.status().as_u16();
-    if status != 200 && status != 206 {
-        return Err(format!("{}: HTTP {status}", spec.name));
-    }
     if start > 0 && status == 200 {
         start = 0;
     }
@@ -1049,7 +1086,7 @@ pub fn remove_runtime_package(
 #[cfg(test)]
 mod tests {
     use super::{
-        package_url, platform_packages, release_asset_name, translate_worker_sha256,
+        package_url, package_urls, platform_packages, release_asset_name, translate_worker_sha256,
         COMPONENTS_BASE, DIARIZATION_BASE, DIARIZATION_FILES,
     };
 
@@ -1089,6 +1126,35 @@ mod tests {
         assert!(diarization.ends_with("/diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf"));
         assert!(!diarization.contains("diarization-sortformer__"));
         assert_eq!(DIARIZATION_FILES[0].sha256.len(), 64);
+
+        let urls = package_urls(
+            COMPONENTS_BASE,
+            "mt-worker",
+            "translate-worker",
+            &"e".repeat(64),
+        );
+        assert_eq!(urls.len(), 2);
+        assert_eq!(
+            urls[0],
+            format!(
+                "https://files.voicedeck.dev/components-v1/mt-worker__translate-worker__{}",
+                "e".repeat(64)
+            )
+        );
+        assert_eq!(
+            urls[1],
+            "https://files.voicedeck.dev/components-v1/mt-worker__translate-worker"
+        );
+        assert_eq!(
+            package_urls(
+                DIARIZATION_BASE,
+                "diarization-sortformer",
+                DIARIZATION_FILES[0].name,
+                &DIARIZATION_FILES[0].sha256,
+            )
+            .len(),
+            1
+        );
     }
 
     #[test]

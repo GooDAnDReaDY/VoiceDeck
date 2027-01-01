@@ -969,6 +969,7 @@ pub(crate) fn transcribe_samples(
     target_window: isize,
     target_exe: &str,
     edit_selection: Option<&str>,
+    spool_session: Option<u64>,
 ) -> Result<String, String> {
     check_audio_arbitration(app);
     // Serialize delivery in transcription-start order (#499). The ticket is
@@ -1376,7 +1377,9 @@ pub(crate) fn transcribe_samples(
             if command_mode && crate::command_mode::run(app, &text)? {
                 crate::overlay::set_state(app, "hidden", None, None);
                 let _ = app.emit("capture-state", "idle");
-                crate::recovery::discard();
+                if let Some(session) = spool_session {
+                    crate::recovery::discard_session(session);
+                }
                 return Ok(String::new());
             }
 
@@ -2045,7 +2048,9 @@ pub(crate) fn transcribe_samples(
                     );
                     crate::overlay::set_state(app, "no_speech", Some(0), Some(&msg));
                 }
-                crate::recovery::discard();
+                if let Some(session) = spool_session {
+                    crate::recovery::discard_session(session);
+                }
                 return Ok(String::new());
             }
             if cleanup_skipped {
@@ -2099,7 +2104,9 @@ pub(crate) fn transcribe_samples(
                             "Insertion cancelled",
                         );
                         crate::overlay::set_state(app, "done", Some(0), Some(&msg));
-                        crate::recovery::discard();
+                        if let Some(session) = spool_session {
+                            crate::recovery::discard_session(session);
+                        }
                         return Ok(String::new());
                     }
                 }
@@ -2154,9 +2161,11 @@ pub(crate) fn transcribe_samples(
                     ) {
                         Ok(entry) => {
                             history_id = Some(entry.id.clone());
-                            // History owns the audio and text now; the sealed
-                            // crash spool is no longer needed (#589).
-                            crate::recovery::commit();
+                            // History owns the audio and text now; only this
+                            // session's sealed crash spool is no longer needed (#589).
+                            if let Some(session) = spool_session {
+                                crate::recovery::commit(session);
+                            }
                             if !assistant_applied && !chunk_words.is_empty() {
                                 let aligned = crate::timestamps::align_words(
                                     &hist_text,
@@ -2516,7 +2525,9 @@ pub(crate) fn transcribe_samples(
                 match crate::history::record(app, samples, "", None, &source, &path) {
                     Ok(entry) => {
                         crate::history::tag_failed(app, &entry.id);
-                        crate::recovery::commit();
+                        if let Some(session) = spool_session {
+                            crate::recovery::commit(session);
+                        }
                         let _ = app.emit("history-updated", ());
                         log::info!("dictation failed: audio kept for retry ({})", entry.id);
                     }
@@ -3347,12 +3358,17 @@ pub(crate) fn translate_samples(
     res
 }
 
-pub(crate) fn take_last_clip(am: &crate::audio_manager::AudioManager) -> Result<Vec<f32>, String> {
+/// Take the finished clip together with the recovery session that produced
+/// it, so a result never commits or discards another dictation's sealed spool.
+pub(crate) fn take_last_clip(
+    am: &crate::audio_manager::AudioManager,
+) -> Result<(Vec<f32>, Option<u64>), String> {
     let mut inner = am.inner.lock().map_err(|_| "audio state poisoned")?;
-    inner
+    let clip = inner
         .last_clip
         .take()
-        .ok_or_else(|| "no captured audio - record something first".to_string())
+        .ok_or_else(|| "no captured audio - record something first".to_string())?;
+    Ok((clip, inner.last_clip_session.take()))
 }
 
 static TRANSCRIBE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -3411,7 +3427,7 @@ pub(crate) fn transcribe_last_core(
     let _guard = TranscribeActiveGuard::new();
     let am = app.state::<crate::audio_manager::AudioManager>();
     let mgr = app.state::<EngineManager>();
-    let clip = take_last_clip(&am)?;
+    let (clip, spool_session) = take_last_clip(&am)?;
     if clip.is_empty() {
         return Err("captured clip is empty".into());
     }
@@ -3426,6 +3442,7 @@ pub(crate) fn transcribe_last_core(
         target_window,
         target_exe,
         edit_selection.as_deref(),
+        spool_session,
     )
 }
 

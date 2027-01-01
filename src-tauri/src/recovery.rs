@@ -52,11 +52,18 @@ struct Active {
     format_logged: AtomicBool,
 }
 
+struct Sealed {
+    session: u64,
+    pcm: PathBuf,
+    meta: PathBuf,
+}
+
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 /// Spools sealed at Stop and kept recoverable until History/journal accepts
-/// the result. `commit()` removes them; `discard()` removes active and sealed
-/// spools on cancel / history-off.
-static SEALED: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+/// the result. Each entry is scoped to the dictation session that created it:
+/// a newer start, commit or cancel must never touch another session's spool
+/// (#589).
+static SEALED: Mutex<Vec<Sealed>> = Mutex::new(Vec::new());
 /// The session that may write to the spool. Zero means no session: callbacks
 /// that outlive a stop (keep-alive, lazy close) must not create a new file.
 static CURRENT_SESSION: AtomicU64 = AtomicU64::new(0);
@@ -140,17 +147,22 @@ fn spawn_writer(
     (tx, handle)
 }
 
-/// Arm the spool for one dictation session. Any previous spool is discarded
-/// first: a stop and a new start can never share a file. A private-app
+/// Arm the spool for one dictation session. Only an unsealed active spool is
+/// discarded: sealed spools from earlier dictations may still be waiting for
+/// transcription/History and must stay recoverable (#589). A private-app
 /// session or a session with history saving off is never armed, so a crash
 /// cannot persist its audio (#488).
 pub fn begin(session: u64, source: &str, suppress: bool) {
-    discard();
+    CURRENT_SESSION.store(0, Ordering::SeqCst);
+    if let Some(active) = ACTIVE.lock().ok().and_then(|mut guard| guard.take()) {
+        let _ = active.tx.send(Msg::Discard);
+        drop(active.tx);
+        let _ = active.handle.join();
+    }
     if session == 0 {
         return;
     }
     if suppress {
-        CURRENT_SESSION.store(0, Ordering::SeqCst);
         log::info!("recovery: session suppressed ({source}); crash spool disabled");
         return;
     }
@@ -265,43 +277,84 @@ pub fn seal() {
         drop(active.tx);
         let _ = active.handle.join();
         if let Ok(mut sealed) = SEALED.lock() {
-            sealed.push((active.pcm, active.meta));
+            sealed.push(Sealed {
+                session: active.session,
+                pcm: active.pcm,
+                meta: active.meta,
+            });
         }
     }
 }
 
-/// Remove sealed spools after the transcript is durably recorded.
-pub fn commit() {
-    let sealed = SEALED
-        .lock()
-        .ok()
-        .map(|mut guarded| std::mem::take(&mut *guarded))
-        .unwrap_or_default();
-    for (pcm, meta) in sealed {
-        let _ = std::fs::remove_file(pcm);
-        let _ = std::fs::remove_file(meta);
+fn remove_sealed_where(matches: impl Fn(u64) -> bool) {
+    let mut keep = Vec::new();
+    if let Ok(mut sealed) = SEALED.lock() {
+        for entry in std::mem::take(&mut *sealed) {
+            if matches(entry.session) {
+                let _ = std::fs::remove_file(entry.pcm);
+                let _ = std::fs::remove_file(entry.meta);
+            } else {
+                keep.push(entry);
+            }
+        }
+        *sealed = keep;
     }
 }
 
-/// A cancel, history-off or clean startup replacement discards active and
-/// sealed spools: nothing to recover. Callbacks still in flight see session
-/// zero and stop writing.
-pub fn discard() {
+/// Remove only sealed spools belonging to `session` after its transcript is
+/// durably recorded. Other sessions may still be recognizing or recording.
+pub fn commit(session: u64) {
+    if session == 0 {
+        return;
+    }
+    remove_sealed_where(|owner| owner == session);
+}
+
+/// Discard the active spool of one cancelled session without touching sealed
+/// spools from other dictations. Used by capture-cancel paths; a graceful
+/// shutdown may have already sealed the same session.
+pub fn discard_active(session: u64) {
+    if session == 0 {
+        return;
+    }
+    if CURRENT_SESSION.load(Ordering::SeqCst) == session {
+        CURRENT_SESSION.store(0, Ordering::SeqCst);
+    }
+    let active = ACTIVE.lock().ok().and_then(|mut guard| {
+        if guard.as_ref().map(|a| a.session) == Some(session) {
+            guard.take()
+        } else {
+            None
+        }
+    });
+    if let Some(active) = active {
+        let _ = active.tx.send(Msg::Discard);
+        drop(active.tx);
+        let _ = active.handle.join();
+    }
+}
+
+/// Discard both active and sealed spools of one specific session (for example
+/// a streaming session cancelled after Stop sealed its spool).
+pub fn discard_session(session: u64) {
+    if session == 0 {
+        return;
+    }
+    discard_active(session);
+    remove_sealed_where(|owner| owner == session);
+}
+
+/// History-off discards every active and sealed spool: nothing may be
+/// recovered once the user disables history saving. Callbacks still in flight
+/// see session zero and stop writing.
+pub fn discard_all() {
     CURRENT_SESSION.store(0, Ordering::SeqCst);
     if let Some(active) = ACTIVE.lock().ok().and_then(|mut guard| guard.take()) {
         let _ = active.tx.send(Msg::Discard);
         drop(active.tx);
         let _ = active.handle.join();
     }
-    let sealed = SEALED
-        .lock()
-        .ok()
-        .map(|mut guarded| std::mem::take(&mut *guarded))
-        .unwrap_or_default();
-    for (pcm, meta) in sealed {
-        let _ = std::fs::remove_file(pcm);
-        let _ = std::fs::remove_file(meta);
-    }
+    remove_sealed_where(|_| true);
 }
 
 /// Decode a spool in fixed blocks and keep the last ten minutes of mono
@@ -561,7 +614,7 @@ mod privacy_tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(std::fs::read_dir(&dir).unwrap().count() > 0);
-        discard();
+        discard_all();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         // Turning history off mid-recording discards the spool; the next
         // audio callback must not recreate a .pcm file for the old session.
@@ -588,7 +641,7 @@ mod privacy_tests {
         let dir = std::env::temp_dir().join(format!("vd-sealed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        discard();
+        discard_all();
         begin(9_004, "mic", false);
         append_to(
             Some(dir.clone()),
@@ -615,7 +668,7 @@ mod privacy_tests {
             "sealed audio is recoverable: {}",
             restored.len()
         );
-        commit();
+        commit(9_004);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
 
         begin(9_005, "mic", false);
@@ -627,9 +680,69 @@ mod privacy_tests {
             16_000,
             1,
         );
-        discard();
+        discard_session(9_005);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_session_and_its_commit_keep_an_earlier_sealed_spool() {
+        let _serial = SERIAL.lock().unwrap();
+        let dir_a = std::env::temp_dir().join(format!("vd-sealed-a-{}", std::process::id()));
+        let dir_b = std::env::temp_dir().join(format!("vd-sealed-b-{}", std::process::id()));
+        for dir in [&dir_a, &dir_b] {
+            let _ = std::fs::remove_dir_all(dir);
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        discard_all();
+
+        begin(9_010, "mic", false);
+        append_to(
+            Some(dir_a.clone()),
+            9_010,
+            "mic",
+            &vec![0.25f32; 32_000],
+            16_000,
+            1,
+        );
+        seal();
+        let files_a: Vec<_> = std::fs::read_dir(&dir_a)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        assert_eq!(files_a.len(), 2);
+
+        // Starting B must not touch A's sealed spool while A is still being
+        // recognized; a crash here has to recover both recordings.
+        begin(9_011, "mic", false);
+        assert!(files_a.iter().all(|path| path.is_file()));
+        append_to(
+            Some(dir_b.clone()),
+            9_011,
+            "mic",
+            &vec![0.5f32; 3_200],
+            16_000,
+            1,
+        );
+        seal();
+        let files_b: Vec<_> = std::fs::read_dir(&dir_b)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        assert_eq!(files_b.len(), 2);
+
+        // Committing B must leave A's sealed spool intact, and deleting A
+        // afterwards must not remove B's already committed files.
+        commit(9_011);
+        assert!(files_a.iter().all(|path| path.is_file()));
+        assert!(files_b.iter().all(|path| !path.exists()));
+        discard_session(9_010);
+        assert!(files_a.iter().all(|path| !path.exists()));
+
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
     }
 }
 

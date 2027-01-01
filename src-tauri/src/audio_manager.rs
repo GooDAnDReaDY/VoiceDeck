@@ -89,6 +89,9 @@ pub(crate) struct Inner {
     /// audio thread so a hot-plug fallback is visible to commands.
     pub device_name: Arc<Mutex<String>>,
     pub last_clip: Option<Vec<f32>>,
+    /// Recovery session paired with `last_clip`, so transcription commits or
+    /// discards only the spool of that dictation (#589).
+    pub last_clip_session: Option<u64>,
     pub cmd_tx: Option<std::sync::mpsc::Sender<AudioCmd>>,
     /// Set by a stream error callback or the watchdog; the audio thread
     /// rebuilds the input stream on the next available priority device.
@@ -108,6 +111,9 @@ pub(crate) struct Inner {
     /// Monotonic session id: finish must only act on the session it saw
     /// before the tail sleep (audit 0.1.112).
     pub session: u64,
+    /// Session id read by callbacks of the current audio stream. A reused
+    /// always-on stream is re-armed with the new dictation's id (#589).
+    pub stream_session: Arc<AtomicU64>,
     silero: Option<transcribe_cpp::VadSession>,
 }
 
@@ -126,6 +132,7 @@ impl Inner {
             recording: false,
             device_name: Arc::new(Mutex::new(String::new())),
             last_clip: None,
+            last_clip_session: None,
             cmd_tx: None,
             lost: Arc::new(AtomicBool::new(false)),
             level_thread_stop: Arc::new(AtomicBool::new(false)),
@@ -134,6 +141,7 @@ impl Inner {
             muted: None,
             duck_prev: None,
             session: 0,
+            stream_session: Arc::new(AtomicU64::new(0)),
             media_paused: false,
             limit_notified: false,
             vad_enabled: true,
@@ -533,12 +541,17 @@ fn start_capture_with(
         ),
     }
 
-    let mut begin_session: Option<(u64, &'static str)> = None;
+    let session: u64;
     let (sys_setup, mic_setup) = {
         let mut inner = manager.inner.lock().map_err(|_| "audio state poisoned")?;
         inner.vad_enabled = prefs.vad_enabled.unwrap_or(true);
         inner.vad_backend = prefs.vad_backend.unwrap_or_else(|| "auto".into());
         inner.limit_notified = false;
+        // Every dictation start gets a fresh session id, even when the
+        // always-on audio stream is reused. Stop guards and recovery spool
+        // commits then stay scoped to one dictation (#589).
+        session = inner.session.wrapping_add(1);
+        inner.session = session;
         // A source switch must not inherit the previous stream's timestamp:
         // the watchdog would see a stale value and report a false stall.
         inner.last_callback_ms.store(now_ms(), Ordering::Relaxed);
@@ -555,11 +568,11 @@ fn start_capture_with(
                 inner.pipeline = None;
             }
             if reuse {
+                inner.stream_session.store(session, Ordering::SeqCst);
                 (Some(SystemSetup::Reuse), None)
             } else {
-                let session = inner.session.wrapping_add(1);
-                inner.session = session;
-                begin_session = Some((session, "system"));
+                let stream_session = Arc::new(AtomicU64::new(session));
+                inner.stream_session = Arc::clone(&stream_session);
                 let stop = Arc::new(AtomicBool::new(false));
                 let stop_thread = Arc::clone(&stop);
                 let pipeline = Arc::new(Mutex::new(AudioPipeline::new(&config, 48_000, 2)));
@@ -567,6 +580,7 @@ fn start_capture_with(
                 let cb_pipeline = Arc::clone(&pipeline);
                 let cb_stamp = Arc::clone(&inner.last_callback_ms);
                 let cb_app = app.clone();
+                let cb_session = Arc::clone(&stream_session);
                 let handle = std::thread::spawn(move || {
                     crate::wasapi_loopback::run_loopback(
                         move |samples| {
@@ -580,7 +594,7 @@ fn start_capture_with(
                                 if spool {
                                     crate::recovery::append(
                                         &cb_app,
-                                        session,
+                                        cb_session.load(Ordering::SeqCst),
                                         "system",
                                         samples,
                                         pl.input_rate(),
@@ -617,11 +631,9 @@ fn start_capture_with(
                 inner.level_thread_stop = Arc::new(AtomicBool::new(false));
             }
             if reuse {
+                inner.stream_session.store(session, Ordering::SeqCst);
                 (None, Some(MicSetup::Reuse))
             } else {
-                let session = inner.session.wrapping_add(1);
-                inner.session = session;
-                begin_session = Some((session, "mic"));
                 // The real rate/channels are negotiated by the audio thread;
                 // this placeholder is replaced before the first callback.
                 let pipeline = Arc::new(Mutex::new(AudioPipeline::new(&config, 48_000, 1)));
@@ -635,11 +647,13 @@ fn start_capture_with(
                 let abort = Arc::new(AtomicBool::new(false));
                 let cb_abort = Arc::clone(&abort);
                 let cb_app = app.clone();
+                let stream_session = Arc::new(AtomicU64::new(session));
+                inner.stream_session = Arc::clone(&stream_session);
                 std::thread::spawn(move || {
                     run_audio_thread(
                         &cb_app,
                         candidates,
-                        session,
+                        stream_session,
                         cb_pipeline,
                         stamp,
                         cb_device,
@@ -657,7 +671,8 @@ fn start_capture_with(
         }
     };
 
-    if let Some((session, source)) = begin_session {
+    {
+        let source = if system { "system" } else { "mic" };
         // Read the history policy under the settings lock and arm the spool in
         // the same critical section: a save_history=false write that already
         // returned must never be followed by a stale start re-arming it (#488).
@@ -816,7 +831,7 @@ type InputStream = cpal::Stream;
 fn build_input_stream(
     app: &tauri::AppHandle,
     candidate: &Option<String>,
-    session: u64,
+    session: &Arc<AtomicU64>,
     pipeline: &Arc<Mutex<AudioPipeline>>,
     stamp: &Arc<AtomicU64>,
     lost: &Arc<AtomicBool>,
@@ -833,6 +848,7 @@ fn build_input_stream(
         let st = Arc::clone(stamp);
         let el = Arc::clone(lost);
         let cb_app = app.clone();
+        let cb_session = Arc::clone(session);
         let err_name = name.to_string();
         let stream = prepared.start(
             move |samples| {
@@ -843,7 +859,7 @@ fn build_input_stream(
                     if spool {
                         crate::recovery::append(
                             &cb_app,
-                            session,
+                            cb_session.load(Ordering::SeqCst),
                             "mic",
                             samples,
                             p.input_rate(),
@@ -888,6 +904,7 @@ fn build_input_stream(
                 let st = Arc::clone(stamp);
                 let el = Arc::clone(lost);
                 let cb_app = app.clone();
+                let cb_session = Arc::clone(session);
                 let err_name = name.clone();
                 device.build_input_stream(
                     &sconf,
@@ -899,7 +916,7 @@ fn build_input_stream(
                             if spool {
                                 crate::recovery::append(
                                     &cb_app,
-                                    session,
+                                    cb_session.load(Ordering::SeqCst),
                                     "mic",
                                     d,
                                     p.input_rate(),
@@ -920,6 +937,7 @@ fn build_input_stream(
                 let st = Arc::clone(stamp);
                 let el = Arc::clone(lost);
                 let cb_app = app.clone();
+                let cb_session = Arc::clone(session);
                 let err_name = name.clone();
                 device.build_input_stream(
                     &sconf,
@@ -932,7 +950,7 @@ fn build_input_stream(
                             if spool {
                                 crate::recovery::append(
                                     &cb_app,
-                                    session,
+                                    cb_session.load(Ordering::SeqCst),
                                     "mic",
                                     &f,
                                     p.input_rate(),
@@ -962,7 +980,7 @@ fn build_input_stream(
 fn build_first_available(
     app: &tauri::AppHandle,
     candidates: &[Option<String>],
-    session: u64,
+    session: &Arc<AtomicU64>,
     skip: Option<&str>,
     pipeline: &Arc<Mutex<AudioPipeline>>,
     stamp: &Arc<AtomicU64>,
@@ -1046,7 +1064,7 @@ pub(crate) fn last_input_device(app: &AppHandle) -> Option<String> {
 fn run_audio_thread(
     app: &tauri::AppHandle,
     candidates: Vec<Option<String>>,
-    session: u64,
+    session: Arc<AtomicU64>,
     pipeline: Arc<Mutex<AudioPipeline>>,
     stamp: Arc<AtomicU64>,
     device_name: Arc<Mutex<String>>,
@@ -1056,7 +1074,7 @@ fn run_audio_thread(
     reply_tx: std::sync::mpsc::Sender<Result<String, String>>,
 ) {
     let (stream, name) =
-        match build_first_available(app, &candidates, session, None, &pipeline, &stamp, &lost) {
+        match build_first_available(app, &candidates, &session, None, &pipeline, &stamp, &lost) {
             Ok(ok) => ok,
             Err(e) => {
                 let _ = reply_tx.send(Err(e));
@@ -1096,7 +1114,7 @@ fn run_audio_thread(
         match build_first_available(
             app,
             &candidates,
-            session,
+            &session,
             failed.as_deref(),
             &pipeline,
             &stamp,
@@ -1194,6 +1212,7 @@ fn finish_capture(
                 log::info!("clip normalized: peak {peak:.4} gain x{gain:.1}");
             }
             inner.last_clip = Some(samples);
+            inner.last_clip_session = Some(session);
         }
     }
     inner.recording = false;
@@ -1204,11 +1223,12 @@ fn finish_capture(
     // Joining the spool writer must not run under the audio lock: a slow
     // disk would otherwise block capture_state, pause and the next start.
     // A normal stop seals the recovery spool until History or the delivery
-    // journal publishes the result; cancel discards it immediately (#589).
+    // journal publishes the result; cancel discards only this session's
+    // active spool, never sealed spools from earlier dictations (#589).
     if keep_clip {
         crate::recovery::seal();
     } else {
-        crate::recovery::discard();
+        crate::recovery::discard_active(session);
     }
     if announce {
         if let Some(peak) = tune_peak {

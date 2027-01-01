@@ -20,11 +20,12 @@ interface LiveState {
   translation: string;
   dropped: number;
   message: string | null;
+  active_source?: string | null;
   prefs: LivePrefs;
 }
 
 const fallbackPrefs: LivePrefs = {
-  source: "system",
+  source: "mic",
   from: "en",
   to: "ru",
   show_original: true,
@@ -92,6 +93,10 @@ export default function LiveOverlay() {
   const showSource = prefs.show_original && state.source.trim().length > 0;
   const primaryLine = state.translation.trim() || (prefs.show_original ? "" : state.source);
   const waiting = state.active && !state.source.trim();
+  const captureSource =
+    state.active_source ?? (state.active ? prefs.source : null);
+  const sourceLabel =
+    captureSource === "system" ? t("overview.system") : t("overview.mic");
 
   return (
     <div
@@ -110,7 +115,9 @@ export default function LiveOverlay() {
         <span className={`live-caption-dot${state.active ? " is-active" : ""}`} aria-hidden="true" />
         <span>{t("live_captions.title")}</span>
         {state.active ? (
-          <span className="live-caption-status">{t("live_captions.listening")}</span>
+          <span className="live-caption-status">
+            {t("live_captions.listening")} · {sourceLabel}
+          </span>
         ) : null}
       </div>
       {state.message ? <div className="live-caption-message">{state.message}</div> : null}

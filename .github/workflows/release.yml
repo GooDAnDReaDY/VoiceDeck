@@ -254,7 +254,13 @@ jobs:
             $actual = Get-FileHash -Algorithm SHA256 $extracted.FullName
             if ($actual.Hash -ne $expected.Hash) { throw "installer $name differs from repository copy" }
           }
-          Write-Host "installer payload contains CPU backend modules and license files"
+          $exe = Get-ChildItem -Path $check -Recurse -Filter "voicedeck.exe" -File | Select-Object -First 1
+          if (-not $exe) { throw "installer extraction misses voicedeck.exe" }
+          $exeVersion = $exe.VersionInfo.ProductVersion
+          if (-not $exeVersion -or -not $exeVersion.StartsWith($env:VERSION)) {
+            throw "installer exe version '$exeVersion' does not match $($env:VERSION)"
+          }
+          Write-Host "installer payload contains CPU backend modules, license files and version $exeVersion"
       - name: Stage installer for SignPath
         if: env.SIGNPATH_ENABLED == 'true'
         shell: pwsh
@@ -374,6 +380,15 @@ jobs:
           set -euo pipefail
           deb="$(find src-tauri/target/release/bundle -type f -name 'VoiceDeck_*.deb' | head -1)"
           test -n "$deb"
+          case "$(basename "$deb")" in
+            "VoiceDeck_${VERSION}_"*.deb) ;;
+            *) echo "unexpected DEB file name: $deb" >&2; exit 1 ;;
+          esac
+          deb_version="$(dpkg-deb -f "$deb" Version)"
+          case "$deb_version" in
+            "$VERSION"|"$VERSION"-*) ;;
+            *) echo "DEB version $deb_version does not match $VERSION" >&2; exit 1 ;;
+          esac
           rm -rf /tmp/vd-deb-check && mkdir -p /tmp/vd-deb-check
           dpkg-deb -x "$deb" /tmp/vd-deb-check
           test -f /tmp/vd-deb-check/usr/bin/voicedeck
@@ -396,6 +411,10 @@ jobs:
           fi
           appimage="$(find src-tauri/target/release/bundle -type f -name '*.AppImage' | head -1)"
           test -n "$appimage"
+          case "$(basename "$appimage")" in
+            "VoiceDeck_${VERSION}_"*.AppImage) ;;
+            *) echo "unexpected AppImage file name: $appimage" >&2; exit 1 ;;
+          esac
           rm -rf /tmp/vd-appimage-check && mkdir -p /tmp/vd-appimage-check
           (cd /tmp/vd-appimage-check && "$appimage" --appimage-extract >/dev/null)
           license_file="$(find /tmp/vd-appimage-check -name LICENSE -type f | head -1)"
@@ -554,11 +573,20 @@ jobs:
             -exec cp {} release-assets/ \;
           dmg="$(find release-assets -name '*.dmg' -print -quit)"
           test -n "$dmg"
+          case "$(basename "$dmg")" in
+            "VoiceDeck_${VERSION}_"*.dmg) ;;
+            *) echo "unexpected DMG file name: $dmg" >&2; exit 1 ;;
+          esac
           mountpoint="$(mktemp -d)"
           hdiutil attach -nobrowse -readonly -mountpoint "$mountpoint" "$dmg" >/dev/null
           trap 'hdiutil detach "$mountpoint" >/dev/null 2>&1 || true' EXIT
           app="$(find "$mountpoint" -maxdepth 1 -name '*.app' -print -quit)"
           test -n "$app"
+          app_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          test "$app_version" = "$VERSION" || {
+            echo "macOS app version $app_version does not match $VERSION" >&2
+            exit 1
+          }
           cmp LICENSE "$app/Contents/Resources/LICENSE"
           cmp THIRD_PARTY.md "$app/Contents/Resources/THIRD_PARTY.md"
           hdiutil detach "$mountpoint" >/dev/null

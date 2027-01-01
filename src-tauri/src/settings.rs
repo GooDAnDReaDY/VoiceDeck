@@ -913,7 +913,7 @@ pub fn import_bundle(
     write_unlocked(app, &next)?;
     drop(_guard);
     if !next.save_history_enabled() {
-        crate::recovery::discard();
+        crate::recovery::discard_all();
     }
     Ok(BundleImport {
         applied,
@@ -1319,7 +1319,7 @@ where
     };
     if result.is_ok() {
         if !save_history {
-            crate::recovery::discard();
+            crate::recovery::discard_all();
         }
         if channel_changed {
             crate::update_worker::on_channel_changed(app);
