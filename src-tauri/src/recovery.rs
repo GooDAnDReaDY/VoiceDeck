@@ -59,11 +59,32 @@ struct Sealed {
 }
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
-/// Spools sealed at Stop and kept recoverable until History/journal accepts
+/// Sealed spools and the cancels that arrived while a spool was being sealed.
+///
+/// Spools sealed at Stop are kept recoverable until History/journal accepts
 /// the result. Each entry is scoped to the dictation session that created it:
 /// a newer start, commit or cancel must never touch another session's spool
-/// (#589).
-static SEALED: Mutex<Vec<Sealed>> = Mutex::new(Vec::new());
+/// (#589). The two lists share one lock: a cancel that finds nothing sealed
+/// must be seen by the seal that is publishing at that moment, and a publish
+/// must be seen by the cancel that is looking for it.
+struct SealedStore {
+    entries: Vec<Sealed>,
+    /// Sessions cancelled while their spool was neither active nor sealed:
+    /// it was being sealed at that moment. The seal removes the files
+    /// instead of publishing them, so a cancelled dictation never comes back
+    /// as a crash copy.
+    discard_on_seal: Vec<u64>,
+}
+static SEALED: Mutex<SealedStore> = Mutex::new(SealedStore {
+    entries: Vec::new(),
+    discard_on_seal: Vec::new(),
+});
+/// Sessions whose spool [`seal_current`] sealed at shutdown. The cancel that
+/// follows the seal at shutdown must leave that spool recoverable at the next
+/// start: the user quit during a dictation, they did not cancel it.
+static PRESERVED_AT_SHUTDOWN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+/// How many session ids the pending lists remember; older ones are dropped.
+const PENDING_CAP: usize = 64;
 /// The session that may write to the spool. Zero means no session: callbacks
 /// that outlive a stop (keep-alive, lazy close) must not create a new file.
 static CURRENT_SESSION: AtomicU64 = AtomicU64::new(0);
@@ -306,6 +327,14 @@ pub fn seal(session: u64) {
 pub fn seal_current() {
     CURRENT_SESSION.store(0, Ordering::SeqCst);
     if let Some(active) = ACTIVE.lock().ok().and_then(|mut guard| guard.take()) {
+        if active.session != 0 {
+            if let Ok(mut preserved) = PRESERVED_AT_SHUTDOWN.lock() {
+                if preserved.len() >= PENDING_CAP {
+                    preserved.remove(0);
+                }
+                preserved.push(active.session);
+            }
+        }
         seal_into(active);
     }
 }
@@ -314,12 +343,37 @@ fn seal_into(active: Active) {
     let _ = active.tx.send(Msg::Seal);
     drop(active.tx);
     let _ = active.handle.join();
-    if let Ok(mut sealed) = SEALED.lock() {
-        sealed.push(Sealed {
-            session: active.session,
-            pcm: active.pcm,
-            meta: active.meta,
-        });
+    // The cancel of this session may have run while the writer was joined:
+    // the spool was out of ACTIVE and not yet in SEALED. Publishing it would
+    // bring a cancelled dictation back as a crash copy.
+    let published = match SEALED.lock() {
+        Ok(mut store) => {
+            if let Some(pos) = store
+                .discard_on_seal
+                .iter()
+                .position(|session| *session == active.session)
+            {
+                store.discard_on_seal.remove(pos);
+                false
+            } else {
+                store.entries.push(Sealed {
+                    session: active.session,
+                    pcm: active.pcm.clone(),
+                    meta: active.meta.clone(),
+                });
+                true
+            }
+        }
+        // A poisoned lock must not lose the recording: keep the spool.
+        Err(_) => true,
+    };
+    if !published {
+        let _ = remove_spool_file(&active.pcm);
+        let _ = remove_spool_file(&active.meta);
+        log::info!(
+            "recovery: session {} was cancelled while its spool was sealed; spool removed",
+            active.session
+        );
     }
 }
 
@@ -331,20 +385,27 @@ fn remove_spool_file(path: &std::path::Path) -> bool {
     }
 }
 
-fn remove_sealed_where(matches: impl Fn(u64) -> bool) {
+/// Remove sealed spools matching `matches`; returns how many were removed.
+fn remove_sealed_where(matches: impl Fn(u64) -> bool) -> usize {
     let mut keep = Vec::new();
+    let mut removed = 0usize;
     if let Ok(mut sealed) = SEALED.lock() {
-        for entry in std::mem::take(&mut *sealed) {
+        for entry in std::mem::take(&mut sealed.entries) {
             // An entry whose files could not be removed stays listed, so the
             // next commit retries instead of leaving an orphan on disk.
-            if !matches(entry.session)
-                || !(remove_spool_file(&entry.pcm) && remove_spool_file(&entry.meta))
-            {
+            if matches(entry.session) {
+                if remove_spool_file(&entry.pcm) && remove_spool_file(&entry.meta) {
+                    removed += 1;
+                } else {
+                    keep.push(entry);
+                }
+            } else {
                 keep.push(entry);
             }
         }
-        *sealed = keep;
+        sealed.entries = keep;
     }
+    removed
 }
 
 /// Remove only sealed spools belonging to `session` after its transcript is
@@ -352,6 +413,9 @@ fn remove_sealed_where(matches: impl Fn(u64) -> bool) {
 pub fn commit(session: u64) {
     if session == 0 {
         return;
+    }
+    if let Ok(mut preserved) = PRESERVED_AT_SHUTDOWN.lock() {
+        preserved.retain(|s| *s != session);
     }
     remove_sealed_where(|owner| owner == session);
 }
@@ -363,21 +427,25 @@ pub fn discard_active(session: u64) {
     if session == 0 {
         return;
     }
+    if let Some(active) = take_active(session) {
+        let _ = active.tx.send(Msg::Discard);
+        drop(active.tx);
+        let _ = active.handle.join();
+    }
+}
+
+/// Take the active spool of `session` out of ACTIVE, if it is that session's.
+fn take_active(session: u64) -> Option<Active> {
     if CURRENT_SESSION.load(Ordering::SeqCst) == session {
         CURRENT_SESSION.store(0, Ordering::SeqCst);
     }
-    let active = ACTIVE.lock().ok().and_then(|mut guard| {
+    ACTIVE.lock().ok().and_then(|mut guard| {
         if guard.as_ref().map(|a| a.session) == Some(session) {
             guard.take()
         } else {
             None
         }
-    });
-    if let Some(active) = active {
-        let _ = active.tx.send(Msg::Discard);
-        drop(active.tx);
-        let _ = active.handle.join();
-    }
+    })
 }
 
 /// Discard both the active and the sealed spools of one session: a
@@ -389,8 +457,55 @@ pub fn discard_session(session: u64) {
     if session == 0 {
         return;
     }
-    discard_active(session);
-    remove_sealed_where(|owner| owner == session);
+    // A spool sealed by shutdown stays for the next-start recovery: the
+    // cancel that follows the seal at shutdown belongs to the quit path, not
+    // to a user who changed their mind about the dictation.
+    if let Ok(mut preserved) = PRESERVED_AT_SHUTDOWN.lock() {
+        if let Some(pos) = preserved.iter().position(|s| *s == session) {
+            preserved.remove(pos);
+            drop(preserved);
+            discard_active(session);
+            return;
+        }
+    }
+    let had_active = if let Some(active) = take_active(session) {
+        let _ = active.tx.send(Msg::Discard);
+        drop(active.tx);
+        let _ = active.handle.join();
+        true
+    } else {
+        false
+    };
+    if had_active {
+        remove_sealed_where(|owner| owner == session);
+        return;
+    }
+    // Not active. Either it is sealed (remove it) or it is being sealed right
+    // now (the seal will see the request and remove the files instead of
+    // publishing them). Both decisions happen under the one lock.
+    let mut handled = false;
+    if let Ok(mut store) = SEALED.lock() {
+        let mut keep = Vec::new();
+        for entry in std::mem::take(&mut store.entries) {
+            if entry.session == session {
+                if remove_spool_file(&entry.pcm) && remove_spool_file(&entry.meta) {
+                    handled = true;
+                } else {
+                    keep.push(entry);
+                    handled = true;
+                }
+            } else {
+                keep.push(entry);
+            }
+        }
+        if !handled {
+            if store.discard_on_seal.len() >= PENDING_CAP {
+                store.discard_on_seal.remove(0);
+            }
+            store.discard_on_seal.push(session);
+        }
+        store.entries = keep;
+    }
 }
 
 /// History-off discards every active and sealed spool: nothing may be
@@ -398,6 +513,9 @@ pub fn discard_session(session: u64) {
 /// see session zero and stop writing.
 pub fn discard_all() {
     CURRENT_SESSION.store(0, Ordering::SeqCst);
+    if let Ok(mut preserved) = PRESERVED_AT_SHUTDOWN.lock() {
+        preserved.clear();
+    }
     if let Some(active) = ACTIVE.lock().ok().and_then(|mut guard| guard.take()) {
         let _ = active.tx.send(Msg::Discard);
         drop(active.tx);
@@ -1036,6 +1154,65 @@ mod privacy_tests {
         assert_eq!(files_a.len(), 2);
         commit(9_040);
         assert!(files_a.iter().all(|path| !path.exists()));
+        let _ = std::fs::remove_dir_all(dir_a.parent().unwrap());
+    }
+
+    #[test]
+    fn a_quit_during_a_dictation_keeps_the_spool_for_the_next_start() {
+        // shutdown_cleanup seals the in-flight spool and then the cancel path
+        // runs for the same session. Quitting is not cancelling: the
+        // dictation must still be offered for recovery at the next start.
+        let _serial = SERIAL.lock().unwrap();
+        let (dir_a, _dir_b) = two_session_dirs("quit-cancel");
+        begin(9_060, "mic", false);
+        append_to(
+            Some(dir_a.clone()),
+            9_060,
+            "mic",
+            &vec![0.25f32; 32_000],
+            16_000,
+            1,
+        );
+        let files_a = wait_for_spool_files(&dir_a, 2);
+        assert_eq!(files_a.len(), 2);
+        seal_current();
+        discard_session(9_060);
+        assert!(
+            files_a.iter().all(|path| path.is_file()),
+            "a quit during a dictation must keep its recording"
+        );
+        commit(9_060);
+        assert!(files_a.iter().all(|path| !path.exists()));
+        let _ = std::fs::remove_dir_all(dir_a.parent().unwrap());
+    }
+
+    #[test]
+    fn a_cancel_during_the_seal_of_its_spool_leaves_nothing_to_recover() {
+        // The next session takes A's spool out of ACTIVE to seal it; A's
+        // cancel arrives while the writer is joined and the spool is in
+        // neither container. Publishing it after the cancel would bring a
+        // cancelled recording back as a crash copy.
+        let _serial = SERIAL.lock().unwrap();
+        let (dir_a, _dir_b) = two_session_dirs("seal-race");
+        begin(9_050, "mic", false);
+        append_to(
+            Some(dir_a.clone()),
+            9_050,
+            "mic",
+            &vec![0.25f32; 32_000],
+            16_000,
+            1,
+        );
+        let files_a = wait_for_spool_files(&dir_a, 2);
+        assert_eq!(files_a.len(), 2);
+        let active = ACTIVE.lock().unwrap().take().expect("A's active spool");
+        assert_eq!(active.session, 9_050);
+        discard_session(9_050);
+        seal_into(active);
+        assert!(
+            files_a.iter().all(|path| !path.exists()),
+            "a cancelled recording must not be sealed as a crash copy"
+        );
         let _ = std::fs::remove_dir_all(dir_a.parent().unwrap());
     }
 }
