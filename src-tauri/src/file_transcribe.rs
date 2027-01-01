@@ -967,68 +967,106 @@ fn transcribe_stream(
     };
     cancelled = finalize_cancellation(cancelled, cancel, commit_gate);
     let status = if cancelled { "cancelled" } else { "done" };
-    let history = match crate::history::record_from_wav_with(
-        app,
-        &path,
-        duration_ms,
-        &text,
-        source,
-        &recorded_model,
-        &tags,
-        original_filename,
-        if source == "file" { Some(status) } else { None },
-    ) {
-        Ok(mut entry) => {
-            if !aligned_words.is_empty() {
-                if let Err(error) = crate::history::set_words(app, &entry.id, &aligned_words) {
-                    log::warn!("file transcription: word timings not stored: {error}");
-                } else {
-                    entry.words = Some(aligned_words.clone());
+    // History off: the user does not want transcripts kept, files included
+    // (#689). The temporary WAV has no owner then and is removed.
+    let history = if file_transcript_goes_to_history(&crate::settings::load(app)) {
+        Some(
+            match crate::history::record_from_wav_with(
+                app,
+                &path,
+                duration_ms,
+                &text,
+                source,
+                &recorded_model,
+                &tags,
+                original_filename,
+                if source == "file" { Some(status) } else { None },
+            ) {
+                Ok(mut entry) => {
+                    if !aligned_words.is_empty() {
+                        if let Err(error) =
+                            crate::history::set_words(app, &entry.id, &aligned_words)
+                        {
+                            log::warn!("file transcription: word timings not stored: {error}");
+                        } else {
+                            entry.words = Some(aligned_words.clone());
+                        }
+                    }
+                    if diarization_too_long {
+                        let warning = "diarization_skipped_long: files longer than 60 minutes are transcribed without speaker labels".to_string();
+                        if let Err(error) = crate::history::add_warning(app, &entry.id, &warning) {
+                            log::warn!("diarization: warning not stored: {error}");
+                        } else {
+                            entry.warnings.push(warning);
+                        }
+                    }
+                    if decoder_loops > 0 {
+                        let warning = format!("decoder_loop_discarded: {decoder_loops}");
+                        if let Err(error) = crate::history::add_warning(app, &entry.id, &warning) {
+                            log::warn!("file transcription: warning not stored: {error}");
+                        } else {
+                            entry.warnings.push(warning);
+                        }
+                    }
+                    if let Some(segments) = diarized {
+                        if let Err(error) =
+                            crate::history::set_meeting_data(app, &entry.id, &segments, None)
+                        {
+                            log::warn!("diarization: could not store segments: {error}");
+                        } else {
+                            entry.segments = Some(segments);
+                            // Let an open History view pick the speaker rows up as
+                            // soon as the file job commits.
+                            let _ = app.emit("history-updated", ());
+                        }
+                    }
+                    entry
                 }
-            }
-            if diarization_too_long {
-                let warning = "diarization_skipped_long: files longer than 60 minutes are transcribed without speaker labels".to_string();
-                if let Err(error) = crate::history::add_warning(app, &entry.id, &warning) {
-                    log::warn!("diarization: warning not stored: {error}");
-                } else {
-                    entry.warnings.push(warning);
+                Err(error) => {
+                    let _ = std::fs::remove_file(&path);
+                    return Err(FileError::other(error));
                 }
-            }
-            if decoder_loops > 0 {
-                let warning = format!("decoder_loop_discarded: {decoder_loops}");
-                if let Err(error) = crate::history::add_warning(app, &entry.id, &warning) {
-                    log::warn!("file transcription: warning not stored: {error}");
-                } else {
-                    entry.warnings.push(warning);
-                }
-            }
-            if let Some(segments) = diarized {
-                if let Err(error) =
-                    crate::history::set_meeting_data(app, &entry.id, &segments, None)
-                {
-                    log::warn!("diarization: could not store segments: {error}");
-                } else {
-                    entry.segments = Some(segments);
-                    // Let an open History view pick the speaker rows up as
-                    // soon as the file job commits.
-                    let _ = app.emit("history-updated", ());
-                }
-            }
-            entry
-        }
-        Err(error) => {
-            let _ = std::fs::remove_file(&path);
-            return Err(FileError::other(error));
-        }
+            },
+        )
+    } else {
+        log::info!("file transcription: history saving is turned off, not recorded");
+        let _ = std::fs::remove_file(&path);
+        None
     };
     Ok(FileJobOutcome {
-        history: Some(history),
+        history,
         cancelled,
         duration_ms,
         text,
         words: aligned_words,
         txt_path: None,
     })
+}
+
+/// Whether a finished file transcript is stored in History: the same master
+/// switch dictation obeys (#488, #689).
+fn file_transcript_goes_to_history(settings: &crate::settings::Settings) -> bool {
+    settings.save_history_enabled()
+}
+
+#[cfg(test)]
+mod history_switch_tests {
+    use super::file_transcript_goes_to_history;
+
+    #[test]
+    fn file_transcripts_obey_the_history_switch() {
+        // #689: with history saving off a transcribed file leaves no record.
+        let mut off = crate::settings::Settings::default();
+        off.save_history = Some(false);
+        assert!(!file_transcript_goes_to_history(&off));
+        let mut on = crate::settings::Settings::default();
+        on.save_history = Some(true);
+        assert!(file_transcript_goes_to_history(&on));
+        // Unset means the default: saving on.
+        assert!(file_transcript_goes_to_history(
+            &crate::settings::Settings::default()
+        ));
+    }
 }
 
 /// Sidecar txt and clipboard delivery for a finished file job (#399). Both

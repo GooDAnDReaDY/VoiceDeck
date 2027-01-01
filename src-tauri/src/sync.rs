@@ -530,63 +530,77 @@ fn generate_sync_code(
 }
 
 #[tauri::command]
-pub fn sync_generate(app: tauri::AppHandle, window: tauri::Window) -> Result<String, String> {
+pub async fn sync_generate(app: tauri::AppHandle, window: tauri::Window) -> Result<String, String> {
     crate::require_studio(&window)?;
-    let s = settings::load(&app);
-    generate_sync_code(&s, push, |code, stamp| {
-        settings::update(&app, |st| {
-            st.sync_code = Some(code.to_string());
-            st.sync_last_at = Some(stamp.to_string());
+    // The relay is reached over the network: keep it off the main thread so
+    // Studio stays responsive on a slow connection (#690).
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = settings::load(&app);
+        generate_sync_code(&s, push, |code, stamp| {
+            settings::update(&app, |st| {
+                st.sync_code = Some(code.to_string());
+                st.sync_last_at = Some(stamp.to_string());
+            })
         })
     })
+    .await
+    .map_err(|e| format!("join: {e}"))?
 }
 
 #[tauri::command]
-pub fn sync_push(app: tauri::AppHandle, window: tauri::Window) -> Result<(), String> {
+pub async fn sync_push(app: tauri::AppHandle, window: tauri::Window) -> Result<(), String> {
     crate::require_studio(&window)?;
-    let s = settings::load(&app);
-    let code = s
-        .sync_code
-        .clone()
-        .filter(|c| !c.is_empty())
-        .ok_or("сначала сгенерируйте код")?;
-    let code = normalize_code(&code).ok_or("сохранённый код повреждён; создайте новый")?;
-    if code.len() == 9 {
-        return Err("старый 9-значный код только для чтения: создайте новый код".into());
-    }
-    push(&s, &code)?;
-    settings::update(&app, |st| st.sync_last_at = Some(now_stamp()))?;
-    Ok(())
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = settings::load(&app);
+        let code = s
+            .sync_code
+            .clone()
+            .filter(|c| !c.is_empty())
+            .ok_or("сначала сгенерируйте код")?;
+        let code = normalize_code(&code).ok_or("сохранённый код повреждён; создайте новый")?;
+        if code.len() == 9 {
+            return Err("старый 9-значный код только для чтения: создайте новый код".into());
+        }
+        push(&s, &code)?;
+        settings::update(&app, |st| st.sync_last_at = Some(now_stamp()))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn sync_pull(
+pub async fn sync_pull(
     app: tauri::AppHandle,
     window: tauri::Window,
     code: Option<String>,
 ) -> Result<(), String> {
     crate::require_studio(&window)?;
-    let s = settings::load(&app);
-    let raw = code
-        .filter(|c| !c.is_empty())
-        .or_else(|| s.sync_code.clone())
-        .ok_or("введите код")?;
-    let code =
-        normalize_code(&raw).ok_or("код должен состоять из 12 символов вида ABCD-EFGH-JKLM")?;
-    let (payload, envelope_ts) = pull(&s, &code)?;
-    let now = now_secs();
-    settings::update(&app, |st| {
-        merge(st, payload);
-        st.sync_code = Some(code.clone());
-        st.sync_last_at = Some(now_stamp());
-        st.sync_last_envelope_ts = Some(store_envelope_ts(
-            st.sync_last_envelope_ts,
-            envelope_ts,
-            now,
-        ));
-    })?;
-    let _ = app.emit("settings-changed", ());
-    Ok(())
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = settings::load(&app);
+        let raw = code
+            .filter(|c| !c.is_empty())
+            .or_else(|| s.sync_code.clone())
+            .ok_or("введите код")?;
+        let code =
+            normalize_code(&raw).ok_or("код должен состоять из 12 символов вида ABCD-EFGH-JKLM")?;
+        let (payload, envelope_ts) = pull(&s, &code)?;
+        let now = now_secs();
+        settings::update(&app, |st| {
+            merge(st, payload);
+            st.sync_code = Some(code.clone());
+            st.sync_last_at = Some(now_stamp());
+            st.sync_last_envelope_ts = Some(store_envelope_ts(
+                st.sync_last_envelope_ts,
+                envelope_ts,
+                now,
+            ));
+        })?;
+        let _ = app.emit("settings-changed", ());
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
 }
 
 #[cfg(test)]

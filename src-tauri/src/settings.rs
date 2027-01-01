@@ -661,6 +661,15 @@ pub(crate) fn path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
 
 static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Take the settings lock even when a panic poisoned it: one failure must
+/// not leave settings unreadable until the app is restarted (#719). The data
+/// behind the lock is `()`, so there is no torn state to protect.
+fn lock_settings() -> std::sync::MutexGuard<'static, ()> {
+    SETTINGS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Outcome of reading `settings.json`. `recovered` is `Some` only when the
 /// file was corrupt and the original was moved to that backup: the caller
 /// holds salvaged values that exist in memory alone and must write them back.
@@ -967,7 +976,7 @@ pub fn import_bundle(
         return Err("settings bundle has no settings object".into());
     };
 
-    let _guard = SETTINGS_LOCK.lock().map_err(|_| "settings lock poisoned")?;
+    let _guard = lock_settings();
     let current = read_unlocked(app)?;
     let serde_json::Value::Object(mut merged) =
         serde_json::to_value(&current).map_err(|e| format!("serialize settings: {e}"))?
@@ -1380,7 +1389,7 @@ pub fn hf_url(settings: &Settings, url: &str) -> String {
 }
 
 pub fn load(app: &tauri::AppHandle) -> Settings {
-    let _guard = SETTINGS_LOCK.lock().ok();
+    let _guard = lock_settings();
     load_unlocked(app)
 }
 
@@ -1392,7 +1401,7 @@ pub(crate) fn with_current<T>(
     app: &tauri::AppHandle,
     f: impl FnOnce(&Settings) -> T,
 ) -> Result<T, String> {
-    let _guard = SETTINGS_LOCK.lock().map_err(|_| "settings lock poisoned")?;
+    let _guard = lock_settings();
     let current = read_unlocked(app)?;
     Ok(f(&current))
 }
@@ -1446,7 +1455,7 @@ fn write_unlocked(app: &tauri::AppHandle, s: &Settings) -> Result<(), String> {
 }
 
 pub fn try_save(app: &tauri::AppHandle, s: &Settings) -> Result<(), String> {
-    let _guard = SETTINGS_LOCK.lock().map_err(|_| "settings lock poisoned")?;
+    let _guard = lock_settings();
     write_unlocked(app, s)
 }
 
@@ -1459,7 +1468,7 @@ where
     F: FnOnce(&mut Settings),
 {
     let (result, save_history, channel_changed) = {
-        let _guard = SETTINGS_LOCK.lock().map_err(|_| "settings lock poisoned")?;
+        let _guard = lock_settings();
         let mut s = read_unlocked(app)?;
         let old_channel_beta = s.update_channel.as_deref() == Some("beta");
         patch(&mut s);
@@ -2057,6 +2066,24 @@ mod salvage_tests {
         let mut reports = 0usize;
         load_settings_with(&path, |_| Ok(()), |_| reports += 1).expect("salvaged values");
         assert_eq!(reports, 1, "the user learns why nothing is saved");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_settings_lock_recovers_from_a_panic() {
+        // #719: a panic while the lock was held must not leave settings
+        // unreadable until the app is restarted.
+        let panicked = std::thread::spawn(|| {
+            let _guard = super::lock_settings();
+            panic!("boom");
+        });
+        assert!(panicked.join().is_err());
+        let _guard = super::lock_settings();
+        let path = temp_settings_path("poisoned-lock");
+        std::fs::write(&path, "{}").expect("write settings");
+        let settings = load_settings_file(&path);
+        assert_eq!(settings.schema_version, Some(super::CURRENT_SCHEMA));
+        drop(_guard);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
