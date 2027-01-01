@@ -761,6 +761,13 @@ fn runtime_ready(root: &Path) -> bool {
     runtime_ready_dir(&runtime_dir(root))
 }
 
+/// The runtime is usable only when it is present *and* passes verification
+/// (server hash, file manifest, no extra files). A directory that exists but
+/// fails verification must be reinstalled, not accepted (#695).
+fn runtime_usable(root: &Path) -> bool {
+    runtime_ready(root) && verify_runtime_dir(&runtime_dir(root)).is_ok()
+}
+
 fn runtime_ready_dir(dest: &Path) -> bool {
     let Some(server) = server_in(dest) else {
         return false;
@@ -1004,13 +1011,27 @@ fn verify_runtime_dir(dest: &Path) -> Result<(), String> {
                 .into(),
         );
     }
-    let files = marker
-        .get("files")
-        .and_then(|v| v.as_object())
-        .ok_or_else(|| {
-            "local LLM runtime marker has no file manifest; reinstall it in Components".to_string()
-        })?;
-    verify_runtime_files(dest, files)?;
+    let files = match marker.get("files").and_then(|v| v.as_object()) {
+        Some(files) => files.clone(),
+        None => {
+            // A runtime installed before the file manifest existed (#695,
+            // like v0.2.13) carries a valid version and server hash but no
+            // `files`: trust the installed files once and record their
+            // manifest, so later modifications are detected again without a
+            // manual reinstall.
+            let manifest = runtime_file_manifest(dest)?;
+            let mut updated = marker.clone();
+            if let Some(object) = updated.as_object_mut() {
+                object.insert("files".into(), serde_json::Value::Object(manifest.clone()));
+            }
+            if let Err(e) = std::fs::write(&marker_path, updated.to_string()) {
+                log::warn!("local LLM runtime: could not record the file manifest: {e}");
+            }
+            verify_runtime_files(dest, &manifest)?;
+            return Ok(());
+        }
+    };
+    verify_runtime_files(dest, &files)?;
     Ok(())
 }
 
@@ -1461,7 +1482,7 @@ fn install_runtime_blocking(app: &tauri::AppHandle) -> Result<(), String> {
         runtime_asset().ok_or_else(|| "local LLM runtime is not supported here".to_string())?;
     let root = root()?;
     let dest = runtime_dir(&root);
-    if runtime_ready(&root) {
+    if runtime_usable(&root) {
         return Ok(());
     }
     let cancel = Arc::new(AtomicBool::new(false));
@@ -1543,7 +1564,7 @@ fn install_runtime_blocking(app: &tauri::AppHandle) -> Result<(), String> {
             let _ = std::fs::remove_dir_all(&backup);
         }
         let _ = std::fs::remove_file(&archive);
-        if !runtime_ready(&root) {
+        if !runtime_usable(&root) {
             return Err("llama runtime did not validate after install".into());
         }
         Ok(())
@@ -2532,6 +2553,66 @@ mod tests {
         std::fs::write(dir.join(RUNTIME_MARKER), "{\"server_sha256\":\"00\"}").unwrap();
         assert!(verify_runtime_dir(&dir).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_marker_without_files_is_healed_once_and_then_checked() {
+        // #695: a 0.2.13-era runtime has version and server hash but no file
+        // manifest; the first verification records it instead of failing.
+        let dir = std::env::temp_dir().join(format!("vd-llmheal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = if cfg!(windows) {
+            dir.join("llama-server.exe")
+        } else {
+            dir.join("llama-server")
+        };
+        std::fs::write(&server, b"server-binary").unwrap();
+        std::fs::write(dir.join("ggml.dll"), b"original-dll").unwrap();
+        let hash = cached_file_hash(&server).unwrap();
+        let body = serde_json::json!({
+            "version": RUNTIME_TAG,
+            "server_sha256": hash,
+        });
+        std::fs::write(dir.join(RUNTIME_MARKER), body.to_string()).unwrap();
+        verify_runtime_dir(&dir).expect("marker without files heals");
+        let marker = std::fs::read_to_string(dir.join(RUNTIME_MARKER)).unwrap();
+        assert!(marker.contains("files"), "manifest must be recorded now");
+        // From now on a change is caught again.
+        std::fs::write(dir.join("ggml.dll"), b"tampered-dll-with-other-size").unwrap();
+        let err = verify_runtime_dir(&dir).unwrap_err();
+        assert!(err.contains("modified"), "unexpected error: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn runtime_usable_requires_a_passing_verification() {
+        // #695: an existing directory with an extra file is not usable, so
+        // reinstalling it is not a no-op.
+        let root = std::env::temp_dir().join(format!("vd-llmusable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dest = runtime_dir(&root);
+        std::fs::create_dir_all(&dest).unwrap();
+        let server = if cfg!(windows) {
+            dest.join("llama-server.exe")
+        } else {
+            dest.join("llama-server")
+        };
+        std::fs::write(&server, b"server-binary").unwrap();
+        #[cfg(windows)]
+        {
+            std::fs::write(dest.join("ggml.dll"), b"dll").unwrap();
+            std::fs::write(dest.join("ggml-base.dll"), b"dll").unwrap();
+        }
+        record_runtime_marker(&dest);
+        assert!(runtime_usable(&root));
+        std::fs::write(dest.join("ggml-vulkan.dll"), b"unexpected").unwrap();
+        assert!(runtime_ready(&root), "presence check alone still passes");
+        assert!(
+            !runtime_usable(&root),
+            "a runtime that fails verification must be reinstalled"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
