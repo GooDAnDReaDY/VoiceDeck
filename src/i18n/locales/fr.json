@@ -94,6 +94,7 @@
     "hint_record": "Raccourci global pour démarrer et arrêter la dictée. Cliquez sur le raccourci puis appuyez sur la nouvelle combinaison.",
     "hint_record_postprocess": "Second raccourci global : transcrit l’enregistrement et force le post-traitement LLM pour cette prise.",
     "hint_mode": "Maintenir : enregistre tant que la touche est enfoncée. Basculer : appuyez une fois pour démarrer, encore pour arrêter. Hybride accepte les deux.",
+    "hotkey_optional_unavailable": "Ces raccourcis facultatifs sont pris par un autre programme et ne fonctionnent pas : {{list}}. Attribuez-en d’autres dans Studio → Entrée et sortie.",
     "hint_mouse": "Bouton de souris supplémentaire pour contrôler la dictée. X1/X2 sont les boutons latéraux, Milieu la molette.",
     "hint_threshold": "Durée de maintien de la touche avant le début de l’enregistrement en mode Maintenir. 100–1000 ms.",
     "hint_source": "Le microphone enregistre votre voix. L’audio système enregistre ce que lit l’ordinateur.",

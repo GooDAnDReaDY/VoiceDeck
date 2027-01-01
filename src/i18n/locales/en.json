@@ -94,6 +94,7 @@
     "hint_record": "Global shortcut that starts and stops dictation. Click the shortcut button, then press the new key combination.",
     "hint_record_postprocess": "Second global shortcut: transcribes the recording and forces LLM post-processing for this take.",
     "hint_mode": "Hold: record while the key is held. Toggle: press once to start and again to stop. Hold or toggle accepts both.",
+    "hotkey_optional_unavailable": "These optional shortcuts are taken by another program and do not work: {{list}}. Assign different ones in Studio → Input & output.",
     "hint_mouse": "Extra mouse button that also toggles dictation. X1/X2 are the side buttons; Middle is the wheel click.",
     "hint_threshold": "How long the shortcut must be held before Hold mode starts recording. 100–1000 ms.",
     "hint_source": "Microphone records your voice. System audio records what is playing on the computer.",

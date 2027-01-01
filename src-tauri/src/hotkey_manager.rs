@@ -503,6 +503,7 @@ fn announce_registration_problems(
     app: &tauri::AppHandle,
     cfg: &HotkeyConfig,
     result: &Result<(), String>,
+    announce_optional: bool,
 ) {
     let (code, severity, ru, en) = match result {
         Err(error) => (
@@ -518,6 +519,12 @@ fn announce_registration_problems(
             ),
         ),
         Ok(()) => {
+            // At launch the user is not looking at the hotkeys settings: the
+            // Studio card lists occupied optional shortcuts inline, and only a
+            // save that leaves them taken toasts right away (#681).
+            if !announce_optional {
+                return;
+            }
             let failed = OPTIONAL_UNAVAILABLE
                 .lock()
                 .map(|list| list.clone())
@@ -627,12 +634,36 @@ pub(crate) fn record_portal_registration(app: &tauri::AppHandle, result: &Result
 pub struct HotkeyStatus {
     pub registered: bool,
     pub error: Option<String>,
+    /// Optional shortcuts that another program occupies (#681): the Studio
+    /// hotkeys card lists them inline instead of a toast at launch.
+    pub optional_unavailable: Vec<OptionalShortcut>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct OptionalShortcut {
+    pub role: String,
+    pub combo: String,
 }
 
 #[tauri::command]
 pub fn get_hotkey_status(app: tauri::AppHandle) -> HotkeyStatus {
     let (registered, error) = registration_status(&app);
-    HotkeyStatus { registered, error }
+    let optional_unavailable = OPTIONAL_UNAVAILABLE
+        .lock()
+        .map(|list| {
+            list.iter()
+                .map(|(role, combo)| OptionalShortcut {
+                    role: role.clone(),
+                    combo: combo.clone(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    HotkeyStatus {
+        registered,
+        error,
+        optional_unavailable,
+    }
 }
 
 pub(crate) fn registration_status(app: &tauri::AppHandle) -> (bool, Option<String>) {
@@ -947,7 +978,7 @@ pub fn init(app: &tauri::AppHandle) -> Result<(), String> {
     apply_mouse_button(&hm.mouse_button, mouse_button_code(&cfg.mouse_button));
     let result = register_main(app, &cfg);
     record_registration(app, &result);
-    announce_registration_problems(app, &cfg, &result);
+    announce_registration_problems(app, &cfg, &result, false);
     // The UI may have queried config/setup before setup reached init.
     let _ = app.emit("hotkey-status", ());
     let _ = app.emit("settings-changed", ());
@@ -2890,6 +2921,9 @@ pub fn set_hotkey_config(
             return Err(e);
         }
         record_registration(&app, &Ok(()));
+        // The user just chose these shortcuts: tell them right now which
+        // optional ones another program occupies (#681).
+        announce_registration_problems(&app, &config, &Ok::<(), String>(()), true);
         // A session that is recording right now lost its session-scoped
         // cancel key in the swap; put it back.
         restore_session_cancel(&app);

@@ -94,6 +94,7 @@
     "hint_record": "Atalho global que inicia e para o ditado. Clique no botão de atalho e pressione a nova combinação de teclas.",
     "hint_record_postprocess": "Segundo atalho global: transcreve a gravação e força o pós-processamento por LLM nesta tomada.",
     "hint_mode": "Manter: grava enquanto a tecla está pressionada. Alternar: pressione uma vez para iniciar e de novo para parar. Híbrido aceita os dois.",
+    "hotkey_optional_unavailable": "Estes atalhos opcionais estão ocupados por outro programa e não funcionam: {{list}}. Atribua outros em Studio → Entrada e saída.",
     "hint_mouse": "Botão extra do mouse que também alterna o ditado. X1/X2 são os botões laterais; Meio é o clique da roda.",
     "hint_threshold": "Por quanto tempo o atalho deve ser mantido antes de o modo Manter começar a gravar. 100–1000 ms.",
     "hint_source": "O microfone grava sua voz. O áudio do sistema grava o que está tocando no computador.",

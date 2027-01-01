@@ -94,6 +94,7 @@
     "hint_record": "Globales Tastenkürzel zum Starten und Stoppen des Diktats. Klicken Sie auf die Schaltfläche für das Kürzel und drücken Sie dann die neue Tastenkombination.",
     "hint_record_postprocess": "Zweites globales Kürzel: transkribiert die Aufnahme und erzwingt die LLM-Nachbearbeitung für diesen Durchgang.",
     "hint_mode": "Halten: Aufnahme, solange die Taste gedrückt ist. Umschalten: einmal starten, erneut stoppen. Hybrid akzeptiert beides.",
+    "hotkey_optional_unavailable": "Diese optionalen Tastenkürzel sind von einem anderen Programm belegt und funktionieren nicht: {{list}}. Weise in Studio → Eingabe & Ausgabe andere zu.",
     "hint_mouse": "Zusätzliche Maustaste, die das Diktat ebenfalls umschaltet. X1/X2 sind Seitentasten, Mitte ist der Radklick.",
     "hint_threshold": "Wie lange die Taste im Halte-Modus gedrückt werden muss, bevor die Aufnahme startet. 100–1000 ms.",
     "hint_source": "Mikrofon nimmt Ihre Stimme auf. Systemaudio nimmt auf, was der Computer abspielt.",
