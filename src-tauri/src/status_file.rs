@@ -232,6 +232,17 @@ mod tests {
     }
 
     #[test]
+    fn a_relative_status_path_resolves_under_the_voice_deck_data_dir() {
+        // #721: the path is relative to the app's data directory, never to
+        // the working directory the app was started from.
+        let dir = crate::paths::voicedeck_dir().expect("data directory");
+        assert_eq!(
+            configured_path(Some("waybar/voicedeck.json")),
+            Some(dir.join("waybar").join("voicedeck.json"))
+        );
+    }
+
+    #[test]
     fn refuses_foreign_and_voice_deck_data_files() {
         let root = temp_root("validate");
         let protected = root.join("data");
