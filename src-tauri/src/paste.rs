@@ -130,6 +130,69 @@ pub(crate) fn expected_pasted_text(
     }
 }
 
+/// Executable names of Punto Switcher (Yandex Punto Switcher and its
+/// successors): the process name starts with "punto".
+fn is_punto_process_name(exe_name: &str) -> bool {
+    let name = exe_name.trim().to_ascii_lowercase();
+    matches!(name.as_str(), "punto.exe" | "puntoswitcher.exe")
+}
+
+/// True when a Punto Switcher process is running on this machine (#683).
+/// Punto watches keyboard input and rewrites words it takes for a wrong
+/// keyboard layout, which spoils text typed character by character.
+#[cfg(windows)]
+pub(crate) fn punto_switcher_running() -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return false;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = false;
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|c| *c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                if is_punto_process_name(&String::from_utf16_lossy(&entry.szExeFile[..len])) {
+                    found = true;
+                    break;
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+        found
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn punto_switcher_running() -> bool {
+    false
+}
+
+/// The insertion method actually used: the typing method goes through the
+/// clipboard while Punto Switcher is running (#683), because its `SendInput`
+/// keystrokes would be rewritten.
+fn effective_paste_method<'a>(method: &'a str, punto_running: bool) -> &'a str {
+    if method == "direct" && punto_running {
+        "clipboard"
+    } else {
+        method
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{flatten_control_chars, record_type_stop, sanitize_clipboard_text};
@@ -1289,6 +1352,10 @@ mod imp {
         if method == "none" {
             return Ok(super::PasteReport::default());
         }
+        // Punto Switcher rewrites words typed with SendInput into a "wrong"
+        // layout (#683): while it runs, the typing method inserts through the
+        // clipboard like the clipboard method does.
+        let method = super::effective_paste_method(method, super::punto_switcher_running());
         if foreground_elevated() {
             return Err("Целевое окно запущено от администратора: вставка недоступна".into());
         }
@@ -2424,6 +2491,28 @@ pub(crate) fn type_stream_text(
     expected_window: isize,
 ) -> (TypeOutcome, usize) {
     clear_type_stop();
+    // Punto Switcher watches SendInput keystrokes and rewrites them (#683):
+    // with it running, a live phrase goes through the clipboard instead.
+    if punto_switcher_running() {
+        let count = text.chars().count();
+        return match imp::paste_text(
+            text,
+            "clipboard",
+            None,
+            20,
+            0,
+            true,
+            false,
+            expected_window,
+            true,
+        ) {
+            Ok(_) => (TypeOutcome::Full, count),
+            Err(e) => {
+                log::warn!("streaming: clipboard insertion failed: {e}");
+                (TypeOutcome::Failed, 0)
+            }
+        };
+    }
     if let Some(result) = imp::verified_edit_stream_text(text, policy, expected_window) {
         return result;
     }
@@ -3264,9 +3353,26 @@ fn paste_transcript_with_selection(
 #[cfg(test)]
 mod tests {
     use super::{
-        duplicate_insert_is_suppressed, flatten_control_chars, restore_clipboard_for,
-        sanitize_clipboard_text,
+        duplicate_insert_is_suppressed, effective_paste_method, flatten_control_chars,
+        is_punto_process_name, restore_clipboard_for, sanitize_clipboard_text,
     };
+
+    #[test]
+    fn punto_switcher_typing_goes_through_the_clipboard() {
+        // #683: Punto Switcher processes are recognised by name, and while
+        // one runs the typing method becomes the clipboard method.
+        assert!(is_punto_process_name("Punto.exe"));
+        assert!(is_punto_process_name("PUNTO.EXE"));
+        assert!(is_punto_process_name("PuntoSwitcher.exe"));
+        assert!(!is_punto_process_name("punto.txt"));
+        assert!(!is_punto_process_name("notepad.exe"));
+        assert!(!is_punto_process_name("puntoware.exe"));
+        assert_eq!(effective_paste_method("direct", true), "clipboard");
+        assert_eq!(effective_paste_method("direct", false), "direct");
+        // The clipboard method itself and "none" are untouched either way.
+        assert_eq!(effective_paste_method("clipboard", true), "clipboard");
+        assert_eq!(effective_paste_method("none", true), "none");
+    }
 
     #[test]
     fn a_retry_of_the_same_insert_is_a_duplicate_and_a_repeat_is_not() {

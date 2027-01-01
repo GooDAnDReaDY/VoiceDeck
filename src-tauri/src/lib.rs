@@ -2180,6 +2180,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             platform_caps,
+            app_commands::punto_switcher_detected,
             open_permission_settings,
             audio_manager::list_mics,
             audio_manager::list_output_devices,

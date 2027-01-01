@@ -132,6 +132,7 @@
     "island_scale_large": "Groß",
     "hotkey_single_key_hint": "Eine einzelne Taste muss F1–F24, Feststelltaste, Rollen, Num, Pause, Druck oder Leertaste sein.",
     "hint_paste_method": "Die Zwischenablage nutzt Strg+V und funktioniert fast überall. „Zeichen tippen“ gibt Zeichen direkt ein und ist in manchen Spielen und Remotedesktops zuverlässiger.",
+    "hint_punto_switcher": "Punto Switcher läuft: Es kann mit „Zeichen tippen“ eingegebenen Text umschreiben. Solange es läuft, nutzen „Zeichen tippen“ und Live-Eingabe die Zwischenablage.",
     "hint_streaming": "Fügt bei streamingfähigen Modellen erkannte Wörter schon während des Sprechens ein. Andere Modelle fügen phrasenweise ein. Enter wird nie gedrückt. Live-Text wird so eingefügt, wie er erkannt wurde – ohne Polieren und KI-Verarbeitung; die Kopie im Verlauf durchläuft weiterhin Wörterbuch und Regeln.",
     "live_editor": "Live-Editor (Streaming)",
     "hint_live_editor": "Zeigt den Streaming-Entwurf in einem bearbeitbaren Bereich statt ihn direkt zu tippen. Diktat stoppen, Text bearbeiten und dann „Einfügen“ drücken.",

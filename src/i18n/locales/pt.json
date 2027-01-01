@@ -132,6 +132,7 @@
     "island_scale_large": "Grande",
     "hotkey_single_key_hint": "Uma tecla única deve ser F1–F24, Caps Lock, Scroll Lock, Num Lock, Pause, Print Screen ou Espaço.",
     "hint_paste_method": "A área de transferência usa Ctrl+V e funciona em quase todo lugar. A digitação direta digita caracteres e é mais confiável em alguns jogos e áreas de trabalho remotas.",
+    "hint_punto_switcher": "O Punto Switcher está em execução: ele pode reescrever o texto digitado com «Digitação direta». Enquanto estiver ativo, a digitação direta e a entrada ao vivo usam a área de transferência.",
     "hint_streaming": "Insere as palavras reconhecidas enquanto você fala, em modelos com suporte a streaming. Outros modelos inserem frase por frase. Enter nunca é pressionado. O texto ao vivo é inserido como reconhecido, sem polimento nem processamento de IA; a cópia no histórico passa pelo dicionário e pelas regras.",
     "live_editor": "Editor ao vivo (streaming)",
     "hint_live_editor": "Mostra o rascunho do streaming em um painel editável em vez de digitar diretamente. Pare o ditado, edite o texto e pressione «Inserir».",

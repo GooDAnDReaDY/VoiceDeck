@@ -132,6 +132,7 @@
     "island_scale_large": "Grande",
     "hotkey_single_key_hint": "Una sola tecla debe ser F1–F24, Bloq Mayús, Bloq Despl, Bloq Num, Pausa, Impr Pant o Espacio.",
     "hint_paste_method": "Portapapeles usa Ctrl+V y funciona casi en todas partes. La escritura directa teclea caracteres y es más fiable en algunos juegos y escritorios remotos.",
+    "hint_punto_switcher": "Punto Switcher está en ejecución: puede reescribir el texto escrito con «Escritura directa». Mientras se ejecuta, la escritura directa y la entrada en vivo usan el portapapeles.",
     "hint_streaming": "Inserta palabras reconocidas mientras hablas en los modelos compatibles con streaming. Otros modelos insertan por frases. Nunca pulsa Enter. El texto en vivo se inserta tal como se reconoce, sin pulido ni procesamiento de IA; la copia del historial sí pasa por el diccionario y las reglas.",
     "live_editor": "Editor en vivo (streaming)",
     "hint_live_editor": "Muestra el borrador de streaming en un panel editable en lugar de escribirlo directamente. Detén el dictado, edita el texto y pulsa «Insertar».",

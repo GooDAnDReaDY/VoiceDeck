@@ -276,6 +276,9 @@ export function InputOutputTab({
   const [endWordsText, setEndWordsText] = useState("");
   const [endWordsStatus, setEndWordsStatus] = useState("");
   const endWordsTouched = useRef(false);
+  // Punto Switcher rewrites text typed character by character (#683); the
+  // insertion card tells the user when it is running.
+  const [puntoSwitcher, setPuntoSwitcher] = useState(false);
 
   const formatEndWords = (map: Record<string, string[]>) =>
     Object.entries(map ?? {})
@@ -285,6 +288,12 @@ export function InputOutputTab({
   useEffect(() => {
     invoke<{ platform?: string; mouse_button?: boolean; hold_space_mute?: boolean }>("platform_caps")
       .then(setCaps)
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    invoke<boolean>("punto_switcher_detected")
+      .then((detected) => setPuntoSwitcher(!!detected))
       .catch(() => {});
   }, []);
 
@@ -797,7 +806,17 @@ export function InputOutputTab({
             )}
           </SettingsCard>
           <SettingsCard icon={ClipboardPaste} title={t("general.card_paste")} className="order-3 md:order-none">
-            <SettingRow label={t("general.paste_method")} hint={t("general.hint_paste_method")}>
+            <SettingRow
+              label={t("general.paste_method")}
+              hint={t("general.hint_paste_method")}
+              note={
+                (output?.paste_method ?? "clipboard") === "direct" && puntoSwitcher ? (
+                  <span data-testid="punto-switcher-hint" role="status">
+                    {t("general.hint_punto_switcher")}
+                  </span>
+                ) : undefined
+              }
+            >
               <Segmented
                 value={(output?.paste_method ?? "clipboard") as "clipboard" | "direct"}
                 options={[

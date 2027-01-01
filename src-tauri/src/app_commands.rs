@@ -1806,6 +1806,15 @@ pub async fn restart_engine(app: tauri::AppHandle, window: tauri::Window) -> Res
     .map_err(|e| format!("join: {e}"))?
 }
 
+/// Whether a Punto Switcher process is running: it rewrites words typed with
+/// `SendInput` into the "right" keyboard layout, so the Studio settings warn
+/// about it and the typing method goes through the clipboard (#683).
+#[tauri::command]
+pub fn punto_switcher_detected(window: tauri::Window) -> Result<bool, String> {
+    crate::require_studio(&window)?;
+    Ok(crate::paste::punto_switcher_running())
+}
+
 #[derive(Serialize, Clone)]
 pub struct OnboardingState {
     pub onboarded: bool,
