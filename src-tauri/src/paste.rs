@@ -1514,7 +1514,12 @@ mod imp {
             }
             return Err(super::WINDOW_CHANGED.into());
         }
-        let _ = send_ctrl_v();
+        if !send_ctrl_v() {
+            // The keystroke never reached the target (an elevated window,
+            // lost focus): report it, so the caller shows an error and the
+            // fallback panel instead of a silent success (#675).
+            return Err("paste: Ctrl+V was not sent".into());
+        }
         // Give slow apps (browsers, Electron) time to consume the paste,
         // then restore only if nobody else touched the clipboard since.
         std::thread::sleep(Duration::from_millis(paste_delay_after_ms.max(50)));
