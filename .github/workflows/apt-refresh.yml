@@ -21,5 +21,8 @@ permissions:
 jobs:
   pages:
     uses: ./.github/workflows/pages.yml
+    # A reusable workflow receives no secret of its caller unless they are
+    # passed: without the signing key the APT job stops before signing.
+    secrets: inherit
     with:
       refresh: true

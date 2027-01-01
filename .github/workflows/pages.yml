@@ -87,13 +87,15 @@ jobs:
             version="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
             candidate="v${version}"
             # The same stable gate applies to pushes and manual runs: a
-            # prerelease or non-base tag must never reach the stable
-            # Pages/APT channel (#613, #708).
+            # draft, a prerelease or a non-base tag must never reach the
+            # stable Pages/APT channel (#613, #708). A draft release reports
+            # isPrerelease=false, so both flags are checked.
             stable="false"
             if [[ "$candidate" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              prerelease="$(gh release view "$candidate" --repo "$GITHUB_REPOSITORY" \
-                --json isPrerelease --jq '.isPrerelease' 2>/dev/null || echo "missing")"
-              if [ "$prerelease" = "false" ]; then
+              published="$(gh release view "$candidate" --repo "$GITHUB_REPOSITORY" \
+                --json isDraft,isPrerelease \
+                --jq '.isDraft == false and .isPrerelease == false' 2>/dev/null || echo "false")"
+              if [ "$published" = "true" ]; then
                 stable="true"
               fi
             fi
