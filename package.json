@@ -1,7 +1,7 @@
 {
   "name": "voicedeck",
   "private": true,
-  "version": "0.2.13",
+  "version": "0.2.14",
   "description": "Local-first voice-to-text for Windows, Linux and macOS",
   "license": "GPL-3.0-or-later",
   "author": "goodandready",

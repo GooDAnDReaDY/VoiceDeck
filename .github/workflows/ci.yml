@@ -204,15 +204,13 @@ jobs:
           tool: cargo-audit
       - name: Audit exception guard tests
         run: python3 scripts/test-audit-exceptions.py
-      # audit-exception: RUSTSEC-2026-0724 expires 2027-01-31
-      # The reason and the date live in deny.toml; the guard fails this job
-      # once the date has passed or an ignore has no date.
+      # The guard fails this job once an ignore has no date or its date passed.
       - name: Audit exceptions are dated and unexpired
         run: python3 scripts/check-audit-exceptions.py
       - name: Audit Windows dependency graph
-        run: cargo audit --file src-tauri/Cargo.lock --target-os windows --ignore RUSTSEC-2026-0724
+        run: cargo audit --file src-tauri/Cargo.lock --target-os windows
       - name: Audit Linux dependency graph
-        run: cargo audit --file src-tauri/Cargo.lock --ignore RUSTSEC-2026-0724
+        run: cargo audit --file src-tauri/Cargo.lock
       - name: Audit translation worker
         run: cargo audit --file src-tauri/translate-worker/Cargo.lock
 

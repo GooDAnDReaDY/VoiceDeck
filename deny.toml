@@ -4,12 +4,7 @@
 [advisories]
 version = 2
 yanked = "deny"
-# audit-exception: RUSTSEC-2026-0724 expires 2027-01-31
-# zbus 5.19.0 still arrives only through tauri-plugin-single-instance and
-# keyring, and neither has a release on a fixed zbus yet; the direct
-# dependency is on 6.9.0. scripts/check-audit-exceptions.py fails CI once
-# the date has passed, and for any exception without a date.
-ignore = ["RUSTSEC-2026-0724"]
+ignore = []
 
 [licenses]
 version = 2
