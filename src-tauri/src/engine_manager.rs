@@ -1994,39 +1994,15 @@ pub(crate) fn transcribe_samples(
                 .and_then(|h| h.source_text.clone())
                 .unwrap_or_else(|| text.clone());
             let out_text = hook.map(|h| h.text).unwrap_or(out_text);
-            // Silence/noise is the only state that may discard the ASR
-            // result as "no speech". A short audible utterance is kept and
-            // marked with a warning instead of being treated as a phantom.
-            let phantom = crate::streaming::is_short_hallucination(&out_text, samples.len());
-            // A long transcript from quiet audio (system loopback or low-gain
-            // mic) is real text even if the fixed energy threshold says
-            // silence; keep it and mark the entry instead of discarding it.
-            let has_signal = raw.peak >= utterance_policy.speech_rms * 0.25
-                && raw.rms >= utterance_policy.speech_rms * 0.1;
-            // A filler transcript over quiet audio is a hallucination however
-            // long the clip is: five seconds of room noise recognized as
-            // "Okay." pass the length limit of the phantom check above. The
-            // same word spoken at the speech level is kept (#388).
-            let filler_on_quiet = raw.rms < utterance_policy.speech_rms
-                && (crate::streaming::is_short_hallucination(&out_text, 0)
-                    || crate::streaming::is_common_hallucination(&out_text));
-            let keep_low_energy_long = utterance.class
-                == vd_core::audio::utterance::UtteranceClass::Silence
-                && samples.len() > 3 * 16_000
-                && has_signal
-                && !out_text.trim().is_empty()
-                && !crate::streaming::is_common_hallucination(&out_text);
-            let out_text = if !filler_on_quiet
-                && !keep_low_energy_long
-                && (utterance.class == vd_core::audio::utterance::UtteranceClass::Silence
-                    // Keep short utterances with real audio signal (#388):
-                    // a single word spoken with adequate RMS is not a phantom.
-                    || (phantom
-                        && utterance.class
-                            == vd_core::audio::utterance::UtteranceClass::ShortSpeech
-                        && !(raw.rms >= utterance_policy.speech_rms * 0.3
-                            && utterance.active_ms >= 200)))
-            {
+            let verdict = transcript_verdict(
+                &out_text,
+                &raw,
+                &utterance,
+                utterance_policy.speech_rms,
+                samples.len(),
+            );
+            let (is_phantom, low_energy_kept) = (verdict.is_phantom, verdict.low_energy_kept);
+            let out_text = if is_phantom {
                 if !out_text.trim().is_empty() {
                     log::info!(
                         "dropping ASR output on silence/short phantom ({} chars, active={} ms, rms={:.4}, raw rms={:.4})",
@@ -2236,7 +2212,7 @@ pub(crate) fn transcribe_samples(
                                     log::warn!("history warning failed: {e}");
                                 }
                             }
-                            if keep_low_energy_long {
+                            if low_energy_kept {
                                 let warning = format!(
                                     "low_energy_transcript: active_ms={} rms={:.4}",
                                     utterance.active_ms, utterance.rms
@@ -4895,6 +4871,142 @@ fn replace_ci(hay: &str, needle: &str, to: &str) -> String {
     }
     out.push_str(&hay[cursor..]);
     out
+}
+
+/// Whether the transcript of a finished clip is a phantom to drop.
+///
+/// Silence and noise are the only input that may turn an ASR result into
+/// "no speech"; a short audible utterance is kept and marked instead. The
+/// signal is judged as the microphone delivered it (`raw`): the clip in hand
+/// was peak-normalized, up to ten times for a quiet microphone, so its own
+/// analysis (`utterance`) cannot tell speech from room noise (#663).
+///
+/// - A filler word or a stock hallucination over quiet audio is dropped
+///   however long the clip is: five seconds of room noise recognized as
+///   "Okay." pass the length limit of the short-clip check.
+/// - A word that is audible in the raw signal is real speech, also when it
+///   is a filler (#388).
+/// - A long transcript from quiet audio (system loopback or a low-gain
+///   microphone) is real text and is kept, unless it is a stock
+///   hallucination.
+struct TranscriptVerdict {
+    /// The transcript is a phantom and is dropped.
+    is_phantom: bool,
+    /// The transcript is kept although the energy threshold said
+    /// silence: a long text from quiet audio, to be marked in the entry.
+    low_energy_kept: bool,
+}
+
+fn transcript_verdict(
+    out_text: &str,
+    raw: &vd_core::audio::utterance::UtteranceAnalysis,
+    utterance: &vd_core::audio::utterance::UtteranceAnalysis,
+    speech_rms: f32,
+    sample_count: usize,
+) -> TranscriptVerdict {
+    use vd_core::audio::utterance::UtteranceClass;
+    let phantom = crate::streaming::is_short_hallucination(out_text, sample_count);
+    let has_signal = raw.peak >= speech_rms * 0.25 && raw.rms >= speech_rms * 0.1;
+    let audible_word = raw.rms >= speech_rms * 0.3 && utterance.active_ms >= 200;
+    let filler_on_quiet = !audible_word
+        && raw.rms < speech_rms
+        && (crate::streaming::is_short_hallucination(out_text, 0)
+            || crate::streaming::is_common_hallucination(out_text));
+    let keep_low_energy_long = utterance.class == UtteranceClass::Silence
+        && sample_count > 3 * 16_000
+        && has_signal
+        && !out_text.trim().is_empty()
+        && !crate::streaming::is_common_hallucination(out_text);
+    let is_phantom = filler_on_quiet
+        || (!keep_low_energy_long
+            && (utterance.class == UtteranceClass::Silence
+                // Keep short utterances with real audio signal (#388):
+                // a single word spoken with adequate RMS is not a phantom.
+                || (phantom && utterance.class == UtteranceClass::ShortSpeech && !audible_word)));
+    TranscriptVerdict {
+        is_phantom,
+        low_energy_kept: !is_phantom && keep_low_energy_long,
+    }
+}
+
+#[cfg(test)]
+mod phantom_tests {
+    use super::transcript_verdict;
+    use vd_core::audio::utterance::{UtteranceAnalysis, UtteranceClass};
+
+    fn is_phantom(
+        text: &str,
+        raw: &UtteranceAnalysis,
+        utterance: &UtteranceAnalysis,
+        speech_rms: f32,
+        samples: usize,
+    ) -> bool {
+        transcript_verdict(text, raw, utterance, speech_rms, samples).is_phantom
+    }
+
+    fn analysis(class: UtteranceClass, rms: f32, active_ms: u32) -> UtteranceAnalysis {
+        UtteranceAnalysis {
+            class,
+            active_ms,
+            rms,
+            peak: rms * 4.0,
+        }
+    }
+
+    #[test]
+    fn a_filler_word_over_quiet_audio_is_a_phantom() {
+        // Room noise recognized as a filler, at any clip length. The clip was
+        // normalized, so its own analysis says speech; the microphone signal
+        // was quiet, so the transcript is a hallucination (#663).
+        let raw = analysis(UtteranceClass::Silence, 0.002, 0);
+        let normalized = analysis(UtteranceClass::Speech, 0.05, 4_000);
+        assert!(is_phantom("Okay.", &raw, &normalized, 0.01, 5 * 16_000));
+        assert!(is_phantom("Ок.", &raw, &normalized, 0.01, 16_000));
+        assert!(is_phantom(
+            "Спасибо за просмотр!",
+            &raw,
+            &normalized,
+            0.01,
+            6 * 16_000
+        ));
+    }
+
+    #[test]
+    fn a_filler_word_spoken_at_the_speech_level_is_kept() {
+        // #388: the same word is real speech when it was said aloud.
+        let said = analysis(UtteranceClass::Speech, 0.03, 600);
+        assert!(!is_phantom("Ок.", &said, &said, 0.01, 16_000));
+        assert!(!is_phantom("Ну.", &said, &said, 0.01, 16_000));
+    }
+
+    #[test]
+    fn an_audible_word_from_a_quiet_microphone_is_kept() {
+        // The whole clip is below the speech level, but the word itself is
+        // audible and long enough to be real.
+        let raw = analysis(UtteranceClass::Silence, 0.004, 0);
+        let normalized = analysis(UtteranceClass::ShortSpeech, 0.05, 250);
+        assert!(!is_phantom("ага", &raw, &normalized, 0.01, 16_000));
+    }
+
+    #[test]
+    fn long_real_text_from_quiet_audio_is_kept() {
+        // System loopback or a low-gain microphone: real text is kept.
+        let raw = analysis(UtteranceClass::Silence, 0.004, 0);
+        assert!(!is_phantom(
+            "Проверка связи, один два три",
+            &raw,
+            &raw,
+            0.01,
+            5 * 16_000
+        ));
+    }
+
+    #[test]
+    fn text_without_any_signal_is_dropped() {
+        let raw = analysis(UtteranceClass::Silence, 0.0005, 0);
+        assert!(is_phantom("Привет", &raw, &raw, 0.01, 16_000));
+        assert!(is_phantom("Привет", &raw, &raw, 0.01, 6 * 16_000));
+    }
 }
 
 #[cfg(test)]
