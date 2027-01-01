@@ -254,7 +254,7 @@ mod tests {
         .is_err());
         assert!(check_redirect(
             "https://huggingface.co/a/model.gguf",
-            "https://192.168.1.111/secret",
+            "https://10.0.0.5/secret",
             Mode::ModelDownload
         )
         .is_err());
