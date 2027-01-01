@@ -23,6 +23,37 @@ static BOUND: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static PORTAL_VERSION: AtomicU32 = AtomicU32::new(0);
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+/// Session handle of the live portal session. A rebind replaces the session;
+/// the previous one is closed instead of being left open (#686).
+static SESSION: Mutex<Option<String>> = Mutex::new(None);
+
+/// Ask the portal to close the session a previous bind created: an abandoned
+/// session keeps its shortcuts registered and leaks a portal object (#686).
+async fn close_previous_session(conn: &Connection) {
+    let previous = SESSION.lock().ok().and_then(|mut slot| slot.take());
+    let Some(path) = previous else {
+        return;
+    };
+    let closed = conn
+        .call_method(
+            Some("org.freedesktop.portal.Desktop"),
+            path.as_str(),
+            Some("org.freedesktop.portal.Session"),
+            "Close",
+            &(),
+        )
+        .await;
+    match closed {
+        Ok(_) => log::info!("wayland portal: previous session {path} closed"),
+        Err(e) => log::debug!("wayland portal: closing previous session {path} failed: {e}"),
+    }
+}
+
+fn remember_session(path: &str) {
+    if let Ok(mut slot) = SESSION.lock() {
+        *slot = Some(path.to_string());
+    }
+}
 
 const ACTIONS: &[(&str, &str)] = &[
     ("transcribe", "Dictate"),
@@ -261,6 +292,10 @@ async fn bind_and_listen(
         .map_err(|e| format!("portal session handle is invalid: {e}"))?;
     let session_path = ObjectPath::try_from(session.as_str())
         .map_err(|e| format!("portal session path is invalid: {e}"))?;
+    // The new session supersedes the previous one: close it first, so its
+    // shortcuts stop firing and no portal object is leaked (#686).
+    close_previous_session(&conn).await;
+    remember_session(&session);
 
     let mut shortcuts: Vec<(String, HashMap<String, Variant<'static>>)> = Vec::new();
     let mut active_actions = 0usize;
