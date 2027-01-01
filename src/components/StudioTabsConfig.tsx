@@ -181,11 +181,15 @@ export function RulesTab({ deck }: { deck: DeckState }) {
     }
   }, [writing]);
 
-  const saveHook = () =>
+  const saveHook = () => {
+    // Never write the local drafts before the stored preferences arrived: an
+    // early blur would overwrite the saved hook with the empty default (#688).
+    if (!writing) return;
     saveWriting({
       post_transcript_hook: hookCmd.trim(),
       post_transcript_hook_timeout_ms: Math.min(30000, Math.max(500, hookTimeout || 5000)),
     });
+  };
 
   useEffect(() => {
     if (postprocess) {
