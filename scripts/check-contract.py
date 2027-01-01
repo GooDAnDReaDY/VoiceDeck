@@ -7,9 +7,12 @@ against contract/core-ui.json:
 
 - every command in src-tauri/build.rs must be listed;
 - every event emitted from Rust or listened to in TypeScript must be listed;
-- `window_gates` mirrors which commands the Rust core restricts to the
-  Studio window or to the two trusted surfaces, so the e2e mock rejects the
-  same calls the application rejects;
+- `window_gates` lists the commands whose Rust body calls
+  `require_studio(&window)` or `require_desktop(&window)`, so the e2e mock
+  rejects the same calls the application rejects. Commands that check
+  `window.label()` by hand (the picker, preview, result and live-caption
+  windows) are gated in Rust only: they are absent from the contract and
+  this script does not verify them (#714);
 - the contract may not contain stale entries.
 
 Run with --write after an intentional change to regenerate the file.
