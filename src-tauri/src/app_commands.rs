@@ -544,6 +544,12 @@ pub fn get_output_prefs(app: tauri::AppHandle) -> OutputPrefs {
     }
 }
 
+/// An output preference only Studio may change. `None` means "leave it as
+/// it is", so a flyout that echoes the current values changes nothing.
+fn studio_only<T>(studio: bool, value: Option<T>) -> Option<T> {
+    studio.then_some(value).flatten()
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub fn set_output_prefs(
     app: tauri::AppHandle,
@@ -570,9 +576,18 @@ pub fn set_output_prefs(
     insertion_on_unverifiable: Option<String>,
 ) -> Result<(), String> {
     // The flyout switches translation from its own panel through the shared
-    // UI hook: output preferences are plain settings, so both trusted
-    // surfaces may write them (#654).
+    // UI hook, which always sends the whole preference set (#654). Output
+    // preferences are plain settings, so both trusted surfaces may write
+    // them. The fields that arm an executable, relax the insertion checks
+    // or allow a remote fallback stay a Studio decision: from any other
+    // window they are ignored, whatever the payload says.
     crate::require_desktop(&window)?;
+    let studio = window.label() == "studio";
+    let paste_fallback_app = studio_only(studio, paste_fallback_app);
+    let insertion_whitelist = studio_only(studio, insertion_whitelist);
+    let insertion_verify_after_write = studio_only(studio, insertion_verify_after_write);
+    let insertion_on_unverifiable = studio_only(studio, insertion_on_unverifiable);
+    let allow_remote_translate_fallback = studio_only(studio, allow_remote_translate_fallback);
     crate::settings::update(&app, |s| {
         s.paste_method = Some(paste_method);
         if let Some(app_name) = paste_fallback_app {
@@ -2782,12 +2797,24 @@ pub fn reveal_path(window: tauri::Window, path: String) -> Result<(), String> {
 mod tests {
     use super::{
         insertion_whitelist_display, keep_model_loaded_default_for, normalize_on_unverifiable,
-        parse_insertion_whitelist, preview_counts, KEEP_MODEL_LOADED_MIN_RAM_BYTES,
+        parse_insertion_whitelist, preview_counts, studio_only, KEEP_MODEL_LOADED_MIN_RAM_BYTES,
     };
     use crate::wordbook::{
         PortableDictionary, PortableReplacement, PortableSnippet, PortableTerm, PORTABLE_FORMAT,
         PORTABLE_VERSION,
     };
+
+    #[test]
+    fn the_flyout_cannot_change_studio_only_output_fields() {
+        // #654 opened set_output_prefs to the flyout for its translation
+        // toggle. The hook sends every field, so the sensitive ones must be
+        // dropped there rather than refused: a payload cannot arm a fallback
+        // program or relax the insertion checks from the flyout.
+        assert_eq!(studio_only(false, Some("cmd.exe")), None);
+        assert_eq!(studio_only(false, Some(false)), None);
+        assert_eq!(studio_only(true, Some("cmd.exe")), Some("cmd.exe"));
+        assert_eq!(studio_only(true, None::<String>), None);
+    }
 
     #[test]
     fn preview_counts_splits_new_and_existing_items() {
