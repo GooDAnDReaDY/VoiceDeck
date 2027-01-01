@@ -8,6 +8,7 @@ found in the third audit (#727).
 """
 import collections
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -97,6 +98,107 @@ for cap_path in sorted(caps_dir.glob("*.json")):
                 missing.append(ident)
     if missing:
         errors.append(f"{cap_path.name} names unknown permissions: {sorted(missing)}")
+
+# Flyout capability (#697): the tray flyout (window "main") may only call the
+# commands its own code reaches. The set is derived from the import graph of
+# App.tsx without the StudioView subtree, so adding an invoke() to flyout code
+# without the matching permission fails here.
+src = root / "src"
+import_re = re.compile(r'import\s+(?:[^"\']+?\s+from\s+)?["\'](\.[^"\']+)["\']')
+invoke_re = re.compile(r'invoke\s*(?:<.*?>\s*)?\(\s*["\']([a-z_0-9]+)["\']', re.S)
+dynamic_re = re.compile(r'(?:run|act)\(\s*[^,]+,\s*["\']([a-z_0-9]+)["\']')
+
+
+def resolve_import(base, spec):
+    path = os.path.normpath(os.path.join(os.path.dirname(base), spec))
+    for cand in (path, path + ".tsx", path + ".ts", os.path.join(path, "index.tsx"), os.path.join(path, "index.ts")):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def flyout_reachable():
+    entry = str(src / "App.tsx")
+    skip = {str(src / "components" / "StudioView.tsx")}
+    seen = set()
+    stack = [entry]
+    while stack:
+        current = stack.pop()
+        if current in seen or current in skip:
+            continue
+        seen.add(current)
+        text = Path(current).read_text(encoding="utf-8")
+        for spec in import_re.findall(text):
+            target = resolve_import(current, spec)
+            if target:
+                stack.append(target)
+    return seen
+
+
+flyout_commands = set()
+for file in flyout_reachable():
+    text = Path(file).read_text(encoding="utf-8")
+    flyout_commands.update(invoke_re.findall(text))
+    flyout_commands.update(dynamic_re.findall(text))
+
+flyout_cap = json.loads((caps_dir / "flyout.json").read_text(encoding="utf-8"))
+flyout_allowed = {
+    p[len("allow-") :].replace("-", "_")
+    for p in flyout_cap["permissions"]
+    if p.startswith("allow-")
+}
+flyout_missing = flyout_commands - flyout_allowed
+flyout_extra = flyout_allowed - flyout_commands
+if flyout_cap.get("windows") != ["main"]:
+    errors.append(f"flyout capability windows must be ['main'], got {flyout_cap.get('windows')}")
+if "main" in cap.get("windows", []):
+    errors.append("default capability must not cover the flyout window (main)")
+if flyout_missing:
+    errors.append(f"flyout capability misses commands its code invokes: {sorted(flyout_missing)}")
+if flyout_extra:
+    errors.append(f"flyout capability grants commands the flyout never invokes: {sorted(flyout_extra)}")
+
+# Commands registered but not invoked from the frontend by design (#697):
+# triggered by the backend/hotkeys, by external MCP/HTTP clients, or kept for
+# e2e mocks. A new unused command must be removed or added here with a reason.
+NOT_CALLED_FROM_FRONTEND = {
+    "cancel_local_llm_download",
+    "capture_cancel",
+    "capture_start",
+    "capture_state",
+    "capture_stop",
+    "engine_state",
+    "mt_translate",
+    "recommend_models",
+    "reset_gpu_quarantine",
+    "set_cleanup_skip",
+    "set_model",
+    "toggle_capture_pause",
+    "transcribe_file",
+    "transcribe_file_bytes",
+    "transcribe_last",
+    "undo_last_dictation",
+}
+
+
+def frontend_used():
+    used = set()
+    for path in sorted(src.rglob("*")):
+        if path.suffix not in (".ts", ".tsx"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        used.update(invoke_re.findall(text))
+        used.update(dynamic_re.findall(text))
+    return used
+
+
+used_commands = frontend_used()
+new_unused = (registered - used_commands) - NOT_CALLED_FROM_FRONTEND
+stale_marks = NOT_CALLED_FROM_FRONTEND - (registered - used_commands)
+if new_unused:
+    errors.append(f"commands unused by both a window capability and the frontend: {sorted(new_unused)}")
+if stale_marks:
+    errors.append(f"marked as not called from the frontend but used or gone: {sorted(stale_marks)}")
 
 if errors:
     print("command permission check failed")
