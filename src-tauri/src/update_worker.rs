@@ -1252,6 +1252,13 @@ fn run_check(app: &AppHandle, last_notified: &mut Option<String>) {
             log::debug!("auto update: {} already staged", update.version);
             return;
         }
+        // The package URL comes from the update source: the egress policy
+        // decides whether this app may talk to it before a single byte is
+        // downloaded (#694).
+        if let Err(e) = check_update_download_url(&update.download_url) {
+            log::warn!("auto update: {} download URL rejected: {e}", update.version);
+            return;
+        }
         // Release the publish lock before the long download so a channel
         // switch can still happen and cancel staging.
         drop(publish_guard);
@@ -1758,6 +1765,24 @@ pub async fn install_release_version(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_silent_staging_path_vets_the_download_url_first() {
+        // #694: the background (silent) download must not fetch a package
+        // from a URL the egress policy rejects.
+        let src = include_str!("update_worker.rs");
+        let start = src.find("fn run_check(").expect("non-macos run_check");
+        let body = &src[start..];
+        let body = &body[..body.find("\n}\n").expect("end of run_check")];
+        let check = body
+            .find("check_update_download_url(&update.download_url)")
+            .expect("download URL check");
+        let download = body.find("update.download(").expect("download");
+        assert!(
+            check < download,
+            "the silent download starts before the URL check"
+        );
+    }
 
     #[test]
     fn pending_metadata_roundtrips() {
