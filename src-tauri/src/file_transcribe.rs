@@ -493,6 +493,9 @@ fn drain_chunks(
         let Some((a, b)) = plan.first().copied() else {
             break;
         };
+        // A request of another session can kill the worker between two
+        // chunks; the next one needs the model back first (#668).
+        crate::engine_manager::reload_last_model(app, &mgr)?;
         let part = crate::engine_manager::transcribe_chunk_with_options(
             &mgr,
             &pending[a..b],

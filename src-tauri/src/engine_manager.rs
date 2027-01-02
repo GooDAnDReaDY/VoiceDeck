@@ -170,6 +170,44 @@ fn model_needs_reload(g: &EngineInner) -> bool {
     g.model_generation != g.generation
 }
 
+/// True when the live worker needs the model loaded again: it was
+/// respawned after a crash, a hang kill or a restart (#655, #668).
+fn model_reload_required(mgr: &EngineManager) -> Result<bool, String> {
+    let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
+    Ok(model_needs_reload(&g))
+}
+
+/// Call `reload` when the worker lost its model since the previous request
+/// (#668): between two chunks of one dictation another request's timeout
+/// kills the worker, and the next chunk would reach a fresh worker with no
+/// model. Sessions call it right before every request of theirs.
+fn reload_if_needed(
+    mgr: &EngineManager,
+    reload: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if model_reload_required(mgr)? {
+        log::info!("worker was respawned: reloading the model before the next request");
+        reload()?;
+    }
+    Ok(())
+}
+
+/// [`reload_if_needed`] for a session that uses whatever model the worker
+/// last had: History re-transcription, a file job, a meeting (#668). No-op
+/// while the model is loaded.
+pub(crate) fn reload_last_model(app: &tauri::AppHandle, mgr: &EngineManager) -> Result<(), String> {
+    reload_if_needed(mgr, || {
+        let path = mgr
+            .inner
+            .lock()
+            .map_err(|_| "engine state poisoned")?
+            .model_path
+            .clone()
+            .ok_or("no model loaded - load a model first")?;
+        ensure_model(app, mgr, path)
+    })
+}
+
 fn spawn_worker_locked(
     arc: &Arc<Mutex<EngineInner>>,
     inner: &mut EngineInner,
@@ -1192,18 +1230,10 @@ pub(crate) fn transcribe_samples(
         }
     }
     let path = path.ok_or("no model loaded - load a model first")?;
-    // Short lock: does the live worker need the model loaded again?
-    let need_reload = {
-        let g = mgr.inner.lock().map_err(|_| "engine state poisoned")?;
-        model_needs_reload(&g)
-    };
-    if need_reload {
-        log::info!("worker was respawned: reloading model before transcribe");
-        // One load path for batch dictation and Studio (#670): retries,
-        // backend classification, CPU fallback, quarantine and the model
-        // generation bookkeeping live in ensure_model.
-        ensure_model(app, mgr, path.clone())?;
-    }
+    // One load path for batch dictation and Studio (#670): retries, backend
+    // classification, CPU fallback, quarantine and the model generation
+    // bookkeeping live in ensure_model.
+    reload_if_needed(mgr, || ensure_model(app, mgr, path.clone()))?;
     let mut settings = crate::settings::load(app);
     if force_translate || settings.translate_to_english.unwrap_or(false) {
         if let Err(error) = crate::mode_setup::prepare(app, "translation") {
@@ -1327,6 +1357,18 @@ pub(crate) fn transcribe_samples(
             }
         }
     }
+    // What a kill between two requests takes out of the worker (#668): the
+    // model, and the language-ID model the routing of the next chunk relies
+    // on. Checked right before every request of the loop.
+    let reload_session = || {
+        ensure_model(app, mgr, path.clone())?;
+        if routing_ready {
+            if let Err(e) = ensure_langid(app, mgr) {
+                log::warn!("routing: language-ID reload failed ({e})");
+            }
+        }
+        Ok(())
+    };
     let mut multi_path: Option<String> = None;
     let mut used_active = false;
     let mut used_multi = false;
@@ -1408,6 +1450,7 @@ pub(crate) fn transcribe_samples(
                 }
             } else {
                 used_active = true;
+                reload_if_needed(mgr, reload_session)?;
                 let chunk_id = next_request_id(mgr)?;
                 let prompt = chunk_prompt(&language_prompt, &merged, long_form);
                 let chunk_payload = serde_json::json!({"cmd":"transcribe","pcm_len":slice.len(),"vocabulary":vocabulary,"language":language_hint.clone(),"prompt":prompt});
@@ -1467,6 +1510,7 @@ pub(crate) fn transcribe_samples(
                     part,
                     |item| item.text.as_str(),
                     || {
+                        reload_if_needed(mgr, reload_session)?;
                         // Only a model with a temperature slot can break out of
                         // the loop; the worker rejects the parameter otherwise.
                         let (_, can_sample) = model_features(mgr)?;
@@ -3363,18 +3407,43 @@ pub(crate) fn ensure_active_model(
 pub(crate) fn transcribe_clip_only(mgr: &EngineManager, samples: &[f32]) -> Result<String, String> {
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let mut decoder_loops = 0u32;
-    transcribe_clip_progress(mgr, samples, &cancel, &|_, _| {}, &mut decoder_loops)
+    // Callers that may sit next to other sessions reload the model
+    // themselves, right before each call (#668).
+    transcribe_clip_loop(
+        mgr,
+        samples,
+        &cancel,
+        &|_, _| {},
+        &mut decoder_loops,
+        &|| Ok(()),
+    )
 }
 
 /// Transcribe a saved recording in chunks with cancellation and progress
 /// callbacks; used by History re-transcription (#309). `decoder_loops`
-/// counts the chunks the decoder-loop guard had to drop (#430).
+/// counts the chunks the decoder-loop guard had to drop (#430). The model
+/// is checked before every chunk: a request of another session can kill
+/// the worker in between (#668).
 pub(crate) fn transcribe_clip_progress(
+    app: &tauri::AppHandle,
     mgr: &EngineManager,
     samples: &[f32],
     cancel: &std::sync::atomic::AtomicBool,
     progress: &dyn Fn(usize, usize),
     decoder_loops: &mut u32,
+) -> Result<String, String> {
+    transcribe_clip_loop(mgr, samples, cancel, progress, decoder_loops, &|| {
+        reload_last_model(app, mgr)
+    })
+}
+
+fn transcribe_clip_loop(
+    mgr: &EngineManager,
+    samples: &[f32],
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &dyn Fn(usize, usize),
+    decoder_loops: &mut u32,
+    reload: &dyn Fn() -> Result<(), String>,
 ) -> Result<String, String> {
     let chunks = crate::chunking::split_chunks(samples, 1, None);
     let total = samples.len();
@@ -3385,6 +3454,7 @@ pub(crate) fn transcribe_clip_progress(
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("retranscription cancelled".into());
         }
+        reload()?;
         let part = transcribe_chunk_only(mgr, &samples[a..b])?;
         if part.decoder_loop {
             *decoder_loops = decoder_loops.saturating_add(1);
@@ -5856,8 +5926,8 @@ mod model_load_tests {
 mod worker_lifecycle_tests {
     use super::{
         discard_worker, quarantine_after_timeouts, record_request_reply, record_request_timeout,
-        record_worker_exit, request_value, restart_worker, spawn_worker_with, timeout_quarantines,
-        with_request_gate, worker_exit_verdict, EngineManager,
+        record_worker_exit, reload_if_needed, request_value, restart_worker, spawn_worker_with,
+        timeout_quarantines, with_request_gate, worker_exit_verdict, EngineManager,
     };
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -6121,6 +6191,102 @@ mod worker_lifecycle_tests {
         assert!(g.child.is_some());
         assert_eq!(g.timeouts, 0);
         discard_worker(&mut g);
+    }
+
+    #[test]
+    fn a_session_reloads_the_model_after_the_worker_was_killed_between_requests() {
+        // #668/#670: between two chunks of one dictation another request's
+        // timeout kills the worker; the next chunk reloads the model first
+        // instead of reaching a fresh worker with none.
+        let mgr = EngineManager::default();
+        let reloads = std::cell::Cell::new(0usize);
+        let reload = || {
+            reloads.set(reloads.get() + 1);
+            Ok(())
+        };
+        reload_if_needed(&mgr, reload).unwrap();
+        assert_eq!(
+            reloads.get(),
+            0,
+            "a fresh worker with its model needs nothing"
+        );
+        live_gpu_worker(&mgr, 3);
+        reload_if_needed(&mgr, reload).unwrap();
+        assert_eq!(reloads.get(), 0, "the model is still loaded");
+        {
+            let mut g = mgr.inner.lock().unwrap();
+            record_request_timeout(&mut g, 3);
+        }
+        reload_if_needed(&mgr, reload).unwrap();
+        assert_eq!(reloads.get(), 1, "the killed worker took the model with it");
+        assert_eq!(
+            reload_if_needed(&mgr, || Err("load failed".to_string())),
+            Err("load failed".to_string()),
+            "a failed reload fails the session instead of sending it on"
+        );
+        {
+            let mut g = mgr.inner.lock().unwrap();
+            g.model_generation = g.generation;
+        }
+        reload_if_needed(&mgr, reload).unwrap();
+        assert_eq!(reloads.get(), 1, "loaded once is enough");
+    }
+
+    #[test]
+    fn every_chunk_request_of_a_batch_dictation_is_preceded_by_a_reload_check() {
+        // #668: the chunk loop of transcribe_samples checks the model right
+        // before each of its requests, not once before the loop.
+        let src = include_str!("engine_manager.rs");
+        let start = src
+            .find("for (idx, (a, b)) in chunks.iter().enumerate()")
+            .expect("chunk loop");
+        let body = &src[start..];
+        let body = &body[..body.find("let offset_ms =").expect("end of the loop")];
+        let pieces: Vec<&str> = body.split("request_value(").collect();
+        assert_eq!(
+            pieces.len(),
+            4,
+            "chunk, GPU-quarantine retry, decoder-loop retry"
+        );
+        for (index, before) in pieces[..3].iter().enumerate() {
+            assert!(
+                before.contains("reload_if_needed(") || before.contains("ensure_model("),
+                "chunk request #{} goes out without a reload check before it",
+                index + 1
+            );
+        }
+
+        // History re-transcription, file jobs and meetings check the model
+        // before each chunk of theirs as well.
+        let preceded = |file: &str, text: &str, call: &str, check: &str| {
+            let at = text
+                .find(call)
+                .unwrap_or_else(|| panic!("{file}: {call} not found"));
+            let before = &text[..at];
+            let window = &before[before.len().saturating_sub(600)..];
+            assert!(
+                window.contains(check),
+                "{file}: {call} goes out without `{check}` before it"
+            );
+        };
+        preceded(
+            "engine_manager.rs",
+            src,
+            "let part = transcribe_chunk_only(mgr, &samples[a..b])?;",
+            "reload()?;",
+        );
+        preceded(
+            "file_transcribe.rs",
+            include_str!("file_transcribe.rs"),
+            "transcribe_chunk_with_options(",
+            "reload_last_model(",
+        );
+        preceded(
+            "meeting.rs",
+            include_str!("meeting.rs"),
+            "transcribe_chunk_only(&manager, slice)",
+            "reload_last_model(",
+        );
     }
 
     #[test]
