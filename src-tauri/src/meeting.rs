@@ -1095,6 +1095,9 @@ fn transcribe_track(
             {
                 continue;
             }
+            // A request of another session can kill the worker between two
+            // chunks; the next one needs the model back first (#668).
+            crate::engine_manager::reload_last_model(app, &manager)?;
             let part = crate::engine_manager::transcribe_chunk_only(&manager, slice)?;
             if part.decoder_loop {
                 // The chunk is gone (#430); the transcript is flagged below.

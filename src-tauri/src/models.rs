@@ -471,7 +471,7 @@ fn reload_restored_active_model(
     if let Ok(mut current) = mgr.active_model.lock() {
         *current = Some(active.to_string());
     }
-    if let Err(error) = crate::engine_manager::ensure_model(app, em, active.to_string()) {
+    if let Err(error) = crate::engine_manager::ensure_model_exclusive(app, em, active.to_string()) {
         log::warn!("models folder: could not reload the restored active model: {error}");
     }
 }
@@ -560,7 +560,7 @@ fn set_models_dir_impl(
                 *a = Some(active.clone());
             }
             if std::path::Path::new(&active).is_file() {
-                if let Err(e) = crate::engine_manager::ensure_model(&app, &em, active) {
+                if let Err(e) = crate::engine_manager::ensure_model_exclusive(&app, &em, active) {
                     log::warn!("models folder: could not reload the active model: {e}");
                 }
             }
@@ -1439,7 +1439,13 @@ pub fn download_model(
                         );
                         return;
                     }
-                    match crate::engine_manager::ensure_model(&app2, &em, path_str.clone()) {
+                    // The switch waits for a live session (#669): a load
+                    // into a worker mid-dictation would cut the dictation.
+                    match crate::engine_manager::ensure_model_exclusive(
+                        &app2,
+                        &em,
+                        path_str.clone(),
+                    ) {
                         Ok(()) => {
                             let active_now = sm.active_model.lock().ok().and_then(|g| g.clone());
                             let custom_alive = !job.custom
@@ -1455,7 +1461,7 @@ pub fn download_model(
                             );
                                 if let Some(previous) = active_now {
                                     if std::path::Path::new(&previous).exists() {
-                                        let _ = crate::engine_manager::ensure_model(
+                                        let _ = crate::engine_manager::ensure_model_exclusive(
                                             &app2, &em, previous,
                                         );
                                     }
@@ -1478,6 +1484,30 @@ pub fn download_model(
                             }
                             release_download_state(&sm, &job.id);
                             let _ = app2.emit("models-refresh", ());
+                            let _ = app2.emit(
+                                "model-download-done",
+                                serde_json::json!({"id": job.id, "path": path_str}),
+                            );
+                        }
+                        Err(e) if e == crate::engine_manager::WORKER_BUSY => {
+                            // A dictation owns the worker: the model stays
+                            // downloaded, not active, until the user picks
+                            // it in Studio (#669).
+                            log::info!("model download: auto-activation deferred, a dictation is in progress");
+                            release_download_state(&sm, &job.id);
+                            let _ = app2.emit("models-refresh", ());
+                            crate::notices::publish(
+                                &app2,
+                                "model.activation-deferred",
+                                "info",
+                                &crate::overlay::localized_message(
+                                    &app2,
+                                    "Модель скачана. Активируйте её в Студии, когда диктовка закончится.",
+                                    "The model is downloaded. Activate it in Studio once the dictation is over.",
+                                ),
+                                serde_json::json!({"id": job.id, "path": path_str}),
+                                15_000,
+                            );
                             let _ = app2.emit(
                                 "model-download-done",
                                 serde_json::json!({"id": job.id, "path": path_str}),
@@ -2255,7 +2285,9 @@ pub(crate) fn activate_model_path(
     // Store a normalized absolute entry path (not the canonical target):
     // deleting a symlink clears it only when that exact link was active.
     let path_str = entry_path(path).to_string_lossy().to_string();
-    crate::engine_manager::ensure_model(app, em, path_str.clone())?;
+    // A model switch takes the worker exclusively: refused while a
+    // dictation, a stream or a file job uses it (#669).
+    crate::engine_manager::ensure_model_exclusive(app, em, path_str.clone())?;
     crate::engine_manager::ensure_unload_timer(app, em);
     if let Ok(mut a) = mgr.active_model.lock() {
         *a = Some(path_str.clone());
@@ -2694,7 +2726,17 @@ pub async fn use_model(
             "live input is on: choose a model with the Live badge (streaming support)".into(),
         );
     }
-    activate_model_path(&app, &mgr, &em, &path)
+    activate_model_path(&app, &mgr, &em, &path).map_err(|e| {
+        if e == crate::engine_manager::WORKER_BUSY {
+            crate::overlay::localized_message(
+                &app,
+                "Идёт диктовка — смените модель после её окончания",
+                "A dictation is in progress; try again after it finishes",
+            )
+        } else {
+            e
+        }
+    })
 }
 
 /// A catalog model chosen for a language and capability requirement (#140).
