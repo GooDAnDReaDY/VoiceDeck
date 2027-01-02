@@ -3137,6 +3137,53 @@ mod tests {
 }
 
 #[cfg(test)]
+mod new_catalog_models_tests {
+    use super::catalog;
+
+    #[test]
+    fn specialist_models_carry_their_license_and_limits() {
+        // #749: GigaAM v4 Legal is a niche Russian legal model: MIT, RU only,
+        // never auto-recommended for general dictation.
+        let by_id = |id: &str| catalog().models.iter().find(|m| m.id == id).unwrap();
+        let legal = by_id("gigaam-v4-legal");
+        assert_eq!(legal.family, "gigaam");
+        assert_eq!(legal.license, "MIT");
+        assert_eq!(legal.languages, vec!["ru".to_string()]);
+        assert!(legal.capabilities.punctuation && legal.capabilities.capitalization);
+        assert!(!legal.capabilities.streaming && !legal.capabilities.language_detection);
+        assert!(legal.recommended_for.is_empty());
+        assert_eq!(legal.file.size, 255_076_384);
+        assert_eq!(
+            legal.file.revision,
+            "8ad424af79ed615c18ead3015ec3a3c05698b913"
+        );
+
+        // #750: Ribbon-1 Clean is an EN-first Parakeet fine-tune; its model
+        // files are AGPL-3.0 (documented in THIRD_PARTY.md).
+        let ribbon = by_id("ribbon-1-clean");
+        assert_eq!(ribbon.family, "parakeet");
+        assert_eq!(ribbon.license, "AGPL-3.0");
+        assert_eq!(ribbon.languages, vec!["multilingual".to_string()]);
+        assert_eq!(ribbon.recommended_for, vec!["en".to_string()]);
+        assert!(ribbon.capabilities.language_detection);
+        assert!(!ribbon.capabilities.streaming && !ribbon.capabilities.translate);
+        assert_eq!(ribbon.file.filename, "ribbon-1-clean-Q5_K_M.gguf");
+        assert_eq!(ribbon.file.size, 548_954_688);
+        assert_eq!(
+            ribbon.file.revision,
+            "ca86a5056c1e69b3e599282a08f0ba5cdecc638b"
+        );
+
+        let ids: std::collections::HashSet<&str> = catalog()
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect();
+        assert_eq!(ids.len(), catalog().models.len());
+    }
+}
+
+#[cfg(test)]
 mod streaming_tests {
     use super::catalog;
 
