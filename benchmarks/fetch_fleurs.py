@@ -160,7 +160,7 @@ def main():
     for lang, lang_code in LANGUAGES:
         rows = fetch_audio(lang, lang_code, args.count, args.audio_root)
         manifest = args.manifest_root / f"fleurs-{lang}-{args.count}.jsonl"
-        with manifest.open("w", encoding="utf-8") as handle:
+        with manifest.open("w", encoding="utf-8", newline="\n") as handle:
             for row in rows:
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
         print(f"wrote {len(rows)} rows to {manifest}")

@@ -6,7 +6,7 @@
 //! retried to avoid silently sending text to another provider.
 
 use std::fmt;
-use std::io::BufRead;
+use std::io::{BufRead, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -490,7 +490,14 @@ fn request_stream(
             Err(LlmError::Rejected(msg))
         };
     }
-    let mut reader = std::io::BufReader::new(resp.into_body().into_reader());
+    // The reader itself is capped (#755): read_line must never buffer more
+    // than the response limit before the size check below can run.
+    let mut reader = std::io::BufReader::new(
+        resp.into_body()
+            .into_reader()
+            .take(MAX_RESPONSE_BYTES as u64 + 1),
+    );
+    let mut consumed = 0usize;
     let mut out = String::new();
     let mut raw_json = String::new();
     let mut saw_data = false;
@@ -512,8 +519,13 @@ fn request_stream(
         if n == 0 {
             break;
         }
-        // A looping model or a hostile provider must not fill memory (#723).
-        if out.len() + raw_json.len() + line.len() > MAX_RESPONSE_BYTES {
+        consumed += n;
+        // A looping model or a hostile provider must not fill memory (#723,
+        // #755): the cap counts every byte read, including a single line
+        // without any newline.
+        if consumed > MAX_RESPONSE_BYTES
+            || out.len() + raw_json.len() + line.len() > MAX_RESPONSE_BYTES
+        {
             return Err(LlmError::Rejected(format!(
                 "{}: ответ превысил лимит {} КБ",
                 target.provider,
@@ -851,6 +863,24 @@ mod tests {
             let _ = stream.write_all(response.as_bytes());
         });
         (format!("http://{addr}/v1/chat/completions"), rx)
+    }
+
+    #[test]
+    fn a_single_line_without_newlines_over_the_limit_is_rejected() {
+        // #755: one unterminated line must not grow memory past the limit
+        // before the size check runs.
+        let body = "x".repeat(2 * 1024 * 1024 + 4096);
+        let (url, _rx) = serve_once("200 OK", &body);
+        let mut s = Settings::default();
+        s.postprocess_provider = Some("custom".into());
+        s.postprocess_url = Some(url);
+        s.postprocess_model = Some("local".into());
+        let error = complete_stream("sys", "user", &s, Duration::from_secs(5), 0.2, &mut |_c| {})
+            .expect_err("oversized single line must fail");
+        assert!(
+            error.to_string().contains("лимит"),
+            "unexpected error: {error}"
+        );
     }
 
     #[test]
