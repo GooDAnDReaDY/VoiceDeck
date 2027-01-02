@@ -654,7 +654,12 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                   onChange={(e) => setNewFiller(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && addFiller()}
                 />
-                <button type="button" onClick={addFiller} className="vd-btn-cta px-3">
+                <button
+                  type="button"
+                  onClick={addFiller}
+                  className="vd-btn-cta px-3"
+                  aria-label={t("general.term_set_add")}
+                >
                   <Plus size={13} />
                 </button>
               </div>
@@ -795,7 +800,12 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 onChange={(e) => setNewWord(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && addWord()}
               />
-              <button type="button" onClick={addWord} className="vd-btn-cta px-3">
+              <button
+                type="button"
+                onClick={addWord}
+                className="vd-btn-cta px-3"
+                aria-label={t("general.term_set_add")}
+              >
                 <Plus size={13} />
               </button>
             </div>
@@ -3666,7 +3676,13 @@ export function ChatTab({ deck }: { deck: DeckState }) {
           }}
           disabled={busy}
         />
-        <button type="button" className="vd-btn-cta px-3" onClick={ask} disabled={busy}>
+        <button
+          type="button"
+          className="vd-btn-cta px-3"
+          onClick={ask}
+          disabled={busy}
+          aria-label={t("general.send")}
+        >
           <Send size={14} />
         </button>
       </div>
