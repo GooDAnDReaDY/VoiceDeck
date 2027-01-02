@@ -1572,6 +1572,12 @@ pub(crate) fn file_failed_entry(
     }
 }
 
+/// Whether a failed file transcription leaves a History entry: the same
+/// master switch as any other history write (#689).
+pub(crate) fn file_failure_recorded(settings: &crate::settings::Settings) -> bool {
+    settings.save_history_enabled()
+}
+
 /// Append a failed file-transcription event with its stable error code
 /// (#485) and return its id.
 pub fn record_file_failed(
@@ -1579,6 +1585,11 @@ pub fn record_file_failed(
     original_filename: &str,
     error_code: &str,
 ) -> Result<String, String> {
+    // History saving is off: the failure is logged, not stored (#689). An
+    // empty id tells the caller nothing was written.
+    if !file_failure_recorded(&crate::settings::load(app_handle)) {
+        return Ok(String::new());
+    }
     let path = index_path(app_handle)?;
     let _guard = HISTORY_LOCK.lock().map_err(|_| "history lock poisoned")?;
     let (id, created_at) = new_id();
@@ -3838,6 +3849,18 @@ mod tests {
         };
         assert!(!dictation_history_allowed(&private, "telegram.exe"));
         assert!(dictation_history_allowed(&private, "notepad.exe"));
+    }
+
+    #[test]
+    fn a_failed_file_job_obeys_the_history_switch() {
+        // #689: with history saving off a failed file job leaves no entry.
+        let defaults = crate::settings::Settings::default();
+        assert!(file_failure_recorded(&defaults));
+        let off = crate::settings::Settings {
+            save_history: Some(false),
+            ..Default::default()
+        };
+        assert!(!file_failure_recorded(&off));
     }
 
     #[test]

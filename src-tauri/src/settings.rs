@@ -916,10 +916,17 @@ const BUNDLE_IMPORT_BLOCKED: &[&str] = &[
     // like the hook, they are switched on in Studio and nowhere else (#431).
     "loopback_api_enabled",
     "loopback_api_port",
+    // Whether API dictations are written to History is a privacy decision of
+    // the device owner (#431).
+    "loopback_api_save_history",
     "mcp_enabled",
     "mcp_allow_control",
     "mcp_granted_domains",
     "mcp_approval_mode",
+    // A translation model path from a bundle could point the worker at an
+    // arbitrary or remote file; resolve_translator also refuses any path
+    // outside the trusted model folders (#762).
+    "translate_model",
     // Which track the app updates from is a device decision; a bundle must
     // not move it to another channel.
     "update_channel",
@@ -1822,8 +1829,10 @@ mod bundle_tests {
             "theme": "light",
             "loopback_api_enabled": true,
             "loopback_api_port": 47893,
+            "loopback_api_save_history": true,
             "mcp_enabled": true,
             "mcp_allow_control": true,
+            "translate_model": "\\\\host\\share\\x.gguf",
             "update_channel": "beta",
         });
         let imported = imported.as_object().expect("object").clone();
@@ -1834,8 +1843,10 @@ mod bundle_tests {
             vec![
                 "loopback_api_enabled".to_string(),
                 "loopback_api_port".to_string(),
+                "loopback_api_save_history".to_string(),
                 "mcp_allow_control".to_string(),
                 "mcp_enabled".to_string(),
+                "translate_model".to_string(),
                 "update_channel".to_string(),
             ]
         );
