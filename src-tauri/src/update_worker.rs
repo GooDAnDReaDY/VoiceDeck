@@ -1809,6 +1809,18 @@ mod tests {
         std::fs::write(&path, payload).unwrap();
         verify_update_signature_file(&path, &signature_base64, &pubkey_text)
             .expect("streaming verifier must accept the same bytes");
+        // #761: the streaming verifier is the one that checks a real DMG, so
+        // its negative path is tested too — a changed byte in the first and
+        // in the last 64 KiB block must both be refused.
+        for index in [0usize, payload.len() - 1, 70 * 1024] {
+            let mut changed = payload.to_vec();
+            changed[index] ^= 1;
+            std::fs::write(&path, &changed).unwrap();
+            assert!(
+                verify_update_signature_file(&path, &signature_base64, &pubkey_text).is_err(),
+                "changed byte {index} passed the streaming verifier"
+            );
+        }
         let _ = std::fs::remove_file(&path);
     }
 
