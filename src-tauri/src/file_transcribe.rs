@@ -560,7 +560,7 @@ fn within_diarize_limit(sample_count: u64) -> bool {
     sample_count > 0 && sample_count <= MAX_DIARIZE_SECS.saturating_mul(SR as u64)
 }
 
-/// Attribute chunks to speakers returned by the Sortformer diarizer: the
+/// Attribute chunks to speakers returned by the local diarizer: the
 /// speaker with the largest time overlap wins (nearest turn on a miss), then
 /// adjacent chunks of one speaker merge into one transcript segment.
 fn attribute_speakers(
@@ -629,7 +629,36 @@ fn attribute_speakers(
     }
 }
 
-/// Run the local Sortformer diarizer over a finished WAV and label the chunks.
+/// Pick the diarizer to run: Nemotron-3 (up to 8 voices) when its component
+/// is installed and verified, Sortformer otherwise (#748).
+fn pick_diarizer(
+    nemotron: Option<PathBuf>,
+    sortformer: Option<PathBuf>,
+) -> Option<(PathBuf, transcribe_cpp::DiarizeExtension)> {
+    if let Some(path) = nemotron {
+        return Some((
+            path,
+            transcribe_cpp::DiarizeExtension::Nemotron3Diar(
+                transcribe_cpp::Nemotron3DiarDiarizeOptions {
+                    preset: Some(transcribe_cpp::Nemotron3DiarPreset::VeryHighLatency),
+                },
+            ),
+        ));
+    }
+    sortformer.map(|path| {
+        (
+            path,
+            transcribe_cpp::DiarizeExtension::Sortformer(
+                transcribe_cpp::SortformerDiarizeOptions {
+                    preset: Some(transcribe_cpp::SortformerPreset::VeryHighLatency),
+                },
+            ),
+        )
+    })
+}
+
+/// Run the local diarizer (Nemotron-3 when installed, Sortformer otherwise)
+/// over a finished WAV and label the chunks.
 /// Every failure path (missing model, load error, panic, over-long file)
 /// returns `None` so the plain transcript survives (#402).
 ///
@@ -651,7 +680,10 @@ fn diarize_file(
         }
         return None;
     }
-    let model_path = crate::runtime_packages::diarization_model_path()?;
+    let (model_path, family) = pick_diarizer(
+        crate::runtime_packages::nemotron_diarization_model_path(),
+        crate::runtime_packages::diarization_model_path(),
+    )?;
     let pcm = crate::history::read_wav_samples(path).ok()?;
     if pcm.is_empty() {
         return None;
@@ -660,11 +692,7 @@ fn diarize_file(
         let model = transcribe_cpp::Model::load(&model_path).map_err(|e| e.to_string())?;
         let mut session = model.diarize_session().map_err(|e| e.to_string())?;
         let mut options = transcribe_cpp::DiarizeOptions::default();
-        options.family = Some(transcribe_cpp::DiarizeExtension::Sortformer(
-            transcribe_cpp::SortformerDiarizeOptions {
-                preset: Some(transcribe_cpp::SortformerPreset::VeryHighLatency),
-            },
-        ));
+        options.family = Some(family);
         session.run(&pcm, &options).map_err(|e| e.to_string())
     }));
     match result {
@@ -1510,9 +1538,9 @@ pub fn transcribe_api_request(
 #[cfg(test)]
 mod tests {
     use super::{
-        attribute_speakers, is_supported_extension, map_api_file_error, media_source, probe_stream,
-        validate_audio_path, validate_decoded_audio, FileError, FileErrorCode, ProbedStream,
-        RawChunk, SR,
+        attribute_speakers, is_supported_extension, map_api_file_error, media_source,
+        pick_diarizer, probe_stream, validate_audio_path, validate_decoded_audio, FileError,
+        FileErrorCode, ProbedStream, RawChunk, SR,
     };
     use std::io::Cursor;
     use std::path::{Path, PathBuf};
@@ -1605,6 +1633,26 @@ mod tests {
         let segments = attribute_speakers(&chunks, &turns).expect("segments");
         assert_eq!(segments.len(), 1);
         assert_eq!(segments[0].speaker, "speaker_2");
+    }
+
+    #[test]
+    fn nemotron_diarizer_is_preferred_when_both_components_are_installed() {
+        let nemotron = PathBuf::from("nemotron.gguf");
+        let sortformer = PathBuf::from("sortformer.gguf");
+        let (path, family) =
+            pick_diarizer(Some(nemotron.clone()), Some(sortformer.clone())).expect("pick");
+        assert_eq!(path, nemotron);
+        assert!(matches!(
+            family,
+            transcribe_cpp::DiarizeExtension::Nemotron3Diar(_)
+        ));
+        let (path, family) = pick_diarizer(None, Some(sortformer.clone())).expect("fallback");
+        assert_eq!(path, sortformer);
+        assert!(matches!(
+            family,
+            transcribe_cpp::DiarizeExtension::Sortformer(_)
+        ));
+        assert!(pick_diarizer(None, None).is_none());
     }
 
     #[test]

@@ -846,7 +846,7 @@
     "update_ready": "Version {{version}} ist bereit und wird beim nächsten Start installiert.",
     "restart_update": "Jetzt neu starten",
     "diarize_files": "Sprecher in Dateien markieren (experimentell)",
-    "hint_diarize_files": "Markiert Sprecher (Stimme 1, Stimme 2…) mit dem lokalen Sortformer-Modell. Experimentell: bis zu 4 Stimmen, Markierungen können wechseln; fehlt das Modell oder schlägt es fehl, bleibt der reine Text erhalten.",
+    "hint_diarize_files": "Markiert Sprecher (Stimme 1, Stimme 2…) mit dem lokalen Diarisierungsmodell. Experimentell: bis zu 8 Stimmen, Markierungen können wechseln; fehlt das Modell oder schlägt es fehl, bleibt der reine Text erhalten.",
     "diarization_installed": "Diarisierungsmodell installiert.",
     "diarization_missing": "Installieren Sie „Speaker diarization“ in den Komponenten."
   },

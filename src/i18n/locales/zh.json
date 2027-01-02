@@ -846,7 +846,7 @@
     "update_ready": "版本 {{version}} 已就绪，将在下次启动时安装。",
     "restart_update": "立即重启",
     "diarize_files": "在文件中标记说话人（实验性）",
-    "hint_diarize_files": "使用本地 Sortformer 模型标记说话人（说话人 1、说话人 2…）。实验性功能：最多 4 个声音，标签可能互换；模型缺失或失败时保留纯文本。",
+    "hint_diarize_files": "使用本地说话人分离模型标记说话人（说话人 1、说话人 2…）。实验性功能：最多 8 个声音，标签可能互换；模型缺失或失败时保留纯文本。",
     "diarization_installed": "说话人分离模型已安装。",
     "diarization_missing": "请在“组件”中安装 Speaker diarization。"
   },

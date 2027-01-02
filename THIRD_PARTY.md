@@ -72,6 +72,7 @@ project CDN.
 | M2M100 418M | MIT | multilingual translation |
 | NLLB-200 distilled 600M | CC-BY-NC-4.0 | non-commercial use only; optional component |
 | NVIDIA Sortformer streaming 4-speaker v2.1 (Q8_0 GGUF by handy-computer) | NVIDIA Open Model License | speaker labels for transcribed files; optional component, downloaded on request |
+| NVIDIA Nemotron-3-Diarization (Q8_0 GGUF by handy-computer) | OpenMDW-1.1 | speaker labels for transcribed files and meetings, up to 8 voices; optional component, downloaded on request |
 | VoxLingua107 ECAPA-TDNN language detector (GGUF by handy-computer) | Apache-2.0 | spoken-language detection for automatic model choice; downloaded on request |
 
 ## Local language models (downloaded on demand)

@@ -846,7 +846,7 @@
     "update_ready": "La version {{version}} est prête ; elle s’installera au prochain démarrage.",
     "restart_update": "Redémarrer maintenant",
     "diarize_files": "Identifier les locuteurs dans les fichiers (expérimental)",
-    "hint_diarize_files": "Marque les locuteurs (Voix 1, Voix 2…) avec le modèle local Sortformer. Expérimental : jusqu'à 4 voix, les étiquettes peuvent s'inverser ; si le modèle manque ou échoue, le texte brut est conservé.",
+    "hint_diarize_files": "Marque les locuteurs (Voix 1, Voix 2…) avec le modèle local de diarisation. Expérimental : jusqu'à 8 voix, les étiquettes peuvent s'inverser ; si le modèle manque ou échoue, le texte brut est conservé.",
     "diarization_installed": "Modèle de diarisation installé.",
     "diarization_missing": "Installez Speaker diarization dans les Composants."
   },

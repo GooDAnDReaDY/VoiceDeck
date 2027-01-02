@@ -846,7 +846,7 @@
     "update_ready": "Version {{version}} is ready; it will install on the next launch.",
     "restart_update": "Restart now",
     "diarize_files": "Label speakers in files (experimental)",
-    "hint_diarize_files": "Marks speakers (Voice 1, Voice 2…) with the local Sortformer model. Experimental: up to 4 voices, labels may swap; if the model is missing or fails, the plain transcript is kept.",
+    "hint_diarize_files": "Marks speakers (Voice 1, Voice 2…) with the local diarization model. Experimental: up to 8 voices, labels may swap; if the model is missing or fails, the plain transcript is kept.",
     "diarization_installed": "Diarization model installed.",
     "diarization_missing": "Install Speaker diarization in Components."
   },
