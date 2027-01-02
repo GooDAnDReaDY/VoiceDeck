@@ -1160,5 +1160,25 @@
     "hint": "Cliquez sur un résultat pour accéder au réglage",
     "results": "Résultats de recherche",
     "clear": "Effacer la recherche"
+  },
+  "notices": {
+    "asr": {
+      "model_load_failed": "Le modèle vocal n'a pas pu être chargé. Vérifiez le fichier du modèle ou choisissez un autre backend.",
+      "warmup_failed": "Le modèle vocal a échoué au contrôle de démarrage. Réinstallez le modèle ou choisissez-en un autre.",
+      "decoder_stalled": "Le décodeur vocal ne répond plus ; le worker du moteur a été redémarré.",
+      "empty_transcript": "L'audio a été capturé, mais le modèle vocal n'a renvoyé aucun texte.",
+      "worker_recycled": "Le modèle vocal n'a renvoyé aucun texte à plusieurs reprises ; le worker du moteur a été redémarré.",
+      "gpu_quarantined": "GPU désactivé jusqu'à réinitialisation : {{reason}}. La dictée continue sur le CPU."
+    },
+    "audio": {
+      "arbitration": "Un enregistrement de réunion est en cours. La dictée et la réunion partagent le même microphone."
+    },
+    "file": {
+      "sidecar_failed": "La transcription n'a pas pu être enregistrée à côté du fichier source."
+    },
+    "settings": {
+      "recovered": "Le fichier de paramètres était endommagé — les valeurs lisibles ont été restaurées. Une copie du fichier d'origine a été conservée à côté de settings.json.",
+      "corrupt_stuck": "Le fichier de paramètres était endommagé et n'a pas pu être mis de côté. Les valeurs lisibles sont restaurées pour cette session ; les modifications ne seront pas enregistrées tant que le fichier ne pourra pas être remplacé."
+    }
   }
 }

@@ -1160,5 +1160,25 @@
     "hint": "Klicken Sie auf ein Ergebnis, um zur Einstellung zu springen",
     "results": "Suchergebnisse",
     "clear": "Suche löschen"
+  },
+  "notices": {
+    "asr": {
+      "model_load_failed": "Das Sprachmodell konnte nicht geladen werden. Prüfe die Modelldatei oder wähle ein anderes Backend.",
+      "warmup_failed": "Das Sprachmodell hat seine Startprüfung nicht bestanden. Installiere das Modell neu oder wähle ein anderes.",
+      "decoder_stalled": "Der Sprachdecoder reagiert nicht mehr; der Engine-Worker wurde neu gestartet.",
+      "empty_transcript": "Audio wurde aufgenommen, aber das Sprachmodell lieferte keinen Text.",
+      "worker_recycled": "Das Sprachmodell lieferte wiederholt keinen Text; der Engine-Worker wurde neu gestartet.",
+      "gpu_quarantined": "GPU bis zum Zurücksetzen deaktiviert: {{reason}}. Diktat läuft weiter auf der CPU."
+    },
+    "audio": {
+      "arbitration": "Eine Meeting-Aufnahme läuft. Diktat und Meeting teilen sich dasselbe Mikrofon."
+    },
+    "file": {
+      "sidecar_failed": "Die Transkription konnte nicht neben der Quelldatei gespeichert werden."
+    },
+    "settings": {
+      "recovered": "Die Einstellungsdatei war beschädigt — die lesbaren Werte wurden wiederhergestellt. Eine Kopie der Originaldatei liegt neben settings.json.",
+      "corrupt_stuck": "Die Einstellungsdatei war beschädigt und konnte nicht beiseitegelegt werden. Die lesbaren Werte gelten für diese Sitzung; Änderungen werden nicht gespeichert, bis die Datei ersetzt werden kann."
+    }
   }
 }

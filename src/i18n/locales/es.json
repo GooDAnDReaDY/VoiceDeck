@@ -1160,5 +1160,25 @@
     "hint": "Haz clic en un resultado para ir al ajuste",
     "results": "Resultados de búsqueda",
     "clear": "Borrar búsqueda"
+  },
+  "notices": {
+    "asr": {
+      "model_load_failed": "No se pudo cargar el modelo de voz. Comprueba el archivo del modelo o elige otro backend.",
+      "warmup_failed": "El modelo de voz no superó la comprobación de inicio. Reinstala el modelo o elige otro.",
+      "decoder_stalled": "El decodificador de voz dejó de responder; se reinició el worker del motor.",
+      "empty_transcript": "Se capturó audio, pero el modelo de voz no devolvió texto.",
+      "worker_recycled": "El modelo de voz no devolvió texto repetidamente; se reinició el worker del motor.",
+      "gpu_quarantined": "GPU desactivada hasta restablecer: {{reason}}. El dictado continúa en CPU."
+    },
+    "audio": {
+      "arbitration": "Hay una grabación de reunión activa. El dictado y la reunión comparten el mismo micrófono."
+    },
+    "file": {
+      "sidecar_failed": "No se pudo guardar la transcripción junto al archivo de origen."
+    },
+    "settings": {
+      "recovered": "El archivo de ajustes estaba dañado: se restauraron los valores legibles. Se guardó una copia del archivo original junto a settings.json.",
+      "corrupt_stuck": "El archivo de ajustes estaba dañado y no se pudo apartar. Los valores legibles se restauran para esta sesión; los cambios no se guardarán hasta poder reemplazar el archivo."
+    }
   }
 }

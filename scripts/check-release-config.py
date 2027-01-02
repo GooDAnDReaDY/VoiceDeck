@@ -136,6 +136,29 @@ def check_installer_keys() -> None:
             fail(f"voicedeck.nsi does not bundle or record license files: {expected}")
 
 
+def check_powertoys_version() -> None:
+    """The PowerToys plugin ships with its own Version fields (#707): they must
+    match the app version, and the Homebrew tap script must stay wired."""
+    version = load(ROOT / "package.json").get("version")
+    if not isinstance(version, str) or not version:
+        fail("package.json: version is missing")
+    plugin = load(ROOT / "integrations" / "powertoys" / "VoiceDeck" / "plugin.json")
+    if plugin.get("Version") != version:
+        fail(
+            "integrations/powertoys/VoiceDeck/plugin.json Version "
+            f"{plugin.get('Version')!r} does not match package version {version!r}"
+        )
+    csproj = (
+        ROOT / "integrations" / "powertoys" / "VoiceDeck" / "VoiceDeck.PowerToys.csproj"
+    ).read_text(encoding="utf-8")
+    found = re.search(r"<Version>([^<]+)</Version>", csproj)
+    if not found or found.group(1).strip() != version:
+        fail("PowerToys csproj <Version> does not match the package version")
+    homebrew = (ROOT / ".github" / "workflows" / "homebrew.yml").read_text(encoding="utf-8")
+    if "scripts/update-homebrew-tap.py" not in homebrew:
+        fail("homebrew workflow no longer runs scripts/update-homebrew-tap.py")
+
+
 def check_workflow() -> None:
     text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     if 'tag="${{' in text:
@@ -217,6 +240,7 @@ def check_workflow() -> None:
 def main() -> int:
     check_configs()
     check_installer_keys()
+    check_powertoys_version()
     check_workflow()
     print("release-config: ok")
     return 0

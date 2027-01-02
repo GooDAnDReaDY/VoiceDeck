@@ -199,6 +199,70 @@ fn emit_state(
     );
 }
 
+/// Name of the monitor the live overlay was last placed on (#729). The
+/// overlay is not draggable, so this is where the app put it; after a monitor
+/// reconnect or a scale change the window can be moved by the OS and the
+/// next resize or show brings it back to the same monitor instead of jumping.
+static LIVE_MONITOR: Mutex<Option<String>> = Mutex::new(None);
+
+/// Geometry of one monitor for the pure placement choice.
+#[derive(Clone, Debug)]
+struct MonitorBox {
+    name: Option<String>,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl MonitorBox {
+    fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+}
+
+/// Pick the monitor for the live overlay: the remembered one while it is
+/// still connected, then the monitor holding the window centre, then the
+/// cursor monitor, then the primary one, then the first available (#729).
+fn pick_live_monitor(
+    monitors: &[MonitorBox],
+    saved: Option<&str>,
+    window_center: Option<(f64, f64)>,
+    cursor: Option<(f64, f64)>,
+    primary_name: Option<&str>,
+) -> Option<usize> {
+    if monitors.is_empty() {
+        return None;
+    }
+    if let Some(saved) = saved {
+        if let Some(index) = monitors
+            .iter()
+            .position(|m| m.name.as_deref() == Some(saved))
+        {
+            return Some(index);
+        }
+    }
+    if let Some((x, y)) = window_center {
+        if let Some(index) = monitors.iter().position(|m| m.contains(x, y)) {
+            return Some(index);
+        }
+    }
+    if let Some((x, y)) = cursor {
+        if let Some(index) = monitors.iter().position(|m| m.contains(x, y)) {
+            return Some(index);
+        }
+    }
+    if let Some(primary_name) = primary_name {
+        if let Some(index) = monitors
+            .iter()
+            .position(|m| m.name.as_deref() == Some(primary_name))
+        {
+            return Some(index);
+        }
+    }
+    Some(0)
+}
+
 fn position_live_window(
     app: &AppHandle,
     win: &tauri::WebviewWindow,
@@ -219,20 +283,37 @@ fn position_live_window(
     } else {
         None
     };
-    let contains = |m: &tauri::Monitor, x: f64, y: f64| {
-        let p = m.position();
-        let s = m.size();
-        x >= p.x as f64
-            && x < p.x as f64 + s.width as f64
-            && y >= p.y as f64
-            && y < p.y as f64 + s.height as f64
-    };
     let primary = app.primary_monitor().ok().flatten();
-    let monitor = window_center
-        .and_then(|(x, y)| monitors.iter().find(|m| contains(m, x, y)))
-        .or_else(|| cursor.and_then(|c| monitors.iter().find(|m| contains(m, c.x, c.y))))
-        .or(primary.as_ref())
-        .ok_or("no monitor")?;
+    let boxes: Vec<MonitorBox> = monitors
+        .iter()
+        .map(|m| {
+            let p = m.position();
+            let s = m.size();
+            MonitorBox {
+                name: m.name().cloned(),
+                x: p.x as f64,
+                y: p.y as f64,
+                width: s.width as f64,
+                height: s.height as f64,
+            }
+        })
+        .collect();
+    let saved = LIVE_MONITOR.lock().ok().and_then(|slot| slot.clone());
+    let primary_name = primary.as_ref().and_then(|m| m.name().cloned());
+    let index = pick_live_monitor(
+        &boxes,
+        saved.as_deref(),
+        window_center,
+        cursor.map(|c| (c.x, c.y)),
+        primary_name.as_deref(),
+    )
+    .ok_or("no monitor")?;
+    let monitor = &monitors[index];
+    if let Some(name) = &boxes[index].name {
+        if let Ok(mut slot) = LIVE_MONITOR.lock() {
+            *slot = Some(name.clone());
+        }
+    }
     let mpos = monitor.position();
     let msize = monitor.size();
     let win_size = win.outer_size().map_err(|e| format!("win size: {e}"))?;
@@ -1074,6 +1155,62 @@ mod tests {
         assert_eq!(prefs.font_size, 48);
         assert_eq!(prefs.opacity, 20);
         assert!(prefs.save_history);
+    }
+
+    #[test]
+    fn the_overlay_stays_on_its_monitor_after_a_reconnect() {
+        // #729: the remembered monitor wins over the cursor, and when it is
+        // gone the window centre, cursor and primary monitor are tried.
+        let a = super::MonitorBox {
+            name: Some("A".into()),
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let b = super::MonitorBox {
+            name: Some("B".into()),
+            x: 1920.0,
+            y: 0.0,
+            width: 2560.0,
+            height: 1440.0,
+        };
+        let monitors = vec![a, b];
+        assert_eq!(
+            super::pick_live_monitor(
+                &monitors,
+                Some("B"),
+                Some((100.0, 100.0)),
+                Some((100.0, 100.0)),
+                Some("A")
+            ),
+            Some(1)
+        );
+        // Saved monitor disconnected: the window centre is on A.
+        assert_eq!(
+            super::pick_live_monitor(
+                &monitors,
+                Some("gone"),
+                Some((100.0, 100.0)),
+                Some((2000.0, 100.0)),
+                Some("B")
+            ),
+            Some(0)
+        );
+        // No window centre: cursor, then primary, then first.
+        assert_eq!(
+            super::pick_live_monitor(&monitors, None, None, Some((2000.0, 100.0)), Some("A")),
+            Some(1)
+        );
+        assert_eq!(
+            super::pick_live_monitor(&monitors, None, None, None, Some("B")),
+            Some(1)
+        );
+        assert_eq!(
+            super::pick_live_monitor(&monitors, None, None, None, None),
+            Some(0)
+        );
+        assert_eq!(super::pick_live_monitor(&[], None, None, None, None), None);
     }
 
     #[test]

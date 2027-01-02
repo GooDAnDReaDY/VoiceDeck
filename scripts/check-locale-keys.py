@@ -90,6 +90,57 @@ def main():
                     errors.append(f"{language}:{key}: empty translation")
             elif source[key] != data[key]:
                 errors.append(f"{language}:{key}: value differs from English but English is empty")
+    # Notice codes published from Rust (#738): each one is either translated
+    # under notices.<code> or listed here because its backend message is
+    # already localized or carries dynamic detail that is shown as sent.
+    DYNAMIC_NOTICE_CODES = {
+        "asr.decoder_loop",
+        "asr.failed",
+        "audio.quiet_mic",
+        "capture.failed",
+        "cleanup.sanity_rejected",
+        "cleanup.timeout",
+        "delivery.manual",
+        "delivery.not_durable",
+        "dictation.blocked",
+        "dictation.cancel_armed",
+        "dictation.cancelled",
+        "dictation.discarded",
+        "doctor.problems",
+        "file.failed",
+        "history.retranscribe_failed",
+        "history.retranscribed",
+        "history.variant_added",
+        "hotkey.corrupt",
+        "hotkey.portal_confirm",
+        "insert.stopped",
+        "meeting.confirm",
+        "meeting.confirm_cancelled",
+        "meeting.decoder_loop",
+        "meeting.recovered",
+        "meeting.storage_failed",
+        "meeting.truncated",
+        "paste.failed",
+        "transcribe.panic",
+        "update.ready",
+    }
+    translated_codes = sorted(
+        key[len("notices.") :] for key in source_keys if key.startswith("notices.")
+    )
+    rust_sources = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((ROOT / "src-tauri" / "src").glob("*.rs"))
+    )
+    rust_codes = set(
+        re.findall(
+            r'notices::publish\(\s*(?:&?[A-Za-z_][A-Za-z0-9_]*\s*,\s*)?"([a-z0-9_.]+)"',
+            rust_sources,
+            re.S,
+        )
+    )
+    for code in sorted(rust_codes):
+        if "notices." + code not in source_keys and code not in DYNAMIC_NOTICE_CODES:
+            errors.append(f"notice code {code} has no notices.{code} translation")
     if errors:
         print("locale key check failed:", file=sys.stderr)
         for error in errors:
