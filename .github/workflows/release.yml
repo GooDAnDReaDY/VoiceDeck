@@ -459,7 +459,14 @@ jobs:
   # scripts in its workspace and a pinned, isolated Tauri CLI. The build jobs
   # never receive the minisign private key.
   sign:
-    needs: [prepare, windows, linux]
+    needs: [prepare, windows, linux, macos]
+    # The optional macOS job is skipped unless VD_ENABLE_MACOS=true; signing
+    # still runs when it is skipped and signs the DMG when it ran (#692).
+    if: >
+      !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.windows.result == 'success' &&
+      needs.linux.result == 'success'
     runs-on: ubuntu-latest
     # Uploads the signed installers to the release.
     permissions:
@@ -481,6 +488,12 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-unsigned
+          path: release-assets
+      - name: Download macOS artifacts
+        if: needs.macos.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos
           path: release-assets
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -522,6 +535,7 @@ jobs:
           windows=(release-assets/VoiceDeck_*_x64-setup.exe)
           appimages=(release-assets/*.AppImage)
           debs=(release-assets/*.deb)
+          dmgs=(release-assets/*.dmg)
           test "${#windows[@]}" -eq 1
           test "${#appimages[@]}" -eq 1
           test "${#debs[@]}" -eq 1
@@ -532,6 +546,13 @@ jobs:
           done
           bash scripts/verify-updater-sig.sh "$VERSION" \
             "${windows[@]}" "${appimages[@]}" "${debs[@]}"
+          if [ "${#dmgs[@]}" -gt 0 ]; then
+            test "${#dmgs[@]}" -eq 1
+            "$signer" signer sign --private-key-path "$key_path" \
+              --app-version "$VERSION" "${dmgs[0]}"
+            test -s "${dmgs[0]}.sig"
+            bash scripts/verify-updater-sig.sh "$VERSION" "${dmgs[0]}"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed

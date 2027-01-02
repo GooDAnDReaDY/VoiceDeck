@@ -167,6 +167,8 @@ def check_workflow() -> None:
         fail("release assets are still copied to dist/")
     if "release-assets" not in text:
         fail("release workflow does not use release-assets/")
+    if "Download macOS artifacts" not in text or "release-assets/*.dmg" not in text:
+        fail("release workflow does not sign the macOS DMG in the sign job (#692)")
     if "tauri.public.conf.json" not in text:
         fail("release workflow does not use the public config")
     if "persist-credentials: false" not in text:
