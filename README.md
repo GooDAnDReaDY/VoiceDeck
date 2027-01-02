@@ -8,11 +8,12 @@
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases"><img src="https://img.shields.io/github/downloads/GooDAnDReaDY/VoiceDeck/total?style=for-the-badge&labelColor=1e3a8a&color=3b82f6" alt="Downloads" /></a>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/stargazers"><img src="https://img.shields.io/github/stars/GooDAnDReaDY/VoiceDeck?style=for-the-badge&labelColor=451a03&color=f59e0b" alt="Stars" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-blue?style=for-the-badge&labelColor=1e3a8a" alt="GPL-3.0-or-later license" /></a>
-    <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS%20(exp.)-x64%20%2F%20arm64-8b5cf6?style=for-the-badge&labelColor=2e1065" alt="Windows x64, Linux x64, experimental macOS arm64" />
+    <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-x64%20%2F%20arm64-8b5cf6?style=for-the-badge&labelColor=2e1065" alt="Windows x64, Linux x64, macOS arm64" />
   </p>
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GooDAnDReaDY/VoiceDeck/ci.yml?branch=main&style=for-the-badge&label=build&labelColor=27272a&color=52525b" alt="Build status" /></a>
     <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Models-99%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="99 ASR models" /></a>
+    <a href="https://huggingface.co/goodandready"><img src="https://img.shields.io/badge/Hugging%20Face-Cleanup%20ONNX-ffcc00?style=for-the-badge&logo=huggingface&logoColor=black&labelColor=1c1917" alt="VoiceDeck Cleanup ONNX models on Hugging Face" /></a>
     <a href="https://goodandready.app/"><img src="https://img.shields.io/badge/GooDAnDReaDY-projects-ff4500?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e" alt="GooDAnDReaDY projects" /></a>
   </p>
   <a id="readme-languages"></a>
@@ -24,12 +25,19 @@
     <a href="https://voicedeck.dev/en/blog/"><b>Guides</b></a> ·
     <a href="https://voicedeck.dev/en/workflows/"><b>Workflows</b></a> ·
     <a href="https://voicedeck.dev/en/choose/"><b>Comparisons</b></a> ·
+    <a href="https://voicedeck.dev/en/benchmarks/"><b>Benchmarks</b></a> ·
+    <a href="https://voicedeck.dev/en/docs/"><b>Wiki / FAQ</b></a> ·
     <a href="https://goodandready.github.io/VoiceDeck/"><b>Live demo</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest"><b>Download</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/discussions"><b>Discussions</b></a>
   </p>
   <br />
 </div>
+
+<p align="center">
+  <img src=".github/assets/voicedeck-demo-en.gif" alt="VoiceDeck workflow: global shortcut, local speech recognition, local ONNX text polishing on CPU, pasted at cursor" width="92%" /><br />
+  <sub>Global shortcut → local speech recognition → self-trained ONNX text polishing on CPU → clean text at cursor (0 bytes sent)</sub>
+</p>
 
 <p align="center">
   <img src=".github/assets/voicedeck-ui-showcase-en.png" alt="VoiceDeck Studio — Command Deck theme" width="92%" /><br />
@@ -43,7 +51,7 @@
   </td></tr>
 </table>
 
-**VoiceDeck — open-source offline voice typing for Windows, Linux, and macOS (experimental).** Dictate into any app, clean up raw transcripts with compact self-trained local ONNX polishing models, record meetings with on-device speaker diarization, and translate or refine text locally. No subscription. No mandatory account. Your hardware, your data.
+**VoiceDeck — open-source offline voice typing for Windows, Linux, and macOS.** Dictate into any app, clean up raw transcripts with compact self-trained local ONNX polishing models, record meetings with on-device speaker diarization, and translate or refine text locally. No subscription. No mandatory account. Your hardware, your data.
 
 Press or hold a global shortcut and speak — finished, punctuated text lands at the cursor in Codex, Claude Code, Cursor, Telegram, or any editor. Recognition, text polishing, translation, and optional local LLM editing run on your machine: audio and transcripts stay local, with no accounts and no telemetry.
 
@@ -162,9 +170,16 @@ For X11 cursor paste install `xdotool` and `xclip` or `xsel`. For Wayland instal
 
 </details>
 
-### macOS (experimental, Apple Silicon)
+### macOS (Apple Silicon)
 
-When a release includes the experimental `arm64` DMG, download `VoiceDeck_<version>_aarch64.dmg` from [Releases](https://github.com/GooDAnDReaDY/VoiceDeck/releases) and drag `VoiceDeck.app` to `/Applications`. Because the build is ad-hoc signed and not notarized, macOS Gatekeeper warns on first launch — allow it via **System Settings → Privacy & Security → Open Anyway**, or clear quarantine after inspecting the checksum:
+Install via Homebrew Cask:
+
+```bash
+brew tap GooDAnDReaDY/voicedeck
+brew install --cask voicedeck
+```
+
+Or download `VoiceDeck_<version>_aarch64.dmg` from [Releases](https://github.com/GooDAnDReaDY/VoiceDeck/releases) and drag `VoiceDeck.app` to `/Applications`. Because the build is ad-hoc signed and not notarized, macOS Gatekeeper warns on first launch — allow it via **System Settings → Privacy & Security → Open Anyway**, or clear quarantine after inspecting the checksum:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/VoiceDeck.app
@@ -175,7 +190,7 @@ VoiceDeck needs Microphone and Accessibility permissions to capture audio and pa
 ## Privacy
 
 - Audio and transcripts stay on the machine by default.
-- Built-in text polishing is on by default, so the first dictation downloads the local polish model from `files.voicedeck.dev` (about 105 MB for Russian or 41 MB for English on Windows, including tokenizer and ONNX Runtime; other platforms differ). No transcript leaves the machine. To skip the download, switch Studio to **Expert**, open **Dictionary & Rules → Output pipeline** and turn off **Cleanup & fillers** before dictating. After the Russian polish model is installed, a background check looks for a newer signed polish model at most once a day.
+- Built-in text polishing is on by default, so the first dictation downloads the local polish model from `files.voicedeck.dev` (open GPL-3.0 ONNX weights also mirrored on Hugging Face: [`voicedeck-cleanup-ru-v38`](https://huggingface.co/goodandready/voicedeck-cleanup-ru-v38) and [`voicedeck-cleanup-en-v3`](https://huggingface.co/goodandready/voicedeck-cleanup-en-v3)) (about 105 MB for Russian or 41 MB for English on Windows, including tokenizer and ONNX Runtime; other platforms differ). No transcript leaves the machine. To skip the download, switch Studio to **Expert**, open **Dictionary & Rules → Output pipeline** and turn off **Cleanup & fillers** before dictating. After the Russian polish model is installed, a background check looks for a newer signed polish model at most once a day.
 - Update checks are on by default: about 10 s after launch and every 3 hours VoiceDeck fetches the signed update manifest from GitHub Releases, falling back to `voicedeck.dev`. Turn them off in **Studio → System & Logs → Application → Check for updates automatically**.
 - Other downloads (speech models, components, local LLM runtime and models) happen only when you click download and come from Hugging Face, GitHub, or `files.voicedeck.dev` (or your mirror/custom URL).
 - Remote post-processing and remote translation are disabled until you configure a provider and opt in.
@@ -187,7 +202,7 @@ See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
 
 ## Platform support
 
-| | Windows 10/11 (x64) | Linux (x64) | macOS (arm64, experimental) |
+| | Windows 10/11 (x64) | Linux (x64) | macOS (Apple Silicon, arm64) |
 |---|---|---|---|
 | Dictation → paste at the cursor | ✓ | ✓ (X11; Wayland via portal/CLI) | ✓ (Accessibility permission) |
 | Local text polishing (RU & EN ONNX) | ✓ | ✓ | ✓ (ONNX, arm64) |
