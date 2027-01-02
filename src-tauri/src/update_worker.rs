@@ -704,6 +704,7 @@ fn ensure_not_dictating(capture_active: bool) -> Result<(), String> {
 /// Parse the pinned updater minisign public key out of tauri.conf.json
 /// (#692). The config stores it base64-encoded; the decoded text is the two
 /// line minisign public key file (comment + key).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn updater_minisign_pubkey_text(config_json: &str) -> Result<String, String> {
     let config: serde_json::Value =
         serde_json::from_str(config_json).map_err(|e| format!("tauri.conf.json: {e}"))?;
@@ -747,6 +748,7 @@ fn verify_update_signature_bytes(
         .map_err(|e| format!("update signature: {e:?}"))
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn verify_update_signature_file(
     path: &std::path::Path,
     signature_base64: &str,
