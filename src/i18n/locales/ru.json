@@ -1073,6 +1073,7 @@
     "preview_result": "Результат",
     "step_snippets": "Сниппеты",
     "step_voice_commands": "Голосовые команды",
+    "step_punctuation": "Пунктуация и регистр",
     "step_cleanup": "Очистка и филлеры",
     "step_dictionary": "Словарь",
     "step_trailing_space": "Пробел в конце"

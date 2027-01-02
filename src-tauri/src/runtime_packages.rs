@@ -303,6 +303,138 @@ const DIARIZATION_NEMOTRON_FILES: &[FileSpec] = &[FileSpec {
     in_exe: false,
 }];
 
+/// Punctuation/truecase ONNX models (#748): optional packages, downloaded on
+/// request from pinned HuggingFace revisions.
+const PUNCT_RUPUNCT_BASE: &str =
+    "https://huggingface.co/IcPlus/rupunct-onnx/resolve/16ffd26e0470a2fda10532205d517dee7771e262";
+
+const PUNCT_RUPUNCT_FILES: &[FileSpec] = &[
+    FileSpec {
+        name: "model.onnx",
+        size: 711_199_710,
+        sha256: "d08e8bf5f3c66cbf642d2853eb23e1c9d8f690f996b3b232c5ae52f5675af836",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "tokenizer.json",
+        size: 3_714_603,
+        sha256: "3f4935f69ec3015a91a948e8e54e59aa61842dd2391be0714a6dfa673c7fb2fc",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "id2label.json",
+        size: 821,
+        sha256: "823f9f1ca3748a1c66431225e7195094699f49412f8f6ef0280e3474580491e4",
+        in_exe: false,
+    },
+];
+
+const PUNCT_MMBERT_SMALL_BASE: &str =
+    "https://huggingface.co/ibrahima2222/mmbert-punctuation-truecase-small/resolve/a23840c4390773bd5579b36c4d1d60e6b4e779f3";
+
+const PUNCT_MMBERT_SMALL_FILES: &[FileSpec] = &[
+    FileSpec {
+        name: "model_quantized.onnx",
+        size: 268_388_483,
+        sha256: "60c90aa54609df0d224fd52384b3e256a1253f6325043722b721e932b2b8092a",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "tokenizer.json",
+        size: 34_363_188,
+        sha256: "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "config.json",
+        size: 2_229,
+        sha256: "0f090aea3bd50e3789916af4990381313bb63b91f20c82a286adeb4d3d450bed",
+        in_exe: false,
+    },
+];
+
+const PUNCT_MMBERT_BASE_BASE: &str =
+    "https://huggingface.co/Horizon-Labs/multilingual-punctuation-truecase-base/resolve/288d359749be924d2a8e296695196d2055d5bad6";
+
+const PUNCT_MMBERT_BASE_FILES: &[FileSpec] = &[
+    FileSpec {
+        name: "model_quantized.onnx",
+        size: 641_174_117,
+        sha256: "71d561e170349a3e6846d410ed6356063fe59a3f5837c1d935d04b58c141b85e",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "tokenizer.json",
+        size: 34_363_286,
+        sha256: "f34b44a6dc8a0eef651bfa10e8325057530152606a69d9c3b6ae02efb1558f0a",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "config.json",
+        size: 2_692,
+        sha256: "645272cc07134a14b928e9e00f22c21a514171321c9004ad66e0da28ab4dce93",
+        in_exe: false,
+    },
+];
+
+const PUNCT_EMPIRIOLABS_BASE: &str =
+    "https://huggingface.co/empiriolabsai/punctuation-restoration/resolve/554a398bc0d2523b4f5ae1456be6a0529a8239ae";
+
+const PUNCT_EMPIRIOLABS_FILES: &[FileSpec] = &[
+    FileSpec {
+        name: "model_quantized.onnx",
+        size: 369_440_100,
+        sha256: "ee83ddad35e8fdb1e5f7dca734bc17d9739d73005f4fee1722c6e04f64fdd4b7",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "tokenizer.json",
+        size: 34_363_188,
+        sha256: "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f",
+        in_exe: false,
+    },
+    FileSpec {
+        name: "config.json",
+        size: 1_677,
+        sha256: "f4f4a375f33452a63ddc0419665c6dd695c6b2e6eeb8bdebd2589eba4e43e71b",
+        in_exe: false,
+    },
+];
+
+fn punct_rupunct_installed_status() -> bool {
+    package_installed(&PUNCT_RUPUNCT_PACKAGE)
+}
+
+fn punct_mmbert_small_installed_status() -> bool {
+    package_installed(&PUNCT_MMBERT_SMALL_PACKAGE)
+}
+
+fn punct_mmbert_base_installed_status() -> bool {
+    package_installed(&PUNCT_MMBERT_BASE_PACKAGE)
+}
+
+fn punct_empiriolabs_installed_status() -> bool {
+    package_installed(&PUNCT_EMPIRIOLABS_PACKAGE)
+}
+
+/// Directory of an installed and verified punctuation package (#748); `None`
+/// when the component is not installed or any file changed since install.
+pub(crate) fn punctuation_package_dir(id: &str) -> Option<PathBuf> {
+    let package = match id {
+        "punct-rupunct" => &PUNCT_RUPUNCT_PACKAGE,
+        "punct-mmbert-small" => &PUNCT_MMBERT_SMALL_PACKAGE,
+        "punct-mmbert-base" => &PUNCT_MMBERT_BASE_PACKAGE,
+        "punct-empiriolabs" => &PUNCT_EMPIRIOLABS_PACKAGE,
+        _ => return None,
+    };
+    if !package_verified(package) {
+        return None;
+    }
+    file_dest(package, &package.files[0])?
+        .parent()
+        .map(Path::to_path_buf)
+}
+
 const NLLB_FILES: &[FileSpec] = &[
     FileSpec {
         name: "model.bin",
@@ -569,7 +701,63 @@ static PACKAGES: &[&PackageDef] = &[
     &VAD_PACKAGE,
     &DIARIZATION_PACKAGE,
     &DIARIZATION_NEMOTRON_PACKAGE,
+    &PUNCT_RUPUNCT_PACKAGE,
+    &PUNCT_MMBERT_SMALL_PACKAGE,
+    &PUNCT_MMBERT_BASE_PACKAGE,
+    &PUNCT_EMPIRIOLABS_PACKAGE,
 ];
+
+static PUNCT_RUPUNCT_PACKAGE: PackageDef = PackageDef {
+    id: "punct-rupunct",
+    name: "Punctuation restore: RUPunct (Russian, experimental)",
+    description: "Restores punctuation and capitalization for Russian transcripts without marks (~711 MB). RUPunct_big ONNX, MIT license; downloaded from HuggingFace on request.",
+    version: "1.0",
+    dir: "punct-rupunct",
+    base_url: PUNCT_RUPUNCT_BASE,
+    files: PUNCT_RUPUNCT_FILES,
+    platform: PackagePlatform::All,
+    system: no_system,
+    installed: punct_rupunct_installed_status,
+};
+
+static PUNCT_MMBERT_SMALL_PACKAGE: PackageDef = PackageDef {
+    id: "punct-mmbert-small",
+    name: "Punctuation restore: mmBERT small (experimental)",
+    description: "Restores punctuation and capitalization for 20+ languages, including Russian and English (~268 MB). mmBERT-small INT8 ONNX, Apache-2.0; downloaded from HuggingFace on request.",
+    version: "1.0",
+    dir: "punct-mmbert-small",
+    base_url: PUNCT_MMBERT_SMALL_BASE,
+    files: PUNCT_MMBERT_SMALL_FILES,
+    platform: PackagePlatform::All,
+    system: no_system,
+    installed: punct_mmbert_small_installed_status,
+};
+
+static PUNCT_MMBERT_BASE_PACKAGE: PackageDef = PackageDef {
+    id: "punct-mmbert-base",
+    name: "Punctuation restore: mmBERT base (experimental)",
+    description: "Restores punctuation and capitalization for 20+ languages on the larger mmBERT base model (~641 MB). Apache-2.0; downloaded from HuggingFace on request.",
+    version: "1.0",
+    dir: "punct-mmbert-base",
+    base_url: PUNCT_MMBERT_BASE_BASE,
+    files: PUNCT_MMBERT_BASE_FILES,
+    platform: PackagePlatform::All,
+    system: no_system,
+    installed: punct_mmbert_base_installed_status,
+};
+
+static PUNCT_EMPIRIOLABS_PACKAGE: PackageDef = PackageDef {
+    id: "punct-empiriolabs",
+    name: "Punctuation restore: empiriolabs (experimental)",
+    description: "Restores punctuation and capitalization for 25 languages, including Russian, English and Ukrainian (~369 MB). Apache-2.0; downloaded from HuggingFace on request.",
+    version: "1.0",
+    dir: "punct-empiriolabs",
+    base_url: PUNCT_EMPIRIOLABS_BASE,
+    files: PUNCT_EMPIRIOLABS_FILES,
+    platform: PackagePlatform::All,
+    system: no_system,
+    installed: punct_empiriolabs_installed_status,
+};
 
 #[derive(Default)]
 pub struct RuntimePackagesManager {
@@ -1371,6 +1559,10 @@ mod tests {
         assert!(ids.contains(&"silero-vad"));
         assert!(ids.contains(&"diarization-sortformer"));
         assert!(ids.contains(&"diarization-nemotron"));
+        assert!(ids.contains(&"punct-rupunct"));
+        assert!(ids.contains(&"punct-mmbert-small"));
+        assert!(ids.contains(&"punct-mmbert-base"));
+        assert!(ids.contains(&"punct-empiriolabs"));
         #[cfg(windows)]
         {
             assert!(ids.contains(&"cuda-backend"));
@@ -1404,7 +1596,11 @@ mod tests {
             vec![
                 "silero-vad",
                 "diarization-sortformer",
-                "diarization-nemotron"
+                "diarization-nemotron",
+                "punct-rupunct",
+                "punct-mmbert-small",
+                "punct-mmbert-base",
+                "punct-empiriolabs"
             ]
         );
     }

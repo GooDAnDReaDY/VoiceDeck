@@ -313,6 +313,14 @@ fn model_roots() -> Vec<PathBuf> {
 /// and the ONNX Runtime library, described by a manifest whose label schema
 /// this binary understands. A model installed by an over-the-air update wins
 /// over the bundled one as soon as it carries a higher version number.
+/// Path to the ONNX Runtime library of the installed cleanup model, shared
+/// with the optional punctuation stage (#748).
+pub(crate) fn runtime_library_path() -> Option<PathBuf> {
+    let dir = model_dir()?;
+    let name = runtime_lib_name().ok()?;
+    runtime_in(&dir, name)
+}
+
 pub(crate) fn model_dir() -> Option<PathBuf> {
     model_dir_with_prefix("ru-v")
 }

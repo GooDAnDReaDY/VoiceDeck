@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub const STEP_IDS: &[&str] = &[
     "snippets",
     "voice_commands",
+    "punctuation",
     "cleanup",
     "dictionary",
     "trailing_space",
@@ -82,6 +83,7 @@ mod tests {
             vec![
                 "snippets",
                 "voice_commands",
+                "punctuation",
                 "cleanup",
                 "dictionary",
                 "trailing_space"
