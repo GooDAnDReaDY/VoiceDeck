@@ -8,11 +8,12 @@
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases"><img src="https://img.shields.io/github/downloads/GooDAnDReaDY/VoiceDeck/total?style=for-the-badge&labelColor=1e3a8a&color=3b82f6" alt="Downloads" /></a>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/stargazers"><img src="https://img.shields.io/github/stars/GooDAnDReaDY/VoiceDeck?style=for-the-badge&labelColor=451a03&color=f59e0b" alt="Stars" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-blue?style=for-the-badge&labelColor=1e3a8a" alt="GPL-3.0-or-later license" /></a>
-    <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS%20(exp.)-x64%20%2F%20arm64-8b5cf6?style=for-the-badge&labelColor=2e1065" alt="Windows x64, Linux x64, экспериментальный macOS arm64" />
+    <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-x64%20%2F%20arm64-8b5cf6?style=for-the-badge&labelColor=2e1065" alt="Windows x64, Linux x64, macOS arm64" />
   </p>
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GooDAnDReaDY/VoiceDeck/ci.yml?branch=main&style=for-the-badge&label=build&labelColor=27272a&color=52525b" alt="Build status" /></a>
     <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Модели-99%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="99 ASR-моделей" /></a>
+    <a href="https://huggingface.co/goodandready"><img src="https://img.shields.io/badge/Hugging%20Face-Cleanup%20ONNX-ffcc00?style=for-the-badge&logo=huggingface&logoColor=black&labelColor=1c1917" alt="Модели полировки VoiceDeck ONNX на Hugging Face" /></a>
     <a href="https://goodandready.app/"><img src="https://img.shields.io/badge/Все_проекты_автора-goodandready.app-ff4500?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e" alt="Все проекты автора" /></a>
   </p>
   <a id="readme-languages"></a>
@@ -24,6 +25,8 @@
     <a href="https://voicedeck.dev/ru/blog/"><b>Гайды</b></a> ·
     <a href="https://voicedeck.dev/ru/workflows/"><b>Сценарии</b></a> ·
     <a href="https://voicedeck.dev/ru/choose/"><b>Сравнения</b></a> ·
+    <a href="https://voicedeck.dev/ru/benchmarks/"><b>Бенчмарки</b></a> ·
+    <a href="https://voicedeck.dev/ru/docs/"><b>Вики / FAQ</b></a> ·
     <a href="https://goodandready.github.io/VoiceDeck/"><b>Демо</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/releases/latest"><b>Скачать</b></a> ·
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/discussions"><b>Обсуждения</b></a>
@@ -36,22 +39,19 @@
   <sub>VoiceDeck Studio · flyout трея · светлая тема Alabaster Studio · раздел «Модели SLM»</sub>
 </p>
 
-<table align="center">
-  <tr><td align="center">
-    ⭐ <strong>Если VoiceDeck экономит вам время — поставьте звезду репозиторию</strong>: звёзды напрямую мотивируют автора развивать проект.<br /><br />
-    🐛 <strong>Нашли баг или не хватает функции?</strong> Откройте <a href="https://github.com/GooDAnDReaDY/VoiceDeck/issues">issue</a> или напишите в <a href="https://github.com/GooDAnDReaDY/VoiceDeck/discussions">Discussions</a> — а pull request'ы с новым функционалом очень приветствуются.
-  </td></tr>
-</table>
-
-**VoiceDeck — оффлайн-ввод голосом с открытым исходным кодом для Windows, Linux и macOS (экспериментально).** Зажмите клавишу, объясните задачу голосом, отпустите — чистый текст с пунктуацией появится в Codex, Claude Code, Cursor, Telegram или любом текстовом редакторе. Бесплатно, локально и без подписки.
+**VoiceDeck — оффлайн-ввод голосом с открытым исходным кодом для Windows, Linux и macOS.** Зажмите клавишу, объясните задачу голосом, отпустите — чистый текст с пунктуацией появится в Codex, Claude Code, Cursor, Telegram или любом текстовом редакторе. Бесплатно, локально и без подписки.
 
 Нажмите или удерживайте глобальную горячую клавишу и говорите — VoiceDeck распознаёт речь на вашем компьютере, прибирает текст собственными компактными локальными моделями полировки (RU и EN) и вставляет результат в позицию курсора. Можно записывать совещания с локальной диаризацией спикеров, переводить и редактировать текст локальным ИИ. Аудио и расшифровки остаются на устройстве, аккаунтов и телеметрии нет.
 
 <p align="center">
-  <img src=".github/assets/demo-ru.gif" alt="Удерживайте Ctrl+Space и говорите — VoiceDeck печатает текст в курсор" width="80%" />
+  <img src=".github/assets/demo-ru.gif" alt="Работа VoiceDeck: горячая клавиша, локальное распознавание, локальная полировка ONNX на CPU и вставка в курсор" width="92%" /><br />
+  <sub>Горячая клавиша → локальное распознавание → собственная ONNX-полировка на CPU → чистый текст в курсоре (0 байт в сеть)</sub>
 </p>
 
 Приложение написано на Rust, Tauri 2, React и TypeScript (`transcribe.cpp` / `ggml` + ONNX Runtime). Релизы выходят после серии аудитов безопасности, покрывших разграничение прав IPC, проверку SHA-256 и подписанные обновления с защитой от даунгрейда. Основная платформа — Windows; поддерживаются Linux X11 и Wayland (в Wayland хоткеи назначаются через системный портал, привязка клавиш в композиторе остаётся запасным вариантом). Для macOS на Apple Silicon (`arm64`) собирается экспериментальный DMG: он подписан ad-hoc и не нотаризован (без Apple Developer ID), поэтому Gatekeeper предупредит при первом запуске; включение сборки в конкретный релиз остаётся за мейнтейнерами. Установщик Windows не подписан код-подписью, поэтому возможны предупреждения SmartScreen — см. [политику подписания кода](#политика-подписания-кода).
+
+> [!TIP]
+> **Нравится VoiceDeck?** Звезда репозиторию помогает другим находить проект. Нашли баг или хотите предложить функцию — откройте [issue](https://github.com/GooDAnDReaDY/VoiceDeck/issues) или напишите в [Discussions](https://github.com/GooDAnDReaDY/VoiceDeck/discussions), а pull request'ы приветствуются.
 
 ## Что умеет VoiceDeck
 
@@ -163,9 +163,16 @@ sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 \
 
 </details>
 
-### macOS (экспериментально, Apple Silicon)
+### macOS (Apple Silicon)
 
-Когда в релиз включён экспериментальный `arm64` DMG, скачайте `VoiceDeck_<версия>_aarch64.dmg` со страницы [Releases](https://github.com/GooDAnDReaDY/VoiceDeck/releases) и перетащите `VoiceDeck.app` в `/Applications`. Поскольку сборка подписана ad-hoc и не нотаризована, Gatekeeper покажет предупреждение при первом запуске — разрешите запуск в **Системные настройки → Конфиденциальность и безопасность → Открыть в любом случае**, либо снимите карантин после проверки контрольной суммы:
+Установка через Homebrew Cask:
+
+```bash
+brew tap GooDAnDReaDY/voicedeck
+brew install --cask voicedeck
+```
+
+Или скачайте `VoiceDeck_<версия>_aarch64.dmg` со страницы [Releases](https://github.com/GooDAnDReaDY/VoiceDeck/releases) и перетащите `VoiceDeck.app` в `/Applications`. Поскольку сборка подписана ad-hoc и не нотаризована, Gatekeeper покажет предупреждение при первом запуске — разрешите запуск в **Системные настройки → Конфиденциальность и безопасность → Открыть в любом случае**, либо снимите карантин после проверки контрольной суммы:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/VoiceDeck.app
@@ -176,7 +183,7 @@ VoiceDeck нужны разрешения «Микрофон» и «Универ
 ## Приватность
 
 - Аудио и тексты по умолчанию остаются на компьютере.
-- Встроенная полировка текста включена по умолчанию, поэтому первая диктовка скачивает локальную модель полировки с `files.voicedeck.dev` (около 105 МБ для русского или 41 МБ для английского на Windows, включая токенизатор и ONNX Runtime; на других платформах объём отличается). Транскрипт никуда не отправляется. Чтобы избежать загрузки, переключите Studio в режим **Эксперт**, откройте **Словарь и правила → Конвейер обработки** и выключите **Очистка и филлеры** до первой диктовки. После установки русской модели полировки фоновая проверка ищет более новую подписанную модель не чаще одного раза в сутки.
+- Встроенная полировка текста включена по умолчанию, поэтому первая диктовка скачивает локальную модель полировки с `files.voicedeck.dev` (открытые GPL-3.0 ONNX-веса также опубликованы на Hugging Face: [`voicedeck-cleanup-ru-v38`](https://huggingface.co/goodandready/voicedeck-cleanup-ru-v38) и [`voicedeck-cleanup-en-v3`](https://huggingface.co/goodandready/voicedeck-cleanup-en-v3)) (около 105 МБ для русского или 41 МБ для английского на Windows, включая токенизатор и ONNX Runtime; на других платформах объём отличается). Транскрипт никуда не отправляется. Чтобы избежать загрузки, переключите Studio в режим **Эксперт**, откройте **Словарь и правила → Конвейер обработки** и выключите **Очистка и филлеры** до первой диктовки. После установки русской модели полировки фоновая проверка ищет более новую подписанную модель не чаще одного раза в сутки.
 - Проверка обновлений включена по умолчанию: примерно через 10 с после запуска и каждые 3 часа VoiceDeck запрашивает подписанный манифест обновлений с GitHub Releases, а при недоступности — с `voicedeck.dev`. Отключить можно в **Studio → Система и логи → Приложение → Проверять обновления автоматически**.
 - Остальные загрузки (речевые модели, компоненты, runtime и модели локальной LLM) происходят только по нажатию кнопки скачивания и идут с Hugging Face, GitHub или `files.voicedeck.dev` (либо с вашего зеркала/URL).
 - Удалённая постобработка и удалённый перевод выключены, пока вы не настроите провайдера и не включите opt-in.
@@ -188,7 +195,7 @@ VoiceDeck нужны разрешения «Микрофон» и «Универ
 
 ## Поддержка платформ
 
-| | Windows 10/11 (x64) | Linux (x64) | macOS (arm64, экспериментально) |
+| | Windows 10/11 (x64) | Linux (x64) | macOS (Apple Silicon, arm64) |
 |---|---|---|---|
 | Диктовка → вставка в курсор | ✓ | ✓ (X11; Wayland через портал/CLI) | ✓ (нужен Accessibility) |
 | Локальная полировка текста (RU и EN ONNX) | ✓ | ✓ | ✓ (ONNX, arm64) |
