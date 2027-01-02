@@ -2209,14 +2209,20 @@ pub(crate) fn status_snapshot(app: &AppHandle) -> Option<MeetingStatus> {
     Some(status_for(&inner))
 }
 
+/// Cancelling the awaiting-confirm state takes the same state mutex a
+/// starting meeting holds: the work runs off the main thread (#445).
 #[tauri::command]
-pub fn meeting_confirm_cancel(
+pub async fn meeting_confirm_cancel(
     app: AppHandle,
     window: tauri::Window,
 ) -> Result<MeetingStatus, String> {
     crate::require_desktop(&window)?;
-    let _ = cancel_awaiting_confirm(&app, CancelReason::User)?;
-    Ok(meeting_status_blocking(&app))
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = cancel_awaiting_confirm(&app, CancelReason::User)?;
+        Ok(meeting_status_blocking(&app))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Taking the recording over waits on the same state mutex a starting
