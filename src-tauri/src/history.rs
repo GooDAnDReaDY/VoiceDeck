@@ -3013,6 +3013,7 @@ async fn retranscribe_history_inner(
         }
         let started = std::time::Instant::now();
         let result = crate::engine_manager::transcribe_clip_progress(
+            &app,
             &mgr,
             &samples,
             &cancel,
