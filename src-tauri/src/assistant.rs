@@ -62,6 +62,62 @@ pub fn transform_custom_streaming(
     }
 }
 
+/// Target language names used by the translation-only local models (#748):
+/// English names for Hy-MT3 and MiniTranslator, Chinese names for
+/// Index-Translate.
+fn target_language_names(target: &str) -> (String, String) {
+    const TABLE: &[(&str, &str, &str)] = &[
+        ("en", "English", "英文"),
+        ("ru", "Russian", "俄语"),
+        ("de", "German", "德语"),
+        ("fr", "French", "法语"),
+        ("es", "Spanish", "西班牙语"),
+        ("it", "Italian", "意大利语"),
+        ("pt", "Portuguese", "葡萄牙语"),
+        ("pl", "Polish", "波兰语"),
+        ("tr", "Turkish", "土耳其语"),
+        ("uk", "Ukrainian", "乌克兰语"),
+        ("zh", "Chinese", "中文"),
+        ("ja", "Japanese", "日语"),
+        ("ko", "Korean", "韩语"),
+    ];
+    let lower = target.to_ascii_lowercase();
+    match TABLE.iter().find(|(code, _, _)| *code == lower) {
+        Some((_, en, zh)) => ((*en).to_string(), (*zh).to_string()),
+        None => (target.to_string(), target.to_string()),
+    }
+}
+
+/// The prompt a translation-only local model expects; `None` for every other
+/// model id (#748).
+pub(crate) fn local_translator_prompt(model_id: &str, text: &str, target: &str) -> Option<String> {
+    let (en, zh) = target_language_names(target);
+    match model_id {
+        "hy-mt3-1.8b" => Some(format!(
+            "Translate the following segment into {en}, without additional explanation：\n{text}"
+        )),
+        "index-translate-2b" => Some(format!(
+            "请将以下文本翻译为{zh}，直接输出翻译结果，不要进行任何解释。\n\n{text}"
+        )),
+        "minitranslator-2b" => Some(format!(
+            "Translate the following text into {en}. Output only the translation:\n\n{text}"
+        )),
+        _ => None,
+    }
+}
+
+/// The active local model when it is translation-only and the post-processing
+/// provider points at the built-in llama.cpp server (#748).
+fn active_local_translator(s: &Settings) -> Option<String> {
+    let local = s.postprocess_provider.as_deref() == Some("voicedeck-local")
+        || crate::local_llm::is_live_endpoint(s);
+    if !local {
+        return None;
+    }
+    let id = s.local_llm_model.clone()?;
+    crate::local_llm::is_translator_model(&id).then_some(id)
+}
+
 pub fn transform(
     text: &str,
     action: &str,
@@ -85,6 +141,21 @@ pub fn transform(
             .filter(|v| v != "auto" && !v.is_empty())
             .or_else(|| s.model_language.clone())
             .unwrap_or_else(|| "auto".into());
+        if let Some(model_id) = active_local_translator(s) {
+            if let Some(prompt_text) = local_translator_prompt(&model_id, text, target) {
+                let reply = crate::llm::complete_translator(
+                    &prompt_text,
+                    s,
+                    crate::budgets::OpKind::timeout(crate::budgets::OpKind::Long, s),
+                )
+                .map_err(|e| e.to_string())?;
+                let out = reply.text.trim().to_string();
+                if out.is_empty() {
+                    return Err("модель перевода вернула пустой результат".into());
+                }
+                return Ok(out);
+            }
+        }
         if let Some(t) = crate::translation_mt::translate(text, &src, target) {
             return Ok(t);
         }
@@ -155,6 +226,22 @@ pub fn transform_streaming(
             .filter(|v| v != "auto" && !v.is_empty())
             .or_else(|| s.model_language.clone())
             .unwrap_or_else(|| "auto".into());
+        if let Some(model_id) = active_local_translator(s) {
+            if let Some(prompt_text) = local_translator_prompt(&model_id, text, target) {
+                let reply = crate::llm::complete_translator_stream(
+                    &prompt_text,
+                    s,
+                    crate::budgets::OpKind::timeout(crate::budgets::OpKind::Long, s),
+                    on_chunk,
+                )
+                .map_err(|e| e.to_string())?;
+                let out = reply.text.trim().to_string();
+                if out.is_empty() {
+                    return Err("модель перевода вернула пустой результат".into());
+                }
+                return Ok(out);
+            }
+        }
         if let Some(t) = crate::translation_mt::translate(text, &src, target) {
             on_chunk(&t);
             return Ok(t);
@@ -323,6 +410,26 @@ pub fn detect_command(text: &str) -> Option<(String, String, Option<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translator_prompts_match_the_model_cards() {
+        let hy = local_translator_prompt("hy-mt3-1.8b", "привет", "en").unwrap();
+        assert!(hy.starts_with(
+            "Translate the following segment into English, without additional explanation："
+        ));
+        assert!(hy.ends_with("привет"));
+        let idx = local_translator_prompt("index-translate-2b", "hello", "ru").unwrap();
+        assert!(idx.contains("请将以下文本翻译为俄语"));
+        assert!(idx.contains("hello"));
+        let mini = local_translator_prompt("minitranslator-2b", "hello", "ru").unwrap();
+        assert!(mini.starts_with(
+            "Translate the following text into Russian. Output only the translation:"
+        ));
+        assert!(local_translator_prompt("qwen2.5-1.5b", "x", "en").is_none());
+        // Unknown codes fall back to the raw code instead of an empty name.
+        let odd = local_translator_prompt("hy-mt3-1.8b", "x", "xx").unwrap();
+        assert!(odd.contains("into xx"));
+    }
 
     #[test]
     fn translate_last_dictation_is_recognized() {

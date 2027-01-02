@@ -66,7 +66,7 @@ Written in Rust, Tauri 2, React, and TypeScript (`transcribe.cpp` / `ggml` + ONN
 | Microphone and system audio capture + media pause and mute | Dictate notes or transcribe audio from a window without clashing with background music or video |
 | Silero VAD and long-form chunking with overlap | Long recordings and audio files split cleanly at pauses without dropping words at boundaries |
 | History (2000 entries / unlimited), ranked search & local chat | Search past dictations, replay WAV audio, re-transcribe variants, chat over your history, and export to MD / JSON / TXT |
-| Local OPUS-MT / M2M100 / NLLB and llama.cpp assistant | Local translation runs in an optional CTranslate2 worker process installed from Components; the built-in llama.cpp assistant and rewriting run on a loopback llama.cpp server with a bearer token and no web interface |
+| Local OPUS-MT / M2M100 / NLLB, translation LLMs and llama.cpp assistant | Local translation runs in an optional CTranslate2 worker process installed from Components; translation-only local models (Hy-MT3, Index-Translate, MiniTranslator) and the built-in assistant and rewriting run on a loopback llama.cpp server with a bearer token and no web interface |
 | Local OpenAI-compatible API (`/v1/audio/transcriptions`) & MCP | Connect VoiceDeck's local speech-to-text directly to scripts, editors, and AI coding agents |
 | LLM post-processing (opt-in) + second hotkey + JSON hook | Run text through an LLM preset on a second hotkey, or wire your own post-processing script |
 | PowerToys Run (`vd`), CLI commands, LAN sync (AES-256-GCM) | Fast keyboard control plus encrypted settings transfer between your own machines by pairing code |
@@ -193,7 +193,7 @@ See [PRIVACY.md](PRIVACY.md) for the full privacy policy.
 | Local text polishing (RU & EN ONNX) | ✓ | ✓ | ✓ (ONNX, arm64) |
 | System-audio capture & Meetings | ✓ WASAPI loopback | ✓ PipeWire monitor | ✓ ScreenCaptureKit (macOS 13+) |
 | Native live-streaming models | ✓ | ✓ | ✓ (microphone) |
-| Local translation (OPUS-MT / M2M100 / NLLB) | ✓ | ✓ | ✓ (arm64) |
+| Local translation (OPUS-MT / M2M100 / NLLB, Hy-MT3 / Index-Translate / MiniTranslator) | ✓ | ✓ | ✓ (arm64) |
 | Local llama.cpp assistant | ✓ | ✓ | ✓ Metal (arm64) |
 | GPU backends | ✓ Vulkan / CUDA | ✓ Vulkan (CUDA optional) | Metal / CPU |
 | Media pause during dictation | ✓ GSMTC | ✓ MPRIS | ✓ MediaRemote (when available) |
