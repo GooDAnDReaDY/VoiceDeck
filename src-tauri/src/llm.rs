@@ -625,6 +625,29 @@ pub(crate) fn session_cached_tokens() -> u64 {
 }
 
 /// Call the primary provider, then the optional fallback for transient errors.
+/// True when the configured post-processing target is the built-in local
+/// llama.cpp server (#748).
+fn uses_local_provider(s: &Settings) -> bool {
+    s.postprocess_provider.as_deref() == Some("voicedeck-local")
+        || crate::local_llm::is_live_endpoint(s)
+}
+
+/// Translation-only local models must not silently answer polish or assistant
+/// requests (#748).
+fn reject_translator_for_general_use(s: &Settings) -> Result<(), LlmError> {
+    if !uses_local_provider(s) {
+        return Ok(());
+    }
+    if let Some(id) = s.local_llm_model.as_deref() {
+        if crate::local_llm::is_translator_model(id) {
+            return Err(LlmError::Rejected(
+                "выбрана модель только для перевода — для очистки и ассистента выберите обычную модель в Studio → Модели SLM".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn complete(
     system: &str,
     user: &str,
@@ -632,6 +655,7 @@ pub(crate) fn complete(
     timeout: Duration,
     temperature: f64,
 ) -> Result<Reply, LlmError> {
+    reject_translator_for_general_use(s)?;
     let primary = primary(s);
     if !cloud_consent_allows(s, &primary.url) {
         audit_cloud(&primary.provider, &primary.url, user.chars().count(), false);
@@ -694,6 +718,7 @@ pub(crate) fn complete_stream(
     temperature: f64,
     on_chunk: &mut dyn FnMut(&str),
 ) -> Result<Reply, LlmError> {
+    reject_translator_for_general_use(s)?;
     let primary = primary(s);
     if !cloud_consent_allows(s, &primary.url) {
         audit_cloud(&primary.provider, &primary.url, user.chars().count(), false);
@@ -806,6 +831,19 @@ pub(crate) fn complete_translator_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translator_models_are_rejected_for_general_llm_requests() {
+        let mut s = Settings::default();
+        s.postprocess_provider = Some("voicedeck-local".into());
+        s.local_llm_model = Some("hy-mt3-1.8b".into());
+        let err = complete("sys", "hello", &s, Duration::from_millis(50), 0.0)
+            .expect_err("blocked before any request");
+        assert!(matches!(
+            err,
+            LlmError::Rejected(ref msg) if msg.contains("только для перевода")
+        ));
+    }
 
     #[test]
     fn local_endpoint_uses_the_in_memory_key() {
