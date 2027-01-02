@@ -527,7 +527,52 @@ const MODELS: &[ModelDef] = &[
         filename: "LFM2-350M-Q4_K_M-hip-optimized.gguf",
         ratings: &[("en", 4), ("ru", 2)],
     },
+    ModelDef {
+        id: "hy-mt3-1.8b",
+        name: "Hy-MT3 1.8B (translation)",
+        description: "Tencent Hunyuan translation model for 102 languages; strong Russian and English. Used only for translation.",
+        license: "Apache-2.0",
+        params: "1.8B",
+        size: 1_348_432_160,
+        sha256: "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+        url: "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf",
+        filename: "Hy-MT3-1.8B-Q4_K_M.gguf",
+        ratings: &[],
+    },
+    ModelDef {
+        id: "index-translate-2b",
+        name: "Index-Translate 2B (translation)",
+        description: "Baidu Index translation model for 150 languages with terminology and style control. Used only for translation.",
+        license: "Apache-2.0",
+        params: "2B",
+        size: 1_312_164_352,
+        sha256: "044b313d29342bd3b2c77cbb64023ca0d209bd9b3247763f9d162767ef2d746a",
+        url: "https://huggingface.co/IndexTeam/Index-Translate-2B-GGUF/resolve/3a0eca6ce931d88d00614d427ab3ed8ff0743902/Index-Translate-2B.Q4_K_M.gguf",
+        filename: "Index-Translate-2B.Q4_K_M.gguf",
+        ratings: &[],
+    },
+    ModelDef {
+        id: "minitranslator-2b",
+        name: "MiniTranslator 2B (translation)",
+        description: "Compact 22-language translator on MiniCPM5, including Russian, English and Ukrainian. Used only for translation.",
+        license: "Apache-2.0",
+        params: "2B",
+        size: 1_561_318_176,
+        sha256: "e7ebfd5120803c59163ed0cb44725c1e43e97be8434b031474c36ef32a867114",
+        url: "https://huggingface.co/Caldalis/MiniTranslator-2B-GGUF/resolve/9651d6ea24e6f26fea451a893510f3cd346c96fd/MiniTranslator-2B-Q4_K_M.gguf",
+        filename: "MiniTranslator-2B-Q4_K_M.gguf",
+        ratings: &[],
+    },
 ];
+
+/// Translation-only local models (#748): the picker shows them only for
+/// translation and they are never auto-selected for polishing.
+pub(crate) const TRANSLATOR_MODEL_IDS: &[&str] =
+    &["hy-mt3-1.8b", "index-translate-2b", "minitranslator-2b"];
+
+pub(crate) fn is_translator_model(id: &str) -> bool {
+    TRANSLATOR_MODEL_IDS.contains(&id)
+}
 
 /// GPU layers for the built-in llama.cpp server: `-ngl 99` puts every
 /// layer on the GPU, 0 keeps the server on the CPU. "auto" offloads when a
@@ -554,7 +599,7 @@ pub(crate) fn smallest_installed_model() -> Option<String> {
     let root = root().ok()?;
     let mut installed: Vec<(&ModelDef, u64)> = MODELS
         .iter()
-        .filter(|def| model_path(&root, def).is_file())
+        .filter(|def| !is_translator_model(def.id) && model_path(&root, def).is_file())
         .map(|def| (def, def.size))
         .collect();
     installed.sort_by_key(|(_, size)| *size);
@@ -568,6 +613,10 @@ mod slm_catalog_tests {
     #[test]
     fn every_model_is_rated_for_ru_and_en() {
         for def in MODELS {
+            if super::is_translator_model(def.id) {
+                assert!(def.ratings.is_empty(), "{} is translate-only", def.id);
+                continue;
+            }
             for lang in ["ru", "en"] {
                 let score = def
                     .ratings
@@ -578,6 +627,19 @@ mod slm_catalog_tests {
                 assert!((1..=10).contains(&score), "{} missing {}", def.id, lang);
             }
         }
+    }
+
+    #[test]
+    fn translation_models_offer_only_translation() {
+        for id in super::TRANSLATOR_MODEL_IDS {
+            let def = super::model(id).expect("translator entry");
+            assert_eq!(def.use_cases(), &["translate"], "{id}");
+            assert!(def.ratings.is_empty(), "{id}");
+        }
+        assert!(super::model("lfm3-1.7b")
+            .unwrap()
+            .use_cases()
+            .contains(&"polish"));
     }
 
     #[test]
@@ -607,6 +669,9 @@ impl ModelDef {
     /// polish; a larger model rated well in both Russian and English can also
     /// translate and produce a bilingual answer.
     pub fn use_cases(&self) -> &'static [&'static str] {
+        if is_translator_model(self.id) {
+            return &["translate"];
+        }
         let strong = self.size >= 1_000_000_000
             && self.ratings.iter().filter(|(_, score)| *score >= 6).count() >= 2;
         if strong {

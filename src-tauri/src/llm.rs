@@ -231,6 +231,7 @@ fn request(
     user: &str,
     timeout: Duration,
     temperature: f64,
+    extra: Option<&serde_json::Value>,
 ) -> Result<String, LlmError> {
     if let Err(reason) = crate::egress::check_endpoint(&target.url, crate::egress::Mode::AiProvider)
     {
@@ -261,6 +262,14 @@ fn request(
             ]
         })
     };
+    let mut body = body;
+    if let (Some(extra), Some(obj)) = (extra, body.as_object_mut()) {
+        if let Some(extra_obj) = extra.as_object() {
+            for (key, value) in extra_obj {
+                obj.insert(key.clone(), value.clone());
+            }
+        }
+    }
 
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
@@ -412,6 +421,7 @@ fn request_stream(
     timeout: Duration,
     temperature: f64,
     on_chunk: &mut dyn FnMut(&str),
+    extra: Option<&serde_json::Value>,
 ) -> Result<String, LlmError> {
     if let Err(reason) = crate::egress::check_endpoint(&target.url, crate::egress::Mode::AiProvider)
     {
@@ -444,6 +454,14 @@ fn request_stream(
             ]
         })
     };
+    let mut body = body;
+    if let (Some(extra), Some(obj)) = (extra, body.as_object_mut()) {
+        if let Some(extra_obj) = extra.as_object() {
+            for (key, value) in extra_obj {
+                obj.insert(key.clone(), value.clone());
+            }
+        }
+    }
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .max_redirects(0)
@@ -622,7 +640,7 @@ pub(crate) fn complete(
         ));
     }
     audit_cloud(&primary.provider, &primary.url, user.chars().count(), true);
-    match request(&primary, system, user, timeout, temperature) {
+    match request(&primary, system, user, timeout, temperature, None) {
         Ok(text) => Ok(Reply {
             text,
             provider: primary.provider,
@@ -643,7 +661,7 @@ pub(crate) fn complete(
                 err,
                 fb.provider
             );
-            match request(&fb, system, user, timeout, temperature) {
+            match request(&fb, system, user, timeout, temperature, None) {
                 Ok(text) => Ok(Reply {
                     text,
                     provider: fb.provider,
@@ -690,7 +708,7 @@ pub(crate) fn complete_stream(
             emitted = true;
             on_chunk(chunk);
         };
-        request_stream(&primary, system, user, timeout, temperature, &mut cb)
+        request_stream(&primary, system, user, timeout, temperature, &mut cb, None)
     };
     match first {
         Ok(text) => Ok(Reply {
@@ -718,7 +736,7 @@ pub(crate) fn complete_stream(
                     emitted = true;
                     on_chunk(chunk);
                 };
-                request_stream(&fb, system, user, timeout, temperature, &mut cb)
+                request_stream(&fb, system, user, timeout, temperature, &mut cb, None)
             };
             match second {
                 Ok(text) => Ok(Reply {
@@ -741,6 +759,48 @@ pub(crate) fn complete_stream(
         }
         Err(err) => Err(err),
     }
+}
+
+/// Translation with a local translation-only model (#748): greedy decoding
+/// and `chat_template_kwargs.enable_thinking = false`, because hybrid-thinking
+/// models (MiniTranslator, Index-Translate) otherwise spend part of the answer
+/// budget on a reasoning block. Only used when the active local model is a
+/// translator.
+pub(crate) fn complete_translator(
+    user: &str,
+    s: &Settings,
+    timeout: Duration,
+) -> Result<Reply, LlmError> {
+    let extra = serde_json::json!({"chat_template_kwargs": {"enable_thinking": false}});
+    let primary = primary(s);
+    if !cloud_consent_allows(s, &primary.url) {
+        return Err(LlmError::Rejected("cloud-consent-required".into()));
+    }
+    request(&primary, "", user, timeout, 0.0, Some(&extra)).map(|text| Reply {
+        text,
+        provider: primary.provider,
+        used_fallback: false,
+    })
+}
+
+/// Streaming variant of [`complete_translator`].
+pub(crate) fn complete_translator_stream(
+    user: &str,
+    s: &Settings,
+    timeout: Duration,
+    on_chunk: &mut dyn FnMut(&str),
+) -> Result<Reply, LlmError> {
+    let extra = serde_json::json!({"chat_template_kwargs": {"enable_thinking": false}});
+    let primary = primary(s);
+    if !cloud_consent_allows(s, &primary.url) {
+        return Err(LlmError::Rejected("cloud-consent-required".into()));
+    }
+    let text = request_stream(&primary, "", user, timeout, 0.0, on_chunk, Some(&extra))?;
+    Ok(Reply {
+        text,
+        provider: primary.provider,
+        used_fallback: false,
+    })
 }
 
 #[cfg(test)]
@@ -974,7 +1034,8 @@ data: [DONE]
             format: "anthropic",
             key: Some("test-key".into()),
         };
-        let text = request(&target, "system", "user", Duration::from_secs(5), 0.2).expect("text");
+        let text =
+            request(&target, "system", "user", Duration::from_secs(5), 0.2, None).expect("text");
         assert_eq!(text, "anthropic-ok");
         let raw = rx.recv().expect("request");
         assert!(raw.contains("x-api-key: test-key"));

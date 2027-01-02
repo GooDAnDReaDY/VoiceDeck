@@ -83,7 +83,7 @@ you ask for it, under the upstream license of its maker:
 
 | Upstream license | Models |
 |---|---|
-| Apache-2.0 | Qwen2.5 0.5B / 1.5B / 3B / 7B Instruct; Qwen3 0.6B / 1.7B / 4B Instruct; Qwen3 4B Instruct 2507; SmolLM2 360M / 1.7B Instruct; SmolLM3 3B Instruct; Granite 3.1 2B Instruct; Granite 4.0 Micro Instruct; T-lite IT 1.0 8B; Vikhr Gemma 2B; Vikhr Qwen 2.5 1.5B; GRMR 2B; EuroLLM 1.7B Instruct |
+| Apache-2.0 | Qwen2.5 0.5B / 1.5B / 3B / 7B Instruct; Qwen3 0.6B / 1.7B / 4B Instruct; Qwen3 4B Instruct 2507; SmolLM2 360M / 1.7B Instruct; SmolLM3 3B Instruct; Granite 3.1 2B Instruct; Granite 4.0 Micro Instruct; T-lite IT 1.0 8B; Vikhr Gemma 2B; Vikhr Qwen 2.5 1.5B; GRMR 2B; EuroLLM 1.7B Instruct; Hy-MT3 1.8B (translation); Index-Translate 2B (translation); MiniTranslator 2B (translation) |
 | MIT | Phi-3.5 Mini Instruct; Phi-4 Mini Instruct |
 | Qwen license | Qwen2.5 3B Instruct |
 | Llama 3.2 license | Llama 3.2 1B / 3B Instruct; Vikhr Llama 3.2 1B |

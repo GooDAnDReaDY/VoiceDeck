@@ -22,6 +22,7 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - **LFM3 1.7B in the local assistant list.** LFM3 1.7B Instruct (Q4_K_M, 1.1 GB, LFM Open License 1.0) is a new small model for on-device cleanup and rewriting on modest machines.
 - **Fluid Speech Pro and Qwen3-ASR-Enhanced in the model catalog.** Fluid Speech Pro — FluidVoice fine-tune of Parakeet TDT 0.6B v3 for 25 European languages (CC-BY-4.0, Q8_0, 740 MB), converted from the official weights with transcribe.cpp's converter: FLEURS-100 CPU Windows 4.24% WER EN and 4.71% WER RU. Qwen3-ASR-Enhanced 0.6B — hynt fine-tune of Qwen3-ASR 0.6B (Apache-2.0, Q8_0, 850 MB): 3.91% WER EN and 9.01% WER RU.
 - **Nemotron-3 diarization (8 voices) as an optional component.** Speaker labels in transcribed files can use NVIDIA Nemotron-3-Diarization (Q8_0 GGUF, 108 MB, OpenMDW-1.1) with up to 8 voices; the existing 4-voice Sortformer component stays the fallback. When Nemotron is installed it is preferred.
+- **Translation-only local models: Hy-MT3 1.8B, Index-Translate 2B, MiniTranslator 2B.** When one of them is the active local LLM model, translating uses the model's own prompt with greedy decoding and thinking disabled; otherwise the CTranslate2 worker (OPUS-MT / M2M100 / NLLB) and the regular assistant stay the fallbacks. The model picker shows them only for translation.
 
 ### Fixed
 
@@ -50,6 +51,7 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - **LFM3 1.7B в списке локального ассистента.** LFM3 1.7B Instruct (Q4_K_M, 1,1 ГБ, LFM Open License 1.0) — новая лёгкая модель для локальной очистки и переписывания на скромных машинах.
 - **Fluid Speech Pro и Qwen3-ASR-Enhanced в каталоге моделей.** Fluid Speech Pro — файнтюн Parakeet TDT 0.6B v3 от FluidVoice на 25 европейских языков (CC-BY-4.0, Q8_0, 740 МБ), сконвертирован из официальных весов конвертером transcribe.cpp: FLEURS-100 (CPU Windows) 4.24% WER EN и 4.71% WER RU. Qwen3-ASR-Enhanced 0.6B — файнтюн Qwen3-ASR 0.6B от hynt (Apache-2.0, Q8_0, 850 МБ): 3.91% WER EN и 9.01% WER RU.
 - **Диаризация Nemotron-3 (до 8 голосов) как дополнительный компонент.** Метки говорящих в расшифрованных файлах могут ставиться NVIDIA Nemotron-3-Diarization (Q8_0 GGUF, 108 МБ, OpenMDW-1.1) — до 8 голосов; существующий компонент Sortformer на 4 голоса остаётся запасным. Если Nemotron установлен, используется он.
+- **Локальные модели только для перевода: Hy-MT3 1.8B, Index-Translate 2B, MiniTranslator 2B.** Если активная локальная модель — одна из них, команда перевода использует родной для модели промпт с жадным декодированием и отключёнными размышлениями; иначе остаются запасные варианты — движок CTranslate2 (OPUS-MT / M2M100 / NLLB) и обычный ассистент. В списке моделей они показываются только для перевода.
 
 ### Исправлено
 
