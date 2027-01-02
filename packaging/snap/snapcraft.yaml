@@ -1,6 +1,6 @@
 name: voicedeck
 title: VoiceDeck
-summary: Local-first voice-to-text for Windows and Linux
+summary: Local-first voice-to-text for Windows, Linux, and macOS
 description: |
   VoiceDeck turns speech into text at the cursor in any application. It
   transcribes locally with speech models, supports microphone and system

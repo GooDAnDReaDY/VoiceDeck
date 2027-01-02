@@ -1,5 +1,5 @@
 class Voicedeck < Formula
-  desc "Local-first voice-to-text for Windows and Linux"
+  desc "Local-first voice-to-text for Windows, Linux, and macOS"
   homepage "https://voicedeck.dev"
   version "0.2.13"
   license "GPL-3.0-or-later"
@@ -10,7 +10,7 @@ class Voicedeck < Formula
   end
 
   on_macos do
-    odie "VoiceDeck macOS builds are not released yet."
+    odie "On macOS (Apple Silicon), install the cask instead: brew install --cask GooDAnDReaDY/voicedeck/voicedeck"
   end
 
   on_linux do
