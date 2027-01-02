@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "attribution": "File names, sizes, SHA-256 hashes and revisions derived from the MIT-licensed Handy model catalog (github.com/cjpais/Handy). GigaAM-Dev / GigaAM-Dev 10K entries are a community MIT fine-tune by alesha-pro (huggingface.co/alesha-pro/GigaAM-Dev-GGUF). Additional entries adapted from the Hex 3.8.1 model catalog (github.com/anomalyco/hex, MIT).",
+  "attribution": "File names, sizes, SHA-256 hashes and revisions derived from the MIT-licensed Handy model catalog (github.com/cjpais/Handy). GigaAM-Dev / GigaAM-Dev 10K entries are a community MIT fine-tune by alesha-pro (huggingface.co/alesha-pro/GigaAM-Dev-GGUF). Additional entries adapted from the Hex 3.8.1 model catalog (github.com/anomalyco/hex, MIT). GigaAM-v4-Legal entry from axsapronov/GigaAM-v4-Legal-GGUF (MIT). Ribbon-1 Clean entry from randomblock1/ribbon-1-clean-gguf (AGPL-3.0; base NVIDIA Parakeet TDT 0.6B v3, CC-BY-4.0).",
   "models": [
     {
       "id": "gigaam-v4-e2e-rnnt",
@@ -4356,6 +4356,74 @@
         "filename": "Qwen3-ASR-0.6B-zh-TW-Q8_0.gguf",
         "size": 850423840,
         "sha256": "b8274f47d1024c54eb0436d98fffefa6ed933b9950db3b3baeb64e60889017b1"
+      }
+    },
+    {
+      "id": "gigaam-v4-legal",
+      "name": "GigaAM v4 Legal (Russian legal speech)",
+      "description": "GigaAM v4 fine-tune for Russian legal and court speech (statutes, case numbers); worse than the base GigaAM v4 on everyday dictation.",
+      "family": "gigaam",
+      "license": "MIT",
+      "parameters": "~238M",
+      "languages": [
+        "ru"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": false,
+        "streaming": false,
+        "punctuation": true,
+        "capitalization": true
+      },
+      "quality_wer_pct": {
+        "ru": 5.13
+      },
+      "quality_score": {
+        "ru": 8
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "axsapronov/GigaAM-v4-Legal-GGUF",
+        "revision": "8ad424af79ed615c18ead3015ec3a3c05698b913",
+        "filename": "GigaAM-v4-Legal-Q8_0-transcribe-cpp.gguf",
+        "size": 255076384,
+        "sha256": "c3a5a76e6d80f82529a9ed7712e2a8406979c10065de28e1038b0115ccf4d1e8"
+      }
+    },
+    {
+      "id": "ribbon-1-clean",
+      "name": "Ribbon-1 Clean (English dictation)",
+      "description": "Parakeet TDT 0.6B v3 fine-tune for English dictation and technical speech with built-in clean mode that drops filler words; 25 European languages supported by the base model.",
+      "family": "parakeet",
+      "license": "AGPL-3.0",
+      "parameters": "627M",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false,
+        "punctuation": true,
+        "capitalization": true
+      },
+      "quality_wer_pct": {
+        "en": 4.94,
+        "ru": 5.23
+      },
+      "quality_score": {
+        "en": 8,
+        "ru": 7
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "randomblock1/ribbon-1-clean-gguf",
+        "revision": "ca86a5056c1e69b3e599282a08f0ba5cdecc638b",
+        "filename": "ribbon-1-clean-Q5_K_M.gguf",
+        "size": 548954688,
+        "sha256": "31cf1aac64af4b5c3df41db318955e523369719a590ce97f3bc28edefe9280ae"
       }
     }
   ]

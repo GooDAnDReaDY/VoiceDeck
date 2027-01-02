@@ -18,6 +18,8 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - **Verified insertion safety.** Standard Windows Edit/RichEdit controls are checked before a suffix append (focus, class, password/read-only, caret), verified after writing, and stopped insertions fall back to the panel, clipboard or nothing with the reason stored in History. Studio exposes the control whitelist, verification switch and fallback policy.
 - **Hotkeys, clipboard and CUDA preflight.** macOS supports the Fn dictation key with chord cancellation and suppresses the Caps Lock side effect; macOS preserves a full clipboard snapshot with a transient marker; updates are postponed during stream finalization and the live editor; CUDA runtime/backend packages are blocked before download when the GPU or driver cannot run them (for example GTX 980 Ti with driver 566.36).
 
+- **New speech models in the catalog.** GigaAM v4 Legal — Russian legal/court dictation fine-tune (MIT, Q8_0, 255 MB); Ribbon-1 Clean — English dictation and technical speech with built-in filler cleanup (Parakeet TDT 0.6B v3 base, Q5_K_M, 549 MB; model files AGPL-3.0, see THIRD_PARTY.md). Measured on FLEURS-100 CPU Windows: GigaAM v4 Legal 5.13% WER RU; Ribbon-1 Clean 4.94% WER EN and 5.23% WER RU.
+
 ### Fixed
 
 - **Repeated “Okay.Okay…” hallucination.** Decoder loops made of a single repeated word or period-joined copies (for example `Okay.Okay.Okay…`) are now detected and discarded instead of being pasted after a failed or silent recording; a normal single “Okay” is preserved.
@@ -40,6 +42,8 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - **Поиск по Studio и автонастройка режимов.** На главной странице Studio появилась строка поиска по вкладкам, карточкам и названиям настроек; клик по результату переключает вкладку (при необходимости режим «Эксперт»), прокручивает к нужному элементу и подсвечивает его. Запуск «Живых субтитров», «Встреч», диктовки/стриминга, расшифровки файлов и перевода теперь сам заполняет недостающие предпосылки — установленную модель распознавания, источник-микрофон, языковые значения живых субтитров, переключатель живого ввода, включение расшифровки файлов и языки перевода — не перезаписывая явный выбор пользователя.
 - **Проверяемая безопасность вставки.** Стандартные Edit/RichEdit проверяются перед дозаписью суффикса (фокус, класс, пароль/read-only, курсор), проверяются после записи, а остановленная вставка уходит в панель, буфер или ничего с причиной в истории. В Studio доступны whitelist контролов, проверка после записи и политика fallback.
 - **Горячие клавиши, буфер и CUDA preflight.** На macOS поддерживается клавиша Fn с отменой Fn-сочетаний и подавлением Caps Lock; macOS сохраняет полный снимок буфера с transient-меткой; обновления откладываются на время финализации стрима и живого редактора; пакеты CUDA runtime/backend блокируются до скачивания, если GPU или драйвер их не поддерживают (например GTX 980 Ti с драйвером 566.36).
+
+- **Новые речевые модели в каталоге.** GigaAM v4 Legal — файнтюн для российской юридической и судебной диктовки (MIT, Q8_0, 255 МБ); Ribbon-1 Clean — английская диктовка и техническая речь со встроенной чисткой филлеров (база Parakeet TDT 0.6B v3, Q5_K_M, 549 МБ; файлы модели под AGPL-3.0, см. THIRD_PARTY.md). Замеры на FLEURS-100 (CPU Windows): GigaAM v4 Legal 5.13% WER RU; Ribbon-1 Clean 4.94% WER EN и 5.23% WER RU.
 
 ### Исправлено
 
