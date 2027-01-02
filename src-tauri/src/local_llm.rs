@@ -1088,27 +1088,18 @@ fn verify_runtime_dir(dest: &Path) -> Result<(), String> {
                 .into(),
         );
     }
-    let files = match marker.get("files").and_then(|v| v.as_object()) {
-        Some(files) => files.clone(),
-        None => {
-            // A runtime installed before the file manifest existed (#695,
-            // like v0.2.13) carries a valid version and server hash but no
-            // `files`: trust the installed files once and record their
-            // manifest, so later modifications are detected again without a
-            // manual reinstall.
-            let manifest = runtime_file_manifest(dest)?;
-            let mut updated = marker.clone();
-            if let Some(object) = updated.as_object_mut() {
-                object.insert("files".into(), serde_json::Value::Object(manifest.clone()));
-            }
-            if let Err(e) = std::fs::write(&marker_path, updated.to_string()) {
-                log::warn!("local LLM runtime: could not record the file manifest: {e}");
-            }
-            verify_runtime_files(dest, &manifest)?;
-            return Ok(());
-        }
-    };
-    verify_runtime_files(dest, &files)?;
+    // A marker without the file manifest cannot vouch for the files next to
+    // it: deleting the manifest from runtime.json used to trigger a one-time
+    // trust-on-first-use heal (#695), which let a replaced file through
+    // (#621). The marker is now mandatory in full; the runtime is reinstalled
+    // from the pinned archive instead.
+    let files = marker
+        .get("files")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| {
+            "local LLM runtime marker has no file manifest; reinstall it in Components".to_string()
+        })?;
+    verify_runtime_files(dest, files)?;
     Ok(())
 }
 
@@ -1262,19 +1253,55 @@ fn download_into(
     let download_settings = crate::settings::load(app);
     let target_url = crate::settings::hf_url(&download_settings, url);
     let mut throttle = crate::download_throttle::Throttle::from_settings(&download_settings);
-    let (resp, _) = crate::egress::request_with_safe_redirects(
-        &agent,
-        &target_url,
-        crate::egress::Mode::ModelDownload,
-        false,
-        Some(start),
-    )
-    .map_err(|e| format!("download {id}: {e}"))?;
-    let status = resp.status().as_u16();
-    if status != 200 && status != 206 {
-        return Err(format!("{id}: HTTP {status}"));
-    }
-    start = effective_start(start, status);
+    // A resume only appends when the server confirms the offset and the
+    // pinned total; a 416 or a shifted Content-Range restarts the file from
+    // zero once (#733).
+    let mut restarted = false;
+    let resp = loop {
+        let (resp, _) = crate::egress::request_with_safe_redirects(
+            &agent,
+            &target_url,
+            crate::egress::Mode::ModelDownload,
+            false,
+            Some(start),
+        )
+        .map_err(|e| format!("download {id}: {e}"))?;
+        let status = resp.status().as_u16();
+        if status == 416 {
+            if start > 0 && !restarted {
+                log::warn!("download {id}: 416 for offset {start}; restarting from zero");
+                let _ = std::fs::remove_file(&partial);
+                start = 0;
+                restarted = true;
+                continue;
+            }
+            return Err(format!("{id}: HTTP {status}"));
+        }
+        if status != 200 && status != 206 {
+            return Err(format!("{id}: HTTP {status}"));
+        }
+        if start > 0 && status == 206 {
+            let header = resp
+                .headers()
+                .get("content-range")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("");
+            if !crate::runtime_packages::content_range_matches(header, start, size) {
+                if !restarted {
+                    log::warn!(
+                        "download {id}: unexpected Content-Range '{header}' for offset {start}; restarting"
+                    );
+                    let _ = std::fs::remove_file(&partial);
+                    start = 0;
+                    restarted = true;
+                    continue;
+                }
+                return Err(format!("{id}: unexpected Content-Range '{header}'"));
+            }
+        }
+        start = effective_start(start, status);
+        break resp;
+    };
     use std::io::Read as _;
     let mut reader = resp.into_body().into_reader();
     let mut file = std::fs::OpenOptions::new()
@@ -2633,11 +2660,13 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_without_files_is_healed_once_and_then_checked() {
-        // #695: a 0.2.13-era runtime has version and server hash but no file
-        // manifest; the first verification records it instead of failing.
-        let dir = std::env::temp_dir().join(format!("vd-llmheal-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn a_marker_without_the_file_manifest_is_refused() {
+        // #621: removing `files` from runtime.json used to trigger a
+        // trust-on-first-use heal that accepted replaced files; now the
+        // marker is mandatory in full and the runtime must be reinstalled.
+        let root = std::env::temp_dir().join(format!("vd-llmheal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = runtime_dir(&root);
         std::fs::create_dir_all(&dir).unwrap();
         let server = if cfg!(windows) {
             dir.join("llama-server.exe")
@@ -2652,14 +2681,16 @@ mod tests {
             "server_sha256": hash,
         });
         std::fs::write(dir.join(RUNTIME_MARKER), body.to_string()).unwrap();
-        verify_runtime_dir(&dir).expect("marker without files heals");
+        let err = verify_runtime_dir(&dir).expect_err("marker without files is refused");
+        assert!(err.contains("manifest"), "unexpected error: {err}");
         let marker = std::fs::read_to_string(dir.join(RUNTIME_MARKER)).unwrap();
-        assert!(marker.contains("files"), "manifest must be recorded now");
-        // From now on a change is caught again.
-        std::fs::write(dir.join("ggml.dll"), b"tampered-dll-with-other-size").unwrap();
-        let err = verify_runtime_dir(&dir).unwrap_err();
-        assert!(err.contains("modified"), "unexpected error: {err}");
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            !marker.contains("files"),
+            "the marker must not be healed by trusting the files on disk"
+        );
+        // Not usable means the install path reinstalls from the pinned archive.
+        assert!(!runtime_usable(&root));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -150,12 +150,20 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   const [punctRules, setPunctRules] = useState<{ from: string; to: string }[]>([]);
   const [profileName, setProfileName] = useState(writing?.profile_first_name ?? "");
   const [profileEmail, setProfileEmail] = useState(writing?.profile_email ?? "");
+  // #688: a blur before the stored prefs arrive must not write the empty
+  // defaults over them, and an arriving document must not clobber what the
+  // user already typed.
+  const nameEdited = useRef(false);
+  const emailEdited = useRef(false);
+  const thresholdEdited = useRef(false);
   useEffect(() => {
-    setProfileName(writing?.profile_first_name ?? "");
-    setProfileEmail(writing?.profile_email ?? "");
+    if (!nameEdited.current) setProfileName(writing?.profile_first_name ?? "");
+    if (!emailEdited.current) setProfileEmail(writing?.profile_email ?? "");
   }, [writing?.profile_first_name, writing?.profile_email]);
   useEffect(() => {
-    setThresholdInput(String(writing?.word_correction_threshold ?? 0.18));
+    if (!thresholdEdited.current) {
+      setThresholdInput(String(writing?.word_correction_threshold ?? 0.18));
+    }
   }, [writing?.word_correction_threshold]);
   const [ppUrl, setPpUrl] = useState(postprocess?.url ?? "http://127.0.0.1:11434/v1/chat/completions");
   const [ppModel, setPpModel] = useState(postprocess?.model ?? "qwen2.5:3b-instruct");
@@ -487,6 +495,9 @@ export function RulesTab({ deck }: { deck: DeckState }) {
   };
 
   const commitThreshold = () => {
+    // The stored prefs have not arrived yet: writing now would save the
+    // 0.18 default over the user's value (#688).
+    if (!writing) return;
     const value = Number(thresholdInput);
     if (!Number.isFinite(value)) {
       setThresholdInput(String(writing?.word_correction_threshold ?? 0.18));
@@ -494,6 +505,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
     }
     const clamped = Math.max(0.05, Math.min(0.5, value));
     setThresholdInput(String(clamped));
+    thresholdEdited.current = false;
     saveWriting({ word_correction_threshold: clamped });
   };
 
@@ -673,7 +685,10 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 step={0.01}
                 className="vd-input mono w-24 text-right"
                 value={thresholdInput}
-                onChange={(e) => setThresholdInput(e.target.value)}
+                onChange={(e) => {
+                  thresholdEdited.current = true;
+                  setThresholdInput(e.target.value);
+                }}
                 onBlur={commitThreshold}
                 onKeyDown={(e) => e.key === "Enter" && commitThreshold()}
               />
@@ -1316,15 +1331,27 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 className="vd-input"
                 placeholder={t("general.profile_name")}
                 value={profileName}
-                onChange={(e) => setProfileName(e.target.value)}
-                onBlur={() => saveWriting({ profile_first_name: profileName })}
+                onChange={(e) => {
+                  nameEdited.current = true;
+                  setProfileName(e.target.value);
+                }}
+                onBlur={() => {
+                  // Before the stored prefs arrive the field holds the empty
+                  // default: never write it over the stored name (#688).
+                  if (writing) saveWriting({ profile_first_name: profileName });
+                }}
               />
               <input
                 className="vd-input"
                 placeholder={t("general.profile_email")}
                 value={profileEmail}
-                onChange={(e) => setProfileEmail(e.target.value)}
-                onBlur={() => saveWriting({ profile_email: profileEmail })}
+                onChange={(e) => {
+                  emailEdited.current = true;
+                  setProfileEmail(e.target.value);
+                }}
+                onBlur={() => {
+                  if (writing) saveWriting({ profile_email: profileEmail });
+                }}
               />
             </div>
             <p className="text-[10px] m-0 leading-snug" style={{ color: "var(--vd-muted)" }}>
@@ -2196,11 +2223,18 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
   const [codeInput, setCodeInput] = useState("");
   const [relayUrl, setRelayUrl] = useState("");
   const [syncStatus, setSyncStatus] = useState("");
+  // #688: the relay and the HF mirror load asynchronously; a blur before
+  // they arrive must not save the empty default over the stored value.
+  const relayLoaded = useRef(false);
+  const relayEdited = useRef(false);
+  const hfLoaded = useRef(false);
+  const hfEdited = useRef(false);
   useEffect(() => {
     invoke<import("../types").SyncState>("get_sync_state")
       .then((s) => {
         setSync(s);
-        setRelayUrl(s.relay);
+        if (!relayEdited.current) setRelayUrl(s.relay);
+        relayLoaded.current = true;
       })
       .catch(() => {});
   }, []);
@@ -2211,7 +2245,12 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
   const [hfEndpoint, setHfEndpoint] = useState("");
   const [hfStatus, setHfStatus] = useState("");
   useEffect(() => {
-    invoke<string>("get_hf_endpoint").then(setHfEndpoint).catch(() => {});
+    invoke<string>("get_hf_endpoint")
+      .then((value) => {
+        if (!hfEdited.current) setHfEndpoint(value);
+        hfLoaded.current = true;
+      })
+      .catch(() => {});
   }, []);
   const [loopback, setLoopback] = useState<LoopbackState | null>(null);
   const [loopbackPort, setLoopbackPort] = useState("47893");
@@ -2497,8 +2536,15 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
           <input
             className="vd-input flex-1 mono"
             value={relayUrl}
-            onChange={(e) => setRelayUrl(e.target.value)}
-            onBlur={() => invoke("set_sync_relay", { url: relayUrl }).catch(() => {})}
+            onChange={(e) => {
+              relayEdited.current = true;
+              setRelayUrl(e.target.value);
+            }}
+            onBlur={() => {
+              if (relayLoaded.current) {
+                invoke("set_sync_relay", { url: relayUrl }).catch(() => {});
+              }
+            }}
           />
         </div>
         {syncStatus && (
@@ -2947,8 +2993,14 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
           className="vd-input mono w-full"
           placeholder="https://huggingface.co"
           value={hfEndpoint}
-          onChange={(e) => setHfEndpoint(e.target.value)}
+          onChange={(e) => {
+            hfEdited.current = true;
+            setHfEndpoint(e.target.value);
+          }}
           onBlur={() => {
+            // Before the stored mirror arrives the field holds "": saving
+            // it would clear the mirror (#688).
+            if (!hfLoaded.current) return;
             setHfStatus("");
             invoke<string>("set_hf_endpoint", { url: hfEndpoint })
               .then((normalized) => {

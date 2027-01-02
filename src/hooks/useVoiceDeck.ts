@@ -318,6 +318,11 @@ export function useVoiceDeck(onFileTranscribed?: (historyId?: string) => void) {
       }),
       listen<string>("paste-error", (e) => setError(e.payload)),
       listen("models-refresh", refreshModels),
+      // A hotkey capture whose new combination did not register is rolled
+      // back to the previous set on the backend: show that set again (#685).
+      listen("hotkey-config", () => {
+        invoke<HotkeyConfig>("get_hotkey_config").then(setHotkey).catch(() => {});
+      }),
       listen<{ id: string; downloaded: number; total?: number }>("model-download-progress", (e) => {
         setModels((prev) =>
           prev.map((m) =>

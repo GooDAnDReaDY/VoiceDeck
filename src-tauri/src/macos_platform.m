@@ -482,8 +482,23 @@ char *vd_focused_text_for_pid(int pid) {
     if (AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute, &focused) ==
             kAXErrorSuccess &&
         focused != NULL) {
+        // A secure text field (password prompt) is never read: its subrole
+        // says so even where the value would be returned (#678).
+        bool secure = false;
+        CFTypeRef subrole = NULL;
+        if (AXUIElementCopyAttributeValue((AXUIElementRef)focused, kAXSubroleAttribute, &subrole) ==
+                kAXErrorSuccess &&
+            subrole != NULL) {
+            if (CFGetTypeID(subrole) == CFStringGetTypeID() &&
+                CFStringCompare((CFStringRef)subrole, kAXSecureTextFieldSubrole, 0) ==
+                    kCFCompareEqualTo) {
+                secure = true;
+            }
+            CFRelease(subrole);
+        }
         CFTypeRef value = NULL;
-        if (AXUIElementCopyAttributeValue((AXUIElementRef)focused, kAXValueAttribute, &value) ==
+        if (!secure &&
+            AXUIElementCopyAttributeValue((AXUIElementRef)focused, kAXValueAttribute, &value) ==
                 kAXErrorSuccess &&
             value != NULL) {
             if (CFGetTypeID(value) == CFStringGetTypeID()) {

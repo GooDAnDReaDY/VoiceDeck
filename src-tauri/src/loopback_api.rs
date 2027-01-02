@@ -144,6 +144,13 @@ fn api_models_payload(ids: &[String]) -> Value {
 
 pub fn start(app: &tauri::AppHandle, port: u16) -> Result<(), String> {
     stop();
+    // The discovery file of an earlier run names a port and a token; a
+    // failed start must not leave it behind, or the MCP bridge reads that
+    // port and sends the token to whatever now listens there (#722). The
+    // fresh file is written only after a successful bind.
+    if let Ok(path) = discovery_path(app) {
+        let _ = std::fs::remove_file(path);
+    }
     if port < 1024 {
         return Err("loopback API port must be 1024..=65535".into());
     }
@@ -1218,6 +1225,23 @@ pub fn rotate_loopback_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_start_does_not_leave_the_old_discovery_file_behind() {
+        // #722: the stale file names a port and a token; it must be gone
+        // before the bind, so a failed start leaves none for the MCP bridge.
+        let src = include_str!("loopback_api.rs");
+        let start = src.find("pub fn start(").expect("start");
+        let body = &src[start..];
+        let body = &body[..body.find("\n}\n").expect("end of start")];
+        let removed = body
+            .find("remove_file(path)")
+            .expect("stale discovery removal");
+        let bound = body.find("TcpListener::bind(").expect("bind");
+        let written = body.find("write_discovery(").expect("discovery write");
+        assert!(removed < bound, "the stale file is removed after the bind");
+        assert!(removed < written, "the stale file survives until the write");
+    }
 
     #[test]
     fn parses_request_line_and_auth() {

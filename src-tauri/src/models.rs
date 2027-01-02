@@ -1665,21 +1665,66 @@ fn run_download(
             start = 0;
         }
         let target_url = crate::settings::hf_url(&download_settings, &item.url);
-        let (resp, _final_url) = crate::egress::request_with_safe_redirects(
-            &agent,
-            &target_url,
-            crate::egress::Mode::ModelDownload,
-            false,
-            Some(start),
-        )?;
-        let status = resp.status().as_u16();
-        if status != 200 && status != 206 {
-            return Err(format!("HTTP {status}"));
-        }
-        if start > 0 && status == 200 {
-            start = 0; // server ignored Range: start over
-        }
-        let file_total = item.size.or_else(|| header_total(&resp, status));
+        // A resume only appends when the server confirms the offset and the
+        // pinned total; a 416 or a shifted Content-Range restarts the file
+        // from zero once (#733).
+        let mut restarted = false;
+        let (resp, file_total) = loop {
+            let (resp, _final_url) = crate::egress::request_with_safe_redirects(
+                &agent,
+                &target_url,
+                crate::egress::Mode::ModelDownload,
+                false,
+                Some(start),
+            )?;
+            let status = resp.status().as_u16();
+            if status == 416 {
+                if start > 0 && !restarted {
+                    log::warn!(
+                        "download {}: 416 for offset {start}; restarting from zero",
+                        item.filename
+                    );
+                    let _ = std::fs::remove_file(&partial);
+                    start = 0;
+                    restarted = true;
+                    continue;
+                }
+                return Err(format!("HTTP {status}"));
+            }
+            if status != 200 && status != 206 {
+                return Err(format!("HTTP {status}"));
+            }
+            if start > 0 && status == 200 {
+                start = 0; // server ignored Range: start over
+            } else if status == 206 && start > 0 {
+                let header = resp
+                    .headers()
+                    .get("content-range")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("");
+                let valid = match item.size {
+                    Some(size) => {
+                        crate::runtime_packages::content_range_matches(header, start, size)
+                    }
+                    None => crate::runtime_packages::content_range_starts_at(header, start),
+                };
+                if !valid {
+                    if !restarted {
+                        log::warn!(
+                            "download {}: unexpected Content-Range '{header}' for offset {start}; restarting",
+                            item.filename
+                        );
+                        let _ = std::fs::remove_file(&partial);
+                        start = 0;
+                        restarted = true;
+                        continue;
+                    }
+                    return Err(format!("download: unexpected Content-Range '{header}'"));
+                }
+            }
+            let file_total = item.size.or_else(|| header_total(&resp, status));
+            break (resp, file_total);
+        };
         let mut reader = resp.into_body().into_reader();
         let mut file = std::fs::OpenOptions::new()
             .write(true)
