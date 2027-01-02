@@ -11,7 +11,8 @@ The installer hash is always taken from the installer file, never typed in:
 with the version, the installer URL and the SHA-256 of the given installer.
 `check` validates a manifest directory (packaging/winget by default): the
 three files agree on the version, the URL names that version, the hash is
-well-formed, and it equals the SHA-256 of the installer — the local file given
+well-formed, the locale names the public privacy policy, and the hash equals
+the SHA-256 of the installer — the local file given
 with --installer, otherwise the file the URL serves. Until the release is
 published that file does not exist; the check then passes as "pending" unless
 --require-published is given.
@@ -32,6 +33,7 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PACKAGE_ID = "GoodAndReady.VoiceDeck"
 REPO = "GooDAnDReaDY/VoiceDeck"
+PRIVACY_URL = f"https://github.com/{REPO}/blob/main/PRIVACY.md"
 RELEASE_BASE = f"https://github.com/{REPO}/releases/download"
 INSTALLER_MANIFEST = f"{PACKAGE_ID}.installer.yaml"
 LOCALE_MANIFEST = f"{PACKAGE_ID}.locale.en-US.yaml"
@@ -58,6 +60,12 @@ def replace_scalar(text: str, key: str, value: str, name: str) -> str:
     scalar(text, key, name)
     pattern = re.compile(rf"^([ \t]*){re.escape(key)}:[ \t]*.*$", re.M)
     return pattern.sub(lambda match: f"{match.group(1)}{key}: {value}", text, count=1)
+
+
+def validate_privacy_url(text: str) -> None:
+    url = scalar(text, "PrivacyUrl", LOCALE_MANIFEST)
+    if url != PRIVACY_URL:
+        fail(f"{LOCALE_MANIFEST}: PrivacyUrl must be {PRIVACY_URL}, found {url}")
 
 
 def sha256_file(path: pathlib.Path) -> str:
@@ -93,6 +101,7 @@ def generate(
     digest = sha256_file(installer)
     url = installer_url(version)
     texts = read_manifests(templates)
+    validate_privacy_url(texts[LOCALE_MANIFEST])
     installer_text = replace_scalar(
         texts[INSTALLER_MANIFEST], "PackageVersion", version, INSTALLER_MANIFEST
     )
@@ -129,6 +138,7 @@ def check(
     directory: pathlib.Path, installer: pathlib.Path | None, require_published: bool
 ) -> None:
     texts = read_manifests(directory)
+    validate_privacy_url(texts[LOCALE_MANIFEST])
     versions = {name: scalar(text, "PackageVersion", name) for name, text in texts.items()}
     if len(set(versions.values())) != 1:
         listed = ", ".join(f"{name}={value}" for name, value in sorted(versions.items()))
