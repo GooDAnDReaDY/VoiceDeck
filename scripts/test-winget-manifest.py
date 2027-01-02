@@ -62,6 +62,32 @@ class WingetManifestTests(unittest.TestCase):
         for name in winget.MANIFESTS:
             self.assertIn("PackageVersion: 0.9.0", (out / name).read_text(encoding="utf-8"))
         self.assertEqual(run(winget.check, out, self.installer, False), (0, ""))
+        locale = (out / winget.LOCALE_MANIFEST).read_text(encoding="utf-8")
+        self.assertEqual(winget.scalar(locale, "PrivacyUrl", winget.LOCALE_MANIFEST), winget.PRIVACY_URL)
+
+    def test_generate_rejects_missing_privacy_url(self) -> None:
+        path = self.templates / winget.LOCALE_MANIFEST
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(f"PrivacyUrl: {winget.PRIVACY_URL}\n", ""),
+            encoding="utf-8",
+        )
+        out = self.tmp / "no-privacy"
+        code, error = run(winget.generate, "0.9.0", self.installer, self.templates, out)
+        self.assertEqual(code, 1)
+        self.assertIn("PrivacyUrl", error)
+        self.assertFalse(out.exists())
+
+    def test_check_rejects_missing_wrong_or_duplicate_privacy_url(self) -> None:
+        out = self.generate()
+        path = out / winget.LOCALE_MANIFEST
+        original = path.read_text(encoding="utf-8")
+        line = f"PrivacyUrl: {winget.PRIVACY_URL}\n"
+        for replacement in ("", "PrivacyUrl: https://example.com/privacy\n", line * 2):
+            with self.subTest(replacement=replacement):
+                path.write_text(original.replace(line, replacement), encoding="utf-8")
+                code, error = run(winget.check, out, self.installer, False)
+                self.assertEqual(code, 1)
+                self.assertIn("PrivacyUrl", error)
 
     def test_check_rejects_the_hash_of_another_installer(self) -> None:
         out = self.generate()
@@ -105,6 +131,7 @@ class WingetManifestTests(unittest.TestCase):
         texts = winget.read_manifests(ROOT / "packaging" / "winget")
         versions = {winget.scalar(text, "PackageVersion", name) for name, text in texts.items()}
         self.assertEqual(len(versions), 1)
+        winget.validate_privacy_url(texts[winget.LOCALE_MANIFEST])
         version = versions.pop()
         installer = texts[winget.INSTALLER_MANIFEST]
         self.assertEqual(winget.scalar(installer, "InstallerUrl", "i"), winget.installer_url(version))
