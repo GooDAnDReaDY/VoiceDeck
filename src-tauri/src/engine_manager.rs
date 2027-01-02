@@ -21,6 +21,9 @@ pub struct EngineManager {
     worker_gate: std::sync::RwLock<()>,
 }
 
+/// Message of a refused model switch: a live session owns the worker.
+pub(crate) const WORKER_BUSY: &str = "a dictation is in progress; try again after it finishes";
+
 impl EngineManager {
     /// Shared side of the worker gate: many live sessions may overlap, and
     /// each holds it from the first worker request to the last one. See
@@ -37,8 +40,35 @@ impl EngineManager {
     ) -> Result<std::sync::RwLockWriteGuard<'_, ()>, String> {
         self.worker_gate
             .try_write()
-            .map_err(|_| "a dictation is in progress; try again after it finishes".to_string())
+            .map_err(|_| WORKER_BUSY.to_string())
     }
+}
+
+/// Run a model switch while no live session uses the worker (#669). The
+/// exclusive side is held for the whole switch, so the `load` frame never
+/// reaches a worker in the middle of a dictation, a stream or a file job.
+fn with_model_swap_gate<R>(em: &EngineManager, swap: impl FnOnce() -> R) -> Result<R, String> {
+    let _exclusive = em.take_worker_exclusive()?;
+    Ok(swap())
+}
+
+/// Switch the worker to `path` unless a live session owns it (#669): every
+/// UI path that changes the active model goes through here. The model
+/// already in the worker is no switch at all - no gate, no load.
+pub(crate) fn ensure_model_exclusive(
+    app: &tauri::AppHandle,
+    em: &EngineManager,
+    path: String,
+) -> Result<(), String> {
+    let already = em
+        .inner
+        .lock()
+        .map(|g| model_in_worker(&g, &path))
+        .unwrap_or(false);
+    if already {
+        return Ok(());
+    }
+    with_model_swap_gate(em, || ensure_model(app, em, path))?
 }
 
 pub(crate) type PendingReplies =
@@ -7214,7 +7244,10 @@ mod session_app_tests {
 
 #[cfg(test)]
 mod worker_gate_tests {
-    use super::EngineManager;
+    use super::{with_model_swap_gate, EngineManager, WORKER_BUSY};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
 
     #[test]
     fn retranscription_cannot_swap_while_a_dictation_uses_the_worker() {
@@ -7223,6 +7256,62 @@ mod worker_gate_tests {
         assert!(mgr.take_worker_exclusive().is_err());
         drop(shared);
         assert!(mgr.take_worker_exclusive().is_ok());
+    }
+
+    #[test]
+    fn a_model_switch_is_refused_while_a_session_uses_the_worker() {
+        // #669: the Studio switch goes through the same gate as History
+        // re-transcription: with a dictation alive it is refused and the
+        // load is never sent.
+        let mgr = EngineManager::default();
+        let mut swaps = 0;
+        let shared = mgr.hold_worker_shared();
+        assert_eq!(
+            with_model_swap_gate(&mgr, || swaps += 1).unwrap_err(),
+            WORKER_BUSY
+        );
+        assert_eq!(swaps, 0, "nothing was loaded into the busy worker");
+        drop(shared);
+        with_model_swap_gate(&mgr, || swaps += 1).unwrap();
+        assert_eq!(swaps, 1);
+    }
+
+    #[test]
+    fn a_dictation_waits_for_a_model_switch_to_finish() {
+        // #669: the gate is held for the whole switch; a dictation that
+        // starts meanwhile waits instead of meeting a half-switched worker.
+        let mgr = Arc::new(EngineManager::default());
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let switcher = {
+            let mgr = Arc::clone(&mgr);
+            std::thread::spawn(move || {
+                with_model_swap_gate(&mgr, || {
+                    entered_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                })
+                .unwrap();
+            })
+        };
+        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        let entered = Arc::new(AtomicBool::new(false));
+        let dictation = {
+            let mgr = Arc::clone(&mgr);
+            let entered = Arc::clone(&entered);
+            std::thread::spawn(move || {
+                let _worker = mgr.hold_worker_shared();
+                entered.store(true, Ordering::SeqCst);
+            })
+        };
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(
+            !entered.load(Ordering::SeqCst),
+            "the dictation must wait for the switch"
+        );
+        release_tx.send(()).unwrap();
+        switcher.join().unwrap();
+        dictation.join().unwrap();
+        assert!(entered.load(Ordering::SeqCst));
     }
 
     #[test]
@@ -7235,6 +7324,30 @@ mod worker_gate_tests {
         drop(exclusive);
         let shared = mgr.hold_worker_shared();
         drop(shared);
+    }
+
+    #[test]
+    fn every_model_switch_goes_through_the_worker_gate() {
+        // #669: the UI paths that change the active model - Studio "use",
+        // the launcher bridge, preload, auto-activation after a download,
+        // the models folder restore and live captions - must never load a
+        // model into a worker that a dictation is using.
+        let models = include_str!("models.rs");
+        assert!(
+            !models.contains("engine_manager::ensure_model("),
+            "models.rs loads a model without the worker gate"
+        );
+        assert_eq!(
+            models.matches("ensure_model_exclusive(").count(),
+            5,
+            "use_model/launcher/preload, download auto-activation, models folder restore"
+        );
+        let captions = include_str!("live_captions.rs");
+        assert!(
+            !captions.contains("engine_manager::ensure_model("),
+            "live captions load a model without the worker gate"
+        );
+        assert!(captions.contains("ensure_model_exclusive("));
     }
 }
 

@@ -801,7 +801,9 @@ fn ensure_live_model(
     if !Path::new(path).is_file() {
         return Err("active model file missing".into());
     }
-    crate::engine_manager::ensure_model(app, em, path.to_string())
+    // A different model is a switch: it waits for a live session instead of
+    // being loaded into a worker mid-dictation (#669).
+    crate::engine_manager::ensure_model_exclusive(app, em, path.to_string())
 }
 
 fn resolve_source_language(
@@ -856,6 +858,13 @@ fn worker_loop(
         let settings = crate::settings::load(&app);
         let prefs = prefs_from_settings(&settings);
         if let Err(error) = ensure_live_model(&app, &em, &model_path) {
+            if error == crate::engine_manager::WORKER_BUSY {
+                // A dictation owns the worker and the caption model differs
+                // from the loaded one: the segment is skipped, not failed
+                // (#669).
+                log::info!("live captions: a dictation is using the worker; segment skipped");
+                continue;
+            }
             log::warn!("live captions: model load failed: {error}");
             let msg = crate::overlay::localized_message(
                 &app,
