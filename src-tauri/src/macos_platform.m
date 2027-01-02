@@ -14,6 +14,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+// CoreGraphics has no constant for the system-defined event type; AppKit names
+// it NSEventTypeSystemDefined (14). Fn/media keys arrive as that event type,
+// which is why the Fn tap masks it and treats it as a chord (#574).
+#ifndef kCGEventSystemDefined
+#define kCGEventSystemDefined ((CGEventType)14)
+#endif
+
 static char *vd_copy_utf8(NSString *text) {
     if (text == nil) {
         return NULL;
