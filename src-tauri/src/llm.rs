@@ -21,6 +21,9 @@ pub(crate) struct Target {
     pub key: Option<String>,
 }
 
+/// Upper bound of one assistant response, streamed or plain (#723).
+const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+
 #[derive(Debug)]
 pub(crate) enum LlmError {
     /// Transient: connection, 429/5xx, malformed or empty response.
@@ -509,6 +512,14 @@ fn request_stream(
         if n == 0 {
             break;
         }
+        // A looping model or a hostile provider must not fill memory (#723).
+        if out.len() + raw_json.len() + line.len() > MAX_RESPONSE_BYTES {
+            return Err(LlmError::Rejected(format!(
+                "{}: ответ превысил лимит {} КБ",
+                target.provider,
+                MAX_RESPONSE_BYTES / 1024
+            )));
+        }
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             continue;
@@ -840,6 +851,31 @@ mod tests {
             let _ = stream.write_all(response.as_bytes());
         });
         (format!("http://{addr}/v1/chat/completions"), rx)
+    }
+
+    #[test]
+    fn a_stream_over_the_size_limit_is_rejected() {
+        // #723: a looping model or hostile provider cannot fill memory.
+        let chunk = "data: {\"choices\":[{\"delta\":{\"content\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}}]}
+
+";
+        let body = chunk.repeat(45_000);
+        assert!(body.len() > 2 * 1024 * 1024);
+        let (url, _rx) = serve_once("200 OK", &body);
+        let mut s = Settings::default();
+        s.postprocess_provider = Some("custom".into());
+        s.postprocess_url = Some(url);
+        s.postprocess_model = Some("local".into());
+        let mut chunks = 0usize;
+        let error = complete_stream("sys", "user", &s, Duration::from_secs(5), 0.2, &mut |_c| {
+            chunks += 1;
+        })
+        .expect_err("oversized stream must fail");
+        assert!(
+            error.to_string().contains("лимит"),
+            "unexpected error: {error}"
+        );
+        assert!(chunks > 0, "chunks before the limit were still delivered");
     }
 
     #[test]
