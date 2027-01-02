@@ -91,7 +91,7 @@ you ask for it, under the upstream license of its maker:
 | EXAONE AI Model License | EXAONE 3.5 2.4B Instruct |
 | MiniCPM Model License | MiniCPM3 4B |
 | NVIDIA Open Model License | Nemotron Mini 4B Instruct |
-| LFM-Open-1.0 | LFM2 350M; LFM2 8B A1B |
+| LFM-Open-1.0 | LFM2 350M; LFM2 8B A1B; LFM3 1.7B |
 | Falcon-3.0 license | Falcon 3 3B; Falcon3 1B Instruct |
 | Falcon H1 license | Falcon-H1 0.5B Instruct |
 
