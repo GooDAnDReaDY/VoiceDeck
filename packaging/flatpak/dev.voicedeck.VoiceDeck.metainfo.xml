@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>dev.voicedeck.VoiceDeck</id>
   <name>VoiceDeck</name>
-  <summary>Local-first voice-to-text for Windows and Linux</summary>
+  <summary>Local-first voice-to-text for Windows, Linux, and macOS</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <developer id="dev.voicedeck">
@@ -16,7 +16,8 @@
     </p>
     <p>Features:</p>
     <ul>
-      <li>Local speech recognition on transcribe.cpp (ggml) with a catalog of 80 ASR models</li>
+      <li>Local speech recognition on transcribe.cpp (ggml) and TinyASR (CPU SIMD) with 90+ downloadable ASR models</li>
+      <li>Self-trained compact local ONNX text polishing (RU and EN) on CPU</li>
       <li>Microphone and system-audio capture with Silero VAD and long-form chunking</li>
       <li>Optional local translation and local LLM text editing</li>
       <li>Searchable history with WAV recordings, favorites and export</li>

@@ -22,7 +22,7 @@ appimageTools.wrapType2 {
   '';
 
   meta = with lib; {
-    description = "Local-first voice-to-text for Windows and Linux";
+    description = "Local-first voice-to-text for Windows, Linux, and macOS";
     homepage = "https://voicedeck.dev";
     license = licenses.gpl3Plus;
     platforms = [ "x86_64-linux" ];

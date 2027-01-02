@@ -2,7 +2,7 @@
 pkgname=voicedeck-bin
 pkgver=0.2.13
 pkgrel=1
-pkgdesc="Local-first voice-to-text for Windows and Linux"
+pkgdesc="Local-first voice-to-text for Windows, Linux, and macOS"
 arch=('x86_64')
 url="https://voicedeck.dev"
 license=('GPL-3.0-or-later')
@@ -37,7 +37,7 @@ package() {
 [Desktop Entry]
 Type=Application
 Name=VoiceDeck
-Comment=Local-first voice-to-text for Windows and Linux
+Comment=Local-first voice-to-text for Windows, Linux, and macOS
 Exec=/opt/voicedeck/voicedeck.AppImage %U
 Icon=voicedeck
 Terminal=false

@@ -9,7 +9,7 @@ PackageName: VoiceDeck
 PackageUrl: https://github.com/GooDAnDReaDY/VoiceDeck
 License: GPL-3.0-or-later
 LicenseUrl: https://github.com/GooDAnDReaDY/VoiceDeck/blob/main/LICENSE
-ShortDescription: Local-first voice-to-text for Windows and Linux
+ShortDescription: Local-first voice-to-text for Windows, Linux, and macOS
 Description: VoiceDeck transcribes speech locally and inserts text at the cursor in any application. It supports global hotkeys, microphone and system-audio capture, local ASR models, live streaming, optional translation and searchable history.
 Moniker: voicedeck
 Tags:
