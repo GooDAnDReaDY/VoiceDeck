@@ -2819,8 +2819,16 @@ fn resolve_translator(
 ) -> Option<crate::models::ModelChoice> {
     let settings = crate::settings::load(app);
     if let Some(path) = settings.translate_model {
-        if std::path::Path::new(&path).exists() {
-            let name = std::path::Path::new(&path)
+        let configured = std::path::Path::new(&path);
+        // A configured path outside the trusted model folders could point the
+        // worker at a remote or foreign file (a bundle used to set it): it is
+        // ignored and the best installed translator is used instead (#762).
+        if !crate::models::is_allowed_local_model(app, configured) {
+            log::warn!(
+                "translator: configured model is outside the trusted model folders; ignoring: {path}"
+            );
+        } else if configured.exists() {
+            let name = configured
                 .file_name()
                 .map(|f| f.to_string_lossy().to_string())
                 .unwrap_or_else(|| path.clone());
@@ -2830,8 +2838,9 @@ fn resolve_translator(
                 name,
                 reason: "configured".into(),
             });
+        } else {
+            log::warn!("translator: configured model is missing: {path}");
         }
-        log::warn!("translator: configured model is missing: {path}");
     }
     let choice = crate::models::select_installed_model(app, source_lang, true, false);
     if choice.is_none() {
@@ -7543,5 +7552,29 @@ mod cleanup_style_tests {
             prompt: "Rewrite this as a poem".into(),
         }]);
         assert!(!cleanup_style_is_default(&settings));
+    }
+}
+
+#[cfg(test)]
+mod translator_tests {
+    #[test]
+    fn a_configured_translator_outside_the_model_folders_is_ignored() {
+        // #762: a configured translate_model path is only used inside the
+        // trusted model folders; outside one it is ignored and the best
+        // installed translator is picked instead.
+        let src = include_str!("engine_manager.rs");
+        let start = src
+            .find("fn resolve_translator(")
+            .expect("resolve_translator");
+        let body = &src[start..];
+        let body = &body[..body.find("\n}\n").expect("end of resolve_translator")];
+        let check = body
+            .find("is_allowed_local_model(")
+            .expect("trusted-folder check");
+        let used = body.find("reason: \"configured\"").expect("configured use");
+        assert!(
+            check < used,
+            "the configured translator path is used before the trusted-folder check"
+        );
     }
 }
