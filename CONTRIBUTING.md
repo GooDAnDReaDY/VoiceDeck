@@ -61,6 +61,12 @@ VD_EVAL_MODEL_DIR=/path/to/ru-v38 VD_EVAL_CASES=cases.jsonl VD_EVAL_OUT=out.json
 - Use Conventional Commits in English, for example
   `fix(paste): bound the clipboard text scan (#123)`.
 - Add or update tests for parser, state-machine, resampling and VAD changes.
+- Bug fixes come with a regression test: write a test that fails before the fix
+  and passes after it, and name it in the commit or the issue. If a test is not
+  practical (hardware, audio device, external service), say so in the issue and
+  describe the manual check. Tests that need local fixtures are marked
+  `#[ignore = "..."]` with the exact reason; Linux-only ones without fixtures
+  (the MPRIS pause tests) run in CI under `dbus-run-session`.
 - Do not commit API keys, signing keys, installers, recordings or model files.
 - UI strings belong in `src/i18n/locales/*.json`; keep every locale catalog in
   sync with the English source (`scripts/check-locale-keys.py` enforces the
