@@ -1160,5 +1160,25 @@
     "hint": "Click a result to jump to the setting",
     "results": "Search results",
     "clear": "Clear search"
+  },
+  "notices": {
+    "asr": {
+      "model_load_failed": "The speech model could not be loaded. Check the model file or select another backend.",
+      "warmup_failed": "The speech model failed its startup warm-up check. Reinstall the model or choose another one.",
+      "decoder_stalled": "The speech decoder stopped responding; the engine worker was restarted.",
+      "empty_transcript": "Audio was captured but the speech model returned no text.",
+      "worker_recycled": "The speech model returned no text repeatedly; the engine worker was restarted.",
+      "gpu_quarantined": "GPU disabled until reset: {{reason}}. Dictation continues on CPU."
+    },
+    "audio": {
+      "arbitration": "A meeting recording is active. Dictation and the meeting share the same microphone."
+    },
+    "file": {
+      "sidecar_failed": "The transcript could not be saved next to the source file."
+    },
+    "settings": {
+      "recovered": "The settings file was damaged — the readable values were restored. A copy of the original file was kept next to settings.json.",
+      "corrupt_stuck": "The settings file was damaged and could not be moved aside. The readable values are restored for this session; changes will not be saved until the file can be replaced."
+    }
   }
 }

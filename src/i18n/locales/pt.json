@@ -1160,5 +1160,25 @@
     "hint": "Clique em um resultado para ir à configuração",
     "results": "Resultados da pesquisa",
     "clear": "Limpar pesquisa"
+  },
+  "notices": {
+    "asr": {
+      "model_load_failed": "Não foi possível carregar o modelo de fala. Verifique o arquivo do modelo ou escolha outro backend.",
+      "warmup_failed": "O modelo de fala falhou na verificação de inicialização. Reinstale o modelo ou escolha outro.",
+      "decoder_stalled": "O decodificador de fala parou de responder; o worker do mecanismo foi reiniciado.",
+      "empty_transcript": "O áudio foi capturado, mas o modelo de fala não retornou texto.",
+      "worker_recycled": "O modelo de fala não retornou texto repetidamente; o worker do mecanismo foi reiniciado.",
+      "gpu_quarantined": "GPU desativada até a redefinição: {{reason}}. O ditado continua na CPU."
+    },
+    "audio": {
+      "arbitration": "Há uma gravação de reunião ativa. O ditado e a reunião compartilham o mesmo microfone."
+    },
+    "file": {
+      "sidecar_failed": "Não foi possível salvar a transcrição ao lado do arquivo de origem."
+    },
+    "settings": {
+      "recovered": "O arquivo de configurações estava danificado — os valores legíveis foram restaurados. Uma cópia do arquivo original foi mantida ao lado de settings.json.",
+      "corrupt_stuck": "O arquivo de configurações estava danificado e não pôde ser movido. Os valores legíveis são restaurados nesta sessão; as alterações não serão salvas até que o arquivo possa ser substituído."
+    }
   }
 }

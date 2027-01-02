@@ -15,6 +15,26 @@ function mergeNotices(snapshot: Notice[], current: Notice[]): Notice[] {
   return [...byId.values()].sort((a, b) => a.id - b.id).slice(-5);
 }
 
+/**
+ * Notice text in the interface language (#738): a translated message is used
+ * when the notice code has a `notices.<code>` entry (with the notice context
+ * as variables, e.g. the GPU quarantine reason); otherwise the backend text
+ * is shown as before.
+ */
+function noticeText(
+  i18n: { exists: (key: string) => boolean },
+  t: (key: string, options?: Record<string, unknown>) => string,
+  notice: Notice,
+): string {
+  const key = `notices.${notice.code}`;
+  if (!i18n.exists(key)) return notice.message;
+  const context =
+    notice.context && typeof notice.context === "object"
+      ? (notice.context as Record<string, unknown>)
+      : {};
+  return t(key, context);
+}
+
 /** Version of a staged-update notice ("update.ready"), or null for other
  * notices. The empty string keeps the update layout when the payload has no
  * version. */
@@ -28,7 +48,7 @@ function updateVersionOf(notice: Notice): string | null {
  * backend and auto-hidden after each notice's TTL. The staged-update notice
  * stays until dismissed or cleared and offers a Restart action. */
 export function NoticePanel() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [items, setItems] = useState<Notice[]>([]);
   const [restarting, setRestarting] = useState<number | null>(null);
   const [actionError, setActionError] = useState<{ id: number; message: string } | null>(
@@ -141,7 +161,7 @@ export function NoticePanel() {
             <div style={{ color: "var(--vd-muted)" }}>
               {updateVersion
                 ? t("about.update_ready", { version: updateVersion })
-                : item.message}
+                : noticeText(i18n, t, item)}
             </div>
             {updateVersion !== null && (
               <div className="space-y-1">
