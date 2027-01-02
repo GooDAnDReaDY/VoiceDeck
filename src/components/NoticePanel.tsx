@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import type { Notice } from "../types";
 
 function mergeNotices(snapshot: Notice[], current: Notice[]): Notice[] {
@@ -23,7 +24,7 @@ function mergeNotices(snapshot: Notice[], current: Notice[]): Notice[] {
  */
 function noticeText(
   i18n: { exists: (key: string) => boolean },
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction,
   notice: Notice,
 ): string {
   const key = `notices.${notice.code}`;
