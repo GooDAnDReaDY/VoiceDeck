@@ -227,6 +227,7 @@
     "file-transcribe-warning",
     "history-retranscribe-progress",
     "history-updated",
+    "hotkey-config",
     "hotkey-status",
     "idle",
     "live-captions",
