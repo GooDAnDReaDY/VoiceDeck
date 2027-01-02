@@ -28,6 +28,26 @@ const PUNCT_MIN_PROB: f32 = 0.6;
 
 static ENVIRONMENT: OnceLock<Result<Environment, String>> = OnceLock::new();
 
+/// Load (once) and return the ONNX Runtime environment from the given dynamic
+/// library or the standard probes. Shared by the cleanup and punctuation
+/// runtimes (#748).
+pub(crate) fn init_environment(
+    runtime_lib: Option<&Path>,
+    model_path: &Path,
+) -> Result<Environment, String> {
+    let lib = resolve_runtime_library(runtime_lib, model_path);
+    let lib = lib.ok_or_else(|| {
+        "ONNX Runtime library not found (set VOICEDECK_ONNXRUNTIME_PATH)".to_string()
+    })?;
+    let env_result = ENVIRONMENT.get_or_init(|| {
+        ort::init_from(&lib)
+            .map_err(|e| format!("load ONNX Runtime {}: {e}", lib.display()))?
+            .build()
+            .map_err(|e| format!("init ONNX Runtime: {e}"))
+    });
+    env_result.as_ref().map_err(|e| e.clone()).cloned()
+}
+
 pub struct CleanupRuntime {
     tokenizer: WordPieceTokenizer,
     session: Session,
@@ -57,17 +77,7 @@ impl CleanupRuntime {
             ));
         }
         let tokenizer = WordPieceTokenizer::from_file(tokenizer_path)?;
-        let lib = resolve_runtime_library(runtime_lib, model_path);
-        let lib = lib.ok_or_else(|| {
-            "ONNX Runtime library not found (set VOICEDECK_ONNXRUNTIME_PATH)".to_string()
-        })?;
-        let env_result = ENVIRONMENT.get_or_init(|| {
-            ort::init_from(&lib)
-                .map_err(|e| format!("load ONNX Runtime {}: {e}", lib.display()))?
-                .build()
-                .map_err(|e| format!("init ONNX Runtime: {e}"))
-        });
-        let environment = env_result.as_ref().map_err(|e| e.clone())?.clone();
+        let environment = init_environment(runtime_lib, model_path)?;
         let session = Session::builder(&environment)
             .map_err(|e| format!("create ONNX session builder: {e}"))?
             .with_intra_threads(intra_threads.max(1))

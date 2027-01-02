@@ -4016,6 +4016,11 @@ fn run_pipeline(
                     current = apply_voice_commands_full(&current, opts.punct_rules, opts.numbers);
                 }
             }
+            "punctuation" => {
+                if let Some(restored) = crate::punctuation::restore(&current) {
+                    current = restored;
+                }
+            }
             "cleanup" => {
                 current = cleanup_only(&current, opts, model, spoken_marks);
             }

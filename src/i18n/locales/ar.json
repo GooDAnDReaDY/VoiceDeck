@@ -1073,6 +1073,7 @@
     "preview_result": "Result",
     "step_snippets": "Snippets",
     "step_voice_commands": "Voice commands",
+    "step_punctuation": "علامات الترقيم وحالة الأحرف",
     "step_cleanup": "Cleanup & fillers",
     "step_dictionary": "Dictionary",
     "step_trailing_space": "Trailing space"
