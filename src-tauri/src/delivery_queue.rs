@@ -882,7 +882,9 @@ mod tests {
                 None,
                 true,
                 false,
-                Duration::from_millis(500),
+                // A long TTL separates "released by finish" from "released by
+                // expiry": a regression waits the whole 5 s (#759).
+                Duration::from_secs(5),
             );
             second.finish("delivered");
             turn
@@ -896,8 +898,12 @@ mod tests {
             Turn::Ready,
             "second ticket expired instead of FIFO delivery"
         );
+        // The hand-off itself is immediate (Condvar); the budget only has to
+        // stay far below the TTL. Three atomic journal writes and thread
+        // scheduling on a loaded runner took 462 ms in CI once (#759), which
+        // must not fail the test.
         assert!(
-            elapsed < Duration::from_millis(400),
+            elapsed < Duration::from_secs(2),
             "finish blocked by waiting ticket: {elapsed:?}"
         );
         let _ = std::fs::remove_file(path);
