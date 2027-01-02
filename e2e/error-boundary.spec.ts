@@ -25,3 +25,34 @@ test("a view that fails to render shows a recoverable card and leaves the rest w
   await card.getByRole("button", { name: "Try again" }).click();
   await expect(card.getByText("This view failed to render")).toBeVisible();
 });
+
+test("secondary windows wrap their view in an error boundary", async ({ page }) => {
+  // #709: live captions and the picker used to leave a blank window when a
+  // render failed. Fixtures the backend never produces force the error; the
+  // preview, result and translation windows use the same wrapper.
+  const cases: {
+    url: string;
+    label: "live" | "picker";
+    overrides: Record<string, unknown>;
+  }[] = [
+    {
+      url: "live.html",
+      label: "live",
+      overrides: {
+        get_live_captions_state: {
+          source: 5,
+          translation: "",
+          prefs: { show_original: true, font_size: 20, opacity: 80, source: "mic" },
+        },
+      },
+    },
+    { url: "picker.html", label: "picker", overrides: { picker_entries: [{ id: "x" }] } },
+  ];
+  for (const entry of cases) {
+    await installTauriMock(page, entry.label, entry.overrides);
+    await page.goto(`${root}${entry.url}`);
+    const card = page.getByTestId("error-boundary");
+    await expect(card, entry.url).toBeVisible();
+    await expect(card.getByText("This view failed to render")).toBeVisible();
+  }
+});
