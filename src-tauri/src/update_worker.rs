@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 #[cfg(target_os = "macos")]
 use std::io::Read;
@@ -700,6 +701,79 @@ fn ensure_not_dictating(capture_active: bool) -> Result<(), String> {
     }
 }
 
+/// Parse the pinned updater minisign public key out of tauri.conf.json
+/// (#692). The config stores it base64-encoded; the decoded text is the two
+/// line minisign public key file (comment + key).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn updater_minisign_pubkey_text(config_json: &str) -> Result<String, String> {
+    let config: serde_json::Value =
+        serde_json::from_str(config_json).map_err(|e| format!("tauri.conf.json: {e}"))?;
+    let encoded = config
+        .pointer("/plugins/updater/pubkey")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| "tauri.conf.json has no updater pubkey".to_string())?;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .map_err(|e| format!("updater pubkey: {e}"))?;
+    String::from_utf8(decoded).map_err(|e| format!("updater pubkey: {e}"))
+}
+
+/// Decode a Tauri `.sig` asset (base64 of the four minisign lines) and the
+/// pinned key into a verifier pair (#692).
+fn decode_update_signature(
+    signature_base64: &str,
+    pubkey_text: &str,
+) -> Result<(minisign_verify::PublicKey, minisign_verify::Signature), String> {
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(signature_base64.trim().as_bytes())
+        .map_err(|e| format!("update signature: {e}"))?;
+    let text = String::from_utf8(decoded).map_err(|e| format!("update signature: {e}"))?;
+    let signature = minisign_verify::Signature::decode(&text)
+        .map_err(|e| format!("update signature: {e:?}"))?;
+    let key = minisign_verify::PublicKey::decode(pubkey_text)
+        .map_err(|e| format!("update public key: {e:?}"))?;
+    Ok((key, signature))
+}
+
+/// Verify a downloaded package in memory against the updater minisign key
+/// (#692). The file-streaming variant below avoids holding a large DMG.
+#[cfg_attr(not(test), allow(dead_code))]
+fn verify_update_signature_bytes(
+    bytes: &[u8],
+    signature_base64: &str,
+    pubkey_text: &str,
+) -> Result<(), String> {
+    let (key, signature) = decode_update_signature(signature_base64, pubkey_text)?;
+    key.verify(bytes, &signature, true)
+        .map_err(|e| format!("update signature: {e:?}"))
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn verify_update_signature_file(
+    path: &std::path::Path,
+    signature_base64: &str,
+    pubkey_text: &str,
+) -> Result<(), String> {
+    let (key, signature) = decode_update_signature(signature_base64, pubkey_text)?;
+    let mut verifier = key
+        .verify_stream(&signature)
+        .map_err(|e| format!("update signature: {e:?}"))?;
+    let mut file =
+        std::fs::File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = std::io::Read::read(&mut file, &mut buffer)
+            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        verifier.update(&buffer[..read]);
+    }
+    verifier
+        .finalize()
+        .map_err(|e| format!("update signature: {e:?}"))
+}
+
 fn install_remote_now(app: &AppHandle) -> Result<(), String> {
     let checked_channel = channel(app);
     let checked_generation = channel_generation();
@@ -781,6 +855,59 @@ struct MacUpdate {
     tag: String,
     url: String,
     filename: String,
+    /// URL of the `<dmg>.sig` minisign signature asset (#692).
+    sig_url: Option<String>,
+}
+
+/// Find the download URL of the `<name>.sig` sibling asset in a release's
+/// asset array (#692).
+#[cfg(target_os = "macos")]
+fn macos_sig_asset_url(assets: &[serde_json::Value], filename: &str) -> Option<String> {
+    let sig_name = format!("{filename}.sig");
+    assets.iter().find_map(|asset| {
+        if asset["name"].as_str() != Some(sig_name.as_str()) {
+            return None;
+        }
+        asset["browser_download_url"].as_str().map(str::to_string)
+    })
+}
+
+/// Download a small text asset (the `.sig` file) from an HTTPS URL (#692).
+#[cfg(target_os = "macos")]
+fn macos_download_small_text(url: &str, what: &str) -> Result<String, String> {
+    if !url.starts_with("https://") {
+        return Err(format!("{what}: URL is not HTTPS"));
+    }
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .https_only(true)
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_per_read(Some(Duration::from_secs(30)))
+            .http_status_as_error(false)
+            .build(),
+    );
+    let response = agent
+        .get(url)
+        .header("User-Agent", "VoiceDeck")
+        .call()
+        .map_err(|e| format!("{what}: {e}"))?;
+    if response.status().as_u16() != 200 {
+        return Err(format!("{what}: HTTP {}", response.status().as_u16()));
+    }
+    if !response.get_uri().to_string().starts_with("https://") {
+        return Err(format!("{what}: non-HTTPS redirect"));
+    }
+    let mut body = String::new();
+    response
+        .into_body()
+        .into_reader()
+        .take(16 * 1024 + 1)
+        .read_to_string(&mut body)
+        .map_err(|e| format!("{what}: {e}"))?;
+    if body.len() > 16 * 1024 {
+        return Err(format!("{what} is too large"));
+    }
+    Ok(body)
 }
 
 /// Latest macOS update found in GitHub Releases.
@@ -880,6 +1007,7 @@ fn macos_release_check(allow_prerelease: bool) -> Result<Option<MacUpdate>, Stri
                     tag: tag.to_string(),
                     url: url.to_string(),
                     filename: name.to_string(),
+                    sig_url: macos_sig_asset_url(assets, name),
                 }));
             }
         }
@@ -939,6 +1067,7 @@ fn download_and_open_dmg(
     filename: &str,
     tag: &str,
     url: &str,
+    sig_url: Option<&str>,
 ) -> Result<(), String> {
     let _install_guard = MACOS_INSTALL_LOCK
         .try_lock()
@@ -1005,6 +1134,16 @@ fn download_and_open_dmg(
         let _ = std::fs::remove_file(&temp);
         return Err("download: DMG failed SHA-256 verification".into());
     }
+    // SHA-256 from the release's own checksum asset trusts whoever controls
+    // the release page; the pinned minisign signature ties the DMG to the
+    // updater key (#692). A missing or invalid signature rejects the update.
+    let sig_url = sig_url.ok_or("download: release has no DMG signature (.sig)")?;
+    let signature = macos_download_small_text(sig_url, "DMG signature")?;
+    let pubkey_text = updater_minisign_pubkey_text(include_str!("../tauri.conf.json"))?;
+    if let Err(e) = verify_update_signature_file(&temp, &signature, &pubkey_text) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("download: {e}"));
+    }
     if path.exists() {
         std::fs::remove_file(&path).map_err(|e| format!("replace {}: {e}", path.display()))?;
     }
@@ -1030,7 +1169,13 @@ fn install_macos_dmg(app: &AppHandle) -> Result<(), String> {
         .ok()
         .and_then(|slot| slot.clone())
         .ok_or_else(|| "no macOS update available".to_string())?;
-    download_and_open_dmg(app, &update.filename, &update.tag, &update.url)
+    download_and_open_dmg(
+        app,
+        &update.filename,
+        &update.tag,
+        &update.url,
+        update.sig_url.as_deref(),
+    )
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1420,6 +1565,7 @@ fn macos_release_by_tag(tag: &str) -> Result<Option<MacUpdate>, String> {
                 tag: tag.to_string(),
                 url: dmg_url.to_string(),
                 filename: name.to_string(),
+                sig_url: macos_sig_asset_url(assets, name),
             }));
         }
     }
@@ -1550,7 +1696,13 @@ pub async fn install_release_version(
             let update = macos_release_by_tag(&tag)?
                 .ok_or_else(|| format!("release {tag} has no macOS DMG"))?;
             log::info!("update rollback: downloading macOS DMG {}", update.version);
-            return download_and_open_dmg(&app, &update.filename, &update.tag, &update.url);
+            return download_and_open_dmg(
+                &app,
+                &update.filename,
+                &update.tag,
+                &update.url,
+                update.sig_url.as_deref(),
+            );
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -1634,6 +1786,39 @@ mod tests {
         assert!(validate_update_package(b"package", true).is_ok());
         assert!(validate_update_package(b"", true).is_err());
         assert!(validate_update_package(b"corrupt", false).is_err());
+    }
+
+    #[test]
+    fn the_macos_dmg_signature_is_verified_against_the_pinned_key() {
+        // #692: a Tauri .sig asset (base64 of the minisign text) verifies the
+        // package bytes against the minisign public key text; a modified file
+        // is rejected. The catalog's signed bytes and key stand in for a
+        // signed DMG so the positive path runs without the signing key.
+        let payload: &[u8] = include_bytes!("catalog.json");
+        let raw_signature = include_str!("catalog.json.sig");
+        let pubkey_text = include_str!("catalog.pub");
+        let signature_base64 = base64::engine::general_purpose::STANDARD.encode(raw_signature);
+        verify_update_signature_bytes(payload, &signature_base64, &pubkey_text)
+            .expect("valid signature must verify");
+        let mut tampered = payload.to_vec();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 1;
+        assert!(verify_update_signature_bytes(&tampered, &signature_base64, &pubkey_text).is_err());
+        assert!(verify_update_signature_bytes(payload, "not base64!", &pubkey_text).is_err());
+        let path = std::env::temp_dir().join(format!("vd-dmg-sig-{}", std::process::id()));
+        std::fs::write(&path, payload).unwrap();
+        verify_update_signature_file(&path, &signature_base64, &pubkey_text)
+            .expect("streaming verifier must accept the same bytes");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn updater_public_key_comes_from_tauri_conf() {
+        let text = super::updater_minisign_pubkey_text(include_str!("../tauri.conf.json"))
+            .expect("pubkey");
+        assert!(text.contains("untrusted comment: minisign public key"));
+        assert_eq!(text.lines().count(), 2);
+        assert!(super::updater_minisign_pubkey_text("{}").is_err());
     }
 
     #[test]
