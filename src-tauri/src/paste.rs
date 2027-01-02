@@ -91,6 +91,11 @@ pub(crate) const WINDOW_CHANGED: &str = "target window changed";
 /// zwp_virtual_keyboard_v1, e.g. KDE Plasma). The clipboard is kept intact.
 pub(crate) const CLIPBOARD_FALLBACK: &str = "transcript is on the clipboard";
 
+/// Clipboard paste put the transcript on the clipboard, but the synthetic
+/// Ctrl+V could not be delivered to the target (an elevated window, lost
+/// focus). The clipboard is restored; the caller reports the failure (#675).
+pub(crate) const CTRL_V_NOT_SENT: &str = "paste: Ctrl+V was not sent";
+
 pub(crate) fn flatten_control_chars(text: &str) -> String {
     text.chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
@@ -109,24 +114,36 @@ pub(crate) fn sanitize_clipboard_text(text: &str) -> String {
         .collect()
 }
 
-/// Form in which the field text is compared inside a terminal: terminals
-/// keep their own line breaks and wrap long lines, so any whitespace is
-/// dropped on both sides (#676). A real failure still differs by the text.
-fn terminal_comparable(text: &str) -> String {
-    text.split_whitespace().collect()
+/// True when an X11/Wayland clipboard target list advertises something other
+/// than plain text: images, files, rich text or application payloads. Such a
+/// clipboard is not replaced by the typing path (#677).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn non_text_targets(targets: &str) -> bool {
+    targets.to_ascii_lowercase().lines().any(|line| {
+        let line = line.trim();
+        line.starts_with("image/")
+            || line.starts_with("text/uri-list")
+            || line.starts_with("text/html")
+            || line.starts_with("text/rtf")
+            || line.starts_with("application/")
+    })
 }
 
 /// Text that should actually appear in the target field for this paste path.
 /// Direct/terminal typing flattens control characters; clipboard pastes keep
-/// line breaks but drop C0 controls.
+/// line breaks but drop C0 controls. With Punto Switcher running the typing
+/// paths turn into the clipboard path (#683), and the expectation follows.
 pub(crate) fn expected_pasted_text(
     text: &str,
     method: &str,
     terminal_direct: bool,
     target_exe: &str,
 ) -> String {
+    let punto = punto_switcher_running();
+    let method = effective_paste_method(method, punto);
     let is_terminal = crate::result_panel::is_terminal_exe(target_exe);
-    let typed_path = method == "direct" || method == "type" || (terminal_direct && is_terminal);
+    let typed_path =
+        method == "direct" || method == "type" || (terminal_direct && is_terminal && !punto);
     if typed_path {
         return flatten_control_chars(text);
     }
@@ -195,10 +212,22 @@ pub(crate) fn punto_switcher_running() -> bool {
 /// keystrokes would be rewritten.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn effective_paste_method(method: &str, punto_running: bool) -> &str {
-    if method == "direct" && punto_running {
+    if (method == "direct" || method == "type") && punto_running {
         "clipboard"
     } else {
         method
+    }
+}
+
+/// Post-insert keys are withheld while an input method composes: Return
+/// confirms the composition, Escape cancels it and Tab picks a candidate,
+/// so the key would never reach the target form (#679).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn ime_blocks_post_insert(composing: bool) -> Result<(), String> {
+    if composing {
+        Err("an input method is composing; the key was not sent".into())
+    } else {
+        Ok(())
     }
 }
 
@@ -390,6 +419,30 @@ mod imp {
         }
     }
 
+    /// Write `text` (or clear the text with `None`) while keeping the
+    /// non-text formats that are on the clipboard right now: restoring the
+    /// text after a paste must not drop an image, HTML or a custom format
+    /// (#677).
+    fn clipboard_set_text_keeping_formats(text: Option<&str>) -> bool {
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return false;
+            }
+            let keep = snapshot_open_formats();
+            if EmptyClipboard().is_err() {
+                let _ = CloseClipboard();
+                return false;
+            }
+            let ok = match text {
+                Some(text) => write_text_and_privacy_markers(text),
+                None => true,
+            };
+            clipboard_apply_formats(&keep);
+            let _ = CloseClipboard();
+            ok
+        }
+    }
+
     /// Snapshot every non-text, global-memory format from the (open)
     /// clipboard: images, file lists, registered private formats. Text
     /// formats are ours to replace; handle-based bitmaps and metafiles
@@ -563,6 +616,10 @@ mod imp {
                 let _ = CloseClipboard();
                 return false;
             }
+            // Keep the non-text formats (images, HTML, custom formats) that
+            // are on the board: restoring the previous text must not drop
+            // them (#677).
+            let keep = snapshot_open_formats();
             if EmptyClipboard().is_err() {
                 let _ = CloseClipboard();
                 return false;
@@ -571,6 +628,7 @@ mod imp {
                 Some(text) => write_text_and_privacy_markers(text),
                 None => true,
             };
+            clipboard_apply_formats(&keep);
             let _ = CloseClipboard();
             restored
         }
@@ -650,6 +708,12 @@ mod imp {
             "esc" => VK_ESCAPE,
             _ => return Err("unsupported post-insert key".into()),
         };
+        // An active IME composition owns these keys (#679).
+        let composing = ime_composing();
+        if composing {
+            log::warn!("paste: IME composition active; post-insert '{key}' not sent");
+        }
+        super::ime_blocks_post_insert(composing)?;
         let inputs = [key_input(vk, false), key_input(vk, true)];
         let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
         if sent as usize == inputs.len() {
@@ -934,13 +998,16 @@ mod imp {
         if !policy.whitelist.iter().any(|item| item == &lower) {
             return None;
         }
+        let password = edit_has_password(hwnd);
         let snapshot = crate::insert_protocol::FieldSnapshot {
             class_name: lower,
-            password: edit_has_password(hwnd),
+            password,
             read_only: edit_is_read_only(hwnd),
             focus_window,
             expected_window,
-            text: edit_text(hwnd),
+            // A password field's content never enters this process, not even
+            // for the snapshot that pre_check then rejects (#678).
+            text: if password { None } else { edit_text(hwnd) },
             selection: edit_selection(hwnd),
         };
         let before = match crate::insert_protocol::pre_check(policy, &snapshot, text) {
@@ -1174,17 +1241,14 @@ mod imp {
             let still_ours = !ownership_lost && unsafe { GetClipboardSequenceNumber() } == sequence;
             if still_ours {
                 let saved = tx.saved.lock().ok().and_then(|s| s.clone());
-                match saved {
-                    Some(prev) => {
-                        let _ = clipboard_set_private_text(&prev);
-                        log::info!("reliable paste: restored previous clipboard");
-                    }
-                    None => unsafe {
-                        if OpenClipboard(None).is_ok() {
-                            let _ = EmptyClipboard();
-                            let _ = CloseClipboard();
-                        }
-                    },
+                // The previous text again, with the non-text content kept:
+                // it stayed next to the transcript while we owned the board
+                // and restoring the text must not drop it (#677).
+                let _ = clipboard_set_text_keeping_formats(saved.as_deref());
+                if saved.is_some() {
+                    log::info!("reliable paste: restored previous clipboard");
+                } else {
+                    log::info!("reliable paste: cleared the transcript from the clipboard");
                 }
             } else {
                 log::info!("reliable paste: clipboard changed externally; skipping restore");
@@ -1302,7 +1366,7 @@ mod imp {
                 Err(e) => {
                     if let Ok(saved) = tx.saved.lock() {
                         if let Some(prev) = saved.as_deref() {
-                            let _ = clipboard_set_private_text(prev);
+                            let _ = clipboard_set_text_keeping_formats(Some(prev));
                         }
                     }
                     destroy_reliable_window(hwnd);
@@ -1361,7 +1425,10 @@ mod imp {
             if let Ok(mut st) = tx.state.lock() {
                 st.injection_failed = true;
             }
-            log::warn!("paste: SendInput failed; clipboard restores in 500ms");
+            // The pump restores the previous clipboard in 500 ms. The caller
+            // must hear about the failed injection instead of a silent
+            // success (#675).
+            return Err(super::CTRL_V_NOT_SENT.into());
         }
         Ok(())
     }
@@ -1389,8 +1456,10 @@ mod imp {
         }
         // Punto Switcher rewrites words typed with SendInput into a "wrong"
         // layout (#683): while it runs, the typing method inserts through the
-        // clipboard like the clipboard method does.
-        let method = super::effective_paste_method(method, super::punto_switcher_running());
+        // clipboard like the clipboard method does, and no branch below may
+        // fall back to typing.
+        let punto = super::punto_switcher_running();
+        let method = super::effective_paste_method(method, punto);
         if foreground_elevated() {
             return Err("Целевое окно запущено от администратора: вставка недоступна".into());
         }
@@ -1447,29 +1516,15 @@ mod imp {
             return Ok(super::PasteReport::default());
         }
         // Terminals reject or mangle synthetic clipboard paste in some hosts;
-        // typing is the reliable path there.
+        // typing is the reliable path there. One terminal list for the whole
+        // app (#676): the expectation, the verification lockout and the
+        // result panel must agree on what a terminal is.
         let (fg_exe, _) = crate::app_modes::foreground_app();
-        let fg_exe = fg_exe.to_lowercase();
-        let is_terminal = [
-            "windowsterminal",
-            "windows terminal",
-            "conhost",
-            "cmd.exe",
-            "powershell",
-            "pwsh",
-            "openconsole",
-            "mintty",
-            "alacritty",
-            "wezterm",
-            "kitty",
-            "foot",
-            "konsole",
-            "tabby",
-            "ghostty",
-        ]
-        .iter()
-        .any(|n| fg_exe.contains(n));
-        if method != "direct" && terminal_direct && is_terminal {
+        let is_terminal = crate::result_panel::is_terminal_exe(&fg_exe);
+        // A terminal types character by character by default; with Punto
+        // Switcher running that typing would be rewritten, so the terminal
+        // takes the clipboard path as well (#683).
+        if method != "direct" && terminal_direct && is_terminal && !punto {
             type_unicode(&typed, 2);
             if let Some(key) = submit {
                 std::thread::sleep(Duration::from_millis(50));
@@ -1507,8 +1562,10 @@ mod imp {
             return Ok(super::PasteReport::default());
         }
         // Restore mode: a non-text clipboard (images, files) cannot be
-        // snapshotted, so typing keeps it intact. Leave mode may replace it.
-        if restore_clipboard && clipboard_has_non_text() {
+        // snapshotted by typing, so typing keeps it intact. Leave mode may
+        // replace it. With Punto Switcher running typing is rewritten (#683):
+        // the clipboard path keeps the non-text formats itself.
+        if restore_clipboard && clipboard_has_non_text() && !punto {
             type_unicode(&typed, 0);
             return Ok(super::PasteReport::default());
         }
@@ -1529,7 +1586,7 @@ mod imp {
             expected_window,
         ) {
             Ok(()) => return Ok(super::PasteReport::default()),
-            Err(e) if e == super::WINDOW_CHANGED => return Err(e),
+            Err(e) if e == super::WINDOW_CHANGED || e == super::CTRL_V_NOT_SENT => return Err(e),
             Err(e) => {
                 if verify_field && crate::insert_verify::field_contains_text(expected_window, &clip)
                 {
@@ -1547,6 +1604,12 @@ mod imp {
             None
         };
         if !clipboard_set_transcript(&clip) {
+            if punto {
+                // Typing would be rewritten by Punto Switcher (#683) and
+                // the clipboard is held by another app: report the failure
+                // instead of typing a mangled transcript.
+                return Err("paste: the clipboard is busy".into());
+            }
             type_unicode(&typed, 0);
             return Ok(super::PasteReport::default());
         }
@@ -1556,7 +1619,7 @@ mod imp {
         if expected_window != 0 && super::foreground_window() != expected_window {
             if restore_clipboard {
                 if let Some(prev) = saved {
-                    let _ = clipboard_set_private_text(&prev);
+                    let _ = clipboard_set_text_keeping_formats(Some(&prev));
                 }
             }
             return Err(super::WINDOW_CHANGED.into());
@@ -1565,7 +1628,7 @@ mod imp {
             // The keystroke never reached the target (an elevated window,
             // lost focus): report it, so the caller shows an error and the
             // fallback panel instead of a silent success (#675).
-            return Err("paste: Ctrl+V was not sent".into());
+            return Err(super::CTRL_V_NOT_SENT.into());
         }
         // Give slow apps (browsers, Electron) time to consume the paste,
         // then restore only if nobody else touched the clipboard since.
@@ -1574,7 +1637,7 @@ mod imp {
             let current_seq = unsafe { GetClipboardSequenceNumber() };
             if current_seq == our_seq {
                 if let Some(prev) = saved {
-                    let _ = clipboard_set_private_text(&prev);
+                    let _ = clipboard_set_text_keeping_formats(Some(&prev));
                 }
             } else {
                 log::info!("paste: clipboard changed by target app; skipping restore");
@@ -1742,7 +1805,11 @@ mod linux_imp {
         }
     }
 
-    /// True when the clipboard advertises images/files/application payloads.
+    /// True when the clipboard advertises images/files/application payloads or
+    /// rich text. A rich clipboard (HTML, RTF) is not plain text either: the
+    /// typing path keeps it intact instead of replacing it on restore (#677).
+    /// xsel has no target listing, so an Xsel-only X11 session cannot
+    /// classify a clipboard and falls back to the text path.
     fn clipboard_has_non_text() -> bool {
         let output = match clipboard_backend() {
             Some(Clipboard::Wl) => Command::new("wl-paste").arg("--list-types").output().ok(),
@@ -1757,12 +1824,7 @@ mod linux_imp {
             return false;
         }
         let targets = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
-        targets.lines().any(|line| {
-            let line = line.trim();
-            line.starts_with("image/")
-                || line.starts_with("text/uri-list")
-                || line.starts_with("application/")
-        })
+        super::non_text_targets(&targets)
     }
 
     fn get_clipboard() -> Option<String> {
@@ -3307,35 +3369,15 @@ fn paste_transcript_with_selection(
                 "insert_unverified".to_string()
             } else {
                 let after = crate::corrections::focused_field_text(expected_window);
-                // A terminal wraps long lines and keeps its own line breaks:
-                // compare without whitespace there, or a successful insert
-                // of a multi-line text is taken for a failure and repeated
-                // (#676).
-                let terminal = crate::result_panel::is_terminal_exe(&target_exe);
-                let before_cmp = before.as_deref().map(|text| {
-                    if terminal {
-                        terminal_comparable(text)
-                    } else {
-                        text.to_string()
-                    }
-                });
-                let after_cmp = after.as_deref().map(|text| {
-                    if terminal {
-                        terminal_comparable(text)
-                    } else {
-                        text.to_string()
-                    }
-                });
-                let wanted_cmp = if terminal {
-                    terminal_comparable(&verify_text)
-                } else {
-                    verify_text.clone()
-                };
+                // Terminals are never read here: `insert_verify::read_allowed`
+                // refuses them, because a terminal buffer is scrollback, not
+                // a field (the comparison there both false-fails on wrapping
+                // and would suppress a command the user really repeats) (#676).
                 let decided = decide_paste_insert_outcome(
                     report.confirmed_before_submit,
-                    before_cmp.as_deref(),
-                    after_cmp.as_deref(),
-                    &wanted_cmp,
+                    before.as_deref(),
+                    after.as_deref(),
+                    &verify_text,
                     paste_was_submitted(submit.is_some(), report.submit_skipped, post_insert_sent),
                 );
                 log::info!("paste: verification outcome={}", decided.as_str());
@@ -3451,22 +3493,135 @@ fn paste_transcript_with_selection(
 mod tests {
     use super::{
         duplicate_insert_is_suppressed, effective_paste_method, flatten_control_chars,
-        is_punto_process_name, restore_clipboard_for, sanitize_clipboard_text, terminal_comparable,
+        ime_blocks_post_insert, is_punto_process_name, restore_clipboard_for,
+        sanitize_clipboard_text,
     };
 
     #[test]
-    fn a_terminal_compares_text_without_whitespace() {
-        // #676: a multi-line transcript in a terminal is wrapped at the
-        // window edge and read back with other line breaks; the comparison
-        // must still see the same text.
-        let wanted = flatten_control_chars("первая строка\nвторая строка");
-        let shown = "первая строка\r\nвторая стро\r\nка";
-        assert_ne!(wanted, shown);
-        assert_eq!(terminal_comparable(&wanted), terminal_comparable(shown));
-        // A real failure differs by the text itself.
-        assert_ne!(
-            terminal_comparable(&wanted),
-            terminal_comparable("первая строка")
+    fn post_insert_keys_are_withheld_while_an_input_method_composes() {
+        // #679: Return, Escape and Tab would confirm, cancel or pick inside
+        // the composition instead of reaching the form.
+        assert!(ime_blocks_post_insert(true).is_err());
+        assert!(ime_blocks_post_insert(false).is_ok());
+    }
+
+    #[test]
+    fn windows_ask_the_ime_composition_before_submit_and_post_insert_keys() {
+        // #679: both key paths of the Windows backend guard their keys.
+        let src = include_str!("paste.rs");
+        let post_insert = src
+            .find("pub(super) fn send_post_insert_key")
+            .expect("post-insert key");
+        let body = &src[post_insert..];
+        let body = &body[..body.find("\n    }").expect("end of the function")];
+        assert!(
+            body.contains("ime_composing()"),
+            "post-insert Return/Tab/Esc skip the IME check"
+        );
+        let submit = src.find("fn send_submit(").expect("submit key");
+        let submit_body = &src[submit..submit + 600];
+        assert!(
+            submit_body.contains("ime_composing()"),
+            "auto-submit Enter skips the IME check"
+        );
+    }
+
+    #[test]
+    fn a_failed_injection_on_the_reliable_path_is_an_error_not_a_success() {
+        // #675: the main Windows clipboard path returns the Ctrl+V failure
+        // and skips the classic fallback: the caller reports it and opens
+        // the paste window instead of a silent success, and the island names
+        // the cause in the UI language.
+        let src = include_str!("paste.rs");
+        let reliable = src
+            .find("fn paste_via_clipboard_reliable")
+            .expect("reliable path");
+        let body = &src[reliable..];
+        let body = &body[..body.find("\n    }\n").expect("end of the function")];
+        assert!(
+            body.contains("return Err(super::CTRL_V_NOT_SENT.into());"),
+            "the reliable path still treats a failed Ctrl+V as success"
+        );
+        let text_fn = src.find("pub fn paste_text(").expect("paste_text");
+        let rest = &src[text_fn..];
+        let text_body = &rest[..rest.find("\n    }\n").expect("end of paste_text")];
+        assert!(
+            text_body.contains(
+                "Err(e) if e == super::WINDOW_CHANGED || e == super::CTRL_V_NOT_SENT => return Err(e),"
+            ),
+            "the failed injection falls into the classic fallback"
+        );
+        assert!(
+            crate::overlay::error_cause(super::CTRL_V_NOT_SENT).is_some(),
+            "the island shows the raw English message to a Russian user"
+        );
+    }
+
+    #[test]
+    fn a_restore_keeps_the_non_text_formats_of_the_clipboard() {
+        // #677: the paste restore and the result-panel restore write the
+        // previous text back without dropping images, HTML or custom
+        // formats; rich text counts as non-text on the Linux target list.
+        let src = include_str!("paste.rs");
+        assert!(src.contains("fn clipboard_set_text_keeping_formats("));
+        // Four restore branches use the keeping variant; this test's own
+        // literal is counted as a fifth occurrence.
+        assert_eq!(
+            src.matches("let _ = clipboard_set_text_keeping_formats(")
+                .count(),
+            5,
+            "a restore branch still writes the text without the formats"
+        );
+        assert!(
+            !src.contains(concat!("clipboard_set_private_text(", "&prev)")),
+            "a restore branch still writes text only"
+        );
+        let restore = src
+            .find("pub fn restore_if_matches(")
+            .expect("restore_if_matches");
+        let body = &src[restore..restore + 1600];
+        assert!(
+            body.contains("let keep = snapshot_open_formats();")
+                && body.contains("clipboard_apply_formats(&keep);"),
+            "the result-panel copy restore drops the non-text formats"
+        );
+        assert!(super::non_text_targets("text/html"));
+        assert!(super::non_text_targets("text/rtf\nTARGETS"));
+        assert!(super::non_text_targets("image/png\nTARGETS"));
+        assert!(!super::non_text_targets(
+            "text/plain\ntext/plain;charset=utf-8\nTARGETS\nTIMESTAMP"
+        ));
+    }
+
+    #[test]
+    fn one_terminal_list_drives_the_paste_path_and_terminals_are_not_read() {
+        // #676: tabby, foot, openconsole and wezterm-gui are terminals for
+        // every decision (expected text, typing method, read lockout), and
+        // the unreachable terminal comparison is gone.
+        assert!(crate::result_panel::is_terminal_exe("tabby.exe"));
+        assert!(crate::result_panel::is_terminal_exe("foot"));
+        assert!(crate::result_panel::is_terminal_exe("OpenConsole.exe"));
+        assert!(crate::result_panel::is_terminal_exe("wezterm-gui.exe"));
+        assert_eq!(
+            super::expected_pasted_text("первая строка\nвторая", "clipboard", true, "tabby.exe"),
+            "первая строка вторая",
+            "a terminal types flattened text: the old local list kept the newlines here"
+        );
+        let settings = crate::settings::Settings::default();
+        for exe in ["tabby.exe", "foot", "OpenConsole.exe", "wezterm-gui.exe"] {
+            assert!(
+                !crate::insert_verify::read_allowed(&settings, exe),
+                "{exe} must not be read for verification"
+            );
+        }
+        let src = include_str!("paste.rs");
+        assert!(
+            !src.contains(concat!("fn terminal_", "comparable(")),
+            "the dead terminal comparison is back"
+        );
+        assert!(
+            !src.contains("\"openconsole\""),
+            "a second terminal list is back in paste.rs"
         );
     }
 
@@ -3634,6 +3789,31 @@ mod tests {
             decide_paste_insert_outcome(None, Some(""), Some("prefix sent"), "sent", false),
             InsertOutcome::Confirmed
         );
+    }
+
+    #[test]
+    fn punto_switcher_also_closes_the_terminal_and_fallback_typing_paths() {
+        // #683: with Punto running the Windows paste path must not type
+        // through SendInput anywhere: not in a terminal, not when the
+        // clipboard holds an image and not when the clipboard is locked.
+        let src = include_str!("paste.rs");
+        let imp = src.find("pub fn paste_text(").expect("windows paste_text");
+        let body = &src[imp..];
+        let body = &body[..body.find("\n    }\n").expect("end of paste_text")];
+        assert!(
+            body.contains("if method != \"direct\" && terminal_direct && is_terminal && !punto {")
+        );
+        assert!(body.contains("if restore_clipboard && clipboard_has_non_text() && !punto {"));
+        assert!(
+            body.contains("if punto {"),
+            "the failed-clipboard fallback still types under Punto"
+        );
+        let expected = src
+            .find("pub(crate) fn expected_pasted_text(")
+            .expect("expected text");
+        let expected_body = &src[expected..expected + 900];
+        assert!(expected_body.contains("let punto = punto_switcher_running();"));
+        assert!(expected_body.contains("(terminal_direct && is_terminal && !punto)"));
     }
 
     #[test]
