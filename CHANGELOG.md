@@ -19,6 +19,7 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - **Hotkeys, clipboard and CUDA preflight.** macOS supports the Fn dictation key with chord cancellation and suppresses the Caps Lock side effect; macOS preserves a full clipboard snapshot with a transient marker; updates are postponed during stream finalization and the live editor; CUDA runtime/backend packages are blocked before download when the GPU or driver cannot run them (for example GTX 980 Ti with driver 566.36).
 
 - **New speech models in the catalog.** GigaAM v4 Legal — Russian legal/court dictation fine-tune (MIT, Q8_0, 255 MB); Ribbon-1 Clean — English dictation and technical speech with built-in filler cleanup (Parakeet TDT 0.6B v3 base, Q5_K_M, 549 MB; model files AGPL-3.0, see THIRD_PARTY.md). Measured on FLEURS-100 CPU Windows: GigaAM v4 Legal 5.13% WER RU; Ribbon-1 Clean 4.94% WER EN and 5.23% WER RU.
+- **LFM3 1.7B in the local assistant list.** LFM3 1.7B Instruct (Q4_K_M, 1.1 GB, LFM Open License 1.0) is a new small model for on-device cleanup and rewriting on modest machines.
 - **Fluid Speech Pro and Qwen3-ASR-Enhanced in the model catalog.** Fluid Speech Pro — FluidVoice fine-tune of Parakeet TDT 0.6B v3 for 25 European languages (CC-BY-4.0, Q8_0, 740 MB), converted from the official weights with transcribe.cpp's converter: FLEURS-100 CPU Windows 4.24% WER EN and 4.71% WER RU. Qwen3-ASR-Enhanced 0.6B — hynt fine-tune of Qwen3-ASR 0.6B (Apache-2.0, Q8_0, 850 MB): 3.91% WER EN and 9.01% WER RU.
 
 ### Fixed
@@ -45,6 +46,7 @@ maintained in English and Russian; the public history starts at 0.2.0.
 - **Горячие клавиши, буфер и CUDA preflight.** На macOS поддерживается клавиша Fn с отменой Fn-сочетаний и подавлением Caps Lock; macOS сохраняет полный снимок буфера с transient-меткой; обновления откладываются на время финализации стрима и живого редактора; пакеты CUDA runtime/backend блокируются до скачивания, если GPU или драйвер их не поддерживают (например GTX 980 Ti с драйвером 566.36).
 
 - **Новые речевые модели в каталоге.** GigaAM v4 Legal — файнтюн для российской юридической и судебной диктовки (MIT, Q8_0, 255 МБ); Ribbon-1 Clean — английская диктовка и техническая речь со встроенной чисткой филлеров (база Parakeet TDT 0.6B v3, Q5_K_M, 549 МБ; файлы модели под AGPL-3.0, см. THIRD_PARTY.md). Замеры на FLEURS-100 (CPU Windows): GigaAM v4 Legal 5.13% WER RU; Ribbon-1 Clean 4.94% WER EN и 5.23% WER RU.
+- **LFM3 1.7B в списке локального ассистента.** LFM3 1.7B Instruct (Q4_K_M, 1,1 ГБ, LFM Open License 1.0) — новая лёгкая модель для локальной очистки и переписывания на скромных машинах.
 - **Fluid Speech Pro и Qwen3-ASR-Enhanced в каталоге моделей.** Fluid Speech Pro — файнтюн Parakeet TDT 0.6B v3 от FluidVoice на 25 европейских языков (CC-BY-4.0, Q8_0, 740 МБ), сконвертирован из официальных весов конвертером transcribe.cpp: FLEURS-100 (CPU Windows) 4.24% WER EN и 4.71% WER RU. Qwen3-ASR-Enhanced 0.6B — файнтюн Qwen3-ASR 0.6B от hynt (Apache-2.0, Q8_0, 850 МБ): 3.91% WER EN и 9.01% WER RU.
 
 ### Исправлено

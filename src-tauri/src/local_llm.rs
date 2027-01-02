@@ -336,6 +336,18 @@ const MODELS: &[ModelDef] = &[
         ratings: &[("en", 8), ("ru", 4)],
     },
     ModelDef {
+        id: "lfm3-1.7b",
+        name: "LFM3 1.7B Instruct",
+        description: "Fast Liquid AI model with broad language coverage; quick cleanup and rewriting on modest machines.",
+        license: "LFM-Open-1.0",
+        params: "1.7B",
+        size: 1_099_627_808,
+        sha256: "3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4",
+        url: "https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/LFM3-1.7B-Q4_K_M.gguf",
+        filename: "LFM3-1.7B-Q4_K_M.gguf",
+        ratings: &[("en", 6), ("ru", 4)],
+    },
+    ModelDef {
         id: "falcon3-3b",
         name: "Falcon 3 3B (TII)",
         description: "TII Falcon3 — different architecture for diverse cleanup quality. Strong instruction following.",
