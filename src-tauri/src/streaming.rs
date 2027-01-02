@@ -85,15 +85,39 @@ pub fn start(
     let target_exe = target_exe.to_string();
     let join = std::thread::spawn(move || {
         let _active = ActiveStreamGuard::new();
-        run(
-            app2,
-            stop2,
-            cancel2,
-            reason2,
-            target_window,
-            target_exe,
-            session,
-        )
+        // A panic in the stream worker used to unwind the thread and leave
+        // the island on "transcribing" with the hotkey session stuck (#447):
+        // surface it as an error and release the session, like the batch
+        // transcription thread does.
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run(
+                app2.clone(),
+                stop2,
+                cancel2,
+                reason2,
+                target_window,
+                target_exe.clone(),
+                session,
+            )
+        }));
+        if outcome.is_err() {
+            log::error!("streaming: worker thread panicked");
+            crate::hotkey_manager::finish_streaming_from_worker(&app2, session);
+            let msg = crate::overlay::localized_message(
+                &app2,
+                "Распознавание не удалось — повторите диктовку",
+                "Transcription failed — please dictate again",
+            );
+            crate::overlay::set_state(&app2, "error", None, Some(&msg));
+            crate::notices::publish(
+                &app2,
+                "transcribe.panic",
+                "error",
+                &msg,
+                serde_json::json!({ "operation": "streaming" }),
+                15_000,
+            );
+        }
     });
     let mut guard = mgr.session.lock().map_err(|_| "streaming state poisoned")?;
     *guard = Some(Session {
@@ -2386,12 +2410,12 @@ fn run_phrases(
         // paste_transcript_ex already published the error/fallback notice.
     } else if insertion_failed && live_final_text.is_none() {
         if phrase_insert_reason.is_none() {
-            crate::overlay::set_state(
+            let msg = crate::overlay::localized_message(
                 &app,
-                "error",
-                None,
-                Some("only part of the text was inserted"),
+                "Вставлена только часть текста",
+                "Only part of the text was inserted",
             );
+            crate::overlay::set_state(&app, "error", None, Some(&msg));
         }
     } else {
         crate::overlay::set_state(&app, "done", Some(final_chars as u64), None);
