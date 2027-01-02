@@ -1043,13 +1043,9 @@ fn mcp_handle(app: &tauri::AppHandle, body: &str, control: bool) -> Value {
                 };
                 let settings = crate::settings::load(app);
                 let session = crate::mcp::approved_in_session(domain);
-                let explicit_grant = settings
-                    .mcp_granted_domains
-                    .as_ref()
-                    .is_some_and(|list| list.iter().any(|item| item == domain));
                 // "Allow dictation control" covers dictation only: files.trigger
                 // needs its own grant or a per-call approval (#698).
-                let granted = crate::mcp::domain_granted(domain, explicit_grant, session, control);
+                let granted = crate::mcp::domain_granted_in(&settings, session, control, domain);
                 let mode = crate::mcp::parse_approval_mode(settings.mcp_approval_mode.as_deref());
                 match crate::mcp::decide(domain, granted, mode, session) {
                     crate::mcp::PolicyDecision::Deny => {
@@ -1276,6 +1272,33 @@ mod tests {
         assert!(domain_granted("files.trigger", true, false, false));
         assert!(domain_granted("files.trigger", false, true, false));
         assert!(!domain_granted("files.trigger", false, false, false));
+        // #761: the same rule through the function the MCP handler calls,
+        // with the settings snapshot as the only input.
+        use crate::mcp::domain_granted_in;
+        let mut control_only = crate::settings::Settings::default();
+        control_only.mcp_allow_control = Some(true);
+        assert!(domain_granted_in(
+            &control_only,
+            false,
+            true,
+            "dictation.trigger"
+        ));
+        assert!(!domain_granted_in(
+            &control_only,
+            false,
+            true,
+            "files.trigger"
+        ));
+        control_only.mcp_granted_domains = Some(vec!["files.trigger".into()]);
+        assert!(domain_granted_in(
+            &control_only,
+            false,
+            false,
+            "files.trigger"
+        ));
+        let plain = crate::settings::Settings::default();
+        assert!(!domain_granted_in(&plain, false, false, "files.trigger"));
+        assert!(domain_granted_in(&plain, true, false, "files.trigger"));
         let preview = crate::mcp::approval_args_preview(
             &serde_json::json!({"path": "C:/Users/me/meeting.mp3"}),
             200,

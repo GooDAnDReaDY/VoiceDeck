@@ -79,6 +79,23 @@ pub fn domain_granted(
     explicit_grant || session_approved || (allow_control && domain == "dictation.trigger")
 }
 
+/// [`domain_granted`] from the settings snapshot a request sees: the explicit
+/// grants come from the settings, the "allow dictation control" flag from the
+/// caller's snapshot. The MCP handler goes through this function, so the
+/// wiring of both flags is under test and not only the rule (#698, #761).
+pub fn domain_granted_in(
+    settings: &crate::settings::Settings,
+    session_approved: bool,
+    control: bool,
+    domain: &str,
+) -> bool {
+    let explicit_grant = settings
+        .mcp_granted_domains
+        .as_ref()
+        .is_some_and(|list| list.iter().any(|item| item == domain));
+    domain_granted(domain, explicit_grant, session_approved, control)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TriggerAction {
     Dictate,
