@@ -2140,6 +2140,11 @@ mod tests {
         let mut trace = String::new();
         let mut t_ms = 0u32;
         let mut next_tick = 0u32;
+        // One clock for the whole dictation: simulated time only. Taking a
+        // fresh `Instant::now()` per tick added the real processing time of
+        // the chunks to the silence timer, which on a slow runner stopped a
+        // room-tone recording 140 ms before the limit (#760).
+        let base = Instant::now();
         for chunk in input.chunks(DEVICE_RATE as usize / 100) {
             pipeline.push_interleaved(chunk);
             t_ms += 10;
@@ -2151,7 +2156,7 @@ mod tests {
                 continue;
             }
             let level = pipeline.last_level();
-            let now = Instant::now() + Duration::from_millis(t_ms as u64);
+            let now = base + Duration::from_millis(t_ms as u64);
             let tick = classify_tick(level.rms, level.speech, false);
             meter.observe(level.rms, level.speech);
             silent_since = next_silent_since(silent_since, tick, meter.quiet_voice_active(), now);
