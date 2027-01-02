@@ -289,6 +289,20 @@ const DIARIZATION_FILES: &[FileSpec] = &[FileSpec {
     in_exe: false,
 }];
 
+/// HuggingFace-hosted Nemotron-3 diarization model (#748): the transcribe.cpp
+/// Q8_0 conversion by handy-computer from the official NVIDIA weights, pinned
+/// to a revision and verified by SHA-256 after download. Up to 8 speakers;
+/// preferred over Sortformer when installed.
+const DIARIZATION_NEMOTRON_BASE: &str =
+    "https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf/resolve/dfb4385f5adcd8a108821404b787dbf3835b4590";
+
+const DIARIZATION_NEMOTRON_FILES: &[FileSpec] = &[FileSpec {
+    name: "Nemotron-3-Diarization-Q8_0.gguf",
+    size: 108_664_384,
+    sha256: "8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028",
+    in_exe: false,
+}];
+
 const NLLB_FILES: &[FileSpec] = &[
     FileSpec {
         name: "model.bin",
@@ -368,6 +382,10 @@ fn diarization_installed_status() -> bool {
     package_installed(&DIARIZATION_PACKAGE)
 }
 
+fn nemotron_diarization_installed_status() -> bool {
+    package_installed(&DIARIZATION_NEMOTRON_PACKAGE)
+}
+
 /// Path to the verified Sortformer GGUF, or `None` when the component is not
 /// installed or a byte changed since install (#402).
 pub(crate) fn diarization_model_path() -> Option<PathBuf> {
@@ -375,6 +393,18 @@ pub(crate) fn diarization_model_path() -> Option<PathBuf> {
         return None;
     }
     file_dest(&DIARIZATION_PACKAGE, &DIARIZATION_PACKAGE.files[0])
+}
+
+/// Path to the verified Nemotron-3 Diarization GGUF, or `None` when the
+/// component is not installed or a byte changed since install (#748).
+pub(crate) fn nemotron_diarization_model_path() -> Option<PathBuf> {
+    if !package_verified(&DIARIZATION_NEMOTRON_PACKAGE) {
+        return None;
+    }
+    file_dest(
+        &DIARIZATION_NEMOTRON_PACKAGE,
+        &DIARIZATION_NEMOTRON_PACKAGE.files[0],
+    )
 }
 
 fn nllb_installed_status() -> bool {
@@ -514,6 +544,19 @@ static DIARIZATION_PACKAGE: PackageDef = PackageDef {
     installed: diarization_installed_status,
 };
 
+static DIARIZATION_NEMOTRON_PACKAGE: PackageDef = PackageDef {
+    id: "diarization-nemotron",
+    name: "Speaker diarization, 8 voices (experimental)",
+    description: "Local speaker labels for transcribed files and meetings: up to 8 voices (~108 MB). NVIDIA Nemotron-3 Diarization Q8_0 under the OpenMDW-1.1 license; downloaded from HuggingFace on request.",
+    version: "1.0",
+    dir: "diarization-nemotron",
+    base_url: DIARIZATION_NEMOTRON_BASE,
+    files: DIARIZATION_NEMOTRON_FILES,
+    platform: PackagePlatform::All,
+    system: no_system,
+    installed: nemotron_diarization_installed_status,
+};
+
 static PACKAGES: &[&PackageDef] = &[
     &CUDA_BACKEND_PACKAGE,
     &CUDA_RUNTIME_PACKAGE,
@@ -525,6 +568,7 @@ static PACKAGES: &[&PackageDef] = &[
     &NLLB_PACKAGE,
     &VAD_PACKAGE,
     &DIARIZATION_PACKAGE,
+    &DIARIZATION_NEMOTRON_PACKAGE,
 ];
 
 #[derive(Default)]
@@ -1326,6 +1370,7 @@ mod tests {
         let ids: Vec<&str> = platform_packages().iter().map(|p| p.id).collect();
         assert!(ids.contains(&"silero-vad"));
         assert!(ids.contains(&"diarization-sortformer"));
+        assert!(ids.contains(&"diarization-nemotron"));
         #[cfg(windows)]
         {
             assert!(ids.contains(&"cuda-backend"));
@@ -1354,6 +1399,13 @@ mod tests {
             assert!(ids.contains(&"mt-nllb"));
         }
         #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-        assert_eq!(ids, vec!["silero-vad", "diarization-sortformer"]);
+        assert_eq!(
+            ids,
+            vec![
+                "silero-vad",
+                "diarization-sortformer",
+                "diarization-nemotron"
+            ]
+        );
     }
 }

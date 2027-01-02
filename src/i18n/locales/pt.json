@@ -846,7 +846,7 @@
     "update_ready": "A versão {{version}} está pronta; ela será instalada na próxima inicialização.",
     "restart_update": "Reiniciar agora",
     "diarize_files": "Marcar falantes em arquivos (experimental)",
-    "hint_diarize_files": "Marca falantes (Voz 1, Voz 2…) com o modelo local Sortformer. Experimental: até 4 vozes, os rótulos podem trocar; se o modelo faltar ou falhar, o texto simples é mantido.",
+    "hint_diarize_files": "Marca falantes (Voz 1, Voz 2…) com o modelo local de diarização. Experimental: até 8 vozes, os rótulos podem trocar; se o modelo faltar ou falhar, o texto simples é mantido.",
     "diarization_installed": "Modelo de diarização instalado.",
     "diarization_missing": "Instale Speaker diarization em Componentes."
   },

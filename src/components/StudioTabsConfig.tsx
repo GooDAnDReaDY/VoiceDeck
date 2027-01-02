@@ -2150,7 +2150,12 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
     invoke<import("../types").RuntimePackageStatus[]>("list_runtime_packages")
       .then((list) =>
         setDiarizationReady(
-          list.some((pkg) => pkg.id === "diarization-sortformer" && pkg.installed),
+          list.some(
+            (pkg) =>
+              (pkg.id === "diarization-sortformer" ||
+                pkg.id === "diarization-nemotron") &&
+              pkg.installed,
+          ),
         ),
       )
       .catch(() => {});

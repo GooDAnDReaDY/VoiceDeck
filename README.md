@@ -61,7 +61,7 @@ Written in Rust, Tauri 2, React, and TypeScript (`transcribe.cpp` / `ggml` + ONN
 | Self-trained local text-polishing models (RU & EN, ONNX) | Removes filler words, restores punctuation and casing on CPU in milliseconds without needing a heavy LLM, with optional preview before pasting (`corrected` vs `original`) |
 | Catalog of 99 ASR models + a language-ID detector + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
 | Native live streaming (8 models) + phrase segmentation | Tentative text appears during dictation where the model supports it; other models return finished phrases. Only stable words are typed, and a `WordStream` reconciles revised hypotheses word by word, stopping on an ambiguous revision instead of rewriting the field |
-| Meetings mode & on-device speaker diarization | Two-channel microphone + system-audio recording with local Sortformer diarization and MD / SRT / VTT / TXT export |
+| Meetings mode & on-device speaker diarization | Two-channel microphone + system-audio recording with local speaker diarization (Nemotron-3 up to 8 voices, Sortformer fallback) and MD / SRT / VTT / TXT export |
 | Voice editing (`Ctrl+Alt+E`) & local project context | Edit selected text by voice and extract domain terms from your working folder so technical vocabulary transcribes cleanly |
 | Microphone and system audio capture + media pause and mute | Dictate notes or transcribe audio from a window without clashing with background music or video |
 | Silero VAD and long-form chunking with overlap | Long recordings and audio files split cleanly at pauses without dropping words at boundaries |
