@@ -3174,6 +3174,38 @@ mod new_catalog_models_tests {
             "ca86a5056c1e69b3e599282a08f0ba5cdecc638b"
         );
 
+        // #748: Fluid Speech Pro is a FluidVoice fine-tune of Parakeet TDT
+        // 0.6B v3 (CC-BY-4.0). FLEURS-100 CPU Windows: EN 4.24%, RU 4.71%.
+        let fluid = by_id("fluid-speech-pro");
+        assert_eq!(fluid.family, "parakeet");
+        assert_eq!(fluid.license, "cc-by-4.0");
+        assert_eq!(fluid.languages, vec!["multilingual".to_string()]);
+        assert_eq!(fluid.recommended_for, vec!["en".to_string()]);
+        assert!(fluid.capabilities.punctuation && fluid.capabilities.capitalization);
+        assert!(fluid.capabilities.language_detection);
+        assert!(!fluid.capabilities.streaming && !fluid.capabilities.translate);
+        assert_eq!(fluid.file.filename, "fluid-speech-pro-Q8_0.gguf");
+        assert_eq!(fluid.file.size, 739_508_704);
+        assert_eq!(
+            fluid.file.revision,
+            "fe8969ed6265df26f01a56f932076e4969bb1689"
+        );
+
+        // #748: Qwen3-ASR-Enhanced is a hynt fine-tune of Qwen3-ASR 0.6B
+        // (Apache-2.0). FLEURS-100 CPU Windows: EN 3.91%, RU 9.01%.
+        let enhanced = by_id("qwen3-asr-enhanced-0.6b");
+        assert_eq!(enhanced.family, "qwen3_asr");
+        assert_eq!(enhanced.license, "Apache-2.0");
+        assert_eq!(enhanced.languages, vec!["multilingual".to_string()]);
+        assert!(enhanced.capabilities.language_detection);
+        assert!(!enhanced.capabilities.streaming && !enhanced.capabilities.translate);
+        assert_eq!(enhanced.file.filename, "Qwen3-ASR-Enhanced-0.6B-Q8_0.gguf");
+        assert_eq!(enhanced.file.size, 850_423_584);
+        assert_eq!(
+            enhanced.file.revision,
+            "759f8de7dfd86f82badc71b257be976834101663"
+        );
+
         let ids: std::collections::HashSet<&str> = catalog()
             .models
             .iter()

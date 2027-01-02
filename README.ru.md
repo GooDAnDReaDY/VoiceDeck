@@ -12,7 +12,7 @@
   </p>
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GooDAnDReaDY/VoiceDeck/ci.yml?branch=main&style=for-the-badge&label=build&labelColor=27272a&color=52525b" alt="Build status" /></a>
-    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Модели-97%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="97 ASR-моделей" /></a>
+    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Модели-99%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="99 ASR-моделей" /></a>
     <a href="https://goodandready.app/"><img src="https://img.shields.io/badge/Все_проекты_автора-goodandready.app-ff4500?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e" alt="Все проекты автора" /></a>
   </p>
   <a id="readme-languages"></a>
@@ -59,7 +59,7 @@
 |---|---|
 | Локальное распознавание на transcribe.cpp (ggml) и TinyASR (CPU SIMD) | Речь и текст по умолчанию остаются на компьютере без обязательных облачных аккаунтов |
 | Собственные самообученные модели полировки текста (RU и EN, ONNX) | Убирают слова-паразиты, расставляют пунктуацию и регистр на CPU за миллисекунды без тяжёлой LLM; можно включить превью перед вставкой с выбором «исправленный / оригинал» |
-| Каталог из 97 ASR-моделей + детектор языка + свои GGUF по URL (с SHA-256) | Можно подобрать модель под нужный язык и железо или подключить собственный проверенный файл GGUF |
+| Каталог из 99 ASR-моделей + детектор языка + свои GGUF по URL (с SHA-256) | Можно подобрать модель под нужный язык и железо или подключить собственный проверенный файл GGUF |
 | Нативный live-streaming (8 моделей) + фразовая сегментация | Предварительный текст выводится во время диктовки там, где модель это поддерживает, а остальные модели отдают готовые фразы. В поле вставляются только стабильные слова: `WordStream` пословно сверяет пересмотренные гипотезы и при неоднозначной правке перестаёт дописывать текст вместо перезаписи поля |
 | Режим «Совещания» и локальная диаризация спикеров | Двухканальная запись микрофона и системного звука, разделение по спикерам на устройстве (Sortformer) и экспорт в MD / SRT / VTT / TXT |
 | Голосовое редактирование (`Ctrl+Alt+E`) и локальный контекст проекта | Правка выделенного текста голосом и извлечение терминов из рабочей папки, чтобы названия функций и проектов распознавались точнее |
@@ -250,6 +250,12 @@ Punto Switcher и похожие переключатели раскладки �
 | GigaAM v4 Legal Q8_0 · CPU Windows · FLEURS-ru | 100 | 5.13% | 1.44% | 0.025 |
 | Ribbon-1 Clean Q5_K_M · CPU Windows · FLEURS-en | 100 | 4.94% | 2.54% | 0.025 |
 | Ribbon-1 Clean Q5_K_M · CPU Windows · FLEURS-ru | 100 | 5.23% | 1.36% | 0.025 |
+| Fluid Speech Pro Q8_0 · CPU Windows · FLEURS-en | 100 | 4.24% | 2.13% | 0.057 |
+| Fluid Speech Pro Q8_0 · CPU Windows · FLEURS-ru | 100 | 4.71% | 1.18% | 0.036 |
+| Qwen3-ASR-Enhanced 0.6B Q8_0 · CPU Windows · FLEURS-en | 100 | 3.91% | 2.28% | 0.078 |
+| Qwen3-ASR-Enhanced 0.6B Q8_0 · CPU Windows · FLEURS-ru | 100 | 9.01% | 3.06% | 0.096 |
+| Fluid Speech Pro Q8_0 · CPU Windows · FLEURS-en | 100 | 4.24% | 2.13% | 0.057 |
+| Fluid Speech Pro Q8_0 · CPU Windows · FLEURS-ru | 100 | 4.71% | 1.18% | 0.036 |
 
 Строки Linux: виртуальная машина Ubuntu 26.04, 4 vCPU, CPU-бэкенд. Строки Windows: ПК на Windows, CPU-бэкенд и NVIDIA CUDA на RTX 4070 Ti SUPER 16 GB. В каждой строке — 100 тестовых фраз FLEURS на язык (зафиксированный корпус и раннер в [`benchmarks/README.md`](benchmarks/README.md)).
 
@@ -264,7 +270,7 @@ VoiceDeck не поставляет веса моделей в составе п
 | [Гайды на voicedeck.dev](https://voicedeck.dev/ru/blog/) | Оффлайн-диктовка на Windows и Linux, локальная полировка текста, выбор модели, локальный перевод, проверка сети и приватности |
 | [Сценарии на voicedeck.dev](https://voicedeck.dev/ru/workflows/) | Диктовка промптов в Claude Code / Codex / Cursor, оффлайн-совещания, голосовой ввод для авторов, локальный голосовой ассистент |
 | [Сравнения на voicedeck.dev](https://voicedeck.dev/ru/choose/) | VoiceDeck против Wispr Flow, Superwhisper, MacWhisper, Handy, Vibe, Speech Note и Windows Voice Access |
-| [Каталог моделей](src-tauri/src/catalog.json) | Все 98 записей каталога (97 ASR + 1 детектор языка) с оценками по языкам и бейджами Live / translate / language ID |
+| [Каталог моделей](src-tauri/src/catalog.json) | Все 100 записей каталога (99 ASR + 1 детектор языка) с оценками по языкам и бейджами Live / translate / language ID |
 | [CHANGELOG](CHANGELOG.md) | История релизов на английском и русском |
 | [THIRD_PARTY](THIRD_PARTY.md) | Сторонние компоненты и лицензии |
 | [CONTRIBUTING](CONTRIBUTING.md) | Как собрать, протестировать и внести вклад |
