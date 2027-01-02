@@ -863,7 +863,7 @@ export function InputOutputTab({
             </SettingRow>
 
             <SettingRow label={t("general.copy_only")} hint={t("general.hint_copy_only")}>
-              <Switch
+              <Switch label={t("general.copy_only")}
                 checked={!!output?.copy_only}
                 onToggle={() => saveOutput({ copy_only: !output?.copy_only })}
               />
@@ -883,7 +883,7 @@ export function InputOutputTab({
             </SettingRow>
 
             <SettingRow label={t("general.streaming_dictation")} hint={t("general.hint_streaming")}>
-              <Switch
+              <Switch label={t("general.streaming_dictation")}
                 checked={!!output?.streaming_dictation}
                 onToggle={() =>
                   saveOutput({
@@ -1049,25 +1049,25 @@ export function InputOutputTab({
             </SettingRow>
 
             <SettingRow label={t("general.trailing_space")} hint={t("general.hint_trailing_space")}>
-              <Switch
+              <Switch label={t("general.trailing_space")}
                 checked={!!writing?.trailing_space}
                 onToggle={() => saveWriting({ trailing_space: !(writing?.trailing_space ?? false) })}
               />
             </SettingRow>
             <SettingRow label={t("general.final_period")} hint={t("general.hint_final_period")}>
-              <Switch
+              <Switch label={t("general.final_period")}
                 checked={!!writing?.final_period}
                 onToggle={() => saveWriting({ final_period: !(writing?.final_period ?? false) })}
               />
             </SettingRow>
             <SettingRow label={t("general.sentence_newline")} hint={t("general.hint_sentence_newline")}>
-              <Switch
+              <Switch label={t("general.sentence_newline")}
                 checked={!!writing?.sentence_newline}
                 onToggle={() => saveWriting({ sentence_newline: !(writing?.sentence_newline ?? false) })}
               />
             </SettingRow>
             <SettingRow label={t("general.auto_capitalize")} hint={t("general.hint_auto_capitalize")}>
-              <Switch
+              <Switch label={t("general.auto_capitalize")}
                 checked={!!writing?.auto_capitalize}
                 onToggle={() => saveWriting({ auto_capitalize: !(writing?.auto_capitalize ?? false) })}
               />
@@ -1182,7 +1182,7 @@ export function InputOutputTab({
           </SettingsCard>
           <SettingsCard icon={ArrowLeftRight} title={t("general.card_translation")} className="order-7 md:order-none" hidden={simple}>
             <SettingRow label={t("general.translate_en")} hint={t("general.hint_translate_en")}>
-              <Switch
+              <Switch label={t("general.translate_en")}
                 checked={!!output?.translate_to_english}
                 onToggle={() => saveOutput({ translate_to_english: !output?.translate_to_english })}
               />
@@ -1250,7 +1250,7 @@ export function InputOutputTab({
               label={t("general.remote_translate_fallback")}
               hint={t("general.hint_remote_translate")}
             >
-              <Switch
+              <Switch label={t("general.remote_translate_fallback")}
                 checked={!!output?.allow_remote_translate_fallback}
                 onToggle={() =>
                   saveOutput({
@@ -1401,7 +1401,7 @@ export function InputOutputTab({
             </SettingRow>
 
             <SettingRow label={t("general.vad_enabled")} hidden={simple} hint={t("general.hint_vad")}>
-              <Switch
+              <Switch label={t("general.vad_enabled")}
                 checked={audio?.vad_enabled ?? true}
                 onToggle={() => saveAudio({ vad_enabled: !(audio?.vad_enabled ?? true) })}
               />
@@ -1420,7 +1420,7 @@ export function InputOutputTab({
             </SettingRow>
 
             <SettingRow label={t("general.pause_media")} hint={t("general.hint_pause_media")}>
-              <Switch
+              <Switch label={t("general.pause_media")}
                 checked={audio?.pause_media_while_recording ?? false}
                 onToggle={() =>
                   saveAudio({
@@ -1455,7 +1455,7 @@ export function InputOutputTab({
           </div>
           <SettingsCard icon={Volume2} title={t("general.card_feedback")} className="order-6 md:order-none" hidden={simple}>
             <SettingRow label={t("general.audio_feedback")} hint={t("general.hint_audio_feedback")}>
-              <Switch
+              <Switch label={t("general.audio_feedback")}
                 checked={!!audio?.audio_feedback}
                 onToggle={() => saveAudio({ audio_feedback: !(audio?.audio_feedback ?? false) })}
               />
@@ -1499,7 +1499,7 @@ export function InputOutputTab({
             </SettingRow>
 
             <SettingRow label={t("general.mute_while_recording")} hint={t("general.hint_mute")}>
-              <Switch
+              <Switch label={t("general.mute_while_recording")}
                 checked={!!audio?.mute_while_recording}
                 onToggle={() =>
                   saveAudio({ mute_while_recording: !(audio?.mute_while_recording ?? false) })
@@ -1554,7 +1554,7 @@ export function InputOutputTab({
             </SettingRow>
 
             <SettingRow label={t("general.overlay_enabled")} hint={t("general.hint_overlay")}>
-              <Switch
+              <Switch label={t("general.overlay_enabled")}
                 checked={audio?.overlay_enabled ?? true}
                 onToggle={() => saveAudio({ overlay_enabled: !(audio?.overlay_enabled ?? true) })}
               />
@@ -1612,7 +1612,7 @@ export function InputOutputTab({
         </SettingRow>
 
         <SettingRow label={t("general.always_on_mic")} hint={t("general.hint_always_on")}>
-          <Switch
+          <Switch label={t("general.always_on_mic")}
             checked={!!audio?.always_on_microphone}
             onToggle={() =>
               saveAudio({ always_on_microphone: !(audio?.always_on_microphone ?? false) })
@@ -1733,7 +1733,7 @@ export function InputOutputTab({
         </SettingRow>
 
         <SettingRow label={t("general.terminal_direct")} hint={t("general.hint_terminal_direct")}>
-          <Switch
+          <Switch label={t("general.terminal_direct")}
             checked={output?.terminal_direct ?? true}
             onToggle={() => saveOutput({ terminal_direct: !(output?.terminal_direct ?? true) })}
           />

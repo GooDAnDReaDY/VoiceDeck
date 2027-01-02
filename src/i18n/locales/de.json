@@ -178,12 +178,12 @@
     "hint_model_keep_loaded": "Das Spracherkennungsmodell wird nach Leerlauf nie entladen. Das nächste Diktat startet ohne Nachlade-Verzögerung; das Modell belegt weiter RAM oder VRAM. Auf Computern mit mindestens 8 GB RAM ist dies standardmäßig aktiviert.",
     "hint_preload_model": "Lädt das aktive Spracherkennungsmodell direkt nach dem Start im Hintergrund, damit das erste Diktat ohne Wartezeit beginnt. Ausschalten, um RAM oder VRAM bis zum nächsten Diktat frei zu halten.",
     "hotkey": "Tastenkürzel & Aufnahme",
-    "cancel_shortcut": "Cancel dictation",
-    "hint_cancel_shortcut": "Shortcut that discards the active recording without inserting text. Used only while recording; press Esc while capturing to reset it to Escape.",
-    "cancel_mode": "Escape cancel mode",
-    "hint_cancel_mode": "Instant cancels on the first press. Double requires two presses within 0.7 s to avoid accidental cancellation. Off leaves the cancel key to the focused application.",
-    "cancel_mode_instant": "Instant",
-    "cancel_mode_double": "Double press",
+    "cancel_shortcut": "Diktat abbrechen",
+    "hint_cancel_shortcut": "Tastenkürzel, das die laufende Aufnahme ohne Einfügen von Text verwirft. Gilt nur während der Aufnahme; Escape beim Erfassen drücken, um es auf Escape zurückzusetzen.",
+    "cancel_mode": "Escape-Abbruchmodus",
+    "hint_cancel_mode": "„Sofort“ bricht beim ersten Druck ab. „Zweimal“ verlangt zwei Drücke innerhalb von 0,7 s, um ein versehentliches Abbrechen zu vermeiden. „Aus“ überlässt die Taste der fokussierten Anwendung.",
+    "cancel_mode_instant": "Sofort",
+    "cancel_mode_double": "Zweimal",
     "cancel_mode_off": "Off",
     "record": "Kürzel",
     "record_postprocess": "Diktieren + Nachbearbeitung",
@@ -1066,17 +1066,17 @@
     "approval_save_failed": "Entscheidung konnte nicht gespeichert werden: {{error}}"
   },
   "pipeline": {
-    "title": "Output pipeline",
-    "hint": "Order and enable processing steps. The Try field shows each step result without touching History.",
-    "try_placeholder": "Try text…",
-    "try_button": "Preview",
-    "preview_result": "Result",
+    "title": "Ausgabepipeline",
+    "hint": "Schritte ordnen und aktivieren. Das Feld „Testen“ zeigt das Ergebnis jedes Schritts, ohne den Verlauf zu verändern.",
+    "try_placeholder": "Text zum Testen…",
+    "try_button": "Vorschau",
+    "preview_result": "Ergebnis",
     "step_snippets": "Snippets",
-    "step_voice_commands": "Voice commands",
+    "step_voice_commands": "Sprachbefehle",
     "step_punctuation": "Zeichensetzung und Groß-/Kleinschreibung",
-    "step_cleanup": "Cleanup & fillers",
-    "step_dictionary": "Dictionary",
-    "step_trailing_space": "Trailing space"
+    "step_cleanup": "Bereinigung & Füllwörter",
+    "step_dictionary": "Wörterbuch",
+    "step_trailing_space": "Leerzeichen am Ende"
   },
   "live_captions": {
     "title": "Live-Untertitel & Übersetzung",
@@ -1176,11 +1176,17 @@
       "arbitration": "Eine Meeting-Aufnahme läuft. Diktat und Meeting teilen sich dasselbe Mikrofon."
     },
     "file": {
-      "sidecar_failed": "Die Transkription konnte nicht neben der Quelldatei gespeichert werden."
+      "sidecar_failed": "Die Transkription konnte nicht neben der Quelldatei gespeichert werden.",
+      "diarization_skipped_long": "Die Datei ist länger als 60 Minuten – ohne Sprecherbeschriftung transkribiert"
     },
     "settings": {
       "recovered": "Die Einstellungsdatei war beschädigt — die lesbaren Werte wurden wiederhergestellt. Eine Kopie der Originaldatei liegt neben settings.json.",
       "corrupt_stuck": "Die Einstellungsdatei war beschädigt und konnte nicht beiseitegelegt werden. Die lesbaren Werte gelten für diese Sitzung; Änderungen werden nicht gespeichert, bis die Datei ersetzt werden kann."
+    },
+    "model": {
+      "activation_deferred": "Das Modell ist heruntergeladen. Aktiviere es im Studio, sobald das Diktat beendet ist.",
+      "load_failed": "Das heruntergeladene Modell konnte nicht geladen werden: {{error}}",
+      "download_failed": "Modell-Download fehlgeschlagen: {{error}}"
     }
   }
 }

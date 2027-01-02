@@ -1176,11 +1176,17 @@
       "arbitration": "A meeting recording is active. Dictation and the meeting share the same microphone."
     },
     "file": {
-      "sidecar_failed": "The transcript could not be saved next to the source file."
+      "sidecar_failed": "The transcript could not be saved next to the source file.",
+      "diarization_skipped_long": "The file is longer than 60 minutes — transcribed without speaker labels"
     },
     "settings": {
       "recovered": "The settings file was damaged — the readable values were restored. A copy of the original file was kept next to settings.json.",
       "corrupt_stuck": "The settings file was damaged and could not be moved aside. The readable values are restored for this session; changes will not be saved until the file can be replaced."
+    },
+    "model": {
+      "activation_deferred": "The model is downloaded. Activate it in Studio once the dictation is over.",
+      "load_failed": "The downloaded model could not be loaded: {{error}}",
+      "download_failed": "Model download failed: {{error}}"
     }
   }
 }

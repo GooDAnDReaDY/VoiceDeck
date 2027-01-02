@@ -178,12 +178,12 @@
     "hint_model_keep_loaded": "アイドル時にも音声モデルをアンロードしません。次のディクテーションは再読み込みの遅延なく始まります。モデルは RAM または VRAM を占有し続けます。メモリが 8 GB 以上のコンピューターでは既定で有効です。",
     "hint_preload_model": "起動後すぐにアクティブな音声モデルをバックグラウンドで読み込み、最初のディクテーションを待ち時間なしで始めます。オフにすると次のディクテーションまで RAM や VRAM を空けておけます。",
     "hotkey": "ホットキーとキャプチャ",
-    "cancel_shortcut": "Cancel dictation",
-    "hint_cancel_shortcut": "Shortcut that discards the active recording without inserting text. Used only while recording; press Esc while capturing to reset it to Escape.",
-    "cancel_mode": "Escape cancel mode",
-    "hint_cancel_mode": "Instant cancels on the first press. Double requires two presses within 0.7 s to avoid accidental cancellation. Off leaves the cancel key to the focused application.",
-    "cancel_mode_instant": "Instant",
-    "cancel_mode_double": "Double press",
+    "cancel_shortcut": "ディクテーションをキャンセル",
+    "hint_cancel_shortcut": "テキストを挿入せずに進行中の録音を破棄するショートカット。録音中のみ有効。キャプチャ時に Esc を押すと Escape に戻ります。",
+    "cancel_mode": "Escape キャンセルの動作",
+    "hint_cancel_mode": "「即時」は 1 回の押下でキャンセルします。「2 回」は誤キャンセルを防ぐため 0.7 秒以内に 2 回押す必要があります。「オフ」はフォーカス中のアプリにキーを任せます。",
+    "cancel_mode_instant": "即時",
+    "cancel_mode_double": "2 回押し",
     "cancel_mode_off": "Off",
     "record": "ショートカット",
     "record_postprocess": "音声入力 + 後処理",
@@ -1066,17 +1066,17 @@
     "approval_save_failed": "決定を保存できませんでした: {{error}}"
   },
   "pipeline": {
-    "title": "Output pipeline",
-    "hint": "Order and enable processing steps. The Try field shows each step result without touching History.",
-    "try_placeholder": "Try text…",
-    "try_button": "Preview",
-    "preview_result": "Result",
-    "step_snippets": "Snippets",
-    "step_voice_commands": "Voice commands",
+    "title": "出力パイプライン",
+    "hint": "ステップの順序と有効/無効を設定します。「試す」欄は履歴を変更せずに各ステップの結果を表示します。",
+    "try_placeholder": "試すテキスト…",
+    "try_button": "プレビュー",
+    "preview_result": "結果",
+    "step_snippets": "スニペット",
+    "step_voice_commands": "音声コマンド",
     "step_punctuation": "句読点と大文字・小文字",
-    "step_cleanup": "Cleanup & fillers",
-    "step_dictionary": "Dictionary",
-    "step_trailing_space": "Trailing space"
+    "step_cleanup": "整形とフィラー除去",
+    "step_dictionary": "辞書",
+    "step_trailing_space": "末尾のスペース"
   },
   "live_captions": {
     "title": "ライブ字幕と翻訳",
@@ -1176,11 +1176,17 @@
       "arbitration": "会議の録音中です。ディクテーションと会議は同じマイクを共有します。"
     },
     "file": {
-      "sidecar_failed": "文字起こしを元のファイルの隣に保存できませんでした。"
+      "sidecar_failed": "文字起こしを元のファイルの隣に保存できませんでした。",
+      "diarization_skipped_long": "ファイルが 60 分を超えているため、話者ラベルなしで文字起こししました"
     },
     "settings": {
       "recovered": "設定ファイルが破損していたため、読み取れる値は復元されました。元のファイルのコピーは settings.json の隣に保存されています。",
       "corrupt_stuck": "設定ファイルが破損しており、退避できませんでした。読み取れる値は今回のセッションで復元されますが、ファイルを置き換えられるまで変更は保存されません。"
+    },
+    "model": {
+      "activation_deferred": "モデルをダウンロードしました。ディクテーションが終わったらスタジオで有効にしてください。",
+      "load_failed": "ダウンロードしたモデルを読み込めませんでした: {{error}}",
+      "download_failed": "モデルのダウンロードに失敗しました: {{error}}"
     }
   }
 }

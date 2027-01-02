@@ -178,12 +178,12 @@
     "hint_model_keep_loaded": "Ne décharge jamais le modèle de reconnaissance après une période d'inactivité. La dictée suivante démarre sans délai de rechargement ; le modèle continue d'occuper de la RAM ou de la VRAM. Activé par défaut sur les ordinateurs avec 8 Go de RAM ou plus.",
     "hint_preload_model": "Charge le modèle vocal actif en arrière-plan dès le lancement pour que la première dictée démarre sans attente. Désactivez pour libérer la RAM ou la VRAM jusqu'à la prochaine dictée.",
     "hotkey": "Raccourcis et capture",
-    "cancel_shortcut": "Cancel dictation",
-    "hint_cancel_shortcut": "Shortcut that discards the active recording without inserting text. Used only while recording; press Esc while capturing to reset it to Escape.",
-    "cancel_mode": "Escape cancel mode",
-    "hint_cancel_mode": "Instant cancels on the first press. Double requires two presses within 0.7 s to avoid accidental cancellation. Off leaves the cancel key to the focused application.",
-    "cancel_mode_instant": "Instant",
-    "cancel_mode_double": "Double press",
+    "cancel_shortcut": "Annuler la dictée",
+    "hint_cancel_shortcut": "Raccourci qui abandonne l'enregistrement actif sans insérer de texte. Utilisé uniquement pendant l'enregistrement ; appuyez sur Échap lors de la capture pour le réinitialiser sur Échap.",
+    "cancel_mode": "Mode d'annulation par Échap",
+    "hint_cancel_mode": "« Immédiat » annule dès le premier appui. « Deux fois » exige deux appuis en 0,7 s pour éviter une annulation accidentelle. « Désactivé » laisse la touche à l'application au premier plan.",
+    "cancel_mode_instant": "Immédiat",
+    "cancel_mode_double": "Deux fois",
     "cancel_mode_off": "Off",
     "record": "Raccourci",
     "record_postprocess": "Dicter + post-traitement",
@@ -1066,17 +1066,17 @@
     "approval_save_failed": "Impossible d'enregistrer la décision : {{error}}"
   },
   "pipeline": {
-    "title": "Output pipeline",
-    "hint": "Order and enable processing steps. The Try field shows each step result without touching History.",
-    "try_placeholder": "Try text…",
-    "try_button": "Preview",
-    "preview_result": "Result",
-    "step_snippets": "Snippets",
-    "step_voice_commands": "Voice commands",
+    "title": "Pipeline de sortie",
+    "hint": "Ordonnez et activez les étapes. Le champ Essayer affiche le résultat de chaque étape sans toucher à l'historique.",
+    "try_placeholder": "Texte à essayer…",
+    "try_button": "Aperçu",
+    "preview_result": "Résultat",
+    "step_snippets": "Extraits",
+    "step_voice_commands": "Commandes vocales",
     "step_punctuation": "Ponctuation et majuscules",
-    "step_cleanup": "Cleanup & fillers",
-    "step_dictionary": "Dictionary",
-    "step_trailing_space": "Trailing space"
+    "step_cleanup": "Nettoyage et mots parasites",
+    "step_dictionary": "Dictionnaire",
+    "step_trailing_space": "Espace final"
   },
   "live_captions": {
     "title": "Sous-titres et traduction en direct",
@@ -1176,11 +1176,17 @@
       "arbitration": "Un enregistrement de réunion est en cours. La dictée et la réunion partagent le même microphone."
     },
     "file": {
-      "sidecar_failed": "La transcription n'a pas pu être enregistrée à côté du fichier source."
+      "sidecar_failed": "La transcription n'a pas pu être enregistrée à côté du fichier source.",
+      "diarization_skipped_long": "Le fichier dépasse 60 minutes — transcrit sans étiquettes de locuteurs"
     },
     "settings": {
       "recovered": "Le fichier de paramètres était endommagé — les valeurs lisibles ont été restaurées. Une copie du fichier d'origine a été conservée à côté de settings.json.",
       "corrupt_stuck": "Le fichier de paramètres était endommagé et n'a pas pu être mis de côté. Les valeurs lisibles sont restaurées pour cette session ; les modifications ne seront pas enregistrées tant que le fichier ne pourra pas être remplacé."
+    },
+    "model": {
+      "activation_deferred": "Le modèle est téléchargé. Activez-le dans Studio une fois la dictée terminée.",
+      "load_failed": "Impossible de charger le modèle téléchargé : {{error}}",
+      "download_failed": "Échec du téléchargement du modèle : {{error}}"
     }
   }
 }

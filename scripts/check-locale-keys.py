@@ -114,13 +114,16 @@ def main():
         "hotkey.corrupt",
         "hotkey.portal_confirm",
         "insert.stopped",
+        "live-captions.failed",
         "meeting.confirm",
         "meeting.confirm_cancelled",
         "meeting.decoder_loop",
         "meeting.recovered",
         "meeting.storage_failed",
         "meeting.truncated",
+        "paste.clipboard-fallback",
         "paste.failed",
+        "paste.window-changed",
         "transcribe.panic",
         "update.ready",
     }
@@ -133,7 +136,9 @@ def main():
     )
     rust_codes = set(
         re.findall(
-            r'notices::publish\(\s*(?:&?[A-Za-z_][A-Za-z0-9_]*\s*,\s*)?"([a-z0-9_.]+)"',
+            # Hyphenated codes are codes too: a hyphen must not hide a notice
+            # from this check (#738).
+            r'notices::publish\(\s*(?:&?[A-Za-z_][A-Za-z0-9_]*\s*,\s*)?"([a-z0-9_.-]+)"',
             rust_sources,
             re.S,
         )

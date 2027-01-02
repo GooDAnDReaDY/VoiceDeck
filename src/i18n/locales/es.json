@@ -178,12 +178,12 @@
     "hint_model_keep_loaded": "Nunca descarga el modelo de voz tras un periodo de inactividad. El siguiente dictado empieza sin retraso de recarga; el modelo sigue ocupando RAM o VRAM. Activado por defecto en equipos con 8 GB de RAM o más.",
     "hint_preload_model": "Carga el modelo de voz activo en segundo plano al iniciar la aplicación para que el primer dictado empiece sin espera. Desactívalo para mantener libres la RAM o la VRAM hasta el siguiente dictado.",
     "hotkey": "Atajos y captura",
-    "cancel_shortcut": "Cancel dictation",
-    "hint_cancel_shortcut": "Shortcut that discards the active recording without inserting text. Used only while recording; press Esc while capturing to reset it to Escape.",
-    "cancel_mode": "Escape cancel mode",
-    "hint_cancel_mode": "Instant cancels on the first press. Double requires two presses within 0.7 s to avoid accidental cancellation. Off leaves the cancel key to the focused application.",
-    "cancel_mode_instant": "Instant",
-    "cancel_mode_double": "Double press",
+    "cancel_shortcut": "Cancelar dictado",
+    "hint_cancel_shortcut": "Atajo que descarta la grabación activa sin insertar texto. Solo se usa mientras se graba; pulsa Esc al capturarlo para volver a Escape.",
+    "cancel_mode": "Modo de cancelación con Escape",
+    "hint_cancel_mode": "«Al instante» cancela con la primera pulsación. «Dos veces» exige dos pulsaciones en 0,7 s para evitar cancelaciones accidentales. «Apagado» deja la tecla a la aplicación enfocada.",
+    "cancel_mode_instant": "Al instante",
+    "cancel_mode_double": "Dos veces",
     "cancel_mode_off": "Off",
     "record": "Atajo",
     "record_postprocess": "Dictar + posprocesar",
@@ -1066,17 +1066,17 @@
     "approval_save_failed": "No se pudo guardar la decisión: {{error}}"
   },
   "pipeline": {
-    "title": "Output pipeline",
-    "hint": "Order and enable processing steps. The Try field shows each step result without touching History.",
-    "try_placeholder": "Try text…",
-    "try_button": "Preview",
-    "preview_result": "Result",
-    "step_snippets": "Snippets",
-    "step_voice_commands": "Voice commands",
+    "title": "Flujo de salida",
+    "hint": "Ordena y activa los pasos. El campo Probar muestra el resultado de cada paso sin tocar el historial.",
+    "try_placeholder": "Texto para probar…",
+    "try_button": "Vista previa",
+    "preview_result": "Resultado",
+    "step_snippets": "Fragmentos",
+    "step_voice_commands": "Comandos de voz",
     "step_punctuation": "Puntuación y mayúsculas",
-    "step_cleanup": "Cleanup & fillers",
-    "step_dictionary": "Dictionary",
-    "step_trailing_space": "Trailing space"
+    "step_cleanup": "Limpieza y muletillas",
+    "step_dictionary": "Diccionario",
+    "step_trailing_space": "Espacio final"
   },
   "live_captions": {
     "title": "Subtítulos y traducción en vivo",
@@ -1176,11 +1176,17 @@
       "arbitration": "Hay una grabación de reunión activa. El dictado y la reunión comparten el mismo micrófono."
     },
     "file": {
-      "sidecar_failed": "No se pudo guardar la transcripción junto al archivo de origen."
+      "sidecar_failed": "No se pudo guardar la transcripción junto al archivo de origen.",
+      "diarization_skipped_long": "El archivo supera los 60 minutos — transcrito sin etiquetas de hablante"
     },
     "settings": {
       "recovered": "El archivo de ajustes estaba dañado: se restauraron los valores legibles. Se guardó una copia del archivo original junto a settings.json.",
       "corrupt_stuck": "El archivo de ajustes estaba dañado y no se pudo apartar. Los valores legibles se restauran para esta sesión; los cambios no se guardarán hasta poder reemplazar el archivo."
+    },
+    "model": {
+      "activation_deferred": "El modelo está descargado. Actívalo en Studio cuando termine el dictado.",
+      "load_failed": "No se pudo cargar el modelo descargado: {{error}}",
+      "download_failed": "Falló la descarga del modelo: {{error}}"
     }
   }
 }
