@@ -70,7 +70,7 @@ zip = "9"
 rand = "0.8"
 aes-gcm = "0.10"
 argon2 = "0.6"
-base64 = "0.22"
+base64 = "0.23"
 symphonia = { version = "0.6", features = ["mp3", "aac", "flac", "wav", "isomp4", "ogg", "vorbis"] }
 tauri-plugin-global-shortcut = "2"
 keyring = "4"
