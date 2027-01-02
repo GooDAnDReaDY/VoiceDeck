@@ -799,11 +799,10 @@ Exact versions are pinned in `src-tauri/Cargo.lock`,
 | zvariant_derive | 5.15.1 | MIT |
 | zvariant_utils | 4.2.1 | MIT |
 
-### npm packages (109)
+### npm packages (125)
 
 | Package | Version | License |
 |---|---|---|
-| @babel/runtime | 7.29.20 | MIT |
 | @emnapi/core | 1.11.3 | MIT |
 | @emnapi/runtime | 1.11.3 | MIT |
 | @emnapi/wasi-threads | 1.2.3 | MIT |
@@ -863,9 +862,29 @@ Exact versions are pinned in `src-tauri/Cargo.lock`,
 | @tauri-apps/plugin-dialog | 2.9.0 | MIT OR Apache-2.0 |
 | @tauri-apps/plugin-process | 2.4.0 | MIT OR Apache-2.0 |
 | @tybys/wasm-util | 0.10.3 | MIT |
-| @types/prop-types | 15.7.15 | MIT |
-| @types/react | 18.3.33 | MIT |
-| @types/react-dom | 18.3.7 | MIT |
+| @types/react | 19.3.4 | MIT |
+| @types/react-dom | 19.3.0 | MIT |
+| @typescript/typescript-aix-ppc64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-android-arm64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-darwin-arm64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-darwin-x64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-freebsd-arm64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-freebsd-x64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-linux-arm | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-linux-arm64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-linux-loong64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-linux-mips64el | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-linux-ppc64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-linux-riscv64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-linux-s390x | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-linux-x64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-netbsd-arm64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-netbsd-x64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-openbsd-arm64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-openbsd-x64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-sunos-x64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-win32-arm64 | 7.1.2 | Apache-2.0 |
+| @typescript/typescript-win32-x64 | 7.1.2 | Apache-2.0 |
 | @vitejs/plugin-react | 6.4.0 | MIT |
 | csstype | 3.2.4 | MIT |
 | detect-libc | 2.1.2 | Apache-2.0 |
@@ -873,10 +892,9 @@ Exact versions are pinned in `src-tauri/Cargo.lock`,
 | fdir | 6.5.0 | MIT |
 | fsevents | 2.3.3 | MIT |
 | graceful-fs | 4.2.12 | BlueOak-1.0.0 |
-| html-parse-stringify | 3.1.0 | MIT |
-| i18next | 26.7.2 | MIT |
+| html-parse-stringify | 4.0.1 | MIT |
+| i18next | 27.2.17 | MIT |
 | jiti | 2.7.0 | MIT |
-| js-tokens | 4.0.0 | MIT |
 | lightningcss | 1.33.0 | MPL-2.0 |
 | lightningcss-android-arm64 | 1.33.0 | MPL-2.0 |
 | lightningcss-darwin-arm64 | 1.33.0 | MPL-2.0 |
@@ -889,7 +907,6 @@ Exact versions are pinned in `src-tauri/Cargo.lock`,
 | lightningcss-linux-x64-musl | 1.33.0 | MPL-2.0 |
 | lightningcss-win32-arm64-msvc | 1.33.0 | MPL-2.0 |
 | lightningcss-win32-x64-msvc | 1.33.0 | MPL-2.0 |
-| loose-envify | 1.4.0 | MIT |
 | lucide-react | 1.98.0 | ISC |
 | magic-string | 1.5.4 | MIT |
 | nanoid | 3.3.20 | MIT |
@@ -899,18 +916,17 @@ Exact versions are pinned in `src-tauri/Cargo.lock`,
 | playwright | 1.66.1 | Apache-2.0 |
 | playwright-core | 1.66.1 | Apache-2.0 |
 | postcss | 8.5.35 | MIT |
-| react | 18.3.1 | MIT |
-| react-dom | 18.3.1 | MIT |
-| react-i18next | 15.7.4 | MIT |
+| react | 19.3.1 | MIT |
+| react-dom | 19.3.1 | MIT |
+| react-i18next | 18.0.6 | MIT |
 | rolldown | 1.6.0 | MIT |
-| scheduler | 0.23.2 | MIT |
+| scheduler | 0.28.0 | MIT |
 | source-map-js | 1.3.0 | BSD-3-Clause |
 | tailwindcss | 4.3.5 | MIT |
 | tapable | 2.3.6 | MIT |
 | tinyglobby | 0.2.17 | MIT |
 | tslib | 2.8.1 | 0BSD |
-| typescript | 5.9.3 | Apache-2.0 |
+| typescript | 7.1.2 | Apache-2.0 |
 | vite | 8.4.6 | MIT |
-| void-elements | 3.1.0 | MIT |
 
 <!-- END GENERATED INVENTORY -->

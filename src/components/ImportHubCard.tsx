@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 
 interface ImportCounts {
   total: number;
@@ -44,7 +45,7 @@ interface ImportResult {
 
 const SOURCES = ["auto", "voicedeck", "wispr-flow", "superwhisper", "generic"] as const;
 
-function countsLabel(t: (key: string, values?: Record<string, unknown>) => string, counts: ImportCounts) {
+function countsLabel(t: TFunction, counts: ImportCounts) {
   return t("import_hub.counts", {
     total: counts.total,
     fresh: counts.new,
