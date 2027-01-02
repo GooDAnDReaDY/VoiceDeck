@@ -91,6 +91,12 @@ const CAPTURE_RESUME_TIMEOUT: Duration = Duration::from_secs(60);
 /// invalid, or occupied by another program. Reported once at startup.
 static OPTIONAL_UNAVAILABLE: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
+/// The configuration registered before a hotkey capture opened. A resume
+/// whose new combination does not register (occupied by another program)
+/// restores this set and its saved config instead of leaving the user with
+/// no shortcuts at all (#685).
+static CAPTURE_ROLLBACK: Mutex<Option<HotkeyConfig>> = Mutex::new(None);
+
 /// Whether hotkey capture is running: hooks and the portal must ignore keys.
 pub(crate) fn capture_suspended() -> bool {
     CAPTURE_SUSPENDED.load(Ordering::Acquire)
@@ -580,6 +586,30 @@ fn capture_watchdog_due(generation: u64, expected: u64, suspended: bool) -> bool
     suspended && generation == expected
 }
 
+/// What a resume after a capture does when the new set does not register:
+/// tries the set that was registered before the capture opened (#685).
+/// `Ok(None)` means the new set registered (or was the same); `Ok(Some(old))`
+/// means the rollback registered `old` instead; `Err` means nothing did.
+fn resume_with_rollback(
+    mut register: impl FnMut(&HotkeyConfig) -> Result<(), String>,
+    new_cfg: &HotkeyConfig,
+    previous: Option<HotkeyConfig>,
+) -> Result<Option<HotkeyConfig>, String> {
+    match register(new_cfg) {
+        Ok(()) => Ok(None),
+        Err(error) => match previous {
+            Some(old) => match register(&old) {
+                Ok(()) => Ok(Some(old)),
+                Err(rollback) => {
+                    log::error!("hotkey rollback failed: {rollback} (after: {error})");
+                    Err(rollback)
+                }
+            },
+            None => Err(error),
+        },
+    }
+}
+
 /// Suspends every global shortcut and hook while Studio captures a new
 /// combination, and registers the (possibly changed) configuration again on
 /// resume. Idempotent: repeated `active = true` keeps the suspension.
@@ -587,6 +617,12 @@ pub(crate) fn set_capture_suspended(app: &tauri::AppHandle, active: bool) -> Res
     let generation = CAPTURE_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     if active {
         if !CAPTURE_SUSPENDED.swap(true, Ordering::SeqCst) {
+            // Remember what is registered right now: the capture-time save
+            // skips the swap, so this is the only copy of the previous set
+            // a failed resume can fall back to (#685).
+            if let Ok(mut rollback) = CAPTURE_ROLLBACK.lock() {
+                *rollback = Some(current_config(app));
+            }
             if let Err(e) = app.global_shortcut().unregister_all() {
                 log::warn!("hotkey capture: unregister failed: {e}");
             }
@@ -609,11 +645,38 @@ pub(crate) fn set_capture_suspended(app: &tauri::AppHandle, active: bool) -> Res
         });
         Ok(())
     } else if CAPTURE_SUSPENDED.swap(false, Ordering::SeqCst) {
-        if let Err(e) = app.global_shortcut().unregister_all() {
-            log::debug!("hotkey capture: clear before resume: {e}");
-        }
         let cfg = current_config(app);
-        let result = register_main(app, &cfg);
+        let previous = CAPTURE_ROLLBACK
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        let attempt = |target: &HotkeyConfig| -> Result<(), String> {
+            if let Err(e) = app.global_shortcut().unregister_all() {
+                log::debug!("hotkey capture: clear before resume: {e}");
+            }
+            register_main(app, target)
+        };
+        // The combination chosen during the capture is occupied or invalid:
+        // restoring the set that was registered before the capture opened
+        // beats leaving the user with no shortcuts at all, and the saved
+        // config follows the restored set (#685).
+        let result = match resume_with_rollback(attempt, &cfg, previous) {
+            Ok(None) => Ok(()),
+            Ok(Some(old)) => {
+                log::warn!("hotkey resume failed; restored the previous set");
+                if let Err(e) = save_cfg(app, &old) {
+                    log::warn!("hotkey rollback: could not save the previous config: {e}");
+                }
+                if let Ok(mut inner) = app.state::<HotkeyManager>().inner.lock() {
+                    inner.cfg = old.clone();
+                }
+                // The Studio field shows the captured combination; the
+                // rolled-back config replaces it (#685).
+                let _ = app.emit("hotkey-config", &old);
+                Ok(())
+            }
+            Err(e) => Err(e),
+        };
         record_registration(app, &result);
         restore_session_cancel(app);
         let _ = app.emit("hotkey-status", ());
@@ -3272,6 +3335,61 @@ mod stop_tests {
 #[cfg(test)]
 mod tests {
     use super::{mouse_button_code, mouse_button_name};
+
+    #[test]
+    fn a_failed_resume_after_capture_restores_the_previous_hotkeys() {
+        // #685: the capture-time save skips the swap, so a combination that
+        // another program occupies fails on resume; the set registered
+        // before the capture comes back instead of nothing.
+        use super::{resume_with_rollback, HotkeyConfig};
+        let old = HotkeyConfig {
+            transcribe: "Ctrl+Alt+D".into(),
+            ..Default::default()
+        };
+        let new = HotkeyConfig {
+            transcribe: "Ctrl+Alt+F".into(),
+            ..Default::default()
+        };
+        let mut tried: Vec<String> = Vec::new();
+        let result = resume_with_rollback(
+            |cfg| {
+                tried.push(cfg.transcribe.clone());
+                if cfg.transcribe == new.transcribe {
+                    Err("already registered".into())
+                } else {
+                    Ok(())
+                }
+            },
+            &new,
+            Some(old.clone()),
+        );
+        assert_eq!(tried, vec![new.transcribe.clone(), old.transcribe.clone()]);
+        assert_eq!(
+            result.unwrap().map(|cfg| cfg.transcribe),
+            Some(old.transcribe.clone()),
+            "the previous set is the one restored"
+        );
+        // A new combination that registers needs no rollback.
+        let mut tried = Vec::new();
+        let ok = resume_with_rollback(
+            |cfg| {
+                tried.push(cfg.transcribe.clone());
+                Ok(())
+            },
+            &new,
+            Some(old.clone()),
+        );
+        assert!(ok.unwrap().is_none());
+        assert_eq!(tried, vec![new.transcribe.clone()]);
+        // Nothing was registered before the capture: the error stands.
+        let failed = resume_with_rollback(|_| Err("occupied".into()), &new, None)
+            .map(|restored| restored.map(|cfg| cfg.transcribe));
+        assert_eq!(failed, Err("occupied".to_string()));
+        // A rollback that also fails reports the rollback error.
+        let double = resume_with_rollback(|_| Err("occupied".into()), &new, Some(old))
+            .map(|restored| restored.map(|cfg| cfg.transcribe));
+        assert_eq!(double, Err("occupied".to_string()));
+    }
 
     #[test]
     fn a_saved_mouse_button_applies_to_the_live_hook() {
