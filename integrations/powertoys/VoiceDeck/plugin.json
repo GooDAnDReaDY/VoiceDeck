@@ -4,7 +4,7 @@
   "IsGlobal": false,
   "Name": "VoiceDeck",
   "Author": "goodandready",
-  "Version": "0.1.113",
+  "Version": "0.2.14",
   "Language": "csharp",
   "Website": "https://github.com/goodandready/voicedeck",
   "ExecuteFileName": "VoiceDeck.PowerToys.dll",
