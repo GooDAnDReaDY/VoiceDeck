@@ -544,6 +544,13 @@ pub fn get_output_prefs(app: tauri::AppHandle) -> OutputPrefs {
     }
 }
 
+/// The window whose label makes it Studio: only Studio may change the
+/// sensitive output preferences (#654). Kept as a function so the rule itself
+/// is under test, not only `studio_only` (#761).
+fn window_is_studio(label: &str) -> bool {
+    label == "studio"
+}
+
 /// An output preference only Studio may change. `None` means "leave it as
 /// it is", so a flyout that echoes the current values changes nothing.
 fn studio_only<T>(studio: bool, value: Option<T>) -> Option<T> {
@@ -582,7 +589,7 @@ pub fn set_output_prefs(
     // or allow a remote fallback stay a Studio decision: from any other
     // window they are ignored, whatever the payload says.
     crate::require_desktop(&window)?;
-    let studio = window.label() == "studio";
+    let studio = window_is_studio(window.label());
     let paste_fallback_app = studio_only(studio, paste_fallback_app);
     let insertion_whitelist = studio_only(studio, insertion_whitelist);
     let insertion_verify_after_write = studio_only(studio, insertion_verify_after_write);
@@ -2794,7 +2801,8 @@ pub fn reveal_path(window: tauri::Window, path: String) -> Result<(), String> {
 mod tests {
     use super::{
         insertion_whitelist_display, keep_model_loaded_default_for, normalize_on_unverifiable,
-        parse_insertion_whitelist, preview_counts, studio_only, KEEP_MODEL_LOADED_MIN_RAM_BYTES,
+        parse_insertion_whitelist, preview_counts, studio_only, window_is_studio,
+        KEEP_MODEL_LOADED_MIN_RAM_BYTES,
     };
     use crate::wordbook::{
         PortableDictionary, PortableReplacement, PortableSnippet, PortableTerm, PORTABLE_FORMAT,
@@ -2807,6 +2815,20 @@ mod tests {
         // toggle. The hook sends every field, so the sensitive ones must be
         // dropped there rather than refused: a payload cannot arm a fallback
         // program or relax the insertion checks from the flyout.
+        // The rule "which window is Studio" is tested here as well (#761),
+        // so a change to the label check cannot pass silently.
+        assert!(window_is_studio("studio"));
+        assert!(!window_is_studio("flyout"));
+        assert!(!window_is_studio("picker"));
+        assert!(!window_is_studio("Studio"));
+        assert_eq!(
+            studio_only(window_is_studio("flyout"), Some("cmd.exe")),
+            None
+        );
+        assert_eq!(
+            studio_only(window_is_studio("studio"), Some("cmd.exe")),
+            Some("cmd.exe")
+        );
         assert_eq!(studio_only(false, Some("cmd.exe")), None);
         assert_eq!(studio_only(false, Some(false)), None);
         assert_eq!(studio_only(true, Some("cmd.exe")), Some("cmd.exe"));

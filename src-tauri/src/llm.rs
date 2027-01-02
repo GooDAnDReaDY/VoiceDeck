@@ -831,6 +831,8 @@ pub(crate) fn complete_translator_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
 
     #[test]
     fn translator_models_are_rejected_for_general_llm_requests() {
@@ -978,6 +980,103 @@ mod tests {
         assert!(
             error.to_string().contains("лимит"),
             "unexpected error: {error}"
+        );
+    }
+
+    /// A response whose body is one endless line with no newline: the server
+    /// keeps sending until `total` bytes are gone or the client hangs up,
+    /// and reports how much it managed to send.
+    fn serve_endless(status: &str, total: usize, written: Arc<AtomicUsize>) -> String {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let status = status.to_string();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut data = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let Ok(n) = stream.read(&mut buf) else { break };
+                if n == 0 {
+                    break;
+                }
+                data.extend_from_slice(&buf[..n]);
+                if let Some(header_end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&data[..header_end]);
+                    let content_len = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if data.len() >= header_end + 4 + content_len {
+                        break;
+                    }
+                }
+            }
+            // No Content-Length: the body lasts until the connection closes.
+            if stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .is_err()
+            {
+                return;
+            }
+            let chunk = vec![b'x'; 64 * 1024];
+            let mut sent = 0usize;
+            while sent < total {
+                let n = chunk.len().min(total - sent);
+                if stream.write_all(&chunk[..n]).is_err() {
+                    break;
+                }
+                sent += n;
+                written.store(sent, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        format!("http://{addr}/v1/chat/completions")
+    }
+
+    #[test]
+    fn the_response_reader_stops_consuming_right_after_the_limit() {
+        // #755, #761: the cap has to sit on the reader itself. A body that is
+        // one endless line is abandoned right after the limit, so the client
+        // never drains the rest of it into memory. Without the reader cap the
+        // same request ends with the same "лимит" error, but only after the
+        // whole 64 MB body has been consumed.
+        use std::sync::atomic::Ordering;
+        let written = Arc::new(AtomicUsize::new(0));
+        let url = serve_endless("200 OK", 64 * 1024 * 1024, Arc::clone(&written));
+        let mut s = Settings::default();
+        s.postprocess_provider = Some("custom".into());
+        s.postprocess_url = Some(url);
+        s.postprocess_model = Some("local".into());
+        let started = std::time::Instant::now();
+        let error = complete_stream(
+            "sys",
+            "user",
+            &s,
+            Duration::from_secs(30),
+            0.2,
+            &mut |_c| {},
+        )
+        .expect_err("endless body must fail");
+        assert!(
+            error.to_string().contains("лимит"),
+            "unexpected error: {error}"
+        );
+        let sent = written.load(Ordering::SeqCst);
+        assert!(
+            sent < MAX_RESPONSE_BYTES * 8,
+            "client consumed {sent} bytes of an endless body in {:?}: the reader cap is gone",
+            started.elapsed()
         );
     }
 
