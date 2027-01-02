@@ -12,7 +12,7 @@
   </p>
   <p>
     <a href="https://github.com/GooDAnDReaDY/VoiceDeck/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/GooDAnDReaDY/VoiceDeck/ci.yml?branch=main&style=for-the-badge&label=build&labelColor=27272a&color=52525b" alt="Build status" /></a>
-    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Models-97%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="97 ASR models" /></a>
+    <a href="src-tauri/src/catalog.json"><img src="https://img.shields.io/badge/Models-99%20ASR-0ea5e9?style=for-the-badge&labelColor=082f49" alt="99 ASR models" /></a>
     <a href="https://goodandready.app/"><img src="https://img.shields.io/badge/GooDAnDReaDY-projects-ff4500?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e" alt="GooDAnDReaDY projects" /></a>
   </p>
   <a id="readme-languages"></a>
@@ -59,7 +59,7 @@ Written in Rust, Tauri 2, React, and TypeScript (`transcribe.cpp` / `ggml` + ONN
 |---|---|
 | Local recognition on transcribe.cpp (ggml) and TinyASR (CPU SIMD) | Speech and text stay on your computer by default, with no mandatory cloud accounts |
 | Self-trained local text-polishing models (RU & EN, ONNX) | Removes filler words, restores punctuation and casing on CPU in milliseconds without needing a heavy LLM, with optional preview before pasting (`corrected` vs `original`) |
-| Catalog of 97 ASR models + a language-ID detector + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
+| Catalog of 99 ASR models + a language-ID detector + custom GGUF by URL (SHA-256) | Pick a model for your language and hardware, or plug in your own verified GGUF file |
 | Native live streaming (8 models) + phrase segmentation | Tentative text appears during dictation where the model supports it; other models return finished phrases. Only stable words are typed, and a `WordStream` reconciles revised hypotheses word by word, stopping on an ambiguous revision instead of rewriting the field |
 | Meetings mode & on-device speaker diarization | Two-channel microphone + system-audio recording with local Sortformer diarization and MD / SRT / VTT / TXT export |
 | Voice editing (`Ctrl+Alt+E`) & local project context | Edit selected text by voice and extract domain terms from your working folder so technical vocabulary transcribes cleanly |
@@ -249,6 +249,12 @@ manifest, scored from JSONL results.
 | GigaAM v4 Legal Q8_0 · CPU Windows · FLEURS-ru | 100 | 5.13% | 1.44% | 0.025 |
 | Ribbon-1 Clean Q5_K_M · CPU Windows · FLEURS-en | 100 | 4.94% | 2.54% | 0.025 |
 | Ribbon-1 Clean Q5_K_M · CPU Windows · FLEURS-ru | 100 | 5.23% | 1.36% | 0.025 |
+| Fluid Speech Pro Q8_0 · CPU Windows · FLEURS-en | 100 | 4.24% | 2.13% | 0.057 |
+| Fluid Speech Pro Q8_0 · CPU Windows · FLEURS-ru | 100 | 4.71% | 1.18% | 0.036 |
+| Qwen3-ASR-Enhanced 0.6B Q8_0 · CPU Windows · FLEURS-en | 100 | 3.91% | 2.28% | 0.078 |
+| Qwen3-ASR-Enhanced 0.6B Q8_0 · CPU Windows · FLEURS-ru | 100 | 9.01% | 3.06% | 0.096 |
+| Fluid Speech Pro Q8_0 · CPU Windows · FLEURS-en | 100 | 4.24% | 2.13% | 0.057 |
+| Fluid Speech Pro Q8_0 · CPU Windows · FLEURS-ru | 100 | 4.71% | 1.18% | 0.036 |
 
 Linux rows: Ubuntu 26.04 VM, 4 vCPU, CPU backend. Windows rows: Windows PC,
 CPU backend and NVIDIA CUDA backend on RTX 4070 Ti SUPER 16 GB. Each row uses 100
@@ -266,7 +272,7 @@ VoiceDeck does not bundle speech-model weights. Models are downloaded from the U
 | [Guides on voicedeck.dev](https://voicedeck.dev/en/blog/) | Offline dictation on Windows & Linux, local text polishing, model selection, local translation, privacy & network check |
 | [Workflows on voicedeck.dev](https://voicedeck.dev/en/workflows/) | Coding agents (Claude Code, Codex, Cursor), offline meetings, voice-to-text for writers, local voice assistant |
 | [Comparisons on voicedeck.dev](https://voicedeck.dev/en/choose/) | VoiceDeck vs Wispr Flow, Superwhisper, MacWhisper, Handy, Vibe, Speech Note, and Windows Voice Access |
-| [Model catalog](src-tauri/src/catalog.json) | All 98 catalog entries (97 ASR + 1 language-ID) with language ratings and Live / translate / language-ID badges |
+| [Model catalog](src-tauri/src/catalog.json) | All 100 catalog entries (99 ASR + 1 language-ID) with language ratings and Live / translate / language-ID badges |
 | [CHANGELOG](CHANGELOG.md) | Release history in English and Russian |
 | [THIRD_PARTY](THIRD_PARTY.md) | Third-party components and licenses |
 | [CONTRIBUTING](CONTRIBUTING.md) | How to build, test and contribute |

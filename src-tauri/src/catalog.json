@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "attribution": "File names, sizes, SHA-256 hashes and revisions derived from the MIT-licensed Handy model catalog (github.com/cjpais/Handy). GigaAM-Dev / GigaAM-Dev 10K entries are a community MIT fine-tune by alesha-pro (huggingface.co/alesha-pro/GigaAM-Dev-GGUF). Additional entries adapted from the Hex 3.8.1 model catalog (github.com/anomalyco/hex, MIT). GigaAM-v4-Legal entry from axsapronov/GigaAM-v4-Legal-GGUF (MIT). Ribbon-1 Clean entry from randomblock1/ribbon-1-clean-gguf (AGPL-3.0; base NVIDIA Parakeet TDT 0.6B v3, CC-BY-4.0).",
+  "attribution": "File names, sizes, SHA-256 hashes and revisions derived from the MIT-licensed Handy model catalog (github.com/cjpais/Handy). GigaAM-Dev / GigaAM-Dev 10K entries are a community MIT fine-tune by alesha-pro (huggingface.co/alesha-pro/GigaAM-Dev-GGUF). Additional entries adapted from the Hex 3.8.1 model catalog (github.com/anomalyco/hex, MIT). GigaAM-v4-Legal entry from axsapronov/GigaAM-v4-Legal-GGUF (MIT). Ribbon-1 Clean entry from randomblock1/ribbon-1-clean-gguf (AGPL-3.0; base NVIDIA Parakeet TDT 0.6B v3, CC-BY-4.0). Fluid Speech Pro entry from Straylight-dev/fluid-speech-pro-gguf (CC-BY-4.0; FluidVoice-Labs fine-tune of NVIDIA Parakeet TDT 0.6B v3). Qwen3-ASR-Enhanced entry from Privoid-ai/Qwen3-ASR-Enhanced-0.6B-transcribe.cpp-GGUF (Apache-2.0; hynt fine-tune of Qwen/Qwen3-ASR-0.6B).",
   "models": [
     {
       "id": "gigaam-v4-e2e-rnnt",
@@ -4424,6 +4424,76 @@
         "filename": "ribbon-1-clean-Q5_K_M.gguf",
         "size": 548954688,
         "sha256": "31cf1aac64af4b5c3df41db318955e523369719a590ce97f3bc28edefe9280ae"
+      }
+    },
+    {
+      "id": "fluid-speech-pro",
+      "name": "Fluid Speech Pro",
+      "description": "FluidVoice fine-tune of Parakeet TDT 0.6B v3 for 25 European languages; fast CPU decoding with strong English accuracy.",
+      "family": "parakeet",
+      "license": "cc-by-4.0",
+      "parameters": "627M",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false,
+        "punctuation": true,
+        "capitalization": true
+      },
+      "quality_wer_pct": {
+        "en": 4.24,
+        "ru": 4.71
+      },
+      "quality_score": {
+        "en": 9,
+        "ru": 8
+      },
+      "recommended_for": [
+        "en"
+      ],
+      "file": {
+        "repository": "Straylight-dev/fluid-speech-pro-gguf",
+        "revision": "fe8969ed6265df26f01a56f932076e4969bb1689",
+        "filename": "fluid-speech-pro-Q8_0.gguf",
+        "size": 739508704,
+        "sha256": "c9bd4f57cebbaef056bb2bd69568e7897084e6ed70bf46c6834b7b4bbadc25d4"
+      }
+    },
+    {
+      "id": "qwen3-asr-enhanced-0.6b",
+      "name": "Qwen3-ASR-Enhanced 0.6B",
+      "description": "Community fine-tune of Qwen3-ASR 0.6B; slightly better English and Russian scores than the base model.",
+      "family": "qwen3_asr",
+      "license": "Apache-2.0",
+      "parameters": "782M",
+      "languages": [
+        "multilingual"
+      ],
+      "capabilities": {
+        "translate": false,
+        "languageDetection": true,
+        "streaming": false,
+        "punctuation": false,
+        "capitalization": false
+      },
+      "quality_wer_pct": {
+        "en": 3.91,
+        "ru": 9.01
+      },
+      "quality_score": {
+        "en": 9,
+        "ru": 6
+      },
+      "recommended_for": [],
+      "file": {
+        "repository": "Privoid-ai/Qwen3-ASR-Enhanced-0.6B-transcribe.cpp-GGUF",
+        "revision": "759f8de7dfd86f82badc71b257be976834101663",
+        "filename": "Qwen3-ASR-Enhanced-0.6B-Q8_0.gguf",
+        "size": 850423584,
+        "sha256": "d2bb60491bb74476355b5bb642e378db91ac664ff77bdec8ab54a972ee5ebf0f"
       }
     }
   ]
