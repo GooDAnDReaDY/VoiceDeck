@@ -61,6 +61,16 @@ pub(crate) fn error_cause(error: &str) -> Option<(&'static str, &'static str)> {
             "Распознавание заняло слишком много времени",
             "Recognition took too long",
         ))
+    } else if lower.contains("ctrl+v") {
+        Some((
+            "Не удалось вставить текст — скопируйте его из окна вставки",
+            "Could not insert the text — copy it from the paste window",
+        ))
+    } else if lower.contains("clipboard is busy") {
+        Some((
+            "Буфер обмена занят другим приложением — повторите",
+            "The clipboard is busy with another app — try again",
+        ))
     } else {
         None
     }

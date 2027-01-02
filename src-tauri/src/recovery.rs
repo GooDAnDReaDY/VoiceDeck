@@ -89,11 +89,19 @@ const PENDING_CAP: usize = 64;
 /// that outlive a stop (keep-alive, lazy close) must not create a new file.
 static CURRENT_SESSION: AtomicU64 = AtomicU64::new(0);
 
-fn now_ms() -> u64 {
+/// Wall-clock milliseconds since the Unix epoch: the time base of the spool
+/// metadata and of the recovery scan start (#731).
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// True when a spool written at `started_at` belongs to a session that is
+/// alive now: the recovery scan began after it was created (#731).
+fn spool_is_live(started_at: u64, scan_started_ms: u64) -> bool {
+    started_at >= scan_started_ms
 }
 
 fn dir(app: &tauri::AppHandle) -> Option<PathBuf> {
@@ -631,7 +639,10 @@ fn cleanup_orphan_pcm(dir: &std::path::Path, min_age: std::time::Duration) -> us
 const ORPHAN_PCM_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Turn leftover spools into History entries. Runs once at startup.
-pub fn recover_on_startup(app: &tauri::AppHandle) {
+/// `scan_started_ms` is taken when the app starts, before any hotkey, hook or
+/// launcher flag can start a dictation (#731): a spool created at or after it
+/// belongs to a live session, not to the crashed previous run.
+pub fn recover_on_startup(app: &tauri::AppHandle, scan_started_ms: u64) {
     let Some(dir) = dir(app) else {
         return;
     };
@@ -647,7 +658,6 @@ pub fn recover_on_startup(app: &tauri::AppHandle) {
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
     };
-    let scan_started_ms = now_ms();
     // Snapshot the directory before decoding any large old spool. A live
     // dictation started while recovery is still running creates a new spool
     // after this point and must not be mistaken for a crashed session.
@@ -665,9 +675,9 @@ pub fn recover_on_startup(app: &tauri::AppHandle) {
             let _ = std::fs::remove_file(&path);
             continue;
         };
-        if meta.started_at >= scan_started_ms {
-            // Created after this recovery pass began: it belongs to a live
-            // session, not to the crashed previous run.
+        if spool_is_live(meta.started_at, scan_started_ms) {
+            // Created at or after this recovery pass began: it belongs to a
+            // live session, not to the crashed previous run.
             continue;
         }
         let pcm = path.with_extension("pcm");
@@ -1258,6 +1268,39 @@ mod privacy_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spool_created_after_the_startup_instant_is_a_live_session() {
+        // #731: the scan start is taken at the very beginning of startup, so
+        // a dictation started by a hotkey a moment later keeps its spool.
+        assert!(spool_is_live(1_000, 1_000));
+        assert!(spool_is_live(1_001, 1_000));
+        assert!(!spool_is_live(999, 1_000));
+    }
+
+    #[test]
+    fn the_recovery_scan_start_precedes_every_hotkey_and_hook() {
+        // #731: the instant is captured at the top of setup, before a hook,
+        // hotkey or launcher flag can start a dictation.
+        let src = include_str!("lib.rs");
+        let captured = src
+            .find("let recovery_scan_started_ms = crate::recovery::now_ms();")
+            .expect("scan start");
+        let setup = src.find(".setup(move |app| {").expect("setup");
+        assert!(
+            captured > setup && captured - setup < 400,
+            "the recovery scan start is not at the top of setup"
+        );
+        let hooks = src.find("keyboard_hook::install(").expect("keyboard hook");
+        let passed = src
+            .find("recover_on_startup(&recovery_handle, recovery_scan_started_ms)")
+            .expect("recovery call");
+        assert!(
+            captured < hooks,
+            "a hook is installed before the scan start"
+        );
+        assert!(captured < passed);
+    }
 
     #[test]
     fn spool_cap_scales_with_the_format() {

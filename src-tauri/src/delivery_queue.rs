@@ -1157,7 +1157,11 @@ mod tests {
                     None,
                     true,
                     false,
-                    Duration::from_millis(80)
+                    // A 1 s TTL survives a slow journal write on a loaded
+                    // runner (80 ms made the begin itself return Expired,
+                    // #764); the wait after the reload stays well under the
+                    // 3 s bound.
+                    Duration::from_millis(1_000)
                 ),
                 Turn::Ready
             );
@@ -1182,7 +1186,7 @@ mod tests {
             Turn::Ready
         );
         assert!(
-            started.elapsed() < Duration::from_millis(600),
+            started.elapsed() < Duration::from_millis(3_000),
             "expired pending id blocked the new ticket: {:?}",
             started.elapsed()
         );
@@ -1206,15 +1210,18 @@ mod tests {
                 None,
                 true,
                 false,
-                Duration::from_millis(120)
+                // Long enough to survive a slow journal write on a loaded
+                // runner (#764); the expiry below is simulated by passing a
+                // future clock instead of sleeping through a tiny TTL.
+                Duration::from_secs(2)
             ),
             Turn::Ready
         );
         assert!(queue.claim_recovery(old_seq, now_ms()));
-        // The old ticket's TTL elapses while recovery's external paste runs.
-        std::thread::sleep(Duration::from_millis(150));
+        // The old ticket's TTL has elapsed while recovery's external paste
+        // runs: the simulated clock is far past the deadline.
         assert!(
-            queue.expire_pending(now_ms()).is_empty(),
+            queue.expire_pending(now_ms() + 60_000).is_empty(),
             "in-flight recovery row must not be expired away"
         );
         let new_seq = queue.reserve();

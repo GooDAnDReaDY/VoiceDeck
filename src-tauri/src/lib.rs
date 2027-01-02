@@ -2393,6 +2393,10 @@ pub fn run() {
             local_llm::stop_local_llm,
         ])
         .setup(move |app| {
+            // Taken before any hotkey, hook or launcher flag can start a
+            // dictation: a spool created at or after this instant belongs to
+            // a live session, not to the crashed previous run (#731).
+            let recovery_scan_started_ms = crate::recovery::now_ms();
             if let Ok(dir) = app.path().resource_dir() {
                 cleanup_engine::set_resource_dir(dir);
             }
@@ -2521,7 +2525,7 @@ pub fn run() {
             // restore it off the setup thread so the UI appears at once.
             let recovery_handle = app.handle().clone();
             std::thread::spawn(move || {
-                crate::recovery::recover_on_startup(&recovery_handle);
+                crate::recovery::recover_on_startup(&recovery_handle, recovery_scan_started_ms);
             });
             let history_handle = app.handle().clone();
             std::thread::spawn(move || {

@@ -132,6 +132,7 @@ pub fn is_terminal_exe(exe: &str) -> bool {
             | "powershell"
             | "pwsh"
             | "conhost"
+            | "openconsole"
             | "mintty"
             | "wt"
             | "gnome-terminal"
@@ -141,6 +142,9 @@ pub fn is_terminal_exe(exe: &str) -> bool {
             | "alacritty"
             | "kitty"
             | "wezterm"
+            | "wezterm-gui"
+            | "foot"
+            | "tabby"
             | "xterm"
             | "terminator"
             | "tilix"
@@ -513,6 +517,11 @@ mod tests {
             "/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
             "/Applications/iTerm.app/Contents/MacOS/iTerm2",
             "Warp",
+            // #676: the Windows paste path's former local list lived here.
+            "OpenConsole.exe",
+            "wezterm-gui.exe",
+            "foot",
+            "tabby.exe",
         ] {
             assert!(is_terminal_exe(exe), "{exe}");
         }
