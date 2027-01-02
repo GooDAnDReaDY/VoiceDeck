@@ -35,31 +35,23 @@
 </div>
 
 <p align="center">
-  <img src=".github/assets/voicedeck-demo-ru.gif" alt="Работа VoiceDeck: горячая клавиша, локальное распознавание, локальная полировка ONNX на CPU и вставка в курсор" width="92%" /><br />
-  <sub>Горячая клавиша → локальное распознавание → собственная ONNX-полировка на CPU → чистый текст в курсоре (0 байт в сеть)</sub>
-</p>
-
-<p align="center">
   <img src=".github/assets/voicedeck-ui-showcase-ru.png" alt="VoiceDeck Studio — светлая тема Alabaster Studio" width="92%" /><br />
   <sub>VoiceDeck Studio · flyout трея · светлая тема Alabaster Studio · раздел «Модели SLM»</sub>
 </p>
-
-<table align="center">
-  <tr><td align="center">
-    ⭐ <strong>Если VoiceDeck экономит вам время — поставьте звезду репозиторию</strong>: звёзды напрямую мотивируют автора развивать проект.<br /><br />
-    🐛 <strong>Нашли баг или не хватает функции?</strong> Откройте <a href="https://github.com/GooDAnDReaDY/VoiceDeck/issues">issue</a> или напишите в <a href="https://github.com/GooDAnDReaDY/VoiceDeck/discussions">Discussions</a> — а pull request'ы с новым функционалом очень приветствуются.
-  </td></tr>
-</table>
 
 **VoiceDeck — оффлайн-ввод голосом с открытым исходным кодом для Windows, Linux и macOS.** Зажмите клавишу, объясните задачу голосом, отпустите — чистый текст с пунктуацией появится в Codex, Claude Code, Cursor, Telegram или любом текстовом редакторе. Бесплатно, локально и без подписки.
 
 Нажмите или удерживайте глобальную горячую клавишу и говорите — VoiceDeck распознаёт речь на вашем компьютере, прибирает текст собственными компактными локальными моделями полировки (RU и EN) и вставляет результат в позицию курсора. Можно записывать совещания с локальной диаризацией спикеров, переводить и редактировать текст локальным ИИ. Аудио и расшифровки остаются на устройстве, аккаунтов и телеметрии нет.
 
 <p align="center">
-  <img src=".github/assets/demo-ru.gif" alt="Удерживайте Ctrl+Space и говорите — VoiceDeck печатает текст в курсор" width="80%" />
+  <img src=".github/assets/demo-ru.gif" alt="Работа VoiceDeck: горячая клавиша, локальное распознавание, локальная полировка ONNX на CPU и вставка в курсор" width="92%" /><br />
+  <sub>Горячая клавиша → локальное распознавание → собственная ONNX-полировка на CPU → чистый текст в курсоре (0 байт в сеть)</sub>
 </p>
 
 Приложение написано на Rust, Tauri 2, React и TypeScript (`transcribe.cpp` / `ggml` + ONNX Runtime). Релизы выходят после серии аудитов безопасности, покрывших разграничение прав IPC, проверку SHA-256 и подписанные обновления с защитой от даунгрейда. Основная платформа — Windows; поддерживаются Linux X11 и Wayland (в Wayland хоткеи назначаются через системный портал, привязка клавиш в композиторе остаётся запасным вариантом). Для macOS на Apple Silicon (`arm64`) собирается экспериментальный DMG: он подписан ad-hoc и не нотаризован (без Apple Developer ID), поэтому Gatekeeper предупредит при первом запуске; включение сборки в конкретный релиз остаётся за мейнтейнерами. Установщик Windows не подписан код-подписью, поэтому возможны предупреждения SmartScreen — см. [политику подписания кода](#политика-подписания-кода).
+
+> [!TIP]
+> **Нравится VoiceDeck?** Звезда репозиторию помогает другим находить проект. Нашли баг или хотите предложить функцию — откройте [issue](https://github.com/GooDAnDReaDY/VoiceDeck/issues) или напишите в [Discussions](https://github.com/GooDAnDReaDY/VoiceDeck/discussions), а pull request'ы приветствуются.
 
 ## Что умеет VoiceDeck
 

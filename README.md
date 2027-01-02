@@ -35,31 +35,23 @@
 </div>
 
 <p align="center">
-  <img src=".github/assets/voicedeck-demo-en.gif" alt="VoiceDeck workflow: global shortcut, local speech recognition, local ONNX text polishing on CPU, pasted at cursor" width="92%" /><br />
-  <sub>Global shortcut → local speech recognition → self-trained ONNX text polishing on CPU → clean text at cursor (0 bytes sent)</sub>
-</p>
-
-<p align="center">
   <img src=".github/assets/voicedeck-ui-showcase-en.png" alt="VoiceDeck Studio — Command Deck theme" width="92%" /><br />
   <sub>VoiceDeck Studio · tray flyout · dark Command Deck theme · SLM models section</sub>
 </p>
-
-<table align="center">
-  <tr><td align="center">
-    ⭐ <strong>If VoiceDeck saves you time, star the repository</strong> — stars directly motivate the author to keep developing the project.<br /><br />
-    🐛 <strong>Found a bug or missing a feature?</strong> Open an <a href="https://github.com/GooDAnDReaDY/VoiceDeck/issues">issue</a> or join <a href="https://github.com/GooDAnDReaDY/VoiceDeck/discussions">Discussions</a> — pull requests with new functionality are very welcome.
-  </td></tr>
-</table>
 
 **VoiceDeck — open-source offline voice typing for Windows, Linux, and macOS.** Dictate into any app, clean up raw transcripts with compact self-trained local ONNX polishing models, record meetings with on-device speaker diarization, and translate or refine text locally. No subscription. No mandatory account. Your hardware, your data.
 
 Press or hold a global shortcut and speak — finished, punctuated text lands at the cursor in Codex, Claude Code, Cursor, Telegram, or any editor. Recognition, text polishing, translation, and optional local LLM editing run on your machine: audio and transcripts stay local, with no accounts and no telemetry.
 
 <p align="center">
-  <img src=".github/assets/demo-en.gif" alt="Hold Ctrl+Space and speak — VoiceDeck types at the cursor" width="80%" />
+  <img src=".github/assets/demo-en.gif" alt="VoiceDeck workflow: global shortcut, local speech recognition, local ONNX text polishing on CPU, pasted at cursor" width="92%" /><br />
+  <sub>Global shortcut → local speech recognition → self-trained ONNX text polishing on CPU → clean text at cursor (0 bytes sent)</sub>
 </p>
 
-Written in Rust, Tauri 2, React, and TypeScript (`transcribe.cpp` / `ggml` + ONNX Runtime). Releases ship after repeated security audits covering IPC permissions, runtime checksum verification, and signed update artifacts with version-bound, downgrade-protected minisign signatures. Windows is the primary platform; Linux X11 and Wayland are supported (Wayland binds shortcuts through the desktop portal, with compositor key bindings as a fallback). macOS is available as an experimental Apple Silicon (`arm64`) DMG: it is ad-hoc signed and not notarized (no Apple Developer ID), so Gatekeeper will warn on first launch, and it is enabled per release by the maintainers. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing-policy).
+Written in Rust, Tauri 2, React, and TypeScript (`transcribe.cpp` / `ggml` + ONNX Runtime). Releases ship after repeated security audits covering IPC permissions, runtime checksum verification, and signed update artifacts with version-bound, downgrade-protected minisign signatures. Windows is the primary platform; Linux X11 and Wayland are supported (Wayland binds shortcuts through the desktop portal, with compositor key bindings as a fallback). macOS Apple Silicon (`arm64`) is available via Homebrew Cask or DMG: builds are ad-hoc signed and not notarized (no Apple Developer ID yet), so Gatekeeper warns on first launch. Windows installers are unsigned, so SmartScreen may display a warning — see the [code signing policy](#code-signing-policy).
+
+> [!TIP]
+> **Like VoiceDeck?** Starring the repository helps others find it. Found a bug or want to propose a feature? Open an [issue](https://github.com/GooDAnDReaDY/VoiceDeck/issues) or join [Discussions](https://github.com/GooDAnDReaDY/VoiceDeck/discussions) — pull requests are welcome.
 
 ## What you can do
 
