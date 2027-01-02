@@ -94,6 +94,7 @@ pub(crate) const CLIPBOARD_FALLBACK: &str = "transcript is on the clipboard";
 /// Clipboard paste put the transcript on the clipboard, but the synthetic
 /// Ctrl+V could not be delivered to the target (an elevated window, lost
 /// focus). The clipboard is restored; the caller reports the failure (#675).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) const CTRL_V_NOT_SENT: &str = "paste: Ctrl+V was not sent";
 
 pub(crate) fn flatten_control_chars(text: &str) -> String {
