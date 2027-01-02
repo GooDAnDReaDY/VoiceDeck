@@ -1495,6 +1495,7 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
                 EndMode::Cancel { reason, mode },
                 "cancel",
                 session,
+                None,
             );
         }
         HotkeyEvent::Toggle => {
@@ -1534,7 +1535,7 @@ fn dispatch_event(app: &tauri::AppHandle, event: HotkeyEvent) {
                 })
                 .unwrap_or(false);
             if applies {
-                end_with_reason(app, &hm, EndMode::Finish, reason, None);
+                end_with_reason(app, &hm, EndMode::Finish, reason, None, None);
             }
         }
     }
@@ -2027,7 +2028,7 @@ fn handle_main_worker(
                     }
                 }
                 if end_now {
-                    end(app, &hm, EndMode::Finish);
+                    end_at(app, &hm, EndMode::Finish, Some(at));
                     if let Ok(mut inner) = hm.inner.lock() {
                         inner.press_at = None;
                     }
@@ -2065,7 +2066,7 @@ fn handle_main_worker(
                     }
                 }
                 if end_now {
-                    end(app, &hm, EndMode::Finish);
+                    end_at(app, &hm, EndMode::Finish, Some(at));
                     if let Ok(mut inner) = hm.inner.lock() {
                         inner.press_at = None;
                     }
@@ -2080,6 +2081,16 @@ fn handle_main_worker(
 /// long after it happened, and starting the capture may take longer than the
 /// hold threshold; neither delay is part of the hold. Without a recorded
 /// press the release ends the session, as before.
+/// Duration of a session end: the physical press-to-release span when the
+/// release event carries the OS time, up to now for timer- and cancel-driven
+/// ends, zero without a recorded press (#659).
+fn session_held(press_at: Option<Instant>, released_at: Option<Instant>) -> u64 {
+    match press_at {
+        Some(press) => held_ms(Some(press), released_at.unwrap_or_else(Instant::now)),
+        None => 0,
+    }
+}
+
 fn held_ms(press_at: Option<Instant>, released_at: Instant) -> u64 {
     press_at
         .map(|pressed| released_at.saturating_duration_since(pressed).as_millis() as u64)
@@ -2611,7 +2622,13 @@ fn release_cancel(app: &tauri::AppHandle, inner: &mut HotkeyInner) {
 }
 
 fn end(app: &tauri::AppHandle, hm: &HotkeyManager, mode: EndMode) {
-    end_with_reason(app, hm, mode, "hotkey", None);
+    end_at(app, hm, mode, None);
+}
+
+/// End the session with the OS time of the release that caused it, so the
+/// recorded hold is the physical press-to-release span (#659).
+fn end_at(app: &tauri::AppHandle, hm: &HotkeyManager, mode: EndMode, released_at: Option<Instant>) {
+    end_with_reason(app, hm, mode, "hotkey", None, released_at);
 }
 
 /// Cancel a live-editor recording from the preview window. Going through the
@@ -2627,6 +2644,7 @@ pub(crate) fn cancel_live_editor_session(app: &tauri::AppHandle) {
             mode: "live_editor",
         },
         "cancel",
+        None,
         None,
     );
     // If the stop key was already released, `end_with_reason` had no active
@@ -2664,6 +2682,7 @@ fn end_with_reason(
     mode: EndMode,
     reason: &'static str,
     bound: Option<u64>,
+    released_at: Option<Instant>,
 ) {
     // Transition the session under the lock, then release it before any slow
     // audio stop / worker join / mute restore work. Status heartbeats and the
@@ -2692,10 +2711,7 @@ fn end_with_reason(
             }
             return;
         }
-        let held = inner
-            .press_at
-            .map(|t| t.elapsed().as_millis() as u64)
-            .unwrap_or(0);
+        let held = session_held(inner.press_at, released_at);
         let cancel = match mode {
             EndMode::Cancel { reason, mode } => Some(CancelInfo {
                 reason,
@@ -3415,7 +3431,7 @@ mod tests {
 
 #[cfg(test)]
 mod hold_tests {
-    use super::held_ms;
+    use super::{held_ms, session_held};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -3442,6 +3458,18 @@ mod hold_tests {
     #[test]
     fn a_release_without_a_press_ends_the_session() {
         assert_eq!(held_ms(None, Instant::now()), u64::MAX);
+    }
+
+    #[test]
+    fn the_logged_hold_uses_the_release_time_not_the_processing_time() {
+        // #659: the session end is processed long after the release; the
+        // recorded hold is the physical press-to-release span, and a
+        // timer-driven end without a release event still records a duration.
+        let pressed = Instant::now();
+        let released = pressed + Duration::from_millis(500);
+        assert_eq!(session_held(Some(pressed), Some(released)), 500);
+        assert_eq!(session_held(None, Some(released)), 0);
+        assert!(session_held(Some(pressed), None) < u64::MAX);
     }
 }
 

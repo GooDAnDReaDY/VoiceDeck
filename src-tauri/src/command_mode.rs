@@ -88,6 +88,13 @@ fn paste_plain(app: &tauri::AppHandle, text: &str) {
     }
 }
 
+/// The error shown when a command needs a recent dictation and there is
+/// none: the island has no i18n runtime, so the backend resolves the UI
+/// language (#441).
+pub(crate) fn no_recent_dictations(app: &tauri::AppHandle) -> String {
+    crate::overlay::localized_message(app, "Нет недавних диктовок", "No recent dictations")
+}
+
 /// Run a matched command. Returns Ok(false) when the text is not a command,
 /// so the caller can fall back to normal dictation.
 pub(crate) fn run(app: &tauri::AppHandle, text: &str) -> Result<bool, String> {
@@ -97,18 +104,16 @@ pub(crate) fn run(app: &tauri::AppHandle, text: &str) -> Result<bool, String> {
     log::info!("command mode: {command:?}");
     match command {
         Command::CopyLast => {
-            let last = crate::history::latest_text(app)
-                .ok_or_else(|| "Нет недавних диктовок".to_string())?;
+            let last = crate::history::latest_text(app).ok_or_else(|| no_recent_dictations(app))?;
             crate::paste::copy_to_clipboard(&last)?;
         }
         Command::PasteLast => {
-            let last = crate::history::latest_text(app)
-                .ok_or_else(|| "Нет недавних диктовок".to_string())?;
+            let last = crate::history::latest_text(app).ok_or_else(|| no_recent_dictations(app))?;
             paste_plain(app, &last);
         }
         Command::TranslateLast => {
             let Some((id, source)) = crate::history::latest_source_entry(app) else {
-                return Err("Нет недавних диктовок".into());
+                return Err(no_recent_dictations(app));
             };
             let settings = crate::settings::load(app);
             let target = settings.translate_to.clone().unwrap_or_else(|| "en".into());

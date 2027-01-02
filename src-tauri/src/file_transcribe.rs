@@ -998,6 +998,23 @@ fn transcribe_stream(
     };
     cancelled = finalize_cancellation(cancelled, cancel, commit_gate);
     let status = if cancelled { "cancelled" } else { "done" };
+    if diarization_too_long && !cancelled {
+        // The History warning alone is a raw code in the row: the user also
+        // hears about the skipped speaker labels right away (#429).
+        let msg = crate::overlay::localized_message(
+            app,
+            "Файл длиннее 60 минут — расшифрован без разметки говорящих",
+            "The file is longer than 60 minutes — transcribed without speaker labels",
+        );
+        crate::notices::publish(
+            app,
+            "file.diarization_skipped_long",
+            "info",
+            &msg,
+            serde_json::json!({ "limit_minutes": 60 }),
+            12_000,
+        );
+    }
     // History off: the user does not want transcripts kept, files included
     // (#689). The temporary WAV has no owner then and is removed.
     let history = if file_transcript_goes_to_history(&crate::settings::load(app)) {
@@ -1816,6 +1833,24 @@ mod tests {
         assert!(!super::within_diarize_limit(3600 * 16_000 + 1));
         assert!(!super::within_diarize_limit(2 * 3600 * 16_000));
         assert!(!super::within_diarize_limit(0));
+    }
+
+    #[test]
+    fn an_over_long_file_gets_a_notice_and_a_history_warning() {
+        // #429: speaker labels skipped on a >60 min file are visible to the
+        // user (notice) and recorded as a History warning.
+        let src = include_str!("file_transcribe.rs");
+        let notice = src
+            .find("\"file.diarization_skipped_long\"")
+            .expect("notice code");
+        let warning = src
+            .find("diarization_skipped_long: files longer than 60 minutes")
+            .expect("history warning");
+        assert!(
+            notice < warning,
+            "the notice comes before the History write"
+        );
+        assert!(src.contains("if diarization_too_long {"));
     }
 
     #[test]

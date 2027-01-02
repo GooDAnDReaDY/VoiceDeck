@@ -674,7 +674,7 @@ export function OverviewTab({
           </div>
           <div className="flex items-center justify-between gap-2 min-w-0 sm:col-span-2">
             <span className="truncate">{t("general.translate_en")}</span>
-            <Switch
+            <Switch label={t("general.translate_en")}
               checked={!!output?.translate_to_english}
               onToggle={() => saveOutput({ translate_to_english: !output?.translate_to_english })}
             />
@@ -684,7 +684,7 @@ export function OverviewTab({
           </div>
           <div className="flex items-center justify-between gap-2 min-w-0 sm:col-span-2">
             <span className="truncate">{t("general.remove_fillers")}</span>
-            <Switch
+            <Switch label={t("general.remove_fillers")}
               checked={!!writing?.remove_fillers}
               onToggle={() => saveWriting({ remove_fillers: !writing?.remove_fillers })}
             />
@@ -730,14 +730,14 @@ export function OverviewTab({
           </div>
           <div className="flex items-center justify-between gap-2 min-w-0 sm:col-span-2">
             <span className="truncate">{t("general.voice_commands").split(" (")[0]}</span>
-            <Switch
+            <Switch label={t("general.voice_commands")}
               checked={writing?.voice_commands ?? true}
               onToggle={() => saveWriting({ voice_commands: !(writing?.voice_commands ?? true) })}
             />
           </div>
           <div className="flex items-center justify-between gap-2 min-w-0 sm:col-span-2">
             <span className="truncate">{t("overview.auto_model")}</span>
-            <Switch
+            <Switch label={t("overview.auto_model")}
               checked={writing?.auto_route ?? false}
               onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? false) })}
             />

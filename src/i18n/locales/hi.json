@@ -178,12 +178,12 @@
     "hint_model_keep_loaded": "निष्क्रियता के बाद भी स्पीच मॉडल कभी अनलोड नहीं होता। अगली डिक्टेशन बिना पुनः लोड की देरी के शुरू होती है; मॉडल RAM या VRAM में बना रहता है। 8 GB या अधिक RAM वाले कंप्यूटर पर यह डिफ़ॉल्ट रूप से चालू रहता है।",
     "hint_preload_model": "लॉन्च के तुरंत बाद सक्रिय स्पीच मॉडल को पृष्ठभूमि में लोड करता है ताकि पहली डिक्टेशन बिना प्रतीक्षा शुरू हो। अगली डिक्टेशन तक RAM या VRAM खाली रखने के लिए इसे बंद करें।",
     "hotkey": "हॉटकी और कैप्चर",
-    "cancel_shortcut": "Cancel dictation",
-    "hint_cancel_shortcut": "Shortcut that discards the active recording without inserting text. Used only while recording; press Esc while capturing to reset it to Escape.",
-    "cancel_mode": "Escape cancel mode",
-    "hint_cancel_mode": "Instant cancels on the first press. Double requires two presses within 0.7 s to avoid accidental cancellation. Off leaves the cancel key to the focused application.",
-    "cancel_mode_instant": "Instant",
-    "cancel_mode_double": "Double press",
+    "cancel_shortcut": "डिक्टेशन रद्द करें",
+    "hint_cancel_shortcut": "वह शॉर्टकट जो टेक्स्ट डाले बिना सक्रिय रिकॉर्डिंग छोड़ देता है। केवल रिकॉर्डिंग के दौरान लागू; कैप्चर करते समय Esc दबाकर इसे Escape पर लौटाएँ।",
+    "cancel_mode": "Escape रद्द करने का तरीका",
+    "hint_cancel_mode": "«तुरंत» पहले दबाव पर रद्द करता है। «दो बार» गलती से रद्द होने से बचने के लिए 0.7 सेकंड में दो दबाव माँगता है। «बंद» कुंजी को सक्रिय ऐप के पास छोड़ देता है।",
+    "cancel_mode_instant": "तुरंत",
+    "cancel_mode_double": "दो बार",
     "cancel_mode_off": "Off",
     "record": "शॉर्टकट",
     "record_postprocess": "डिक्टेशन + पोस्ट-प्रोसेस",
@@ -1066,17 +1066,17 @@
     "approval_save_failed": "निर्णय सहेजा नहीं जा सका: {{error}}"
   },
   "pipeline": {
-    "title": "Output pipeline",
-    "hint": "Order and enable processing steps. The Try field shows each step result without touching History.",
-    "try_placeholder": "Try text…",
-    "try_button": "Preview",
-    "preview_result": "Result",
-    "step_snippets": "Snippets",
-    "step_voice_commands": "Voice commands",
+    "title": "आउटपुट पाइपलाइन",
+    "hint": "चरणों को क्रम में लगाएँ और चालू करें। «आज़माएँ» फ़ील्ड हर चरण का नतीजा इतिहास बदले बिना दिखाता है।",
+    "try_placeholder": "जाँचने के लिए टेक्स्ट…",
+    "try_button": "झलक",
+    "preview_result": "नतीजा",
+    "step_snippets": "स्निपेट",
+    "step_voice_commands": "वॉइस कमांड",
     "step_punctuation": "विराम चिह्न और अक्षर-स्थिति",
-    "step_cleanup": "Cleanup & fillers",
-    "step_dictionary": "Dictionary",
-    "step_trailing_space": "Trailing space"
+    "step_cleanup": "सफ़ाई और भराव शब्द",
+    "step_dictionary": "शब्दकोश",
+    "step_trailing_space": "अंत में स्पेस"
   },
   "live_captions": {
     "title": "लाइव कैप्शन और अनुवाद",
@@ -1176,11 +1176,17 @@
       "arbitration": "एक मीटिंग रिकॉर्डिंग चल रही है। डिक्टेशन और मीटिंग एक ही माइक्रोफ़ोन साझा करते हैं।"
     },
     "file": {
-      "sidecar_failed": "ट्रांसक्रिप्ट स्रोत फ़ाइल के पास सेव नहीं हो सका।"
+      "sidecar_failed": "ट्रांसक्रिप्ट स्रोत फ़ाइल के पास सेव नहीं हो सका।",
+      "diarization_skipped_long": "फ़ाइल 60 मिनट से लंबी है — वक्ता लेबल के बिना ट्रांसक्राइब किया गया"
     },
     "settings": {
       "recovered": "सेटिंग्स फ़ाइल क्षतिग्रस्त थी — पढ़ने योग्य मान बहाल किए गए। मूल फ़ाइल की प्रति settings.json के पास रखी गई है।",
       "corrupt_stuck": "सेटिंग्स फ़ाइल क्षतिग्रस्त थी और उसे हटाया नहीं जा सका। पढ़ने योग्य मान इस सत्र के लिए बहाल हैं; जब तक फ़ाइल बदली नहीं जा सकती, बदलाव सेव नहीं होंगे।"
+    },
+    "model": {
+      "activation_deferred": "मॉडल डाउनलोड हो गया है। डिक्टेशन खत्म होने पर इसे स्टूडियो में सक्रिय करें।",
+      "load_failed": "डाउनलोड किया गया मॉडल लोड नहीं हुआ: {{error}}",
+      "download_failed": "मॉडल डाउनलोड विफल: {{error}}"
     }
   }
 }

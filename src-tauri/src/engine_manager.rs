@@ -2611,8 +2611,26 @@ pub(crate) fn transcribe_samples(
                 crate::corrections::forget();
             } else if settings.copy_only.unwrap_or(false) {
                 match crate::paste::copy_to_clipboard(&out_text) {
-                    Ok(()) => log::info!("copy-only: transcript placed on the clipboard"),
-                    Err(e) => log::warn!("copy-only: clipboard write failed: {e}"),
+                    Ok(()) => {
+                        log::info!("copy-only: transcript placed on the clipboard");
+                        // Close the island session: without a terminal state
+                        // it stays on "transcribing" (#673).
+                        crate::overlay::set_state(
+                            app,
+                            "done",
+                            Some(out_text.chars().count() as u64),
+                            None,
+                        );
+                    }
+                    Err(e) => {
+                        log::warn!("copy-only: clipboard write failed: {e}");
+                        let msg = crate::overlay::localized_message(
+                            app,
+                            "Не удалось скопировать текст в буфер обмена",
+                            "Could not copy the text to the clipboard",
+                        );
+                        crate::overlay::set_state(app, "error", None, Some(&msg));
+                    }
                 }
             } else {
                 let delivery_exe = session_app_exe(target_exe, target_window);
@@ -7552,6 +7570,26 @@ mod cleanup_style_tests {
             prompt: "Rewrite this as a poem".into(),
         }]);
         assert!(!cleanup_style_is_default(&settings));
+    }
+}
+
+#[cfg(test)]
+mod copy_only_tests {
+    #[test]
+    fn copy_only_closes_the_island_with_a_terminal_state() {
+        // #673: a copy-only dictation must not leave the island on
+        // "transcribing": the copy branch sets "done" or "error".
+        let src = include_str!("engine_manager.rs");
+        let start = src
+            .find("else if settings.copy_only.unwrap_or(false) {")
+            .expect("copy-only branch");
+        let body = &src[start..start + 1400];
+        assert!(body.contains("set_state(\n                            app,\n                            \"done\"")
+            || body.contains("set_state(app, \"done\""), "no done state in the copy-only branch");
+        assert!(
+            body.contains("set_state(app, \"error\""),
+            "no error state in the copy-only branch"
+        );
     }
 }
 

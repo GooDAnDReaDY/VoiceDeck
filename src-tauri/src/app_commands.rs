@@ -2616,7 +2616,7 @@ pub fn dismiss_vocabulary_suggestion(app: tauri::AppHandle, word: String) -> Res
 /// the corrected text back in History. Used by the tray menu.
 pub fn fix_last_dictation_impl(app: &tauri::AppHandle) -> Result<String, String> {
     let Some((id, text)) = crate::history::latest_source_entry(app) else {
-        return Err("Нет недавних диктовок".into());
+        return Err(crate::command_mode::no_recent_dictations(app));
     };
     crate::local_llm::ensure_started(app)?;
     let s = crate::settings::load(app);

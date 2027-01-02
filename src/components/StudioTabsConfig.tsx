@@ -630,7 +630,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
             </div>
             <div className="flex justify-between items-center">
               <HintLabel text={t("general.remove_fillers")} hint={t("general.hint_remove_fillers")} />
-              <Switch
+              <Switch label={t("general.remove_fillers")}
                 checked={!!writing?.remove_fillers}
                 onToggle={() => saveWriting({ remove_fillers: !(writing?.remove_fillers ?? false) })}
               />
@@ -708,7 +708,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
             </div>
             <div className="flex justify-between items-center">
               <HintLabel text={t("general.long_form")} hint={t("general.hint_long_form")} />
-              <Switch
+              <Switch label={t("general.long_form")}
                 checked={writing?.long_form_chunking ?? true}
                 onToggle={() =>
                   saveWriting({ long_form_chunking: !(writing?.long_form_chunking ?? true) })
@@ -736,14 +736,14 @@ export function RulesTab({ deck }: { deck: DeckState }) {
             )}
             <div className="flex justify-between items-center">
               <HintLabel text={t("general.voice_commands")} hint={t("general.hint_voice_commands")} />
-              <Switch
+              <Switch label={t("general.voice_commands")}
                 checked={writing?.voice_commands ?? true}
                 onToggle={() => saveWriting({ voice_commands: !(writing?.voice_commands ?? true) })}
               />
             </div>
             <div className="flex justify-between items-center">
               <HintLabel text={t("general.assistant_voice")} hint={t("general.hint_assistant_voice")} />
-              <Switch
+              <Switch label={t("general.assistant_voice")}
                 checked={writing?.assistant_voice_commands ?? true}
                 onToggle={() =>
                   saveWriting({
@@ -773,7 +773,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
             </div>
             <div className="flex justify-between items-center">
               <HintLabel text={t("general.auto_route")} hint={t("general.hint_auto_route")} />
-              <Switch
+              <Switch label={t("general.auto_route")}
                 checked={writing?.auto_route ?? false}
                 onToggle={() => saveWriting({ auto_route: !(writing?.auto_route ?? false) })}
               />
@@ -1155,7 +1155,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                   />
                   <div className="flex items-center gap-2">
                     <span>{t("general.translate_en")}</span>
-                    <Switch
+                    <Switch label={t("general.translate_en")}
                       checked={m.translate_to_english === true}
                       onToggle={() =>
                         updateMode(i, { translate_to_english: !(m.translate_to_english === true) })
@@ -1822,7 +1822,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
             <div className="border-t pt-3 space-y-2.5" style={{ borderColor: "var(--vd-border)" }}>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold">{t("general.llm_fallback")}</span>
-                <Switch checked={!!postprocess?.fallback_enabled} onToggle={toggleFallback} />
+                <Switch label={t("general.llm_fallback")} checked={!!postprocess?.fallback_enabled} onToggle={toggleFallback} />
               </div>
               <p className="text-[10.5px] m-0" style={{ color: "var(--vd-muted)" }}>
                 {t("general.llm_fallback_hint")}
@@ -1903,7 +1903,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
               {t("general.hint_project_context")}
             </div>
           </div>
-          <Switch
+          <Switch label={t("general.project_context")}
             checked={writing?.context_enabled ?? false}
             onToggle={() =>
               saveWriting({ context_enabled: !(writing?.context_enabled ?? false) })
@@ -1965,7 +1965,7 @@ export function RulesTab({ deck }: { deck: DeckState }) {
                 text={t("general.context_at_prefix")}
                 hint={t("general.hint_context_at_prefix")}
               />
-              <Switch
+              <Switch label={t("general.context_at_prefix")}
                 checked={writing?.context_at_prefix ?? true}
                 onToggle={() =>
                   saveWriting({ context_at_prefix: !(writing?.context_at_prefix ?? true) })
@@ -2672,7 +2672,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
         </p>
         <div className="flex justify-between items-center">
           <span>{t("loopback.enabled")}</span>
-          <Switch
+          <Switch label={t("loopback.enabled")}
             checked={loopback?.enabled ?? false}
             onToggle={() => {
               if (!loopback) return;
@@ -2717,7 +2717,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
         </div>
         <div className="flex justify-between items-center">
           <span>{t("loopback.mcp")}</span>
-          <Switch
+          <Switch label={t("loopback.mcp")}
             checked={loopback?.mcp_enabled ?? false}
             onToggle={() => {
               if (!loopback) return;
@@ -2732,7 +2732,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
         </div>
         <div className="flex justify-between items-center">
           <span>{t("loopback.mcp_control")}</span>
-          <Switch
+          <Switch label={t("loopback.mcp_control")}
             checked={loopback?.mcp_allow_control ?? false}
             onToggle={() => {
               if (!loopback) return;
@@ -2747,7 +2747,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
         </div>
         <div className="flex justify-between items-center gap-2">
           <span>{t("loopback.save_history")}</span>
-          <Switch
+          <Switch label={t("loopback.save_history")}
             checked={loopback?.save_history ?? false}
             onToggle={() => {
               if (!loopback) return;
@@ -3028,13 +3028,13 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
               text={t("general.autostart")}
               hint={t("general.hint_autostart")}
             />
-            <Switch checked={autostart} onToggle={toggleAutostart} />
+            <Switch label={t("general.autostart")} checked={autostart} onToggle={toggleAutostart} />
           </div>
 
           <div className="space-y-1">
             <div className="flex justify-between items-center">
               <span>{t("about.silent_updates")}</span>
-              <Switch
+              <Switch label={t("about.silent_updates")}
                 checked={silentUpdate}
                 onToggle={() => {
                   const next = !silentUpdate;
@@ -3144,7 +3144,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
 
           <div className="flex justify-between items-center">
             <span>{t("about.show_tray")}</span>
-            <Switch
+            <Switch label={t("about.show_tray")}
               checked={appBehavior?.show_tray_icon ?? true}
               onToggle={() =>
                 saveAppBehavior({ show_tray_icon: !(appBehavior?.show_tray_icon ?? true) })
@@ -3155,7 +3155,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
           {(appBehavior?.show_tray_icon ?? true) && (
             <div className="flex justify-between items-center">
               <span>{t("about.start_hidden")}</span>
-              <Switch
+              <Switch label={t("about.start_hidden")}
                 checked={appBehavior?.start_hidden ?? true}
                 onToggle={() =>
                   saveAppBehavior({ start_hidden: !(appBehavior?.start_hidden ?? true) })
@@ -3201,7 +3201,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
           <div className="space-y-1">
             <div className="flex justify-between items-center">
               <span>{t("about.update_checks")}</span>
-              <Switch
+              <Switch label={t("about.update_checks")}
                 checked={appBehavior?.update_checks_enabled ?? true}
                 onToggle={() =>
                   saveAppBehavior({
@@ -3240,7 +3240,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
 
           <div className="flex justify-between items-center">
             <span>{t("about.whats_new_toggle")}</span>
-            <Switch
+            <Switch label={t("about.whats_new_toggle")}
               checked={appBehavior?.show_whats_new_on_update ?? true}
               onToggle={() =>
                 saveAppBehavior({
@@ -3396,7 +3396,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
               {t("about.experimental_hint")}
             </div>
           </div>
-          <Switch
+          <Switch label={t("about.experimental")}
             checked={appBehavior?.experimental_enabled ?? false}
             onToggle={() =>
               saveAppBehavior({
@@ -3407,7 +3407,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
         </div>
         <div className="flex justify-between items-center">
           <span>{t("about.file_transcription")}</span>
-          <Switch
+          <Switch label={t("about.file_transcription")}
             checked={appBehavior?.file_transcription_enabled ?? true}
             onToggle={() =>
               saveAppBehavior({
@@ -3420,7 +3420,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
         </div>
         <div className="flex justify-between items-center">
           <span>{t("about.file_save_txt")}</span>
-          <Switch
+          <Switch label={t("about.file_save_txt")}
             checked={appBehavior?.file_save_txt ?? true}
             onToggle={() =>
               saveAppBehavior({ file_save_txt: !(appBehavior?.file_save_txt ?? true) })
@@ -3429,7 +3429,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
         </div>
         <div className="flex justify-between items-center">
           <span>{t("about.file_copy_text")}</span>
-          <Switch
+          <Switch label={t("about.file_copy_text")}
             checked={appBehavior?.file_copy_text ?? true}
             onToggle={() =>
               saveAppBehavior({ file_copy_text: !(appBehavior?.file_copy_text ?? true) })
@@ -3440,7 +3440,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
           <>
             <div className="flex justify-between items-center">
               <span>{t("about.lazy_stream_close")}</span>
-              <Switch
+              <Switch label={t("about.lazy_stream_close")}
                 checked={appBehavior?.lazy_stream_close ?? true}
                 onToggle={() =>
                   saveAppBehavior({
@@ -3451,7 +3451,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             </div>
             <div className="flex justify-between items-center">
               <span>{t("about.stream_preview")}</span>
-              <Switch
+              <Switch label={t("about.stream_preview")}
                 checked={appBehavior?.stream_preview ?? false}
                 onToggle={() =>
                   saveAppBehavior({ stream_preview: !(appBehavior?.stream_preview ?? false) })
@@ -3460,7 +3460,7 @@ export function SystemTab({ deck, checkTick }: { deck: DeckState; checkTick: num
             </div>
             <div className="flex justify-between items-center">
               <span>{t("about.diarize_files")}</span>
-              <Switch
+              <Switch label={t("about.diarize_files")}
                 checked={appBehavior?.diarize_files ?? false}
                 onToggle={() =>
                   saveAppBehavior({ diarize_files: !(appBehavior?.diarize_files ?? false) })

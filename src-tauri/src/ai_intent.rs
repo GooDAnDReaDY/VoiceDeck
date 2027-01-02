@@ -458,6 +458,22 @@ fn starts_command(text: &str, command: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// A trailing bare noun is an order only when just a separator or a short
+/// politeness word follows it: "…, конспект" or "…, конспект: …" asks for a
+/// summary, "… Конспект готов" only states that one exists (#449).
+fn trailing_bare_noun_is_order(after: &str) -> bool {
+    let after = after.trim_start();
+    let after = after.trim_start_matches([',', ':', '-', '—', '–']);
+    let after = after.trim_start();
+    if after.is_empty() || after.starts_with([':', '-', '—', '–']) {
+        return true;
+    }
+    let after = after.to_lowercase();
+    ["пожалуйста", "please", "делай", "сделай", "do it"]
+        .iter()
+        .any(|word| after.starts_with(word))
+}
+
 fn detect_trailing(text: &str, settings: &Settings) -> Option<Plan> {
     let trimmed = text.trim_end_matches(['.', '!', '?', ';', ' ', '\n', '\r']);
     // Explicit marker for a free-form instruction: "… — ассистент: …".
@@ -537,8 +553,11 @@ fn detect_trailing(text: &str, settings: &Settings) -> Option<Plan> {
         });
     }
 
+    let bare_summary = tail.strip_prefix("конспект").is_some_and(|after| {
+        starts_command(tail, "конспект") && trailing_bare_noun_is_order(after)
+    });
     let (kind, trigger) = if starts_command(tail, "сделай конспект")
-        || starts_command(tail, "конспект")
+        || bare_summary
         || starts_command(tail, "summarize")
     {
         (Kind::Summary, "summary")
@@ -655,6 +674,7 @@ mod tests {
         // Statements about a summary or a translation are dictation (#449).
         for text in [
             "Конспект готов",
+            "Я всё записал. Конспект готов",
             "Перевод не нужен",
             "покажи оригинал, перевод не нужен",
             "Вот числа. Перевод не нужен.",
@@ -665,6 +685,10 @@ mod tests {
         }
         // Real orders still work.
         assert!(detect("сделай конспект этого текста", &cfg()).is_some());
+        let plan = detect("Я всё записал. Конспект", &cfg()).expect("bare order");
+        assert_eq!(plan.kind, Kind::Summary);
+        // A full sentence after the noun is a statement, not an order.
+        assert!(detect("Я всё записал. Конспект вышел длинным", &cfg()).is_none());
         assert!(detect("Вот текст. Переведи на английский", &cfg()).is_some());
         assert!(detect("посчитай 2 + 2", &cfg()).is_some());
     }

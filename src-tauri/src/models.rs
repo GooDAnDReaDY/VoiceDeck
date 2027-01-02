@@ -1498,7 +1498,7 @@ pub fn download_model(
                             let _ = app2.emit("models-refresh", ());
                             crate::notices::publish(
                                 &app2,
-                                "model.activation-deferred",
+                                "model.activation_deferred",
                                 "info",
                                 &crate::overlay::localized_message(
                                     &app2,
@@ -1520,10 +1520,10 @@ pub fn download_model(
                             let msg = format!("load after download: {e}");
                             crate::notices::publish(
                                 &app2,
-                                "model.load-failed",
+                                "model.load_failed",
                                 "error",
                                 &msg,
-                                serde_json::json!({"id": job.id}),
+                                serde_json::json!({"id": job.id, "error": e}),
                                 15_000,
                             );
                             let _ = app2.emit(
@@ -1544,10 +1544,10 @@ pub fn download_model(
                     let _ = app2.emit("models-refresh", ());
                     crate::notices::publish(
                         &app2,
-                        "model.download-failed",
+                        "model.download_failed",
                         "error",
                         &e,
-                        serde_json::json!({"id": job.id}),
+                        serde_json::json!({"id": job.id, "error": e}),
                         15_000,
                     );
                     let _ = app2.emit(
@@ -2342,6 +2342,46 @@ pub(crate) fn activate_model_path(
     Ok(())
 }
 
+/// Score of an installed model for automatic mode setup (#624). With a
+/// language configured the model must cover it (exact or multilingual), then
+/// a listed language beats a multilingual one, a recommendation and the
+/// rating for that language follow; a model without a rating for the
+/// language uses its best rating, never the sum over all languages (which let
+/// a three-language model outscore a multilingual one for French). Without a
+/// language the summed rating ranks the models.
+fn speech_model_score(model: &CatalogModel, lang: Option<&str>) -> i64 {
+    let Some(lang) = lang else {
+        return model
+            .quality_score
+            .as_object()
+            .map(|scores| scores.values().filter_map(|v| v.as_i64()).sum::<i64>())
+            .unwrap_or(0);
+    };
+    let mut score = 0i64;
+    if supports_language(model, lang) {
+        score += 500;
+    }
+    if model
+        .languages
+        .iter()
+        .any(|item| item.eq_ignore_ascii_case(lang))
+    {
+        score += 300;
+    }
+    if model
+        .recommended_for
+        .iter()
+        .any(|item| item.eq_ignore_ascii_case(lang))
+    {
+        score += 200;
+    }
+    match model.quality_score.get(lang).and_then(|v| v.as_i64()) {
+        Some(quality) => score += quality * 10,
+        None => score += best_score(model) * 10,
+    }
+    score
+}
+
 /// Pick the best installed speech model for automatic mode setup.
 /// `prefer_streaming` only prefers a streaming-capable model when at least one
 /// is installed; otherwise any installed model is used (streaming dictation
@@ -2365,39 +2405,12 @@ fn pick_installed_speech_model(
         if !path.is_file() {
             continue;
         }
-        let language_compatible = lang.as_deref().is_none_or(|lang| {
-            model
-                .languages
-                .iter()
-                .any(|item| item.eq_ignore_ascii_case(lang))
-        });
-        let mut score = 0i64;
-        if let Some(lang) = lang.as_deref() {
-            if model
-                .languages
-                .iter()
-                .any(|item| item.eq_ignore_ascii_case(lang))
-            {
-                score += 500;
-            }
-            if model
-                .recommended_for
-                .iter()
-                .any(|item| item.eq_ignore_ascii_case(lang))
-            {
-                score += 200;
-            }
-            if let Some(quality) = model.quality_score.get(lang).and_then(|v| v.as_i64()) {
-                score += quality * 10;
-            }
-        }
-        if let Some(total) = model
-            .quality_score
-            .as_object()
-            .map(|scores| scores.values().filter_map(|v| v.as_i64()).sum::<i64>())
-        {
-            score += total;
-        }
+        // A multilingual model covers every language; it used to be marked
+        // incompatible and lost to a narrower model (#624).
+        let language_compatible = lang
+            .as_deref()
+            .is_none_or(|lang| supports_language(model, lang));
+        let score = speech_model_score(model, lang.as_deref());
         candidates.push((
             path,
             score,
@@ -2966,6 +2979,46 @@ mod tests {
             .find(|m| m.id == "kb-whisper-medium")
             .expect("kb-whisper-medium in catalog");
         assert_eq!(kb.file.local_name(), "kb-whisper-medium-q5_0.bin");
+    }
+
+    #[test]
+    fn a_multilingual_model_covers_french_better_than_a_three_language_one() {
+        // #624: whisper-large-v3 (multilingual, 10/8 for en/ru) must be
+        // language-compatible for French and outscore tinyasr-en-ru-uk
+        // (7/7/7) instead of losing to the sum over all languages.
+        let whisper = catalog()
+            .models
+            .iter()
+            .find(|m| m.id == "whisper-large-v3")
+            .expect("whisper-large-v3 in catalog");
+        let tiny = catalog()
+            .models
+            .iter()
+            .find(|m| m.id == "tinyasr-en-ru-uk")
+            .expect("tinyasr-en-ru-uk in catalog");
+        assert!(
+            super::supports_language(whisper, "fr"),
+            "a multilingual model covers every language"
+        );
+        assert!(!super::supports_language(tiny, "fr"));
+        assert!(
+            super::speech_model_score(whisper, Some("fr"))
+                > super::speech_model_score(tiny, Some("fr")),
+            "a multilingual model must win for French"
+        );
+        // A model that lists the language still beats a multilingual one
+        // for that language.
+        let exact = catalog()
+            .models
+            .iter()
+            .find(|m| m.languages.iter().any(|l| l == "fr") && m.quality_score.get("fr").is_some())
+            .expect("a French model in catalog");
+        assert!(
+            super::speech_model_score(exact, Some("fr"))
+                > super::speech_model_score(whisper, Some("fr"))
+        );
+        // Without a language the summed rating still ranks the models.
+        assert!(super::speech_model_score(tiny, None) > 0);
     }
 
     #[test]

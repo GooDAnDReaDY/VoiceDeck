@@ -1475,7 +1475,7 @@ pub(crate) fn dictation_cancelled_entry(
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
-        stop_reason: None,
+        stop_reason: Some("cancelled".into()),
         post_insert_action: None,
         post_insert_result: None,
         language: None,
@@ -1558,7 +1558,7 @@ pub(crate) fn file_failed_entry(
         cleanup_skipped: false,
         cleanup_skip_reason: None,
         cleanup_skip_warning: None,
-        stop_reason: None,
+        stop_reason: Some("failed".into()),
         post_insert_action: None,
         post_insert_result: None,
         language: None,
@@ -3599,16 +3599,17 @@ pub async fn get_history_stats(app: tauri::AppHandle) -> serde_json::Value {
         .unwrap_or_else(|_| history_stats_json(&[], 0, unix_now()))
 }
 
+/// Entries for the stats view: read with the same tolerance as the checked
+/// reader, so one broken or invalid-UTF-8 line never zeroes the numbers
+/// (#720).
+fn entries_for_stats(path: &std::path::Path) -> Vec<HistoryEntry> {
+    read_entries_checked(path).unwrap_or_default()
+}
+
 fn get_history_stats_impl(app: tauri::AppHandle) -> serde_json::Value {
     let entries: Vec<HistoryEntry> = index_path(&app)
         .ok()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .map(|content| {
-            content
-                .lines()
-                .filter_map(|l| serde_json::from_str(l).ok())
-                .collect()
-        })
+        .map(|path| entries_for_stats(&path))
         .unwrap_or_default();
     let recordings_bytes = data_dir(&app)
         .ok()
@@ -5004,7 +5005,7 @@ mod clip_tests {
 
 #[cfg(test)]
 mod recent_entries_tests {
-    use super::read_recent_entries;
+    use super::{entries_for_stats, read_recent_entries};
 
     #[test]
     fn a_broken_tail_line_does_not_hide_the_valid_entries() {
@@ -5038,6 +5039,12 @@ mod recent_entries_tests {
         let tail = read_recent_entries(&path, 40);
         assert!(tail.iter().all(|entry| entry.id == "b" || entry.id == "a"));
         assert!(!tail.iter().any(|entry| entry.id == "broken"));
+
+        // The stats view reads the same file: the broken lines must not
+        // zero its numbers (#720).
+        let stats = entries_for_stats(&path);
+        assert_eq!(stats.len(), 2, "stats survive the broken lines");
+        assert_eq!(stats[1].text, "вторая запись");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

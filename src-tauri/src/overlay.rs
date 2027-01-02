@@ -61,6 +61,14 @@ pub(crate) fn error_cause(error: &str) -> Option<(&'static str, &'static str)> {
             "Распознавание заняло слишком много времени",
             "Recognition took too long",
         ))
+    } else if lower.contains("only part of the text") {
+        Some((
+            "Вставлена только часть текста",
+            "Only part of the text was inserted",
+        ))
+    } else if lower.contains("нет недавних диктовок") || lower.contains("no recent dictations")
+    {
+        Some(("Нет недавних диктовок", "No recent dictations"))
     } else if lower.contains("ctrl+v") {
         Some((
             "Не удалось вставить текст — скопируйте его из окна вставки",

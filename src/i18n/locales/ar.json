@@ -178,12 +178,12 @@
     "hint_model_keep_loaded": "لا يُفرَّغ نموذج الكلام أبدًا بعد فترة الخمول. يبدأ الإملاء التالي دون تأخير إعادة التحميل؛ ويبقى النموذج محتلًا للذاكرة أو ذاكرة الرسوميات. مفعّل افتراضيًا على الحواسيب التي تملك 8 غيغابايت من الذاكرة أو أكثر.",
     "hint_preload_model": "يحمّل نموذج الكلام النشط في الخلفية فور بدء التشغيل لتبدأ أول إملائية دون انتظار. أوقفه لإبقاء الذاكرة أو ذاكرة الرسوميات متاحة حتى الإملائية التالية.",
     "hotkey": "الاختصارات والتقاط الصوت",
-    "cancel_shortcut": "Cancel dictation",
-    "hint_cancel_shortcut": "Shortcut that discards the active recording without inserting text. Used only while recording; press Esc while capturing to reset it to Escape.",
-    "cancel_mode": "Escape cancel mode",
-    "hint_cancel_mode": "Instant cancels on the first press. Double requires two presses within 0.7 s to avoid accidental cancellation. Off leaves the cancel key to the focused application.",
-    "cancel_mode_instant": "Instant",
-    "cancel_mode_double": "Double press",
+    "cancel_shortcut": "إلغاء الإملاء",
+    "hint_cancel_shortcut": "اختصار يتجاهل التسجيل النشط دون إدراج نص. يُستخدم أثناء التسجيل فقط؛ اضغط Esc عند الالتقاط لإعادته إلى Escape.",
+    "cancel_mode": "وضع الإلغاء بمفتاح Escape",
+    "hint_cancel_mode": "«فوري» يلغي من الضغطة الأولى. «مرتان» يتطلب ضغطتين خلال 0٫7 ثانية لتجنب الإلغاء العفوي. «إيقاف» يترك المفتاح للتطبيق النشط.",
+    "cancel_mode_instant": "فوري",
+    "cancel_mode_double": "مرتان",
     "cancel_mode_off": "Off",
     "record": "الاختصار",
     "record_postprocess": "إملاء + معالجة لاحقة",
@@ -1066,17 +1066,17 @@
     "approval_save_failed": "تعذر حفظ القرار: {{error}}"
   },
   "pipeline": {
-    "title": "Output pipeline",
-    "hint": "Order and enable processing steps. The Try field shows each step result without touching History.",
-    "try_placeholder": "Try text…",
-    "try_button": "Preview",
-    "preview_result": "Result",
-    "step_snippets": "Snippets",
-    "step_voice_commands": "Voice commands",
+    "title": "مسار المعالجة",
+    "hint": "رتّب الخطوات وفعّلها. حقل «تجربة» يعرض نتيجة كل خطوة دون تعديل السجل.",
+    "try_placeholder": "نص للتجربة…",
+    "try_button": "معاينة",
+    "preview_result": "النتيجة",
+    "step_snippets": "المقتطفات",
+    "step_voice_commands": "الأوامر الصوتية",
     "step_punctuation": "علامات الترقيم وحالة الأحرف",
-    "step_cleanup": "Cleanup & fillers",
-    "step_dictionary": "Dictionary",
-    "step_trailing_space": "Trailing space"
+    "step_cleanup": "التنظيف والحشوات",
+    "step_dictionary": "القاموس",
+    "step_trailing_space": "مسافة في النهاية"
   },
   "live_captions": {
     "title": "الترجمة والترجمات المباشرة",
@@ -1176,11 +1176,17 @@
       "arbitration": "هناك تسجيل اجتماع قيد التشغيل. الإملاء والاجتماع يتشاركان الميكروفون نفسه."
     },
     "file": {
-      "sidecar_failed": "تعذّر حفظ النص المنسوخ بجانب الملف المصدر."
+      "sidecar_failed": "تعذّر حفظ النص المنسوخ بجانب الملف المصدر.",
+      "diarization_skipped_long": "الملف أطول من 60 دقيقة — تم تفريغه دون تسميات المتحدثين"
     },
     "settings": {
       "recovered": "كان ملف الإعدادات تالفًا — تمت استعادة القيم المقروءة. تم الاحتفاظ بنسخة من الملف الأصلي بجانب settings.json.",
       "corrupt_stuck": "كان ملف الإعدادات تالفًا وتعذّر نقله جانبًا. تُستعاد القيم المقروءة لهذه الجلسة؛ لن تُحفظ التغييرات حتى يمكن استبدال الملف."
+    },
+    "model": {
+      "activation_deferred": "تم تنزيل النموذج. فعّله من الاستوديو بعد انتهاء الإملاء.",
+      "load_failed": "تعذّر تحميل النموذج الذي تم تنزيله: {{error}}",
+      "download_failed": "فشل تنزيل النموذج: {{error}}"
     }
   }
 }

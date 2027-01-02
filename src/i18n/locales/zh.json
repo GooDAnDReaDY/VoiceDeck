@@ -178,12 +178,12 @@
     "hint_model_keep_loaded": "空闲时从不卸载语音模型。下一次听写无需等待重新加载；模型会一直占用内存或显存。内存不少于 8 GB 的电脑上默认开启。",
     "hint_preload_model": "启动后在后台立即加载当前语音模型，让第一次听写无需等待。关闭后可在下次听写前保持 RAM 或显存空闲。",
     "hotkey": "快捷键与采集",
-    "cancel_shortcut": "Cancel dictation",
-    "hint_cancel_shortcut": "Shortcut that discards the active recording without inserting text. Used only while recording; press Esc while capturing to reset it to Escape.",
-    "cancel_mode": "Escape cancel mode",
-    "hint_cancel_mode": "Instant cancels on the first press. Double requires two presses within 0.7 s to avoid accidental cancellation. Off leaves the cancel key to the focused application.",
-    "cancel_mode_instant": "Instant",
-    "cancel_mode_double": "Double press",
+    "cancel_shortcut": "取消听写",
+    "hint_cancel_shortcut": "丢弃当前录音而不插入文本的快捷键。仅在录音期间生效；捕获时按 Esc 可恢复为 Escape。",
+    "cancel_mode": "Escape 取消方式",
+    "hint_cancel_mode": "“立即”在第一次按下时取消。“两次”要求在 0.7 秒内按两次，以免误取消。“关闭”将按键留给当前应用。",
+    "cancel_mode_instant": "立即",
+    "cancel_mode_double": "两次",
     "cancel_mode_off": "Off",
     "record": "快捷键",
     "record_postprocess": "听写 + 后处理",
@@ -1066,17 +1066,17 @@
     "approval_save_failed": "无法保存决定：{{error}}"
   },
   "pipeline": {
-    "title": "Output pipeline",
-    "hint": "Order and enable processing steps. The Try field shows each step result without touching History.",
-    "try_placeholder": "Try text…",
-    "try_button": "Preview",
-    "preview_result": "Result",
-    "step_snippets": "Snippets",
-    "step_voice_commands": "Voice commands",
+    "title": "输出流程",
+    "hint": "调整并启用各步骤。“尝试”栏会显示每一步的结果，不会写入历史记录。",
+    "try_placeholder": "输入测试文本…",
+    "try_button": "预览",
+    "preview_result": "结果",
+    "step_snippets": "片段",
+    "step_voice_commands": "语音命令",
     "step_punctuation": "标点与大小写",
-    "step_cleanup": "Cleanup & fillers",
-    "step_dictionary": "Dictionary",
-    "step_trailing_space": "Trailing space"
+    "step_cleanup": "清理与填充词",
+    "step_dictionary": "词典",
+    "step_trailing_space": "末尾空格"
   },
   "live_captions": {
     "title": "实时字幕与翻译",
@@ -1176,11 +1176,17 @@
       "arbitration": "会议录制正在进行。听写和会议共用同一个麦克风。"
     },
     "file": {
-      "sidecar_failed": "无法将转录保存到源文件旁边。"
+      "sidecar_failed": "无法将转录保存到源文件旁边。",
+      "diarization_skipped_long": "文件超过 60 分钟——已在不标注说话人的情况下转写"
     },
     "settings": {
       "recovered": "设置文件已损坏——可读取的值已恢复。原始文件的副本保留在 settings.json 旁边。",
       "corrupt_stuck": "设置文件已损坏且无法移开。本次会话已恢复可读取的值；在文件能够被替换之前，更改将不会保存。"
+    },
+    "model": {
+      "activation_deferred": "模型已下载。听写结束后在工作室中启用它。",
+      "load_failed": "无法加载已下载的模型：{{error}}",
+      "download_failed": "模型下载失败：{{error}}"
     }
   }
 }
