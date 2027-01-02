@@ -1023,32 +1023,39 @@ fn progress(app: &tauri::AppHandle, id: &str, done: u64, total: u64) {
     );
 }
 
-/// Parse `Content-Range: bytes <start>-<end>/<total|*>` and check that a
-/// resume starts exactly at `start` and matches the pinned size (#733).
-fn content_range_matches(header: &str, start: u64, expected_total: u64) -> bool {
+/// Parse `Content-Range: bytes <start>-<end>/<total|*>` into its parts.
+fn parse_content_range(header: &str) -> Option<(u64, u64, Option<u64>)> {
     let header = header.trim();
-    let Some(rest) = header.strip_prefix("bytes ") else {
-        return false;
-    };
-    let Some((range, total)) = rest.trim().split_once('/') else {
-        return false;
-    };
-    let Some((first, last)) = range.split_once('-') else {
-        return false;
-    };
-    let (Ok(first), Ok(last)) = (first.trim().parse::<u64>(), last.trim().parse::<u64>()) else {
-        return false;
-    };
-    if first != start || last < first {
-        return false;
+    let rest = header.strip_prefix("bytes ")?;
+    let (range, total) = rest.trim().split_once('/')?;
+    let (first, last) = range.split_once('-')?;
+    let first = first.trim().parse::<u64>().ok()?;
+    let last = last.trim().parse::<u64>().ok()?;
+    if last < first {
+        return None;
     }
-    match total.trim() {
-        "*" => true,
-        total => total
-            .parse::<u64>()
-            .map(|total| total == expected_total)
-            .unwrap_or(false),
+    let total = match total.trim() {
+        "*" => None,
+        total => Some(total.parse::<u64>().ok()?),
+    };
+    Some((first, last, total))
+}
+
+/// Check that a resume starts exactly at `start` and matches the pinned
+/// size (#733).
+pub(crate) fn content_range_matches(header: &str, start: u64, expected_total: u64) -> bool {
+    match parse_content_range(header) {
+        Some((first, _, total)) => {
+            first == start && total.is_none_or(|total| total == expected_total)
+        }
+        None => false,
     }
+}
+
+/// Check that a resume starts exactly at `start` where the total size is not
+/// pinned (custom model endpoints, #733).
+pub(crate) fn content_range_starts_at(header: &str, start: u64) -> bool {
+    parse_content_range(header).is_some_and(|(first, _, _)| first == start)
 }
 
 fn download_file(
@@ -1450,6 +1457,37 @@ mod tests {
             1000
         ));
         assert!(!super::content_range_matches("", 100, 1000));
+    }
+
+    #[test]
+    fn content_range_starts_at_ignores_the_total_for_custom_endpoints() {
+        use super::content_range_starts_at;
+        assert!(content_range_starts_at("bytes 100-199/1000", 100));
+        assert!(content_range_starts_at("bytes 100-199/*", 100));
+        assert!(!content_range_starts_at("bytes 50-199/1000", 100));
+        assert!(!content_range_starts_at("bytes 100-99/1000", 100));
+        assert!(!content_range_starts_at("", 100));
+    }
+
+    #[test]
+    fn every_resumable_download_checks_content_range_and_416() {
+        // #733: model downloads and the local LLM runtime download treat a
+        // shifted Content-Range and a 416 like runtime_packages.rs does:
+        // the partial is dropped and the file restarts from zero once.
+        for (file, text) in [
+            ("models.rs", include_str!("models.rs")),
+            ("local_llm.rs", include_str!("local_llm.rs")),
+        ] {
+            assert!(text.contains("status == 416"), "{file}: no 416 branch");
+            assert!(
+                text.contains("content-range"),
+                "{file}: Content-Range is not checked"
+            );
+            assert!(
+                text.contains("restarting from zero"),
+                "{file}: no restart from zero"
+            );
+        }
     }
 
     use super::{
